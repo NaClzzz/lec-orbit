@@ -216,213 +216,266 @@ export function SettingsPage(): JSX.Element {
 
   const endpoints = getOrbitEndpoints();
   const displayName = auth.profile?.name || auth.profile?.username || '未登录';
+  const canManageWifi = Boolean(auth.authenticated && auth.isAdmin);
+  const canManageDuty = Boolean(
+    auth.authenticated &&
+      auth.isStudioMember &&
+      auth.profile &&
+      hasStudioRole(auth.profile.organizationRoles, endpoints.ssoOrganizationId, [
+        'captain',
+        'lec-captain',
+      ]),
+  );
+  const hasAdminSection = canManageWifi || canManageDuty;
+  const [activeSection, setActiveSection] = useState<'general' | 'admin'>('general');
+  const resolvedSection = hasAdminSection ? activeSection : 'general';
 
   return (
     <div className={styles.page}>
       <header className={styles.header}>
-        <h1 className={styles.heading}>设置</h1>
-        <p className={styles.subheading}>账号与身份、外观主题、系统托盘行为与本地存储管理</p>
+        <div className={styles.headerText}>
+          <h1 className={styles.heading}>设置</h1>
+          <p className={styles.subheading}>账号与身份、外观主题、系统托盘行为与本地存储管理</p>
+        </div>
+        {hasAdminSection && (
+          <SegmentedControl
+            value={resolvedSection}
+            onValueChange={(v) => setActiveSection(v as 'general' | 'admin')}
+            items={[
+              { value: 'general', label: '个人偏好' },
+              { value: 'admin', label: '工作室管理' },
+            ]}
+          />
+        )}
       </header>
 
-      <Card title="账号与身份（LecSSO）">
-        <div className={styles.accountRow}>
-          <div className={styles.accountLeft}>
-            {auth.authenticated ? (
-              <button
-                type="button"
-                className={styles.avatarButton}
-                title="点击更换头像"
-                onClick={openAvatarDialog}
-              >
-                <Avatar src={auth.profile?.avatar} name={displayName} size="large" />
-                <span className={styles.avatarBadge} aria-hidden="true">
-                  <Camera size={12} />
-                </span>
-              </button>
-            ) : (
-              <Avatar name="未登录" size="large" />
-            )}
-            <div>
-              <div className={styles.accountName}>
-                {auth.authenticated ? displayName : '尚未登录'}
+      {resolvedSection === 'general' ? (
+        <div className={styles.sectionStack}>
+          <Card>
+            <div className={styles.accountRow}>
+              <div className={styles.accountLeft}>
+                {auth.authenticated ? (
+                  <button
+                    type="button"
+                    className={styles.avatarButton}
+                    title="点击更换头像"
+                    onClick={openAvatarDialog}
+                  >
+                    <Avatar src={auth.profile?.avatar} name={displayName} size="large" />
+                    <span className={styles.avatarBadge} aria-hidden="true">
+                      <Camera size={12} />
+                    </span>
+                  </button>
+                ) : (
+                  <Avatar name="未登录" size="large" />
+                )}
+                <div>
+                  <div className={styles.accountNameRow}>
+                    <span className={styles.accountName}>
+                      {auth.authenticated ? displayName : '尚未登录'}
+                    </span>
+                    <Tag tone={auth.authenticated ? 'info' : 'neutral'}>LecSSO</Tag>
+                  </div>
+                  <div className={styles.accountMeta}>
+                    {auth.authenticated
+                      ? `${auth.profile?.username ?? auth.profile?.subject ?? ''} · ${
+                          auth.isStudioMember ? 'lec-studio 正式成员' : '外部账号 / Applicant'
+                        }`
+                      : `身份中心：${endpoints.ssoEndpoint}`}
+                  </div>
+                </div>
               </div>
-              <div className={styles.accountMeta}>
-                {auth.authenticated
-                  ? `${auth.profile?.username ?? auth.profile?.subject ?? ''} · ${
-                      auth.isStudioMember ? 'lec-studio 正式成员' : '外部账号 / Applicant'
-                    }`
-                  : `身份中心：${endpoints.ssoEndpoint}`}
+              {auth.authenticated ? (
+                <div className={styles.accountActions}>
+                  <Button
+                    variant="glass"
+                    size="small"
+                    icon={<Camera size={14} />}
+                    onClick={openAvatarDialog}
+                  >
+                    更换头像
+                  </Button>
+                  <Button
+                    variant="glass"
+                    size="small"
+                    icon={<KeyRound size={14} />}
+                    onClick={openPasswordDialog}
+                  >
+                    修改密码
+                  </Button>
+                  <Button
+                    variant="glass"
+                    size="small"
+                    destructive
+                    icon={<LogOut size={14} />}
+                    onClick={handleSignOut}
+                  >
+                    退出登录
+                  </Button>
+                </div>
+              ) : (
+                <Button variant="filled" onClick={() => setLoginModalOpen(true)}>
+                  立即登录
+                </Button>
+              )}
+            </div>
+          </Card>
+
+          {auth.authenticated && <SocialBindingsCard />}
+
+          <Card title="外观与桌面行为">
+            <div className={styles.settingGrid}>
+              <div className={styles.settingTile}>
+                <div className={styles.settingTileInfo}>
+                  <div className={styles.settingTitle}>界面主题</div>
+                  <div className={styles.settingDesc}>跟随系统或固定浅色 / 深色玻璃外观</div>
+                </div>
+                <SegmentedControl
+                  value={config.theme}
+                  onValueChange={(v) => void updateConfig({ theme: v as ThemePreference })}
+                  items={[
+                    { value: 'system', label: '跟随' },
+                    { value: 'light', label: '浅色' },
+                    { value: 'dark', label: '深色' },
+                  ]}
+                />
+              </div>
+
+              <div className={styles.settingTile}>
+                <div className={styles.settingTileInfo}>
+                  <div className={styles.settingTitle}>狂热打卡符文火焰</div>
+                  <div className={styles.settingDesc}>
+                    同时在岗达 {feverThreshold} 人时显示动画，关闭不影响加成
+                  </div>
+                </div>
+                <Switch
+                  aria-label="狂热打卡符文火焰"
+                  checked={config.frenzyFlamesEnabled}
+                  onCheckedChange={(checked) =>
+                    void updateConfig({ frenzyFlamesEnabled: checked })
+                  }
+                />
+              </div>
+
+              <div className={styles.settingTile}>
+                <div className={styles.settingTileInfo}>
+                  <div className={styles.settingTitle}>桌面打卡悬浮球</div>
+                  <div className={styles.settingDesc}>切至后台或最小化时浮现，回主窗自动收起</div>
+                </div>
+                <Switch
+                  checked={config.floatingBallEnabled}
+                  onCheckedChange={(checked) =>
+                    void updateConfig({ floatingBallEnabled: checked })
+                  }
+                />
+              </div>
+
+              <div className={styles.settingTile}>
+                <div className={styles.settingTileInfo}>
+                  <div className={styles.settingTitle}>专注日程提醒</div>
+                  <div className={styles.settingDesc}>按打卡时长与日程发送轻柔桌面通知</div>
+                </div>
+                <Switch
+                  checked={config.remindersEnabled}
+                  onCheckedChange={(checked) => void updateConfig({ remindersEnabled: checked })}
+                />
+              </div>
+
+              <div className={styles.settingTile}>
+                <div className={styles.settingTileInfo}>
+                  <div className={styles.settingTitle}>关闭时最小化到托盘</div>
+                  <div className={styles.settingDesc}>保持打卡计时与通知常驻后台运行</div>
+                </div>
+                <Switch
+                  checked={config.closeToTray}
+                  onCheckedChange={(checked) => void updateConfig({ closeToTray: checked })}
+                />
+              </div>
+
+              <div className={styles.settingTile}>
+                <div className={styles.settingTileInfo}>
+                  <div className={styles.settingTitle}>开机自动启动</div>
+                  <div className={styles.settingDesc}>打包安装后生效，便于日常考勤与 SSO 授权</div>
+                </div>
+                <Switch
+                  checked={config.autoLaunch}
+                  onCheckedChange={(checked) => void updateConfig({ autoLaunch: checked })}
+                />
               </div>
             </div>
-          </div>
-          {auth.authenticated ? (
-            <div className={styles.accountActions}>
-              <Button
-                variant="glass"
-                size="small"
-                icon={<Camera size={14} />}
-                onClick={openAvatarDialog}
-              >
-                更换头像
-              </Button>
-              <Button
-                variant="glass"
-                size="small"
-                icon={<KeyRound size={14} />}
-                onClick={openPasswordDialog}
-              >
-                修改密码
-              </Button>
-              <Button
-                variant="glass"
-                size="small"
-                destructive
-                icon={<LogOut size={14} />}
-                onClick={handleSignOut}
-              >
-                退出登录
-              </Button>
-            </div>
-          ) : (
-            <Button variant="filled" onClick={() => setLoginModalOpen(true)}>
-              立即登录
-            </Button>
-          )}
-        </div>
-      </Card>
+          </Card>
 
-      {auth.authenticated && <SocialBindingsCard />}
-
-      <Card title="外观与桌面行为">
-        <div className={styles.settingList}>
-          <div className={styles.settingRow}>
-            <div>
-              <div className={styles.settingTitle}>狂热打卡符文火焰</div>
-              <div className={styles.settingDesc}>
-                工作室同时在岗达到 {feverThreshold} 人时显示火焰。关闭仅隐藏动画，不影响状态和积分加成。
+          <Card>
+            <div className={styles.footerRow}>
+              <div className={styles.footerLeft}>
+                <span className={styles.footerLabel}>存储与版本</span>
+                <Tag tone="neutral">v{updateInfo?.currentVersion ?? '0.1.0'}</Tag>
+                {updateInfo?.checked && (
+                  <Tag tone={updateInfo.available ? 'info' : 'success'}>
+                    {updateInfo.available ? `发现新版本 v${updateInfo.latestVersion}` : '已是最新版本'}
+                  </Tag>
+                )}
+              </div>
+              <div className={styles.footerRight}>
+                <Button
+                  variant="glass"
+                  size="small"
+                  icon={<Sparkles size={14} />}
+                  onClick={() => setChangelogDialogOpen(true)}
+                >
+                  {updateInfo?.available ? `v${updateInfo.latestVersion} 改了啥` : '更新日志'}
+                </Button>
+                <Button
+                  variant="glass"
+                  size="small"
+                  icon={<Trash2 size={14} />}
+                  onClick={() => void handleClearCache()}
+                >
+                  清理缓存
+                </Button>
+                {updateInfo?.stage === 'downloaded' ? (
+                  <Button
+                    variant="filled"
+                    size="small"
+                    onClick={() => void getOrbitClient().system.installUpdate()}
+                  >
+                    {updateInfo.canAutoInstall ? '重启以更新' : '打开安装包更新'}
+                  </Button>
+                ) : updateInfo?.available ? (
+                  <Button
+                    variant="filled"
+                    size="small"
+                    icon={<Download size={14} />}
+                    loading={updateInfo.stage === 'downloading'}
+                    onClick={() => void getOrbitClient().system.downloadUpdate()}
+                  >
+                    {updateInfo.stage === 'downloading'
+                      ? (updateInfo.progressPercent ?? 0) >= 95 && updateInfo.canAutoInstall
+                        ? '准备更新包…'
+                        : `下载中 ${updateInfo.progressPercent ?? 0}%`
+                      : `下载 v${updateInfo.latestVersion}`}
+                  </Button>
+                ) : (
+                  <Button
+                    variant="glass"
+                    size="small"
+                    icon={<RefreshCw size={14} />}
+                    loading={checkingUpdate}
+                    onClick={() => void handleCheckUpdate()}
+                  >
+                    检查更新
+                  </Button>
+                )}
               </div>
             </div>
-            <Switch aria-label="狂热打卡符文火焰" checked={config.frenzyFlamesEnabled} onCheckedChange={(checked) => void updateConfig({ frenzyFlamesEnabled: checked })} />
-          </div>
-          <div className={styles.settingRow}>
-            <div>
-              <div className={styles.settingTitle}>界面主题</div>
-              <div className={styles.settingDesc}>跟随系统或固定使用浅色 / 深色 Liquid Glass 界面</div>
-            </div>
-            <SegmentedControl
-              value={config.theme}
-              onValueChange={(v) => void updateConfig({ theme: v as ThemePreference })}
-              items={[
-                { value: 'system', label: '跟随系统' },
-                { value: 'light', label: '浅色' },
-                { value: 'dark', label: '深色' },
-              ]}
-            />
-          </div>
-
-          <div className={styles.settingRow}>
-            <div>
-              <div className={styles.settingTitle}>桌面打卡悬浮球</div>
-              <div className={styles.settingDesc}>应用退至后台、最小化或隐藏至托盘时自动浮现，回到主窗自动收起</div>
-            </div>
-            <Switch
-              checked={config.floatingBallEnabled}
-              onCheckedChange={(checked) => void updateConfig({ floatingBallEnabled: checked })}
-            />
-          </div>
-
-          <div className={styles.settingRow}>
-            <div>
-              <div className={styles.settingTitle}>关闭主窗口时最小化到托盘</div>
-              <div className={styles.settingDesc}>保持打卡计时与通知常驻后台</div>
-            </div>
-            <Switch
-              checked={config.closeToTray}
-              onCheckedChange={(checked) => void updateConfig({ closeToTray: checked })}
-            />
-          </div>
-
-          <div className={styles.settingRow}>
-            <div>
-              <div className={styles.settingTitle}>开机自动启动</div>
-              <div className={styles.settingDesc}>仅打包安装后生效，便于日常考勤与全机 SSO 授权</div>
-            </div>
-            <Switch
-              checked={config.autoLaunch}
-              onCheckedChange={(checked) => void updateConfig({ autoLaunch: checked })}
-            />
-          </div>
+          </Card>
         </div>
-      </Card>
-
-      {auth.authenticated && auth.isAdmin && <WifiFingerprintCard />}
-      {auth.authenticated && auth.isStudioMember && auth.profile && hasStudioRole(
-        auth.profile.organizationRoles, endpoints.ssoOrganizationId, ['captain', 'lec-captain'],
-      ) && <DutyScheduleCard key={auth.profile.subject} />}
-
-      <Card title="本地存储与版本">
-        <div className={styles.footerRow}>
-          <div className={styles.footerLeft}>
-            <Tag tone="neutral">当前版本 v{updateInfo?.currentVersion ?? '0.1.0'}</Tag>
-            {updateInfo?.checked && (
-              <Tag tone={updateInfo.available ? 'info' : 'success'}>
-                {updateInfo.available ? `发现新版本 v${updateInfo.latestVersion}` : '已是最新版本'}
-              </Tag>
-            )}
-          </div>
-          <div className={styles.footerRight}>
-            <Button
-              variant="glass"
-              size="small"
-              icon={<Sparkles size={14} />}
-              onClick={() => setChangelogDialogOpen(true)}
-            >
-              {updateInfo?.available ? `v${updateInfo.latestVersion} 改了啥` : '本版更新日志'}
-            </Button>
-            <Button
-              variant="glass"
-              size="small"
-              icon={<Trash2 size={14} />}
-              onClick={() => void handleClearCache()}
-            >
-              清理本地缓存
-            </Button>
-            {updateInfo?.stage === 'downloaded' ? (
-              <Button
-                variant="filled"
-                size="small"
-                onClick={() => void getOrbitClient().system.installUpdate()}
-              >
-                {updateInfo.canAutoInstall ? '重启以更新' : '打开安装包更新'}
-              </Button>
-            ) : updateInfo?.available ? (
-              <Button
-                variant="filled"
-                size="small"
-                icon={<Download size={14} />}
-                loading={updateInfo.stage === 'downloading'}
-                onClick={() => void getOrbitClient().system.downloadUpdate()}
-              >
-                {updateInfo.stage === 'downloading'
-                  ? (updateInfo.progressPercent ?? 0) >= 95 && updateInfo.canAutoInstall
-                    ? '准备更新包…'
-                    : `下载中 ${updateInfo.progressPercent ?? 0}%`
-                  : `下载 v${updateInfo.latestVersion}`}
-              </Button>
-            ) : (
-              <Button
-                variant="glass"
-                size="small"
-                icon={<RefreshCw size={14} />}
-                loading={checkingUpdate}
-                onClick={() => void handleCheckUpdate()}
-              >
-                检查更新
-              </Button>
-            )}
-          </div>
+      ) : (
+        <div className={styles.sectionStack}>
+          {canManageWifi && <WifiFingerprintCard />}
+          {canManageDuty && auth.profile && <DutyScheduleCard key={auth.profile.subject} />}
         </div>
-      </Card>
+      )}
 
       <UpdateChangelogDialog
         open={changelogDialogOpen}
