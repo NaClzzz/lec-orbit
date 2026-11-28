@@ -20,7 +20,7 @@ import {
   Settings,
   Users,
 } from '@lec-space/icons';
-import { Compass, Gamepad2, GraduationCap, Sparkles, X } from 'lucide-react';
+import { Compass, Gamepad2, GraduationCap, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { formatReadableDuration, getCurrentIsoWeek } from '@shared/punch';
 import { evaluateFocusReminder } from '@shared/reminders';
 import { evaluateCalendarReminders } from '@shared/calendar';
@@ -35,6 +35,7 @@ import { useOrbitStore, type OrbitNavTab } from '@/stores/useOrbitStore';
 import { useScheduleStore } from '@/stores/useScheduleStore';
 import { ApprovePage } from '@/pages/approve';
 import { BlogHubPage } from '@/pages/blog-hub';
+import { CaptainAdminPage } from '@/pages/captain-admin';
 import { DocWorkspacePage } from '@/pages/doc-workspace';
 import { FloatingBallPage } from '@/pages/floating-ball';
 import { HubPage } from '@/pages/hub';
@@ -91,6 +92,7 @@ export function App(): JSX.Element {
 
   const bootstrap = useOrbitStore((s) => s.bootstrap);
   const setActiveTab = useOrbitStore((s) => s.setActiveTab);
+  const setCaptainAdminSection = useOrbitStore((s) => s.setCaptainAdminSection);
   const setAuthState = useOrbitStore((s) => s.setAuthState);
   const setDocState = useOrbitStore((s) => s.setDocState);
   const setHubRuntime = useOrbitStore((s) => s.setHubRuntime);
@@ -554,10 +556,22 @@ export function App(): JSX.Element {
       { id: 'doc', label: '团队文档', icon: <BookOpen size={17} /> },
       { id: 'hub', label: '工坊', icon: <Gamepad2 size={17} />, badgeCount: hubRuntime.apps.length || undefined },
       { id: 'inbox', label: '通知中心', icon: <Bell size={17} />, badgeCount: unreadCount },
+      // 仅工作室现任队长展示「队长管理」独立一级导航入口，避免普通成员界面冗余
+      ...(auth.authenticated && auth.isAdmin
+        ? [{ id: 'captain-admin' as OrbitNavTab, label: '队长管理', icon: <ShieldCheck size={17} /> }]
+        : []),
       { id: 'products', label: '应用导航', icon: <Compass size={17} /> },
     ],
-    [unreadCount, hubRuntime.apps.length],
+    [unreadCount, hubRuntime.apps.length, auth.authenticated, auth.isAdmin],
   );
+
+  // 账号退出或切换为非队长身份时，自动离开队长管理页避免停留无权限视图
+  useEffect(() => {
+    if (activeTab === 'captain-admin' && (!auth.authenticated || !auth.isAdmin)) {
+      setCaptainAdminSection(null);
+      setActiveTab('punch-today');
+    }
+  }, [activeTab, auth.authenticated, auth.isAdmin, setActiveTab, setCaptainAdminSection]);
 
   const isMac = getOrbitClient().platform === 'darwin';
 
@@ -718,7 +732,14 @@ export function App(): JSX.Element {
                     key={item.id}
                     type="button"
                     className={`${styles.navItem} ${isActive ? styles.navItemActive : ''}`}
-                    onClick={() => setActiveTab(item.id)}
+                    onClick={() => {
+                      // 已停留在队长管理二级子页时再次点击主导航「队长管理」，一键回到平铺总览
+                      if (item.id === 'captain-admin' && activeTab === 'captain-admin') {
+                        setCaptainAdminSection(null);
+                        return;
+                      }
+                      setActiveTab(item.id);
+                    }}
                   >
                     <span className={styles.navIcon}>{item.icon}</span>
                     <span className={styles.navLabel}>{item.label}</span>
@@ -830,6 +851,7 @@ export function App(): JSX.Element {
                   {activeTab === 'blogs' && <BlogHubPage />}
                   {activeTab === 'hub' && <HubPage />}
                   {activeTab === 'inbox' && <InboxPage />}
+                  {activeTab === 'captain-admin' && <CaptainAdminPage />}
                   {activeTab === 'products' && <ProductNavPage />}
                   {activeTab === 'settings' && <SettingsPage />}
                 </>

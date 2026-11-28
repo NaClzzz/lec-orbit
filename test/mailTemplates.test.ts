@@ -1,0 +1,211 @@
+import { describe, expect, it } from 'bun:test';
+import {
+  bodyTemplateToEditorHtml,
+  buildServerVarsForTemplate,
+  createBlankTemplateDraft,
+  editorHtmlToSubjectTemplate,
+  extractReferencedVariableKeys,
+  renderTemplatePreview,
+  subjectTemplateToEditorHtml,
+  SYSTEM_MAIL_TEMPLATES,
+} from '../src/shared/mailTemplates';
+
+describe('mailTemplates 同构声明式模板引擎与零延迟预览', () => {
+  it('即使表单完全为空，4 套系统模板也能自动用示例值渲染出完整信函预览', () => {
+    expect(SYSTEM_MAIL_TEMPLATES.length).toBe(4);
+    for (const tpl of SYSTEM_MAIL_TEMPLATES) {
+      const preview = renderTemplatePreview(tpl, {}, { useSampleFallback: true });
+      expect(preview.usingPlaceholders).toBe(true);
+      expect(preview.subject.length).toBeGreaterThan(4);
+      expect(preview.htmlBody).toContain('乐程软件工作室');
+      expect(preview.textBody.length).toBeGreaterThan(10);
+    }
+  });
+
+  it('Offer 模板支持关键信息条目渲染，并严格拦截 XSS 与 javascript: 危险链接', () => {
+    const offerTpl = SYSTEM_MAIL_TEMPLATES.find((t) => t.code === 'recruit-offer')!;
+    const preview = renderTemplatePreview(
+      offerTpl,
+      {
+        candidateName: '<script>alert(1)</script>张同学',
+        season: '2026 春招',
+        track: '前端方向',
+        reportTime: '2026-09-10 19:00',
+        reportLocation: '明理楼 C301',
+        qqGroup: '123456789',
+        confirmUrl: 'javascript:alert(1)',
+      },
+      { useSampleFallback: true },
+    );
+
+    expect(preview.usingPlaceholders).toBe(false);
+    expect(preview.subject).toBe('<script>alert(1)</script>张同学，欢迎你加入乐程软件工作室！');
+    expect(preview.htmlBody).toContain('&lt;script&gt;alert(1)&lt;/script&gt;张同学');
+    expect(preview.htmlBody).not.toContain('<script>');
+    expect(preview.htmlBody).not.toContain('javascript:alert(1)');
+    expect(preview.htmlBody).toContain('【报到时间】');
+    expect(preview.htmlBody).toContain('【报到地点】');
+    expect(preview.htmlBody).toContain('【新生 QQ 群】');
+  });
+
+  it('buildServerVarsForTemplate 仅组装用户真实输入并合并收件人与批量列覆盖', () => {
+    const offerTpl = SYSTEM_MAIL_TEMPLATES.find((t) => t.code === 'recruit-offer')!;
+    const vars = buildServerVarsForTemplate(
+      offerTpl,
+      {
+        season: '2026 秋招',
+        track: '默认前端方向',
+        reportTime: '2026-10-08 19:30',
+      },
+      '李同学',
+      { extra1: 'AI 工程方向', extra2: '请携带笔记本电脑' },
+    );
+
+    expect(vars).toEqual({
+      candidateName: '李同学',
+      season: '2026 秋招',
+      track: 'AI 工程方向',
+      reportTime: '2026-10-08 19:30',
+      extraNote: '请携带笔记本电脑',
+    });
+
+    const mappedVars = buildServerVarsForTemplate(
+      offerTpl,
+      { season: '2026 秋招', track: '默认方向' },
+      '王同学',
+      {
+        mappedVars: {
+          track: '后端方向',
+          reportTime: '周六 14:00',
+          reportLocation: '明理楼 B305',
+        },
+      },
+    );
+    expect(mappedVars).toEqual({
+      candidateName: '王同学',
+      season: '2026 秋招',
+      track: '后端方向',
+      reportTime: '周六 14:00',
+      reportLocation: '明理楼 B305',
+    });
+  });
+
+  it('extractReferencedVariableKeys 可自动识别主题、正文、条件块与信息行中的所有变量', () => {
+    const draft = createBlankTemplateDraft();
+    const keys = extractReferencedVariableKeys(draft);
+    expect(keys).toEqual(expect.arrayContaining(['candidateName', 'topic', 'eventTime', 'eventLocation']));
+  });
+
+  it('支持 TipTap 富文本对齐、列表、原子变量芯片安全渲染，并剥离 script 与危险链接', () => {
+    const offerTpl = SYSTEM_MAIL_TEMPLATES.find((t) => t.code === 'recruit-offer')!;
+    const richTpl = {
+      ...offerTpl,
+      bodyTemplate:
+        '<p style="text-align: center"><strong>你好 <span data-mail-var="candidateName">{{candidateName}}</span></strong></p><ul><li>方向：<span data-mail-var="track">{{track}}</span></li></ul><p><a href="javascript:alert(1)">危险链接</a> <a href="{{confirmUrl}}">确认链接</a></p><script>alert(1)</script>',
+    };
+
+    const preview = renderTemplatePreview(
+      richTpl,
+      {
+        candidateName: '<b>陈同学</b>',
+        season: '2026 秋招',
+        track: '全栈方向',
+        confirmUrl: 'https://sso.lecspace.top',
+      },
+      { useSampleFallback: false },
+    );
+
+    expect(preview.htmlBody).toContain('text-align:center;');
+    expect(preview.htmlBody).toContain('<strong>你好 &lt;b&gt;陈同学&lt;/b&gt;</strong>');
+    expect(preview.htmlBody).toContain('<ul style="margin:0 0 16px;padding-left:22px;line-height:1.8;">');
+    expect(preview.htmlBody).toContain('href="https://sso.lecspace.top"');
+    expect(preview.htmlBody).not.toContain('javascript:alert(1)');
+    expect(preview.htmlBody).not.toContain('<script>');
+    expect(preview.textBody).toContain('• 方向：全栈方向');
+
+    const subjHtml = subjectTemplateToEditorHtml('{{candidateName}}，欢迎加入！');
+    expect(subjHtml).toContain('data-mail-var="candidateName"');
+    expect(editorHtmlToSubjectTemplate(subjHtml)).toBe('{{candidateName}}，欢迎加入！');
+
+    const bodyEditorHtml = bodyTemplateToEditorHtml('你好 {{candidateName}}', [
+      { label: '报到时间', value: '{{reportTime}}' },
+    ]);
+    expect(bodyEditorHtml).toContain('data-mail-var="candidateName"');
+    expect(bodyEditorHtml).toContain('data-mail-block="info-row"');
+    expect(bodyEditorHtml).toContain('data-var="reportTime"');
+  });
+
+  it('通用块级组件 info-row 与 button 正常渲染并在变量为空时自动隐藏', () => {
+    const offerTpl = SYSTEM_MAIL_TEMPLATES.find((t) => t.code === 'recruit-offer')!;
+    const blockTpl = {
+      ...offerTpl,
+      infoRows: [],
+      bodyTemplate: [
+        '<p>你好 <span data-mail-var="candidateName">{{candidateName}}</span></p>',
+        '<div data-mail-block="info-row" data-label="报到时间" data-var="reportTime" data-text=""></div>',
+        '<div data-mail-block="info-row" data-label="新生群" data-var="qqGroup" data-text=""></div>',
+        '<div data-mail-block="button" data-label="立即确认" data-url-var="confirmUrl" data-href="" data-align="center"></div>',
+      ].join(''),
+    };
+
+    const preview = renderTemplatePreview(
+      blockTpl,
+      {
+        candidateName: '陈同学',
+        season: '2026 秋招',
+        track: '全栈方向',
+        reportTime: '周日 19:00',
+        qqGroup: '',
+        confirmUrl: 'https://sso.lecspace.top',
+      },
+      { useSampleFallback: false },
+    );
+
+    expect(preview.htmlBody).toContain('【报到时间】');
+    expect(preview.htmlBody).toContain('周日 19:00');
+    expect(preview.htmlBody).not.toContain('【新生群】');
+    expect(preview.htmlBody).toContain('text-align:center;');
+    expect(preview.htmlBody).toContain('立即确认');
+    expect(preview.htmlBody).toContain('https://sso.lecspace.top');
+  });
+
+  it('头封输出 bgcolor 与 background-color 兼容兜底，并支持多色渐变与完整 CSS 渐变安全解析', () => {
+    const offerTpl = SYSTEM_MAIL_TEMPLATES.find((t) => t.code === 'recruit-offer')!;
+
+    const solidPreview = renderTemplatePreview(
+      { ...offerTpl, bannerTheme: '#2563eb' },
+      {},
+      { useSampleFallback: true },
+    );
+    expect(solidPreview.htmlBody).toContain('bgcolor="#2563eb"');
+    expect(solidPreview.htmlBody).toContain('background-color:#2563eb;');
+    expect(solidPreview.htmlBody).not.toContain('background-image:');
+
+    const multiStopPreview = renderTemplatePreview(
+      { ...offerTpl, bannerTheme: '#ec4899,#6366f1,#06b6d4' },
+      {},
+      { useSampleFallback: true },
+    );
+    expect(multiStopPreview.htmlBody).toContain('bgcolor="#6366f1"');
+    expect(multiStopPreview.htmlBody).toContain(
+      'background-image:linear-gradient(125deg,#ec4899 0%,#6366f1 50%,#06b6d4 100%);',
+    );
+
+    const rawCssExpr = 'linear-gradient(135deg, #18c8c5 0%, #1677ff 56%, #3556d4 100%)';
+    const cssGradPreview = renderTemplatePreview(
+      { ...offerTpl, bannerTheme: rawCssExpr },
+      {},
+      { useSampleFallback: true },
+    );
+    expect(cssGradPreview.htmlBody).toContain('bgcolor="#1677ff"');
+    expect(cssGradPreview.htmlBody).toContain(`background-image:${rawCssExpr};`);
+
+    // 恶意 CSS 注入被拦截回落默认配色
+    const maliciousPreview = renderTemplatePreview(
+      { ...offerTpl, bannerTheme: 'linear-gradient(90deg,#000,#fff);background:url(javascript:alert(1))' },
+      {},
+      { useSampleFallback: true },
+    );
+    expect(maliciousPreview.htmlBody).not.toContain('javascript:');
+  });
+});

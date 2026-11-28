@@ -2,6 +2,10 @@
 import axios, { AxiosError } from 'axios';
 import { getOrbitEndpoints } from '@shared/env';
 import type { MiniAppCatalogItem, MiniAppDetail, OrbitAppManifest } from '@shared/miniapp';
+import type {
+  MailTemplateDefinition,
+  SaveMailTemplatePayload,
+} from '@shared/mailTemplates';
 import { dutyVersion, editableDutyVersion, OrbitHttpError, parseDutyResponse } from './dutySync';
 import { getOrbitClient } from './orbitClient';
 
@@ -289,6 +293,90 @@ export interface OrbitWsEvent {
     | 'studio_calendar.updated'
     | 'studio_calendar.deleted';
   payload: Record<string, unknown>;
+}
+
+export type OrbitMailTemplateId = string;
+
+export type OrbitMailStatus =
+  | 'pending'
+  | 'sending'
+  | 'sent'
+  | 'failed'
+  | 'dead'
+  | 'cancelled';
+
+export interface OrbitMailStatusCounts {
+  pending: number;
+  sending: number;
+  sent: number;
+  failed: number;
+  dead: number;
+  cancelled: number;
+  total: number;
+}
+
+export interface OrbitMailServiceStatus {
+  provider: string;
+  configured: boolean;
+  fromAddress: string;
+  fromName: string;
+  replyTo: string;
+  workerEnabled: boolean;
+  rateLimitPerMinute: number;
+  maxAttempts: number;
+  counts: OrbitMailStatusCounts;
+  sentLast24Hours: number;
+}
+
+export type OrbitMailTemplateDescriptor = MailTemplateDefinition;
+
+export interface OrbitMailPreviewResult {
+  templateId: OrbitMailTemplateId;
+  subject: string;
+  htmlBody: string;
+  textBody: string;
+  normalizedVars: Record<string, unknown>;
+}
+
+export interface OrbitMailMessageSummary {
+  id: string;
+  idempotencyKey: string;
+  batchId: string | null;
+  source: string;
+  templateId: string;
+  tagName: string;
+  fromAddress: string;
+  fromName: string;
+  replyTo: string;
+  toEmail: string;
+  toName: string;
+  subject: string;
+  status: OrbitMailStatus;
+  provider: string;
+  providerMessageId: string;
+  attempts: number;
+  maxAttempts: number;
+  lastError: string;
+  nextRetryAt: string;
+  sentAt: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrbitMailMessageDetail extends OrbitMailMessageSummary {
+  htmlBody: string;
+  textBody: string;
+  templateVars: Record<string, unknown>;
+}
+
+export interface OrbitMailSendBatchResult {
+  batchId: string;
+  total: number;
+  queued: number;
+  deduplicated: number;
+  items: Array<{ deduplicated: boolean; message: OrbitMailMessageSummary }>;
 }
 
 const client = axios.create({
@@ -691,6 +779,148 @@ export const orbitServerApi = {
       date: string;
       members: MemberFreeBusyTimelineDTO[];
     }>('/api/v1/studio-calendar/freebusy/query', input);
+    return data;
+  },
+
+  // ── 队长专属：招新发信与官方邮件发件箱（MailModule）──
+
+  async getMailStatus(): Promise<OrbitMailServiceStatus> {
+    const { data } = await client.get<OrbitMailServiceStatus>('/api/v1/mail/status');
+    return data;
+  },
+
+  async listMailTemplates(): Promise<OrbitMailTemplateDescriptor[]> {
+    const { data } = await client.get<{ items: OrbitMailTemplateDescriptor[] }>('/api/v1/mail/templates');
+    return data.items ?? [];
+  },
+
+  async createMailTemplate(input: SaveMailTemplatePayload): Promise<OrbitMailTemplateDescriptor> {
+    const { data } = await client.post<OrbitMailTemplateDescriptor>('/api/v1/mail/templates', input);
+    return data;
+  },
+
+  async updateMailTemplate(
+    code: string,
+    input: SaveMailTemplatePayload,
+  ): Promise<OrbitMailTemplateDescriptor> {
+    const { data } = await client.put<OrbitMailTemplateDescriptor>(
+      `/api/v1/mail/templates/${encodeURIComponent(code)}`,
+      input,
+    );
+    return data;
+  },
+
+  async deleteOrResetMailTemplate(code: string): Promise<{
+    code: string;
+    action: 'deleted' | 'reset';
+    template?: OrbitMailTemplateDescriptor;
+  }> {
+    const { data } = await client.delete<{
+      code: string;
+      action: 'deleted' | 'reset';
+      template?: OrbitMailTemplateDescriptor;
+    }>(`/api/v1/mail/templates/${encodeURIComponent(code)}`);
+    return data;
+  },
+
+  async previewMail(input: {
+    templateId: OrbitMailTemplateId;
+    subjectOverride?: string;
+    vars: Record<string, unknown>;
+  }): Promise<OrbitMailPreviewResult> {
+    const { data } = await client.post<OrbitMailPreviewResult>('/api/v1/mail/preview', input);
+    return data;
+  },
+
+  async sendMail(input: {
+    idempotencyKey: string;
+    templateId: OrbitMailTemplateId;
+    toEmail: string;
+    toName?: string;
+    subjectOverride?: string;
+    replyTo?: string;
+    tagName?: string;
+    vars: Record<string, unknown>;
+  }): Promise<{ deduplicated: boolean; message: OrbitMailMessageSummary }> {
+    const { data } = await client.post<{
+      deduplicated: boolean;
+      message: OrbitMailMessageSummary;
+    }>('/api/v1/mail/send', input);
+    return data;
+  },
+
+  async sendMailBatch(input: {
+    batchKey: string;
+    templateId: OrbitMailTemplateId;
+    replyTo?: string;
+    tagName?: string;
+    recipients: Array<{
+      toEmail: string;
+      toName?: string;
+      idempotencyKey?: string;
+      subjectOverride?: string;
+      vars: Record<string, unknown>;
+    }>;
+  }): Promise<OrbitMailSendBatchResult> {
+    const { data } = await client.post<OrbitMailSendBatchResult>('/api/v1/mail/send-batch', input, {
+      timeout: 30_000,
+    });
+    return data;
+  },
+
+  async listMailMessages(params?: {
+    status?: OrbitMailStatus;
+    batchId?: string;
+    templateId?: string;
+    toEmail?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ items: OrbitMailMessageSummary[]; counts: OrbitMailStatusCounts }> {
+    const { data } = await client.get<{
+      items: OrbitMailMessageSummary[];
+      counts: OrbitMailStatusCounts;
+    }>('/api/v1/mail/messages', { params });
+    return data;
+  },
+
+  async getMailMessage(id: string): Promise<OrbitMailMessageDetail> {
+    const { data } = await client.get<OrbitMailMessageDetail>(
+      `/api/v1/mail/messages/${encodeURIComponent(id)}`,
+    );
+    return data;
+  },
+
+  async retryMailMessage(id: string): Promise<OrbitMailMessageSummary> {
+    const { data } = await client.post<OrbitMailMessageSummary>(
+      `/api/v1/mail/messages/${encodeURIComponent(id)}/retry`,
+    );
+    return data;
+  },
+
+  async cancelMailMessage(id: string): Promise<OrbitMailMessageSummary> {
+    const { data } = await client.post<OrbitMailMessageSummary>(
+      `/api/v1/mail/messages/${encodeURIComponent(id)}/cancel`,
+    );
+    return data;
+  },
+
+  async getMailBatch(batchId: string): Promise<{
+    batchId: string;
+    counts: OrbitMailStatusCounts;
+    items: OrbitMailMessageSummary[];
+  }> {
+    const { data } = await client.get<{
+      batchId: string;
+      counts: OrbitMailStatusCounts;
+      items: OrbitMailMessageSummary[];
+    }>(`/api/v1/mail/batches/${encodeURIComponent(batchId)}`);
+    return data;
+  },
+
+  async retryMailBatch(batchId: string): Promise<{ batchId: string; retriedCount: number }> {
+    const { data } = await client.post<{ batchId: string; retriedCount: number }>(
+      `/api/v1/mail/batches/${encodeURIComponent(batchId)}/retry`,
+    );
     return data;
   },
 };

@@ -8,7 +8,7 @@ import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { APP_CONFIG, type AppConfig } from '../../config/env.config.js';
-import { isCaptainRole } from '../auth/auth.service.js';
+import { isCaptainRole, isTestAccountIdentity } from '../auth/auth.service.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import {
   OrbitMemberEntity,
@@ -155,21 +155,35 @@ export class RosterService implements OnModuleInit {
     }
   }
 
+  /**
+   * 成员登录活跃时同步花名册缓存：
+   * 若账号已被标记为测试号（来自 JWT/环境变量或历史 M2M 同步的 is_test_account），
+   * 则始终保持 is_active=FALSE，防止测试队长调用接口时被误激活进正式花名册与公告未读分母。
+   */
   async upsertFromAuth(user: AuthUser): Promise<void> {
     if (!user.userId) return;
     const display = user.displayName || user.username || '';
+    const isTest = Boolean(
+      user.isTestAccount ||
+        isTestAccountIdentity({
+          userId: user.userId,
+          username: user.username,
+          configuredIds: this.cfg.testAccountIdentifiers,
+        }),
+    );
     const now = new Date();
     await this.memberRepo.query(
-      `INSERT INTO orbit_members (user_id, username, display_name, avatar, is_captain, is_active, updated_at)
-       VALUES ($1, $2, $3, $4, $5, TRUE, $6)
+      `INSERT INTO orbit_members (user_id, username, display_name, avatar, is_captain, is_active, is_test_account, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        ON CONFLICT (user_id) DO UPDATE SET
          username = CASE WHEN EXCLUDED.username <> '' THEN EXCLUDED.username ELSE orbit_members.username END,
          display_name = CASE WHEN EXCLUDED.display_name <> '' THEN EXCLUDED.display_name ELSE orbit_members.display_name END,
          avatar = CASE WHEN EXCLUDED.avatar <> '' THEN EXCLUDED.avatar ELSE orbit_members.avatar END,
          is_captain = EXCLUDED.is_captain,
-         is_active = TRUE,
+         is_test_account = orbit_members.is_test_account OR EXCLUDED.is_test_account,
+         is_active = CASE WHEN (orbit_members.is_test_account OR EXCLUDED.is_test_account) THEN FALSE ELSE TRUE END,
          updated_at = EXCLUDED.updated_at`,
-      [user.userId, user.username, display, user.avatar, user.isCaptain, now],
+      [user.userId, user.username, display, user.avatar, user.isCaptain, !isTest, isTest, now],
     );
   }
 
@@ -308,9 +322,15 @@ export class RosterService implements OnModuleInit {
       const display = u.name || u.username || '';
       const enrollYear = extractEnrollYear(u.customData);
       const social = extractPublicSocial(u.identities);
+      const isTestAccount = isTestAccountIdentity({
+        userId: u.id,
+        username: u.username,
+        customData: u.customData,
+        configuredIds: this.cfg.testAccountIdentifiers,
+      });
       await this.memberRepo.query(
-        `INSERT INTO orbit_members (user_id, username, display_name, avatar, is_captain, enroll_year, roles_json, social_json, is_active, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, TRUE, $9)
+        `INSERT INTO orbit_members (user_id, username, display_name, avatar, is_captain, enroll_year, roles_json, social_json, is_active, is_test_account, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11)
          ON CONFLICT (user_id) DO UPDATE SET
            username = EXCLUDED.username,
            display_name = EXCLUDED.display_name,
@@ -319,7 +339,8 @@ export class RosterService implements OnModuleInit {
            enroll_year = COALESCE(EXCLUDED.enroll_year, orbit_members.enroll_year),
            roles_json = EXCLUDED.roles_json,
            social_json = EXCLUDED.social_json,
-           is_active = TRUE,
+           is_active = EXCLUDED.is_active,
+           is_test_account = EXCLUDED.is_test_account,
            updated_at = EXCLUDED.updated_at`,
         [
           u.id,
@@ -330,9 +351,20 @@ export class RosterService implements OnModuleInit {
           enrollYear,
           JSON.stringify(roleNames),
           JSON.stringify(social),
+          !isTestAccount,
+          isTestAccount,
           now,
         ],
       );
+      if (isTestAccount) {
+        // 将已建档的测试号在考勤表中同步标记为 test，自动排除出周榜、周考核、周报与卡牌池
+        await this.memberRepo.query(
+          `UPDATE punch_users SET status = 'test', updated_at = $1
+           WHERE logto_user_id = $2 AND status = 'active'`,
+          [now, u.id],
+        );
+        continue;
+      }
       if (enrollYear !== null) {
         await this.memberRepo.query(
           `UPDATE punch_users SET enroll_year = $1, updated_at = $2
@@ -340,6 +372,11 @@ export class RosterService implements OnModuleInit {
           [enrollYear, now, u.id],
         );
       }
+      await this.memberRepo.query(
+        `UPDATE punch_users SET status = 'active', updated_at = $1
+         WHERE logto_user_id = $2 AND status = 'test'`,
+        [now, u.id],
+      );
       activeIds.push(u.id);
     }
 

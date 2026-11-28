@@ -125,7 +125,15 @@ export class PunchAuthGuard implements CanActivate {
     displayName: string;
     avatar: string;
     isCaptain: boolean;
+    isTestAccount?: boolean;
   }): Promise<PunchUserEntity> {
+    // 优先读取花名册中的真实入学年与测试账号标记，保证测试号建档或登录时状态为 test 而非 active
+    const rosterRows = (await this.userRepo.query(
+      `SELECT enroll_year, is_test_account FROM orbit_members WHERE user_id = $1 LIMIT 1`,
+      [ssoUser.userId],
+    )) as Array<{ enroll_year: number | null; is_test_account?: boolean }>;
+    const isTestAccount = Boolean(ssoUser.isTestAccount || rosterRows[0]?.is_test_account);
+
     let user = await this.userRepo.findOne({ where: { logtoUserId: ssoUser.userId } });
     if (user) {
       let dirty = false;
@@ -135,6 +143,10 @@ export class PunchAuthGuard implements CanActivate {
       }
       if (ssoUser.isCaptain && user.role !== 'admin') {
         user.role = 'admin';
+        dirty = true;
+      }
+      if (isTestAccount && user.status === 'active') {
+        user.status = 'test';
         dirty = true;
       }
       if (dirty) {
@@ -151,6 +163,7 @@ export class PunchAuthGuard implements CanActivate {
         user.logtoUserId = ssoUser.userId;
         if (ssoUser.avatar) user.avatarUrl = ssoUser.avatar;
         if (ssoUser.isCaptain) user.role = 'admin';
+        if (isTestAccount && user.status === 'active') user.status = 'test';
         user.updatedAt = new Date();
         await this.userRepo.save(user);
         return user;
@@ -171,11 +184,6 @@ export class PunchAuthGuard implements CanActivate {
       await this.teamRepo.save(team);
     }
 
-    // 优先读取 LecSSO 花名册同步的真实入学年份，避免误用当前自然年（如将 2024 级错标为 2026 级）
-    const rosterRows = (await this.userRepo.query(
-      `SELECT enroll_year FROM orbit_members WHERE user_id = $1 LIMIT 1`,
-      [ssoUser.userId],
-    )) as Array<{ enroll_year: number | null }>;
     const resolvedEnrollYear =
       typeof rosterRows[0]?.enroll_year === 'number' && rosterRows[0].enroll_year >= 2015
         ? rosterRows[0].enroll_year
@@ -189,7 +197,7 @@ export class PunchAuthGuard implements CanActivate {
       displayName: ssoUser.displayName || ssoUser.username || '工作室成员',
       teamId: team.id,
       role: ssoUser.isCaptain ? 'admin' : 'member',
-      status: 'active',
+      status: isTestAccount ? 'test' : 'active',
       enrollYear: resolvedEnrollYear,
       studentId: null,
       realName: ssoUser.displayName || null,

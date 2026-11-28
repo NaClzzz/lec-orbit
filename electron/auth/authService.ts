@@ -573,6 +573,7 @@ export class AuthService {
     let nextUrl: string | null = redirectTo;
     let authCode: string | null = null;
     let consented = false;
+    let consentFailure: { code: string; message: string } | null = null;
     for (let step = 0; step < 10 && nextUrl; step += 1) {
       const resolvedUrl = nextUrl.startsWith('http')
         ? nextUrl
@@ -605,6 +606,10 @@ export class AuthService {
           continue;
         }
         console.error('[orbit:auth] auto-consent failed:', consentRes.status, consentRes.json);
+        consentFailure = {
+          code: typeof consentRes.json.code === 'string' ? consentRes.json.code : '',
+          message: typeof consentRes.json.message === 'string' ? consentRes.json.message : '',
+        };
         break;
       }
 
@@ -615,6 +620,30 @@ export class AuthService {
     if (!authCode) {
       console.error('[orbit:auth] submitExperienceFlow ended without code, last nextUrl=', nextUrl);
       this.cleanupPendingFlow();
+
+      // 将 Logto 常见的组织成员资格 / 账号停用错误翻译为明确中文提示，避免退化为笼统的回调失败
+      if (consentFailure?.code === 'organization.require_membership') {
+        return {
+          status: 'error',
+          message: `该账号尚未加入乐程工作室组织（${cfg.ssoOrganizationId}），仅限正式成员登录 Orbit；请联系队长在 LecSSO 控制台添加成员资格后再试。`,
+          canFallbackWeb: false,
+        };
+      }
+      if (consentFailure?.code === 'user.suspended') {
+        return {
+          status: 'error',
+          message: '该账号已被停用，请联系管理员处理。',
+          canFallbackWeb: false,
+        };
+      }
+      if (consentFailure?.message) {
+        return {
+          status: 'error',
+          message: `自动授权确认失败：${consentFailure.message}`,
+          canFallbackWeb: true,
+        };
+      }
+
       return {
         status: 'error',
         message: '未能自动完成授权回调，请重试或点击下方使用浏览器快捷登录。',
