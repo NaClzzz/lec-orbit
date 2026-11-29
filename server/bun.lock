@@ -11,6 +11,7 @@
         "@nestjs/platform-node": "^12.6.0",
         "@nestjs/schedule": "^12.0.2",
         "@nestjs/typeorm": "^12.0.2",
+        "htmlparser2": "12.0.0",
         "ioredis": "^5.6.1",
         "ipaddr.js": "^2.5.0",
         "jose": "^6.2.12",

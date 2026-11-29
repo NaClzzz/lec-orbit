@@ -1,3 +1,4 @@
+import { escapeHtml, renderSafeRichBodyHtml, RICH_HTML_BODY_RE, trySafeHttpUrl } from '../../server/src/modules/mail/mail-rich-body.js';
 /**
  * Orbit 邮件声明式模板引擎（前端零延迟实时预览 + 本地离线兜底，与 server/src/modules/mail/mail-templates.ts 同构）：
  * - 模板本身由「模板管理」独立维护（支持系统预设、系统定制覆盖与自定义模板）；
@@ -646,26 +647,6 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDefinition[] = [
   }),
 ];
 
-function escapeHtml(input: string): string {
-  return input
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function trySafeHttpUrl(url: string): string {
-  const trimmed = url.trim();
-  if (!trimmed) return '';
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? trimmed : '';
-  } catch {
-    return '';
-  }
-}
-
 const FORBIDDEN_VAR_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function readVar(values: Record<string, string>, key: string): string {
@@ -811,16 +792,9 @@ function wrapLetterLayout(params: {
  * - 当 `useSampleFallback` 为 true（默认）时，用户尚未填写的字段自动回落到模板自带的 `sample` 示例值，保证打开即预览；
  * - 若用户已填任何字符，立即覆盖示例值并同步渲染右侧预览。
  */
-const RICH_HTML_BODY_RE = /^\s*<(p|ul|ol|hr|div|blockquote|h[1-3])\b/i;
-
-/** 判断模板正文是否为 TipTap 富文本 HTML 片段。 */
 export function isRichHtmlBody(bodyTemplate: string): boolean {
-  return RICH_HTML_BODY_RE.test(bodyTemplate);
-}
-
-function extractSafeTextAlign(attrs: string): string {
-  const match = attrs.match(/text-align\s*:\s*(left|center|right|justify)/i);
-  return match ? `text-align:${match[1].toLowerCase()};` : '';
+  const firstContent = bodyTemplate.replace(/^(?:\s*\{\{#(?:if|unless)\s+[a-zA-Z0-9_]+\}\})+/, '');
+  return RICH_HTML_BODY_RE.test(firstContent);
 }
 
 function decodeBasicHtmlEntities(text: string): string {
@@ -831,198 +805,6 @@ function decodeBasicHtmlEntities(text: string): string {
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/gi, "'");
-}
-
-function readAttr(attrs: string, name: string): string {
-  const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i');
-  const m = attrs.match(re);
-  return decodeBasicHtmlEntities(m?.[1] ?? m?.[2] ?? '');
-}
-
-/**
- * 富文本邮件 HTML 安全清洗与变量插值器（前后端同构）：
- * - 仅放行邮件安全白名单标签（p/h2/h3/strong/em/u/s/ul/ol/li/blockquote/hr/br/a）与 text-align 对齐；
- * - 原生支持通用块级组件：
- *   1) `<div data-mail-block="info-row" data-label="..." data-var="..." data-text="..."></div>`（空值整行自动隐藏）
- *   2) `<div data-mail-block="button" data-label="..." data-url-var="..." data-href="..." data-align="..."></div>`（无合法 URL 自动隐藏）
- * - 剥离 script/style/iframe 及全部事件属性；所有 {{varKey}} 插值均经过 escapeHtml 防 XSS。
- */
-function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>): string {
-  const nonce = Math.random().toString(36).slice(2, 10);
-  let html = resolveConditionalBlocks(rawHtml.replace(/\u0000/g, ''), values);
-  // 1. 彻底移除危险容器标签及其内容
-  html = html.replace(/<(script|style|iframe|object|embed|form)\b[\s\S]*?<\/\1>/gi, '');
-
-  // 2. 先将自定义块级组件转为随机令牌前缀占位符，避免被后续白名单剥离与占位符伪造注入
-  const blockPlaceholders: string[] = [];
-  const varPlaceholders: string[] = [];
-  html = html.replace(
-    /<div\b([^>]*data-mail-block=["'](?:info-row|button)["'][^>]*)>(?:[\s\S]*?<\/div>)?/gi,
-    (_m, attrs: string) => {
-      const kind = readAttr(attrs, 'data-mail-block');
-      let rendered = '';
-
-      if (kind === 'info-row') {
-        const label = readAttr(attrs, 'data-label').trim();
-        const varKey = readAttr(attrs, 'data-var').trim();
-        const rawText = readAttr(attrs, 'data-text').trim();
-        const resolvedVal = varKey
-          ? readVar(values, varKey).trim()
-          : interpolatePlain(rawText, values).trim();
-        if (label && resolvedVal) {
-          rendered = `<p style="margin:0 0 10px;font-size:14.5px;line-height:1.75;color:#1f2329;"><strong style="color:#111827;">【${escapeHtml(label)}】</strong>${escapeHtml(resolvedVal).replace(/\r?\n/g, '<br />')}</p>`;
-        }
-      } else if (kind === 'button') {
-        const label = readAttr(attrs, 'data-label').trim() || '查看详情';
-        const urlVar = readAttr(attrs, 'data-url-var').trim();
-        const rawHref = readAttr(attrs, 'data-href').trim();
-        const alignRaw = readAttr(attrs, 'data-align').trim().toLowerCase();
-        const align = alignRaw === 'center' || alignRaw === 'right' ? alignRaw : 'left';
-        const candidateUrl = urlVar
-          ? readVar(values, urlVar).trim()
-          : interpolatePlain(rawHref, values).trim();
-        const safeUrl = trySafeHttpUrl(candidateUrl);
-        if (safeUrl) {
-          rendered = `<div style="margin:18px 0;text-align:${align};"><a href="${escapeHtml(safeUrl)}" style="display:inline-block;padding:10px 22px;border-radius:8px;background:#1677ff;color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;">${escapeHtml(label)}</a></div>`;
-        }
-      }
-
-      const token = `\u0000MAILBLK_${nonce}_${blockPlaceholders.length}\u0000`;
-      blockPlaceholders.push(rendered);
-      return token;
-    },
-  );
-
-  // 3. 将编辑器原子变量芯片转为独立占位令牌，防止芯片值内含 {{...}} 触发二次插值
-  html = html.replace(
-    /<span\b[^>]*data-mail-var=["']([a-zA-Z0-9_]+)["'][^>]*>[\s\S]*?<\/span>/gi,
-    (_m, key: string) => {
-      const token = `\u0000MAILVAR_${nonce}_${varPlaceholders.length}\u0000`;
-      varPlaceholders.push(escapeHtml(readVar(values, key)));
-      return token;
-    },
-  );
-
-  // 4. 逐标签做白名单重建，并对标签外纯文本中的 {{varKey}} 做安全插值
-  const tokenRegex = /(<\/?[a-zA-Z][a-zA-Z0-9]*\b[^>]*\/?>)|([^<]+)/g;
-  const out: string[] = [];
-  let skipAnchorCloseDepth = 0;
-
-  let match: RegExpExecArray | null;
-  while ((match = tokenRegex.exec(html)) !== null) {
-    if (match[2] !== undefined) {
-      const decoded = decodeBasicHtmlEntities(match[2]);
-      const interpolated = decoded.replace(
-        /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g,
-        (_m, key: string) => readVar(values, key),
-      );
-      out.push(escapeHtml(interpolated));
-      continue;
-    }
-
-    const rawTag = match[1];
-    const tagMatch = rawTag.match(/^<(\/?)([a-zA-Z][a-zA-Z0-9]*)([\s\S]*?)(\/?)>$/);
-    if (!tagMatch) continue;
-
-    const isClose = tagMatch[1] === '/';
-    const tag = tagMatch[2].toLowerCase();
-    const attrs = tagMatch[3] ?? '';
-
-    if (tag === 'br') {
-      out.push('<br />');
-      continue;
-    }
-    if (tag === 'hr') {
-      out.push('<hr style="border:none;border-top:1px solid #e5e7eb;margin:18px 0;" />');
-      continue;
-    }
-
-    if (tag === 'a') {
-      if (isClose) {
-        if (skipAnchorCloseDepth > 0) {
-          skipAnchorCloseDepth -= 1;
-        } else {
-          out.push('</a>');
-        }
-        continue;
-      }
-      const hrefMatch = attrs.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
-      const rawHref = decodeBasicHtmlEntities(hrefMatch?.[1] ?? hrefMatch?.[2] ?? '');
-      const resolvedHref = rawHref.replace(
-        /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g,
-        (_m, key: string) => readVar(values, key),
-      );
-      const safeHref = trySafeHttpUrl(resolvedHref);
-      if (safeHref) {
-        out.push(
-          `<a href="${escapeHtml(safeHref)}" style="color:#1677ff;text-decoration:underline;font-weight:500;">`,
-        );
-      } else {
-        // 链接不合法或变量未填写时退化为纯文本，绝不输出 javascript: 或死链
-        skipAnchorCloseDepth += 1;
-      }
-      continue;
-    }
-
-    if (tag === 'p') {
-      if (isClose) {
-        out.push('</p>');
-      } else {
-        const align = extractSafeTextAlign(attrs);
-        out.push(`<p style="margin:0 0 14px;${align}">`);
-      }
-      continue;
-    }
-
-    if (tag === 'h2' || tag === 'h3') {
-      if (isClose) {
-        out.push(`</${tag}>`);
-      } else {
-        const align = extractSafeTextAlign(attrs);
-        const size = tag === 'h2' ? '18px' : '16px';
-        out.push(`<${tag} style="margin:18px 0 10px;font-size:${size};font-weight:700;${align}">`);
-      }
-      continue;
-    }
-
-    if (tag === 'ul' || tag === 'ol') {
-      out.push(
-        isClose
-          ? `</${tag}>`
-          : `<${tag} style="margin:0 0 16px;padding-left:22px;line-height:1.8;">`,
-      );
-      continue;
-    }
-
-    if (tag === 'li') {
-      if (isClose) {
-        out.push('</li>');
-      } else {
-        const align = extractSafeTextAlign(attrs);
-        out.push(`<li style="margin:0 0 6px;${align}">`);
-      }
-      continue;
-    }
-
-    if (tag === 'blockquote') {
-      out.push(
-        isClose
-          ? '</blockquote>'
-          : '<blockquote style="margin:14px 0;padding:8px 14px;border-left:3px solid #3b82f6;color:#4b5563;">',
-      );
-      continue;
-    }
-
-    if (['strong', 'b', 'em', 'i', 'u', 's', 'del'].includes(tag)) {
-      out.push(isClose ? `</${tag}>` : `<${tag}>`);
-    }
-  }
-
-  const restoreRegex = new RegExp(`\\u0000MAIL(VAR|BLK)_${nonce}_(\\d+)\\u0000`, 'g');
-  return out.join('').replace(restoreRegex, (_m, kind: string, idxStr: string) => {
-    const idx = Number(idxStr);
-    return kind === 'VAR' ? (varPlaceholders[idx] ?? '') : (blockPlaceholders[idx] ?? '');
-  });
 }
 
 function richHtmlToPlainText(renderedHtml: string): string {
@@ -1051,7 +833,7 @@ export function bodyTemplateToEditorHtml(
   if (isRichHtmlBody(bodyTemplate)) {
     // 跳过已存在的 <span data-mail-var="...">...</span> 原子芯片，防止重复嵌套包裹
     baseHtml = bodyTemplate.replace(
-      /(<span\b[^>]*data-mail-var=["'][a-zA-Z0-9_]+["'][^>]*>[\s\S]*?<\/span>)|(<[^>]+>)|(\{\{\s*([a-zA-Z0-9_]+)\s*\}\})/gi,
+      /(<span\b(?:"[^"]*"|'[^']*'|[^"'<>])*?\sdata-mail-var=["'][a-zA-Z0-9_]+["'](?:"[^"]*"|'[^']*'|[^"'<>])*>[\s\S]*?<\/span>)|(<(?:"[^"]*"|'[^']*'|[^"'<>])+>)|(\{\{\s*([a-zA-Z0-9_]+)\s*\}\})/gi,
       (
         full,
         existingChip: string | undefined,
@@ -1228,11 +1010,16 @@ export function renderTemplatePreview(
   let bodyMainHtml = '';
   let bodyPlainText = '';
 
-  if (isRichHtmlBody(template.bodyTemplate)) {
-    bodyMainHtml = renderSafeRichBodyHtml(template.bodyTemplate, resolved);
+  const expandedBody = resolveConditionalBlocks(template.bodyTemplate, resolved);
+  if (RICH_HTML_BODY_RE.test(expandedBody)) {
+    bodyMainHtml = renderSafeRichBodyHtml(expandedBody, {
+      readVariable: (key) => readVar(resolved, key),
+      interpolateVariables: (text) => interpolateVarsOnly(text, resolved),
+      interpolatePlain: (text) => interpolatePlain(text, resolved),
+    });
     bodyPlainText = richHtmlToPlainText(bodyMainHtml);
   } else {
-    const rawParagraphs = resolveConditionalBlocks(template.bodyTemplate, resolved)
+    const rawParagraphs = expandedBody
       .split(/\r?\n\s*\r?\n/)
       .map((p) => p.trim())
       .filter(Boolean);

@@ -169,6 +169,21 @@ describe('mailTemplates 同构声明式模板引擎与零延迟预览', () => {
     expect(preview.htmlBody).toContain('https://sso.lecspace.top');
   });
 
+  it('先展开条件块，保留属性内大于号，并将未闭合链接降为文本', () => {
+    const template = {
+      ...SYSTEM_MAIL_TEMPLATES[0],
+      variables: [{ key: 'show', label: '显示', sample: '' }],
+      bodyTemplate: '{{#if show}}<div data-mail-block="info-row" data-label="得分 > 90" data-text="已通过 -> 下一步"></div>{{/if}}' +
+        '<p><a href="https://lecspace.top">未闭合链接</p><p>后续正文</p>',
+    };
+    const preview = renderTemplatePreview(template, { show: 'true' }, { useSampleFallback: false });
+    expect(preview.htmlBody).toContain('得分 &gt; 90');
+    expect(preview.htmlBody).toContain('已通过 -&gt; 下一步');
+    expect(preview.htmlBody).toContain('未闭合链接</p>');
+    expect(preview.htmlBody).not.toContain('href="https://lecspace.top"');
+    expect(preview.textBody).toContain('后续正文');
+  });
+
   it('头封输出 bgcolor 与 background-color 兼容兜底，并支持多色渐变与完整 CSS 渐变安全解析', () => {
     const offerTpl = SYSTEM_MAIL_TEMPLATES.find((t) => t.code === 'recruit-offer')!;
 
