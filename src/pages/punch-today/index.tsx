@@ -141,6 +141,8 @@ export function PunchTodayPage(): JSX.Element {
   const updateConfig = useOrbitStore((s) => s.updateConfig);
   const setLoginModalOpen = useOrbitStore((s) => s.setLoginModalOpen);
   const setActiveTab = useOrbitStore((s) => s.setActiveTab);
+  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
+  const popOverlay = useOrbitStore((s) => s.popOverlay);
 
   // 课表与日程/任务数据（供首页课表与日程任务小组件直接消费）
   const scheduleLoaded = useScheduleStore((s) => s.loaded);
@@ -542,12 +544,24 @@ export function PunchTodayPage(): JSX.Element {
     window.addEventListener('mousedown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('resize', onDismiss);
+    // 捕获阶段监听任意容器滚动（包括自由看板内部滚动），及时关闭浮层防止脱锚错位
+    window.addEventListener('scroll', onDismiss, true);
     return () => {
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onDismiss);
+      window.removeEventListener('scroll', onDismiss, true);
     };
   }, [selectedMember]);
+
+  const isDragging = dragState !== null;
+
+  // 拖拽移动或跨格缩放期间配对调用 pushOverlay / popOverlay，避免拖近右侧伴随栏被原生视图拦截指针事件
+  useEffect(() => {
+    if (!isDragging) return;
+    pushOverlay();
+    return () => popOverlay();
+  }, [isDragging, pushOverlay, popOverlay]);
 
   const gridMetricsRef = useRef(gridMetrics);
   gridMetricsRef.current = gridMetrics;
@@ -557,7 +571,12 @@ export function PunchTodayPage(): JSX.Element {
   // 拖拽移动与跨格缩放全局指针监听（rAF 节流 + 边缘自动滚动 + 累加 scrollTop + 独立取消）
   // 使用 ref 读取最新 gridMetrics / commitLayout，避免拖拽期间窗口缩放触发 cleanup 误释放 pointer capture
   useEffect(() => {
-    if (!dragState) return;
+    if (!isDragging) return;
+
+    // 闭包锁定本次拖拽启动时的 captureEl 与 pointerId，
+    // 避免切号、取消编辑或完成布局先置空 dragStateRef.current 导致 cleanup 中 releaseCapture() 提前返回
+    const captureEl = dragStateRef.current?.captureEl ?? null;
+    const capturedPointerId = dragStateRef.current?.pointerId ?? null;
 
     let rafId: number | null = null;
     let latestEvent: PointerEvent | null = null;
@@ -641,11 +660,10 @@ export function PunchTodayPage(): JSX.Element {
     };
 
     const releaseCapture = () => {
-      const active = dragStateRef.current;
-      if (!active?.captureEl) return;
+      if (!captureEl || capturedPointerId === null) return;
       try {
-        if (active.captureEl.hasPointerCapture?.(active.pointerId)) {
-          active.captureEl.releasePointerCapture(active.pointerId);
+        if (captureEl.hasPointerCapture?.(capturedPointerId)) {
+          captureEl.releasePointerCapture(capturedPointerId);
         }
       } catch {
         // 忽略已卸载或已释放元素的异常
@@ -722,7 +740,6 @@ export function PunchTodayPage(): JSX.Element {
       if (e.key === 'Escape') cancelDrag();
     };
 
-    const captureEl = dragStateRef.current?.captureEl ?? null;
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', cancelDrag);
@@ -739,7 +756,7 @@ export function PunchTodayPage(): JSX.Element {
       window.removeEventListener('keydown', onKeyDown);
       captureEl?.removeEventListener('lostpointercapture', cancelDrag);
     };
-  }, [dragState !== null]);
+  }, [isDragging]);
 
   // 编辑态底部额外预留 2 行空槽，钳位不超过 HOME_GRID_MAX_ROWS（40 行）
   const editCanvasRows = Math.min(

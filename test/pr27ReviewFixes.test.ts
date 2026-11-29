@@ -107,4 +107,22 @@ describe('PR #27 评审修复回归测试', () => {
       expect(source).toContain('useOrbitOverlay');
     }
   });
+
+  it('首页自由看板拖拽配对伴随栏避让、闭包释放指针捕获且在岗浮层滚动自动关闭', () => {
+    const punchToday = readFileSync(resolve(rootDir, 'src/pages/punch-today/index.tsx'), 'utf8');
+    expect(punchToday).toContain('pushOverlay()');
+    expect(punchToday).toContain('return () => popOverlay()');
+    expect(punchToday).toContain('const capturedPointerId = dragStateRef.current?.pointerId ?? null;');
+    expect(punchToday).toContain('captureEl.releasePointerCapture(capturedPointerId)');
+    expect(punchToday).toContain("window.addEventListener('scroll', onDismiss, true)");
+    expect(punchToday).toContain("window.removeEventListener('scroll', onDismiss, true)");
+  });
+
+  it('登录弹窗仅在打开跳变时预填一次账号且密码/MFA 提交具备防重入守卫', () => {
+    const loginModal = readFileSync(resolve(rootDir, 'src/pages/login/index.tsx'), 'utf8');
+    expect(loginModal).toContain('const wasOpenRef = useRef(false);');
+    expect(loginModal).toContain('const justOpened = open && !wasOpenRef.current;');
+    expect(loginModal).not.toContain('[open, handle, lastLoginHandle, waitingBrowser]');
+    expect(loginModal.match(/if \(submitting\) return;/g)?.length).toBeGreaterThanOrEqual(2);
+  });
 });

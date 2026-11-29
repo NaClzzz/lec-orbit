@@ -39,12 +39,16 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
   const [error, setError] = useState<string | null>(null);
   /** 递增外部登录请求序号，防止取消后快速切换平台时旧请求返回误清当前等待态。 */
   const externalRequestIdRef = useRef(0);
+  /** 记录弹窗上一次打开态，仅在弹窗从关闭跳变为打开时预填一次最近登录账号，允许用户清空切换账号。 */
+  const wasOpenRef = useRef(false);
 
   const waitingBrowser = waitingTarget !== null;
 
   useEffect(() => {
-    if (open && !handle && lastLoginHandle) {
-      setHandle(lastLoginHandle);
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (justOpened && lastLoginHandle) {
+      setHandle((prev) => prev || lastLoginHandle);
     }
     if (!open && waitingBrowser) {
       externalRequestIdRef.current += 1;
@@ -53,10 +57,11 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
       setSubmitting(false);
       void getOrbitClient().auth.cancelExternalSignIn();
     }
-  }, [open, handle, lastLoginHandle, waitingBrowser]);
+  }, [open, lastLoginHandle, waitingBrowser]);
 
   const handlePasswordSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submitting) return;
     if (!handle.trim() || !password) {
       setError('请输入账号与密码。');
       return;
@@ -89,6 +94,7 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
 
   const handleMfaSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submitting) return;
     if (!mfaCode.trim()) {
       setError('请输入两步验证码。');
       return;
