@@ -26,6 +26,7 @@ import {
   PunchPointLedgerEntity,
 } from './entities/punch-attendance.entities.js';
 import { PunchNotificationEntity } from './entities/punch-collab.entities.js';
+import { PunchUserEntity } from './entities/punch-core.entities.js';
 import {
   PunchAdminOnly,
   PunchAuthGuard,
@@ -191,6 +192,12 @@ export class PunchRecordsController {
   async exportCsv(@PunchCurrentUser() user: PunchAuthUser, @Query('week') week?: string) {
     const qb = this.sessionRepo
       .createQueryBuilder('s')
+      .innerJoin(
+        PunchUserEntity,
+        'u',
+        'u.id = s.user_id AND u.status <> :testStatus',
+        { testStatus: 'test' },
+      )
       .where('s.team_id = :teamId', { teamId: user.teamId })
       .orderBy('s.check_in_at', 'DESC')
       .take(2000);

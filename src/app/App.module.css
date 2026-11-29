@@ -1,22 +1,41 @@
 .shell {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: var(--orbit-sidebar-width, 214px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   width: 100vw;
   height: 100vh;
   overflow: hidden;
+  background: transparent;
+  transition: grid-template-columns 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 拖动侧边栏宽度期间关闭过渡，确保 1:1 零延迟跟手 */
+.shellResizing {
+  transition: none;
+}
+
+.shellResizing .content {
+  contain: layout style;
 }
 
 .shellWin {
   grid-template-rows: 36px minmax(0, 1fr);
 }
 
+/* 托盘式外间距：让右侧实体内容层与软件窗口外缘保持柔和呼吸感 */
 .mainArea {
   display: flex;
+  gap: 8px;
   min-width: 0;
   min-height: 0;
   height: 100%;
+  padding: 8px 8px 8px 0;
   overflow: hidden;
+  box-sizing: border-box;
+}
+
+.shellWin .mainArea {
+  padding-top: 2px;
 }
 
 .winTitlebar {
@@ -26,9 +45,7 @@
   align-items: center;
   gap: 8px;
   padding: 0 144px 0 12px;
-  border-bottom: 1px solid var(--orbit-border);
-  background: var(--orbit-sidebar-bg);
-  backdrop-filter: blur(28px) saturate(160%);
+  background: transparent;
   user-select: none;
   z-index: 30;
 }
@@ -49,25 +66,23 @@
 }
 
 .macTopDragStrip {
-  position: absolute;
+  position: fixed;
   top: 0;
   left: 0;
   right: 0;
-  height: 18px;
-  z-index: 15;
+  height: 8px;
+  z-index: 35;
 }
 
 .sidebar {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   height: 100%;
   min-height: 0;
-  padding: 12px 12px 14px;
-  border-right: 1px solid var(--orbit-border);
-  background: var(--orbit-sidebar-bg);
-  backdrop-filter: blur(28px) saturate(160%);
+  padding: 12px 10px 14px 12px;
+  background: transparent;
   user-select: none;
   overflow: visible;
   z-index: 20;
@@ -77,10 +92,21 @@
   padding-top: 42px;
 }
 
+.sidebarCollapsed {
+  padding: 12px 10px 12px 10px;
+  align-items: center;
+}
+
+.sidebarCollapsed.sidebarMac {
+  padding-top: 44px;
+}
+
 .topBar {
   position: relative;
   display: flex;
   align-items: center;
+  width: 100%;
+  justify-content: center;
 }
 
 .avatarTrigger {
@@ -95,7 +121,24 @@
   color: var(--orbit-text);
   cursor: pointer;
   text-align: left;
-  transition: background 140ms ease, border-color 140ms ease;
+  transition: background 140ms ease, border-color 140ms ease, padding 140ms ease;
+}
+
+.avatarTriggerCollapsed {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  border-color: transparent;
+  background: transparent;
+}
+
+.avatarTriggerCollapsed:hover,
+.avatarTriggerCollapsed.avatarTriggerOpen {
+  background: var(--orbit-nav-active-bg);
+  border-color: var(--orbit-border);
+  box-shadow: var(--orbit-nav-active-shadow);
 }
 
 .avatarTrigger:hover,
@@ -160,6 +203,11 @@
   flex-direction: column;
   gap: 12px;
   z-index: 60;
+}
+
+.profilePopoverCollapsed {
+  top: 0;
+  left: calc(100% + 10px);
 }
 
 .popoverHeader {
@@ -241,6 +289,14 @@
   flex-direction: column;
   gap: 4px;
   flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.nav::-webkit-scrollbar {
+  width: 0;
 }
 
 .navItem {
@@ -256,35 +312,182 @@
   font-size: 14px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 140ms ease;
+  transition: background 140ms ease, color 140ms ease, padding 140ms ease;
+}
+
+.navItemCollapsed {
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 7px 4px;
+  border-radius: 11px;
 }
 
 .navItem:hover {
-  background: rgba(148, 163, 184, 0.14);
+  background: rgba(15, 23, 42, 0.05);
+}
+
+:global([data-theme='dark']) .navItem:hover {
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .navItemActive {
-  background: rgba(10, 132, 255, 0.14);
+  background: var(--orbit-nav-active-bg);
+  box-shadow: var(--orbit-nav-active-shadow);
   color: var(--orbit-accent);
   font-weight: 600;
 }
 
+.navItemActive:hover {
+  background: var(--orbit-nav-active-bg);
+}
+
 .navIcon {
+  position: relative;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.navBadgeCollapsed {
+  position: absolute;
+  top: -5px;
+  right: -9px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.22);
 }
 
 .navLabel {
   flex: 1;
   text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
+.navShortLabel {
+  font-size: 10.5px;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebarFooter {
+  flex-shrink: 0;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
+}
+
+.collapseToggleBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--orbit-text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.collapseToggleBtn:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--orbit-text);
+}
+
+:global([data-theme='dark']) .collapseToggleBtn:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.collapseToggleBtnCollapsed {
+  width: 40px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
+.updateRailBtn {
+  position: relative;
+  width: 40px;
+  height: 36px;
+  border-radius: 11px;
+  border: 1px solid rgba(10, 132, 255, 0.26);
+  background: rgba(10, 132, 255, 0.12);
+  color: var(--orbit-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 140ms ease, transform 140ms ease;
+}
+
+.updateRailBtn:hover {
+  background: rgba(10, 132, 255, 0.2);
+  transform: translateY(-1px);
+}
+
+.updateRailDot {
+  position: absolute;
+  top: 6px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--orbit-accent);
+}
+
+.sidebarResizeHandle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 25;
+}
+
+.sidebarResizeHandle:hover::after,
+.sidebarResizeHandleActive::after {
+  content: '';
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  right: 1px;
+  width: 2px;
+  border-radius: 999px;
+  background: rgba(10, 132, 255, 0.45);
+}
+
+/* 右侧被统一底板托起的圆角悬浮内容承载层（飞书 / macOS Inset Sheet 风格） */
 .content {
   position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
   height: 100%;
+  border-radius: 14px;
+  background: var(--orbit-content-bg);
+  border: 1px solid var(--orbit-content-border);
+  box-shadow: var(--orbit-content-shadow);
   overflow: hidden;
 }
 

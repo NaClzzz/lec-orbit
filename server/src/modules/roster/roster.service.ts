@@ -3,13 +3,15 @@
  * - 登录活跃自动 Upsert；
  * - 若配置了 LecSSO M2M 凭证，启动时及每 10 分钟定时同步全量 lec-studio 组织成员。
  */
-import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { APP_CONFIG, type AppConfig } from '../../config/env.config.js';
-import { isCaptainRole } from '../auth/auth.service.js';
+import { isCaptainRole, isTestAccountIdentity } from '../auth/auth.service.js';
 import type { AuthUser } from '../auth/auth.types.js';
+import { PunchAttendanceSessionEntity } from '../punch/entities/punch-attendance.entities.js';
+import { PunchUserEntity } from '../punch/entities/punch-core.entities.js';
 import {
   OrbitMemberEntity,
   type OrbitMemberSocialSnapshot,
@@ -129,9 +131,31 @@ export class RosterService implements OnModuleInit {
     @InjectRepository(OrbitMemberEntity)
     private readonly memberRepo: Repository<OrbitMemberEntity>,
     @Inject(APP_CONFIG) private readonly cfg: AppConfig,
+    @Optional()
+    @InjectRepository(PunchUserEntity)
+    private readonly punchUserRepo?: Repository<PunchUserEntity>,
+    @Optional()
+    @InjectRepository(PunchAttendanceSessionEntity)
+    private readonly punchSessionRepo?: Repository<PunchAttendanceSessionEntity>,
   ) {}
 
+  private getPunchUserRepository(): Repository<PunchUserEntity> {
+    return this.punchUserRepo ?? this.memberRepo.manager.getRepository(PunchUserEntity);
+  }
+
+  private getPunchSessionRepository(): Repository<PunchAttendanceSessionEntity> {
+    return (
+      this.punchSessionRepo ?? this.memberRepo.manager.getRepository(PunchAttendanceSessionEntity)
+    );
+  }
+
   onModuleInit(): void {
+    // 无论是否配置 M2M 凭据，启动时均对已配置的测试账号标识执行一次本地花名册与考勤表对账
+    void this.reconcileConfiguredTestAccounts().catch((err: unknown) => {
+      this.logger.warn(
+        `启动对账测试账号隔离状态失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
     if (!this.cfg.ssoM2mClientId || !this.cfg.ssoM2mClientSecret) {
       this.logger.log('LEC_SSO_M2M_CLIENT_ID 未配置，成员列表将按登录活跃自动同步');
       return;
@@ -141,6 +165,143 @@ export class RosterService implements OnModuleInit {
         `首次同步 LecSSO 成员失败: ${err instanceof Error ? err.message : String(err)}`,
       );
     });
+  }
+
+  /** 30 秒 TTL 的测试账号判定内存缓存，供 SsoAuthGuard 高频鉴权合并 DB 标记。 */
+  private readonly testAccountCache = new Map<string, { value: boolean; expiresAt: number }>();
+
+  /** 仅读取内存缓存中的测试账号状态，用于 SsoAuthGuard 判断是否需要同步等待首次测试号落库。 */
+  isUserTestAccountCached(userId: string): boolean | undefined {
+    if (!userId) return undefined;
+    const cached = this.testAccountCache.get(userId);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+    return undefined;
+  }
+
+  async isUserTestAccount(userId: string): Promise<boolean> {
+    if (!userId) return false;
+    const now = Date.now();
+    const cached = this.testAccountCache.get(userId);
+    if (cached && cached.expiresAt > now) {
+      return cached.value;
+    }
+    const row = await this.memberRepo.findOne({
+      where: { userId },
+      select: { isTestAccount: true },
+    });
+    const value = Boolean(row?.isTestAccount);
+    if (this.testAccountCache.size > 2000) {
+      this.testAccountCache.clear();
+    }
+    this.testAccountCache.set(userId, { value, expiresAt: now + 30_000 });
+    return value;
+  }
+
+  /** 使用 TypeORM 强类型 Repository QueryBuilder 作废指定成员的活跃打卡会话（静态校验 checkOutAt/invalidReason 等真实列名）。 */
+  private async invalidateActivePunchSessions(
+    punchUserIds: string[],
+    now: Date,
+  ): Promise<void> {
+    if (punchUserIds.length === 0) return;
+    await this.getPunchSessionRepository()
+      .createQueryBuilder()
+      .update(PunchAttendanceSessionEntity)
+      .set({
+        status: 'invalidated',
+        invalidReason: () => "COALESCE(invalid_reason, 'account_downgraded_to_test')",
+        durationSeconds: () => 'COALESCE(duration_seconds, 0)',
+        checkOutAt: now,
+        updatedAt: now,
+      })
+      .where('user_id IN (:...userIds) AND status = :activeStatus', {
+        userIds: punchUserIds,
+        activeStatus: 'active',
+      })
+      .execute();
+  }
+
+  /** 将指定 LecSSO sub 对应的活跃 punch_users 降级为 test，并同步作废其残留活跃打卡会话。 */
+  private async downgradePunchUserToTest(logtoUserId: string, now: Date): Promise<void> {
+    const res = await this.getPunchUserRepository()
+      .createQueryBuilder()
+      .update(PunchUserEntity)
+      .set({ status: 'test', updatedAt: now })
+      .where('logto_user_id = :logtoUserId AND status = :activeStatus', {
+        logtoUserId,
+        activeStatus: 'active',
+      })
+      .returning('id')
+      .execute();
+    const downgradedIds = ((res.raw as Array<{ id?: string }>) ?? [])
+      .map((r) => r.id)
+      .filter((id): id is string => Boolean(id));
+    await this.invalidateActivePunchSessions(downgradedIds, now);
+  }
+
+  /** 启动时将 ORBIT_TEST_ACCOUNT_SUBS 及库内已标记测试账号统一归入隔离态，避免窗口期污染。 */
+  async reconcileConfiguredTestAccounts(): Promise<void> {
+    const ids = this.cfg.testAccountIdentifiers
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const now = new Date();
+
+    if (ids.length > 0) {
+      await this.memberRepo
+        .createQueryBuilder()
+        .update(OrbitMemberEntity)
+        .set({ isTestAccount: true, isActive: false, updatedAt: now })
+        .where('(lower(user_id) IN (:...ids) OR lower(username) IN (:...ids))', { ids })
+        .andWhere('(is_test_account = FALSE OR is_active = TRUE)')
+        .execute();
+    }
+
+    // 无论环境变量是否为空，均基于 orbit_members.is_test_account = TRUE 对账 punch_users（仅降级 active，不误改 disabled）
+    const punchQb = this.getPunchUserRepository()
+      .createQueryBuilder()
+      .update(PunchUserEntity)
+      .set({ status: 'test', updatedAt: now })
+      .where('status = :activeStatus', { activeStatus: 'active' });
+
+    if (ids.length > 0) {
+      punchQb.andWhere(
+        `(lower(COALESCE(logto_user_id, '')) IN (:...ids)
+          OR lower(username) IN (:...ids)
+          OR logto_user_id IN (SELECT user_id FROM orbit_members WHERE is_test_account = TRUE))`,
+        { ids },
+      );
+    } else {
+      punchQb.andWhere(
+        `logto_user_id IN (SELECT user_id FROM orbit_members WHERE is_test_account = TRUE)`,
+      );
+    }
+
+    const res = await punchQb.returning('id').execute();
+    const downgradedIds = ((res.raw as Array<{ id?: string }>) ?? [])
+      .map((r) => r.id)
+      .filter((id): id is string => Boolean(id));
+    await this.invalidateActivePunchSessions(downgradedIds, now);
+
+    // 额外清扫库内所有已处于 status = 'test' 的成员名下残留活跃会话（防御历史直接改库或中断遗留）
+    await this.getPunchSessionRepository()
+      .createQueryBuilder()
+      .update(PunchAttendanceSessionEntity)
+      .set({
+        status: 'invalidated',
+        invalidReason: () => "COALESCE(invalid_reason, 'account_downgraded_to_test')",
+        durationSeconds: () => 'COALESCE(duration_seconds, 0)',
+        checkOutAt: now,
+        updatedAt: now,
+      })
+      .where(
+        "status = :activeStatus AND user_id IN (SELECT id FROM punch_users WHERE status = 'test')",
+        { activeStatus: 'active' },
+      )
+      .execute();
+
+    // 对账后清空内存缓存，确保新降级/同步的测试标记立即对 SsoAuthGuard 生效
+    this.testAccountCache.clear();
   }
 
   @Cron('*/10 * * * *')
@@ -155,22 +316,48 @@ export class RosterService implements OnModuleInit {
     }
   }
 
+  /**
+   * 成员登录活跃时同步花名册缓存：
+   * 若账号已被标记为测试号（来自 JWT/环境变量或历史 M2M 同步的 is_test_account），
+   * 则始终保持 is_active=FALSE，防止测试队长调用接口时被误激活进正式花名册与公告未读分母。
+   */
   async upsertFromAuth(user: AuthUser): Promise<void> {
     if (!user.userId) return;
     const display = user.displayName || user.username || '';
+    const isTest = Boolean(
+      user.isTestAccount ||
+        isTestAccountIdentity({
+          userId: user.userId,
+          username: user.username,
+          configuredIds: this.cfg.testAccountIdentifiers,
+        }),
+    );
     const now = new Date();
-    await this.memberRepo.query(
-      `INSERT INTO orbit_members (user_id, username, display_name, avatar, is_captain, is_active, updated_at)
-       VALUES ($1, $2, $3, $4, $5, TRUE, $6)
+    const upserted = (await this.memberRepo.query(
+      `INSERT INTO orbit_members (user_id, username, display_name, avatar, is_captain, is_active, is_test_account, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        ON CONFLICT (user_id) DO UPDATE SET
          username = CASE WHEN EXCLUDED.username <> '' THEN EXCLUDED.username ELSE orbit_members.username END,
          display_name = CASE WHEN EXCLUDED.display_name <> '' THEN EXCLUDED.display_name ELSE orbit_members.display_name END,
          avatar = CASE WHEN EXCLUDED.avatar <> '' THEN EXCLUDED.avatar ELSE orbit_members.avatar END,
          is_captain = EXCLUDED.is_captain,
-         is_active = TRUE,
-         updated_at = EXCLUDED.updated_at`,
-      [user.userId, user.username, display, user.avatar, user.isCaptain, now],
-    );
+         is_test_account = orbit_members.is_test_account OR EXCLUDED.is_test_account,
+         is_active = CASE WHEN (orbit_members.is_test_account OR EXCLUDED.is_test_account) THEN FALSE ELSE TRUE END,
+         updated_at = EXCLUDED.updated_at
+       RETURNING is_test_account`,
+      [user.userId, user.username, display, user.avatar, user.isCaptain, !isTest, isTest, now],
+    )) as Array<{ is_test_account?: boolean }> | undefined;
+
+    const effectiveIsTest = Boolean(isTest || upserted?.[0]?.is_test_account);
+    this.testAccountCache.set(user.userId, {
+      value: effectiveIsTest,
+      expiresAt: Date.now() + 30_000,
+    });
+
+    // 若命中测试账号（含数据库历史已标测试号），通过 TypeORM 强类型 QueryBuilder 联动降级并作废活跃会话
+    if (effectiveIsTest) {
+      await this.downgradePunchUserToTest(user.userId, now);
+    }
   }
 
   async listActive(): Promise<MemberDTO[]> {
@@ -188,10 +375,13 @@ export class RosterService implements OnModuleInit {
       LEFT JOIN LATERAL (
         SELECT pu.enroll_year
         FROM punch_users pu
-        WHERE pu.logto_user_id = m.user_id
-           OR (m.username <> '' AND lower(pu.username) = lower(m.username))
-           OR (m.display_name <> '' AND pu.real_name = m.display_name)
-        ORDER BY (pu.logto_user_id = m.user_id) DESC
+        WHERE pu.status <> 'test'
+          AND (
+            pu.logto_user_id = m.user_id
+            OR (m.username <> '' AND lower(pu.username) = lower(m.username))
+            OR (m.display_name <> '' AND pu.real_name = m.display_name)
+          )
+        ORDER BY (pu.logto_user_id = m.user_id) DESC NULLS LAST
         LIMIT 1
       ) p ON TRUE
       WHERE m.is_active = TRUE
@@ -308,9 +498,15 @@ export class RosterService implements OnModuleInit {
       const display = u.name || u.username || '';
       const enrollYear = extractEnrollYear(u.customData);
       const social = extractPublicSocial(u.identities);
+      const isTestAccount = isTestAccountIdentity({
+        userId: u.id,
+        username: u.username,
+        customData: u.customData,
+        configuredIds: this.cfg.testAccountIdentifiers,
+      });
       await this.memberRepo.query(
-        `INSERT INTO orbit_members (user_id, username, display_name, avatar, is_captain, enroll_year, roles_json, social_json, is_active, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, TRUE, $9)
+        `INSERT INTO orbit_members (user_id, username, display_name, avatar, is_captain, enroll_year, roles_json, social_json, is_active, is_test_account, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11)
          ON CONFLICT (user_id) DO UPDATE SET
            username = EXCLUDED.username,
            display_name = EXCLUDED.display_name,
@@ -319,7 +515,8 @@ export class RosterService implements OnModuleInit {
            enroll_year = COALESCE(EXCLUDED.enroll_year, orbit_members.enroll_year),
            roles_json = EXCLUDED.roles_json,
            social_json = EXCLUDED.social_json,
-           is_active = TRUE,
+           is_active = EXCLUDED.is_active,
+           is_test_account = EXCLUDED.is_test_account,
            updated_at = EXCLUDED.updated_at`,
         [
           u.id,
@@ -330,24 +527,47 @@ export class RosterService implements OnModuleInit {
           enrollYear,
           JSON.stringify(roleNames),
           JSON.stringify(social),
+          !isTestAccount,
+          isTestAccount,
           now,
         ],
       );
-      if (enrollYear !== null) {
-        await this.memberRepo.query(
-          `UPDATE punch_users SET enroll_year = $1, updated_at = $2
-           WHERE logto_user_id = $3 AND enroll_year <> $1`,
-          [enrollYear, now, u.id],
-        );
+      if (isTestAccount) {
+        this.testAccountCache.set(u.id, { value: true, expiresAt: Date.now() + 30_000 });
+        await this.downgradePunchUserToTest(u.id, now);
+        continue;
       }
+      this.testAccountCache.set(u.id, { value: false, expiresAt: Date.now() + 30_000 });
+      if (enrollYear !== null) {
+        await this.getPunchUserRepository()
+          .createQueryBuilder()
+          .update(PunchUserEntity)
+          .set({ enrollYear, updatedAt: now })
+          .where('logto_user_id = :logtoUserId AND enroll_year <> :enrollYear', {
+            logtoUserId: u.id,
+            enrollYear,
+          })
+          .execute();
+      }
+      await this.getPunchUserRepository()
+        .createQueryBuilder()
+        .update(PunchUserEntity)
+        .set({ status: 'active', updatedAt: now })
+        .where('logto_user_id = :logtoUserId AND status = :testStatus', {
+          logtoUserId: u.id,
+          testStatus: 'test',
+        })
+        .execute();
       activeIds.push(u.id);
     }
 
     if (activeIds.length > 0) {
-      await this.memberRepo.query(
-        `UPDATE orbit_members SET is_active = FALSE WHERE NOT (user_id = ANY($1))`,
-        [activeIds],
-      );
+      await this.memberRepo
+        .createQueryBuilder()
+        .update(OrbitMemberEntity)
+        .set({ isActive: false })
+        .where('user_id NOT IN (:...activeIds)', { activeIds })
+        .execute();
     }
     this.logger.log(`已从 LecSSO 同步 ${activeIds.length} 名在岗成员`);
     return activeIds.length;

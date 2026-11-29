@@ -107,8 +107,8 @@ export class MiniAppsController {
 
   /** 当前正在游玩工坊作品的在线成员动态列表（必须定义在 :id 路由之前）。 */
   @Get('presence')
-  async listPresence() {
-    const items = await this.engagement.listActivePresence();
+  async listPresence(@CurrentUser() user: AuthUser) {
+    const items = await this.engagement.listActivePresence(user);
     return { items };
   }
 
@@ -149,7 +149,7 @@ export class MiniAppsController {
   @Delete(':id/presence')
   @HttpCode(HttpStatus.OK)
   clearPresence(@CurrentUser() user: AuthUser, @Param('id') appId: string) {
-    return this.engagement.clearPresence(user.userId, appId.trim());
+    return this.engagement.clearPresence(user, appId.trim());
   }
 
   @Post(':id/play-session/end')
@@ -270,8 +270,8 @@ export class MiniAppsController {
 
   @Post(':id/play')
   @HttpCode(HttpStatus.OK)
-  recordPlay(@Param('id') appId: string) {
-    return this.service.recordPlay(appId.trim());
+  recordPlay(@CurrentUser() user: AuthUser, @Param('id') appId: string) {
+    return this.service.recordPlay(appId.trim(), user);
   }
 
   // ── 云存档 KV ──

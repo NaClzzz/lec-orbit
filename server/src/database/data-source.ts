@@ -57,6 +57,8 @@ import {
   MiniAppGlobalKvEntity,
   MiniAppSecretEntity,
 } from '../modules/functions/entities/functions.entities.js';
+import { MailMessageEntity } from '../modules/mail/entities/mail-message.entity.js';
+import { MailTemplateEntity } from '../modules/mail/entities/mail-template.entity.js';
 import { InitialSchema1764000000000 } from './migrations/1764000000000-InitialSchema.js';
 import { AddPunchTables1764100000000 } from './migrations/1764100000000-AddPunchTables.js';
 import { AddMiniAppVersionIconUrl1764200000000 } from './migrations/1764200000000-AddMiniAppVersionIconUrl.js';
@@ -68,6 +70,9 @@ import { AddDutySchedule1764800000000 } from './migrations/1764800000000-AddDuty
 import { AddStudioCalendarAndFreeBusy1764900000000 } from './migrations/1764900000000-AddStudioCalendarAndFreeBusy.js';
 import { AddTitleUnlocksAndReleaseContributors1765000000000 } from './migrations/1765000000000-AddTitleUnlocksAndReleaseContributors.js';
 import { AddTitleAchievementRecords1765100000000 } from './migrations/1765100000000-AddTitleAchievementRecords.js';
+import { AddMailOutboxTable1765200000000 } from './migrations/1765200000000-AddMailOutboxTable.js';
+import { AddOrbitMemberTestAccountFlag1765300000000 } from './migrations/1765300000000-AddOrbitMemberTestAccountFlag.js';
+import { AddMailTemplatesTable1765400000000 } from './migrations/1765400000000-AddMailTemplatesTable.js';
 
 export const ALL_ENTITIES = [
   OrbitMemberEntity,
@@ -117,6 +122,9 @@ export const ALL_ENTITIES = [
   MiniAppFunctionBundleEntity,
   MiniAppGlobalKvEntity,
   MiniAppSecretEntity,
+  // Orbit 统一发信发件箱与模板库
+  MailMessageEntity,
+  MailTemplateEntity,
 ];
 
 export const ALL_MIGRATIONS = [
@@ -131,6 +139,9 @@ export const ALL_MIGRATIONS = [
   AddStudioCalendarAndFreeBusy1764900000000,
   AddTitleUnlocksAndReleaseContributors1765000000000,
   AddTitleAchievementRecords1765100000000,
+  AddMailOutboxTable1765200000000,
+  AddOrbitMemberTestAccountFlag1765300000000,
+  AddMailTemplatesTable1765400000000,
 ];
 
 export function buildTypeOrmOptions(cfg: AppConfig): DataSourceOptions {

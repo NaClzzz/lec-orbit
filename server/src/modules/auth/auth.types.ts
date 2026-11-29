@@ -8,4 +8,6 @@ export interface AuthUser {
   roles: string[];
   isStudio: boolean;
   isCaptain: boolean;
+  /** 是否为受控测试账号（不计入花名册、公告未读人数、考勤周榜与考核分母）。 */
+  isTestAccount?: boolean;
 }

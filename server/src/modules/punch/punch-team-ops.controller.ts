@@ -10,6 +10,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  ForbiddenException,
   Get,
   Header,
   Inject,
@@ -647,33 +648,35 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
     });
     const saved = await this.reportRepo.save(rec);
 
-    // 同步向管理员生成站内提醒并触发 SSE 刷新
-    const notifId = newObjectIdHex();
-    await this.notifRepo.save(
-      this.notifRepo.create({
-        id: notifId,
-        teamId: user.teamId,
-        userId: null,
-        audience: 'team_admin',
-        recipientUserIds: null,
-        deliveryKey: `report:${saved.id}`,
-        requestHash: null,
-        type: 'report.submitted',
-        title: `${user.displayName} 提交了新反馈`,
-        message: input.description.slice(0, 120),
-        payload: {
-          reportId: saved.id,
-          imageCount: uploaded.length,
-          imagesExpireAt: imagesExpireAt?.toISOString() ?? null,
-        },
-        sourceType: 'report',
-        sourceId: saved.id,
-        createdBy: user.userId,
-        acknowledgedAt: null,
-        createdAt: now,
-      }),
-    );
-    this.broadcastNotificationChange(user.teamId, { adminOnly: true });
+    // 同步向管理员生成站内提醒并触发 SSE 刷新（受控测试账号提交的反馈不打扰正式管理员）
+    if (!user.isTestAccount) {
+      const notifId = newObjectIdHex();
+      await this.notifRepo.save(
+        this.notifRepo.create({
+          id: notifId,
+          teamId: user.teamId,
+          userId: null,
+          audience: 'team_admin',
+          recipientUserIds: null,
+          deliveryKey: `report:${saved.id}`,
+          requestHash: null,
+          type: 'report.submitted',
+          title: `${user.displayName} 提交了新反馈`,
+          message: input.description.slice(0, 120),
+          payload: {
+            reportId: saved.id,
+            imageCount: uploaded.length,
+            imagesExpireAt: imagesExpireAt?.toISOString() ?? null,
+          },
+          sourceType: 'report',
+          sourceId: saved.id,
+          createdBy: user.userId,
+          acknowledgedAt: null,
+          createdAt: now,
+        }),
+      );
+      this.broadcastNotificationChange(user.teamId, { adminOnly: true });
+    }
 
     return saved;
   }
@@ -687,12 +690,23 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
   ) {
     const page = Math.max(1, Number.parseInt(rawPage ?? '1', 10) || 1);
     const pageSize = Math.min(100, Math.max(1, Number.parseInt(rawSize ?? '20', 10) || 20));
-    const [items, total] = await this.reportRepo.findAndCount({
-      where: { teamId: user.teamId },
-      order: { createdAt: 'DESC' },
-      skip: (page - 1) * pageSize,
-      take: pageSize,
-    });
+    const qb = this.reportRepo
+      .createQueryBuilder('r')
+      .where('r.team_id = :teamId', { teamId: user.teamId });
+    // 正式管理员反馈列表严格隐藏测试账号提交的举报/反馈，保持单向隔离
+    if (!user.isTestAccount) {
+      qb.andWhere(
+        `NOT EXISTS (
+          SELECT 1 FROM punch_users pu
+          WHERE pu.id = r.reporter_user_id AND pu.status = 'test'
+        )`,
+      );
+    }
+    const [items, total] = await qb
+      .orderBy('r.created_at', 'DESC')
+      .skip((page - 1) * pageSize)
+      .take(pageSize)
+      .getManyAndCount();
     return { items, total, page, pageSize };
   }
 
@@ -918,6 +932,9 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
   @Post('notifications/admin/notices')
   @PunchAdminOnly()
   async createAdminNotice(@PunchCurrentUser() user: PunchAuthUser, @Body() rawBody: unknown) {
+    if (user.isTestAccount) {
+      throw new ForbiddenException('受控测试账号不可向正式成员群发全员通知');
+    }
     const input = AdminNoticeSchema.parse(rawBody);
     const deliveryKey = input.requestKey
       ? `notice:${user.teamId}:${user.userId}:${input.requestKey}`

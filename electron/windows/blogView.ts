@@ -11,6 +11,8 @@ export class BlogBrowserView {
   private view: WebContentsView | null = null;
   private state = { ...INITIAL_BLOG_VIEW_STATE };
   private bounds: DocBounds = { x: 0, y: 0, width: 0, height: 0 };
+  private lastAppliedBounds: DocBounds | null = null;
+  private lastBorderRadius: number | null = null;
   private hibernateTimer: NodeJS.Timeout | null = null;
   private sessionConfigured = false;
 
@@ -115,6 +117,8 @@ export class BlogBrowserView {
     const view = this.view;
     const win = this.getWindow();
     this.view = null;
+    this.lastAppliedBounds = null;
+    this.lastBorderRadius = null;
     if (view) {
       if (win && !win.isDestroyed() && win.contentView.children.includes(view)) {
         win.contentView.removeChildView(view);
@@ -216,12 +220,33 @@ export class BlogBrowserView {
     const attached = win.contentView.children.includes(view);
     const { active, overlayHidden, loadError } = this.state;
     if (active && !overlayHidden && !loadError && this.bounds.width > 0 && this.bounds.height > 0) {
-      if (!attached) win.contentView.addChildView(view);
-      view.setBounds(this.bounds);
+      if (!attached) {
+        win.contentView.addChildView(view);
+        this.lastAppliedBounds = null;
+        this.lastBorderRadius = null;
+      }
+      // 博客视图位于顶栏下方，保持直角 0 避免出现 13px 三角露缝；用 JS 侧缓存去重防 Windows 缩放 DPI 抖动
+      if (typeof view.setBorderRadius === 'function' && this.lastBorderRadius !== 0) {
+        view.setBorderRadius(0);
+        this.lastBorderRadius = 0;
+      }
+      const prevBounds = this.lastAppliedBounds;
+      if (
+        !prevBounds ||
+        prevBounds.x !== this.bounds.x ||
+        prevBounds.y !== this.bounds.y ||
+        prevBounds.width !== this.bounds.width ||
+        prevBounds.height !== this.bounds.height
+      ) {
+        view.setBounds(this.bounds);
+        this.lastAppliedBounds = { ...this.bounds };
+      }
       view.setVisible(true);
     } else if (attached) {
       view.setVisible(false);
       win.contentView.removeChildView(view);
+      this.lastAppliedBounds = null;
+      this.lastBorderRadius = null;
     }
   }
 

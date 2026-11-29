@@ -53,6 +53,7 @@ const NEGATIVE_CARD_NAMES = new Set([
   '南蛮入侵',
   '红桃 K',
   '万箭穿心',
+  '跟你爆了',
 ]);
 
 export interface TitleEngineMember {
@@ -505,6 +506,7 @@ export function extractCardInteractionsFromReceipt(receipt: {
     | {
         action?: string;
         actionCard?: { name?: string };
+        copiedCard?: { name?: string };
         effects?: Array<{
           target?: { id?: string };
           kind?: string;
@@ -519,7 +521,7 @@ export function extractCardInteractionsFromReceipt(receipt: {
     return events;
   }
 
-  const cardName = result.actionCard?.name ?? '';
+  const cardName = result.copiedCard?.name ?? result.actionCard?.name ?? '';
   for (const effect of result.effects) {
     // 跳过判定过程日志（如「雷电」命中前生成的 judgement 项），避免被无懈可击阻挡/反弹时误判为负面效果已生效
     if (effect.kind === 'judgement') continue;

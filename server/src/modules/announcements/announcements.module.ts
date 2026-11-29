@@ -1,12 +1,19 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { OrbitMemberEntity } from '../roster/entities/orbit-member.entity.js';
 import { AnnouncementEntity } from './entities/announcement.entity.js';
 import { AnnouncementReceiptEntity } from './entities/announcement-receipt.entity.js';
 import { AnnouncementsService } from './announcements.service.js';
 import { AnnouncementsController } from './announcements.controller.js';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([AnnouncementEntity, AnnouncementReceiptEntity])],
+  imports: [
+    TypeOrmModule.forFeature([
+      AnnouncementEntity,
+      AnnouncementReceiptEntity,
+      OrbitMemberEntity,
+    ]),
+  ],
   controllers: [AnnouncementsController],
   providers: [AnnouncementsService],
 })

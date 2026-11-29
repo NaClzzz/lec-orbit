@@ -1,7 +1,9 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -57,6 +59,7 @@ export class PunchUsersController {
     return {
       items: members.map((m) => ({
         ...toPunchUserResponse(m, m.id === authUser.userId ? authUser.role : m.role),
+        memberKey: this.usersService.getMemberKey(m.id),
         roleVerified: m.id === authUser.userId,
       })),
     };
@@ -69,13 +72,23 @@ export class PunchUsersController {
     @Param('userId') userId: string,
     @Body() rawBody: unknown,
   ) {
+    if (authUser.isTestAccount) {
+      throw new ForbiddenException('受控测试账号不可修改正式成员资料或状态');
+    }
     const body = AdminUpdateMemberSchema.parse(rawBody);
-    return this.usersService.adminUpdateMember(authUser.teamId, userId.trim(), body);
+    const targetUserId = userId.trim();
+    if (targetUserId === authUser.userId && (body.status === 'disabled' || body.role === 'member')) {
+      throw new BadRequestException('不能停用或降权当前登录账号');
+    }
+    return this.usersService.adminUpdateMember(authUser.teamId, targetUserId, body);
   }
 
   @Delete('users/admin/members/:userId')
   @PunchAdminOnly()
   deleteMember(@PunchCurrentUser() authUser: PunchAuthUser, @Param('userId') userId: string) {
+    if (authUser.isTestAccount) {
+      throw new ForbiddenException('受控测试账号不可删除正式成员');
+    }
     return this.usersService.adminDeleteMember(authUser.teamId, authUser.userId, userId.trim());
   }
 

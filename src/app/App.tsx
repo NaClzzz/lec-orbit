@@ -1,5 +1,15 @@
 /** Orbit 桌面主壳：左上角头像信息卡、精简侧栏导航、卡牌工坊、内嵌文档与悬浮球/授权子窗路由。 */
-import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
+import {
+  Suspense,
+  lazy,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+} from 'react';
 import {
   Avatar,
   Badge,
@@ -20,7 +30,7 @@ import {
   Settings,
   Users,
 } from '@lec-space/icons';
-import { Compass, Gamepad2, GraduationCap, Sparkles, X } from 'lucide-react';
+import { Compass, Gamepad2, GraduationCap, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { formatReadableDuration, getCurrentIsoWeek } from '@shared/punch';
 import { evaluateFocusReminder } from '@shared/reminders';
 import { evaluateCalendarReminders } from '@shared/calendar';
@@ -35,6 +45,10 @@ import { useOrbitStore, type OrbitNavTab } from '@/stores/useOrbitStore';
 import { useScheduleStore } from '@/stores/useScheduleStore';
 import { ApprovePage } from '@/pages/approve';
 import { BlogHubPage } from '@/pages/blog-hub';
+// 队长管理页包含 TipTap 富文本邮件编辑器，按需懒加载避免拖累非队长用户的首屏渲染与包体
+const CaptainAdminPage = lazy(() =>
+  import('@/pages/captain-admin').then((m) => ({ default: m.CaptainAdminPage })),
+);
 import { DocWorkspacePage } from '@/pages/doc-workspace';
 import { FloatingBallPage } from '@/pages/floating-ball';
 import { HubPage } from '@/pages/hub';
@@ -54,8 +68,62 @@ import styles from './App.module.css';
 interface NavItem {
   id: OrbitNavTab;
   label: string;
+  /** 侧边栏压缩为窄栏（飞书 Icon Rail）时展示的精简短标签 */
+  shortLabel: string;
   icon: ReactNode;
   badgeCount?: number;
+}
+
+const SIDEBAR_PREFS_STORAGE_KEY = 'orbit:sidebar-prefs:v1';
+/** 压缩窄栏宽度：82px 完整包住 macOS 顶部三色红绿灯并留出呼吸边距 */
+const SIDEBAR_COLLAPSED_WIDTH = 82;
+const SIDEBAR_DEFAULT_WIDTH = 214;
+const SIDEBAR_MIN_EXPANDED_WIDTH = 160;
+const SIDEBAR_MAX_EXPANDED_WIDTH = 280;
+/** 滞回阈值：向左拖过 122px 吸附折叠，向右拖过 138px 展开，避免在临界线反复抖动 */
+const SIDEBAR_COLLAPSE_ENTER_X = 122;
+const SIDEBAR_COLLAPSE_EXIT_X = 138;
+
+interface SidebarPrefs {
+  collapsed: boolean;
+  expandedWidth: number;
+}
+
+function clampSidebarExpandedWidth(width: number): number {
+  return Math.max(
+    SIDEBAR_MIN_EXPANDED_WIDTH,
+    Math.min(SIDEBAR_MAX_EXPANDED_WIDTH, Math.round(width)),
+  );
+}
+
+function readInitialSidebarPrefs(): SidebarPrefs {
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_PREFS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SidebarPrefs>;
+      return {
+        collapsed: Boolean(parsed.collapsed),
+        expandedWidth:
+          typeof parsed.expandedWidth === 'number' && Number.isFinite(parsed.expandedWidth)
+            ? clampSidebarExpandedWidth(parsed.expandedWidth)
+            : SIDEBAR_DEFAULT_WIDTH,
+      };
+    }
+    if (window.localStorage.getItem('orbit:sidebar-collapsed:v1') === '1') {
+      return { collapsed: true, expandedWidth: SIDEBAR_DEFAULT_WIDTH };
+    }
+  } catch {
+    // 忽略本地存储异常
+  }
+  return { collapsed: false, expandedWidth: SIDEBAR_DEFAULT_WIDTH };
+}
+
+function saveSidebarPrefs(prefs: SidebarPrefs): void {
+  try {
+    window.localStorage.setItem(SIDEBAR_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // 忽略本地存储异常
+  }
 }
 
 function ToastBridge(): null {
@@ -91,6 +159,7 @@ export function App(): JSX.Element {
 
   const bootstrap = useOrbitStore((s) => s.bootstrap);
   const setActiveTab = useOrbitStore((s) => s.setActiveTab);
+  const setCaptainAdminSection = useOrbitStore((s) => s.setCaptainAdminSection);
   const setAuthState = useOrbitStore((s) => s.setAuthState);
   const setDocState = useOrbitStore((s) => s.setDocState);
   const setHubRuntime = useOrbitStore((s) => s.setHubRuntime);
@@ -108,6 +177,13 @@ export function App(): JSX.Element {
   const updateConfig = useOrbitStore((s) => s.updateConfig);
 
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [sidebarPrefs, setSidebarPrefs] = useState<SidebarPrefs>(readInitialSidebarPrefs);
+  const [sidebarResizing, setSidebarResizing] = useState(false);
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const sidebarPrefsRef = useRef(sidebarPrefs);
+  sidebarPrefsRef.current = sidebarPrefs;
+  const sidebarCollapsed = sidebarPrefs.collapsed;
+  const sidebarWidth = sidebarPrefs.collapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarPrefs.expandedWidth;
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [whatsNewState, setWhatsNewState] = useState<{
     open: boolean;
@@ -544,20 +620,216 @@ export function App(): JSX.Element {
     return punchUnread + orbitNotifUnread + annUnread;
   }, [notifications, orbitNotifications, orbitAnnouncements]);
 
+  const toggleSidebarCollapsed = () => {
+    setSidebarPrefs((prev) => {
+      const nextCollapsed = !prev.collapsed;
+      let nextExpandedWidth = prev.expandedWidth;
+      if (!nextCollapsed) {
+        // 展开侧栏时结合当前伴随栏占位动态夹紧，防止 960px 窄窗下折叠→开伴随栏→展开侧栏压扁主区
+        const sidepanelOffset = parseInt(
+          getComputedStyle(document.documentElement).getPropertyValue('--orbit-sidepanel-offset') || '0',
+          10,
+        );
+        const safeSidepanel = Number.isFinite(sidepanelOffset) ? sidepanelOffset : 0;
+        const maxDynamic = Math.max(
+          SIDEBAR_MIN_EXPANDED_WIDTH,
+          Math.min(SIDEBAR_MAX_EXPANDED_WIDTH, window.innerWidth - safeSidepanel - 360 - 24),
+        );
+        nextExpandedWidth = Math.min(nextExpandedWidth, maxDynamic);
+      }
+      const next = { ...prev, collapsed: nextCollapsed, expandedWidth: nextExpandedWidth };
+      saveSidebarPrefs(next);
+      return next;
+    });
+  };
+
+  /**
+   * 60/120fps 零卡顿自由拖动侧边栏宽度：
+   * - 拖动期间直接通过 rAF 更新壳层 CSS 变量 `--orbit-sidebar-width`，不触发顶层 <App /> 逐帧 React 重渲染；
+   * - 仅在跨越滞回折叠阈值（<122px 折叠 / >138px 展开）及松手时提交一次 React 状态与持久化。
+   */
+  const activeSidebarDragCleanupRef = useRef<(() => void) | null>(null);
+
+  // 同步当前侧栏宽度到 :root，并广播自定义事件通知右侧伴随栏立即联动夹紧（保证 960px 窄窗主区 >= 360px）
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty('--orbit-sidebar-width', `${sidebarWidth}px`);
+    window.dispatchEvent(new CustomEvent('orbit:sidebar-width-change', { detail: sidebarWidth }));
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    const onWinResize = () => {
+      const cur = sidebarPrefsRef.current;
+      if (cur.collapsed) return;
+      const sidepanelOffset = parseInt(
+        getComputedStyle(document.documentElement).getPropertyValue('--orbit-sidepanel-offset') || '0',
+        10,
+      );
+      const safeSidepanel = Number.isFinite(sidepanelOffset) ? sidepanelOffset : 0;
+      const maxDynamic = Math.max(
+        SIDEBAR_MIN_EXPANDED_WIDTH,
+        Math.min(SIDEBAR_MAX_EXPANDED_WIDTH, window.innerWidth - safeSidepanel - 360 - 24),
+      );
+      if (cur.expandedWidth > maxDynamic) {
+        const next = { ...cur, expandedWidth: maxDynamic };
+        setSidebarPrefs(next);
+      }
+    };
+    window.addEventListener('resize', onWinResize);
+    return () => {
+      window.removeEventListener('resize', onWinResize);
+      activeSidebarDragCleanupRef.current?.();
+      activeSidebarDragCleanupRef.current = null;
+    };
+  }, []);
+
+  const handleSidebarEdgePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    activeSidebarDragCleanupRef.current?.();
+    const handleEl = e.currentTarget;
+    const pointerId = e.pointerId;
+    handleEl.setPointerCapture?.(pointerId);
+
+    setSidebarResizing(true);
+    // 拖拽期间临时隐藏原生 WebContentsView，避免鼠标滑入内嵌文档/工坊视图上方松手丢失事件
+    pushOverlay();
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    let latestPrefs: SidebarPrefs = { ...sidebarPrefsRef.current };
+    let pendingX: number | null = null;
+    let rafId: number | null = null;
+    let finished = false;
+
+    const applyFrame = () => {
+      rafId = null;
+      if (pendingX === null) return;
+      const pointerX = pendingX;
+      pendingX = null;
+
+      const shellEl = shellRef.current;
+      const shouldCollapse = latestPrefs.collapsed
+        ? pointerX < SIDEBAR_COLLAPSE_EXIT_X
+        : pointerX < SIDEBAR_COLLAPSE_ENTER_X;
+
+      if (shouldCollapse) {
+        if (!latestPrefs.collapsed) {
+          latestPrefs = { ...latestPrefs, collapsed: true };
+          shellEl?.style.setProperty('--orbit-sidebar-width', `${SIDEBAR_COLLAPSED_WIDTH}px`);
+          document.documentElement.style.setProperty('--orbit-sidebar-width', `${SIDEBAR_COLLAPSED_WIDTH}px`);
+          setSidebarPrefs(latestPrefs);
+        }
+      } else {
+        // 动态保护主内容区至少留出 360px（兼容开启右侧伴随栏时的最小窗口 960px）
+        const sidepanelOffset = parseInt(
+          getComputedStyle(document.documentElement).getPropertyValue('--orbit-sidepanel-offset') || '0',
+          10,
+        );
+        const safeSidepanel = Number.isFinite(sidepanelOffset) ? sidepanelOffset : 0;
+        const maxDynamicWidth = Math.max(
+          SIDEBAR_MIN_EXPANDED_WIDTH,
+          Math.min(SIDEBAR_MAX_EXPANDED_WIDTH, window.innerWidth - safeSidepanel - 360 - 24),
+        );
+        const nextWidth = Math.min(maxDynamicWidth, clampSidebarExpandedWidth(pointerX));
+        const wasCollapsed = latestPrefs.collapsed;
+        latestPrefs = { collapsed: false, expandedWidth: nextWidth };
+        // 直接改写 CSS 变量，展开态无级拖动全程 0 React Re-render
+        shellEl?.style.setProperty('--orbit-sidebar-width', `${nextWidth}px`);
+        document.documentElement.style.setProperty('--orbit-sidebar-width', `${nextWidth}px`);
+        if (wasCollapsed) {
+          setSidebarPrefs(latestPrefs);
+        }
+      }
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      pendingX = ev.clientX;
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(applyFrame);
+      }
+    };
+
+    const finishDrag = () => {
+      if (finished) return;
+      finished = true;
+      activeSidebarDragCleanupRef.current = null;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        applyFrame();
+      }
+      try {
+        if (handleEl.hasPointerCapture?.(pointerId)) {
+          handleEl.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // 忽略已卸载元素异常
+      }
+      setSidebarResizing(false);
+      popOverlay();
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      setSidebarPrefs(latestPrefs);
+      saveSidebarPrefs(latestPrefs);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', finishDrag);
+      window.removeEventListener('blur', finishDrag);
+      handleEl.removeEventListener('lostpointercapture', finishDrag);
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      finishDrag();
+    };
+
+    activeSidebarDragCleanupRef.current = finishDrag;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', finishDrag);
+    window.addEventListener('blur', finishDrag);
+    handleEl.addEventListener('lostpointercapture', finishDrag);
+  };
+
   const navItems: NavItem[] = useMemo(
     () => [
-      { id: 'punch-today', label: '今日专注', icon: <Clock3 size={17} /> },
-      { id: 'schedule', label: '日程课表', icon: <GraduationCap size={17} /> },
-      { id: 'punch-growth', label: '成长记录', icon: <CalendarDays size={17} /> },
-      { id: 'punch-cards', label: '卡牌工坊', icon: <Sparkles size={17} /> },
-      { id: 'punch-studio', label: '工作室', icon: <Users size={17} /> },
-      { id: 'doc', label: '团队文档', icon: <BookOpen size={17} /> },
-      { id: 'hub', label: '工坊', icon: <Gamepad2 size={17} />, badgeCount: hubRuntime.apps.length || undefined },
-      { id: 'inbox', label: '通知中心', icon: <Bell size={17} />, badgeCount: unreadCount },
-      { id: 'products', label: '应用导航', icon: <Compass size={17} /> },
+      { id: 'punch-today', label: '今日专注', shortLabel: '专注', icon: <Clock3 size={18} /> },
+      { id: 'schedule', label: '日程课表', shortLabel: '日程', icon: <GraduationCap size={18} /> },
+      { id: 'punch-growth', label: '成长记录', shortLabel: '成长', icon: <CalendarDays size={18} /> },
+      { id: 'punch-cards', label: '卡牌工坊', shortLabel: '卡牌', icon: <Sparkles size={18} /> },
+      { id: 'punch-studio', label: '工作室', shortLabel: '工作室', icon: <Users size={18} /> },
+      { id: 'doc', label: '团队文档', shortLabel: '文档', icon: <BookOpen size={18} /> },
+      {
+        id: 'hub',
+        label: '工坊',
+        shortLabel: '工坊',
+        icon: <Gamepad2 size={18} />,
+        badgeCount: hubRuntime.apps.length || undefined,
+      },
+      { id: 'inbox', label: '通知中心', shortLabel: '通知', icon: <Bell size={18} />, badgeCount: unreadCount },
+      // 仅工作室现任队长展示「队长管理」独立一级导航入口，避免普通成员界面冗余
+      ...(auth.authenticated && auth.isAdmin
+        ? [
+            {
+              id: 'captain-admin' as OrbitNavTab,
+              label: '队长管理',
+              shortLabel: '管理',
+              icon: <ShieldCheck size={18} />,
+            },
+          ]
+        : []),
+      { id: 'products', label: '应用导航', shortLabel: '应用', icon: <Compass size={18} /> },
     ],
-    [unreadCount, hubRuntime.apps.length],
+    [unreadCount, hubRuntime.apps.length, auth.authenticated, auth.isAdmin],
   );
+
+  // 账号退出或切换为非队长身份时，自动离开队长管理页避免停留无权限视图
+  useEffect(() => {
+    if (activeTab === 'captain-admin' && (!auth.authenticated || !auth.isAdmin)) {
+      setCaptainAdminSection(null);
+      setActiveTab('punch-today');
+    }
+  }, [activeTab, auth.authenticated, auth.isAdmin, setActiveTab, setCaptainAdminSection]);
 
   const isMac = getOrbitClient().platform === 'darwin';
 
@@ -608,20 +880,39 @@ export function App(): JSX.Element {
     <ConfigProvider locale={zhCN} theme={resolvedTheme}>
       <ToastProvider position="top-right" maxVisible={3}>
         <ToastBridge />
-        <div className={`${styles.shell} ${!isMac ? styles.shellWin : ''}`}>
+        <div
+          ref={shellRef}
+          className={`${styles.shell} ${!isMac ? styles.shellWin : ''} ${
+            sidebarResizing ||
+            activeTab === 'doc' ||
+            activeTab === 'blogs' ||
+            activeTab === 'hub' ||
+            hubRuntime.apps.some((a) => a.mode === 'sidepanel')
+              ? styles.shellResizing
+              : ''
+          }`}
+          style={{ ['--orbit-sidebar-width' as string]: `${sidebarWidth}px` }}
+        >
+          {isMac && (
+            <div className={`${styles.macTopDragStrip} orbit-drag`} aria-hidden="true" />
+          )}
           {!isMac && (
             <header className={`${styles.winTitlebar} orbit-drag`} aria-label="窗口标题栏">
               <img src="./icon.png" alt="" className={styles.winTitleIcon} />
               <span className={styles.winTitleText}>Orbit · 伴程</span>
             </header>
           )}
-          <aside className={`${styles.sidebar} ${isMac ? styles.sidebarMac : ''} orbit-drag`}>
+          <aside
+            className={`${styles.sidebar} ${isMac ? styles.sidebarMac : ''} ${
+              sidebarCollapsed ? styles.sidebarCollapsed : ''
+            } orbit-drag`}
+          >
             <div className={`${styles.topBar} orbit-drag`} ref={profileAreaRef}>
               <button
                 type="button"
-                className={`${styles.avatarTrigger} orbit-no-drag ${
-                  profileMenuOpen ? styles.avatarTriggerOpen : ''
-                }`}
+                className={`${styles.avatarTrigger} ${
+                  sidebarCollapsed ? styles.avatarTriggerCollapsed : ''
+                } orbit-no-drag ${profileMenuOpen ? styles.avatarTriggerOpen : ''}`}
                 onClick={() => {
                   if (!auth.authenticated) {
                     setLoginModalOpen(true);
@@ -632,23 +923,35 @@ export function App(): JSX.Element {
                 title={auth.authenticated ? `${displayName} · 点击查看个人信息` : '点击登录 LecSSO'}
               >
                 <span className={styles.avatarWrap}>
-                  <Avatar src={auth.profile?.avatar} name={displayName} size="small" />
+                  <Avatar
+                    src={auth.profile?.avatar}
+                    name={displayName}
+                    size={sidebarCollapsed ? 'regular' : 'small'}
+                  />
                   <span
                     className={`${styles.presenceDot} ${
                       attendance?.isCheckedIn ? styles.presenceDotActive : ''
                     }`}
                   />
                 </span>
-                <div className={styles.profileInfo}>
-                  <span className={styles.profileName}>
-                    {auth.authenticated ? displayName : '登录 LecSSO'}
-                  </span>
-                  <span className={styles.profileRole}>{roleLabel}</span>
-                </div>
+                {!sidebarCollapsed && (
+                  <div className={styles.profileInfo}>
+                    <span className={styles.profileName}>
+                      {auth.authenticated ? displayName : '登录 LecSSO'}
+                    </span>
+                    <span className={styles.profileRole}>{roleLabel}</span>
+                  </div>
+                )}
               </button>
 
               {profileMenuOpen && auth.authenticated && (
-                <div className={`${styles.profilePopover} orbit-no-drag`} role="dialog" aria-label="个人信息卡">
+                <div
+                  className={`${styles.profilePopover} ${
+                    sidebarCollapsed ? styles.profilePopoverCollapsed : ''
+                  } orbit-no-drag`}
+                  role="dialog"
+                  aria-label="个人信息卡"
+                >
                   <div className={styles.popoverHeader}>
                     <Avatar src={auth.profile?.avatar} name={displayName} size="regular" />
                     <div className={styles.popoverIdentity}>
@@ -717,12 +1020,33 @@ export function App(): JSX.Element {
                   <button
                     key={item.id}
                     type="button"
-                    className={`${styles.navItem} ${isActive ? styles.navItemActive : ''}`}
-                    onClick={() => setActiveTab(item.id)}
+                    title={sidebarCollapsed ? item.label : undefined}
+                    className={`${styles.navItem} ${
+                      sidebarCollapsed ? styles.navItemCollapsed : ''
+                    } ${isActive ? styles.navItemActive : ''}`}
+                    onClick={() => {
+                      // 已停留在队长管理二级子页时再次点击主导航「队长管理」，一键回到平铺总览
+                      if (item.id === 'captain-admin' && activeTab === 'captain-admin') {
+                        setCaptainAdminSection(null);
+                        return;
+                      }
+                      setActiveTab(item.id);
+                    }}
                   >
-                    <span className={styles.navIcon}>{item.icon}</span>
-                    <span className={styles.navLabel}>{item.label}</span>
-                    {item.badgeCount ? <Badge count={item.badgeCount} /> : null}
+                    <span className={styles.navIcon}>
+                      {item.icon}
+                      {sidebarCollapsed && item.badgeCount ? (
+                        <span className={styles.navBadgeCollapsed}>
+                          {item.badgeCount > 99 ? '99+' : item.badgeCount}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span
+                      className={sidebarCollapsed ? styles.navShortLabel : styles.navLabel}
+                    >
+                      {sidebarCollapsed ? item.shortLabel : item.label}
+                    </span>
+                    {!sidebarCollapsed && item.badgeCount ? <Badge count={item.badgeCount} /> : null}
                   </button>
                 );
               })}
@@ -731,7 +1055,28 @@ export function App(): JSX.Element {
             {updateInfo &&
               (updateInfo.stage === 'downloading' ||
                 updateInfo.stage === 'downloaded' ||
-                (updateInfo.available && !updateBannerDismissed)) && (
+                (updateInfo.available && !updateBannerDismissed)) &&
+              (sidebarCollapsed ? (
+                <button
+                  type="button"
+                  className={`${styles.updateRailBtn} orbit-no-drag`}
+                  title={
+                    updateInfo.stage === 'downloaded'
+                      ? `v${updateInfo.latestVersion} 已就绪，点击重启更新`
+                      : `发现新版本 v${updateInfo.latestVersion}，点击查看更新`
+                  }
+                  onClick={() => {
+                    if (updateInfo.stage === 'downloaded') {
+                      void getOrbitClient().system.installUpdate();
+                    } else {
+                      setUpdateDialogOpen(true);
+                    }
+                  }}
+                >
+                  <Download size={16} />
+                  <span className={styles.updateRailDot} />
+                </button>
+              ) : (
                 <div className={styles.updateCard}>
                   <div className={styles.updateCardHead}>
                     <span className={styles.updateCardTitle}>
@@ -809,14 +1154,23 @@ export function App(): JSX.Element {
                     )}
                   </div>
                 </div>
-              )}
+              ))}
+
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="左右拖动自由调整侧边栏宽度，双击快速切换"
+              title="左右拖动调整宽度，向左拖可压缩为窄栏（双击快速切换）"
+              className={`${styles.sidebarResizeHandle} ${
+                sidebarResizing ? styles.sidebarResizeHandleActive : ''
+              } orbit-no-drag`}
+              onPointerDown={handleSidebarEdgePointerDown}
+              onDoubleClick={() => toggleSidebarCollapsed()}
+            />
           </aside>
 
           <div className={styles.mainArea}>
             <main className={styles.content}>
-              {isMac && activeTab !== 'doc' && activeTab !== 'blogs' && (
-                <div className={`${styles.macTopDragStrip} orbit-drag`} aria-hidden="true" />
-              )}
               {!ready ? (
                 <div className={styles.loadingState}>正在初始化工作台…</div>
               ) : (
@@ -830,6 +1184,11 @@ export function App(): JSX.Element {
                   {activeTab === 'blogs' && <BlogHubPage />}
                   {activeTab === 'hub' && <HubPage />}
                   {activeTab === 'inbox' && <InboxPage />}
+                  {activeTab === 'captain-admin' && (
+                    <Suspense fallback={<div className={styles.loadingState}>正在加载队长管理中心…</div>}>
+                      <CaptainAdminPage />
+                    </Suspense>
+                  )}
                   {activeTab === 'products' && <ProductNavPage />}
                   {activeTab === 'settings' && <SettingsPage />}
                 </>

@@ -94,13 +94,18 @@ export function SocialBindingsCard(): JSX.Element {
       setLoading(true);
     }
     setError(null);
-    const res = await getOrbitClient().auth.getSocialConnections();
-    setLoading(false);
-    if (res.ok) {
-      setItems(res.items);
-      return;
+    try {
+      const res = await getOrbitClient().auth.getSocialConnections();
+      if (res.ok) {
+        setItems(res.items);
+        return;
+      }
+      setError(res.message || '获取第三方账号绑定状态失败，请稍后重试。');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '获取第三方账号绑定状态失败，请稍后重试。');
+    } finally {
+      setLoading(false);
     }
-    setError(res.message || '获取第三方账号绑定状态失败，请稍后重试。');
   }, []);
 
   useEffect(() => {
@@ -143,16 +148,15 @@ export function SocialBindingsCard(): JSX.Element {
   };
 
   return (
-    <Card title="第三方账号绑定（GitHub / 飞书）">
-      <div className={styles.socialHeader}>
-        <div className={styles.settingDesc}>
-          绑定后可在 LecSSO 登录页一键快捷登录；未绑定的第三方账号登录时将被引导至注册页。
-        </div>
+    <Card
+      title="第三方账号绑定"
+      description="绑定后可在 LecSSO 登录页一键快捷登录"
+      extra={
         <div className={styles.accountActions}>
           <Button
             variant="glass"
             size="small"
-            icon={<RefreshCw size={14} />}
+            icon={<RefreshCw size={13} />}
             loading={loading}
             onClick={() => void loadConnections()}
           >
@@ -161,14 +165,14 @@ export function SocialBindingsCard(): JSX.Element {
           <Button
             variant="glass"
             size="small"
-            icon={<ExternalLink size={14} />}
+            icon={<ExternalLink size={13} />}
             onClick={() => void openAccountSecurity()}
           >
             账户安全中心
           </Button>
         </div>
-      </div>
-
+      }
+    >
       {error && (
         <div className={styles.socialMessage}>
           <Message

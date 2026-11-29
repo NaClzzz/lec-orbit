@@ -21,7 +21,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, Not, Repository } from 'typeorm';
 import { getShanghaiWeekKey } from '../../common/utils/week-key.js';
 import { APP_CONFIG, type AppConfig } from '../../config/env.config.js';
 import { EconomyLedgerService } from '../economy/economy-ledger.service.js';
@@ -250,7 +250,10 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
     enabledAt: number,
     currentWeek: string,
   ): Promise<void> {
-    const members = await this.userRepo.find({ where: { teamId } });
+    // 严格排除受控测试账号（status = 'test'），防止测试号拉高 requiredEnrollYears 或停留在 pending 触发反复结算
+    const members = await this.userRepo.find({
+      where: { teamId, status: Not('test') },
+    });
     if (members.length === 0) return;
 
     const requiredYears = await this.observedRequiredYears(
