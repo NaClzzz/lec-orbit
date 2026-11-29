@@ -192,6 +192,27 @@ describe('mailTemplates 同构声明式模板引擎与零延迟预览', () => {
     expect(preview.htmlBody).not.toContain('\u0000');
   });
 
+  it('预览忽略空扩展变量，并保留未填写字段的示例和默认值', () => {
+    const template = {
+      ...SYSTEM_MAIL_TEMPLATES[0],
+      disclaimer: '默认页脚',
+      bodyTemplate: '{{visible}} {{label}} {{extraNote}}',
+      variables: [
+        { key: 'visible', label: '显示', kind: 'boolean' as const, sample: 'false' },
+        { key: 'label', label: '名称', sample: '示例名称' },
+      ],
+    };
+    const preview = renderTemplatePreview(template, {
+      visible: null as never,
+      footerNote: undefined as never,
+      extraNote: null as never,
+    });
+    expect(preview.htmlBody).toContain('默认页脚');
+    expect(preview.textBody).toContain('false 示例名称');
+    expect(preview.textBody).not.toContain('null');
+    expect(preview.htmlBody).not.toContain('undefined');
+  });
+
   it('头封输出 bgcolor 与 background-color 兼容兜底，并支持多色渐变与完整 CSS 渐变安全解析', () => {
     const offerTpl = SYSTEM_MAIL_TEMPLATES.find((t) => t.code === 'recruit-offer')!;
 

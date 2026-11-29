@@ -964,7 +964,7 @@ export function renderTemplatePreview(
   const resolved: Record<string, string> = Object.create(null) as Record<string, string>;
 
   const hasAnyUserValue = Object.values(userValues).some((v) =>
-    typeof v === 'boolean' ? false : v.trim().length > 0,
+    typeof v === 'string' && v.trim().length > 0,
   );
 
   for (const def of template.variables) {
@@ -973,7 +973,7 @@ export function renderTemplatePreview(
       const boolVal =
         typeof raw === 'boolean'
           ? raw
-          : raw === undefined
+          : raw === null || raw === undefined
             ? def.sample !== 'false'
             : raw !== 'false';
       resolved[def.key] = boolVal ? 'true' : 'false';
@@ -998,7 +998,7 @@ export function renderTemplatePreview(
 
   // 保留正式渲染支持的未声明扩展变量，例如 footerNote。
   for (const [key, value] of Object.entries(userValues)) {
-    if (FORBIDDEN_VAR_KEYS.has(key) || Object.hasOwn(resolved, key)) continue;
+    if (value === null || value === undefined || FORBIDDEN_VAR_KEYS.has(key) || Object.hasOwn(resolved, key)) continue;
     const normalized = String(value).replace(/\u0000/g, '').trim();
     if (normalized) resolved[key] = normalized;
   }
