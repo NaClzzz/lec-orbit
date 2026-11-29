@@ -217,6 +217,7 @@ export class AuthService {
       powerMonitor.removeListener('resume', this.resumeHandler);
       this.resumeHandler = null;
     }
+    this.cancelExternalSignIn();
     this.cleanupPendingFlow();
   }
 
@@ -723,24 +724,35 @@ export class AuthService {
    */
   async signInWithEmbeddedWindow(
     parentWindow: BrowserWindow | null,
-    options?: ExternalSignInOptions,
+    options: ExternalSignInOptions,
+    onAuthorizationUrl: (url: string) => void,
   ): Promise<SignInStepResult> {
     this.cleanupPendingFlow();
     this.cancelExternalSignIn();
+    let cancelError: Error | undefined;
+    let rejectWait!: (error: Error) => void;
+    const cancelPromise = new Promise<never>((_, reject) => { rejectWait = reject; });
+    const cancel = () => {
+      cancelError = new Error('已取消浏览器登录。');
+      rejectWait(cancelError);
+    };
+    this.pendingExternalCancel = cancel;
+
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     try {
       const cfg = getOrbitEndpoints();
-      const discovery = await this.getDiscovery();
+      const discovery = await Promise.race([this.getDiscovery(), cancelPromise]);
+      if (cancelError) throw cancelError;
       const state = randomBytes(32).toString('base64url');
       const verifier = randomBytes(64).toString('base64url');
       const challenge = createHash('sha256').update(verifier).digest('base64url');
       const { server, redirectUri, callbackPromise } = await this.createLoopbackCallback(state);
-      // 防止取消或 openExternal 失败后 callbackPromise 延迟 reject 引发 UnhandledPromiseRejection
+      // 回调可能在取消后才拒绝，避免未处理的 Promise rejection。
       callbackPromise.catch(() => undefined);
 
-      let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
-      let cancelFn: (() => void) | null = null;
-
       try {
+        // 等待监听器完成初始化再退出，确保取消时仍会关闭端口。
+        if (cancelError) throw cancelError;
         const authUrl = new URL(discovery.authorization_endpoint);
         authUrl.searchParams.set('client_id', cfg.ssoClientId);
         authUrl.searchParams.set('redirect_uri', redirectUri);
@@ -763,17 +775,16 @@ export class AuthService {
         }
         authUrl.searchParams.set('state', state);
 
-        const cancelPromise = new Promise<never>((_, reject) => {
-          cancelFn = () => reject(new Error('已取消浏览器登录。'));
-          this.pendingExternalCancel = cancelFn;
-          timeoutHandle = setTimeout(
-            () => reject(new Error('浏览器登录已超时（5 分钟），请重新点击登录。')),
-            5 * 60_000,
-          );
-        });
-        cancelPromise.catch(() => undefined);
-
-        await shell.openExternal(authUrl.toString());
+        timeoutHandle = setTimeout(
+          () => rejectWait(new Error('浏览器登录已超时（5 分钟），请重新点击登录。')),
+          5 * 60_000,
+        );
+        const url = authUrl.toString();
+        onAuthorizationUrl(url);
+        // 系统浏览器启动失败时，用户仍可复制链接并手动完成授权。
+        void Promise.resolve().then(() => {
+          if (!cancelError) return shell.openExternal(url);
+        }).catch(() => undefined);
 
         const code = await Promise.race([callbackPromise, cancelPromise]);
         await this.exchangeCodeAndPersist(code, redirectUri, verifier);
@@ -786,11 +797,6 @@ export class AuthService {
         }
         return { status: 'authenticated', auth };
       } finally {
-        if (timeoutHandle) clearTimeout(timeoutHandle);
-        // 仅清理属于本次调用的取消句柄，避免并发切换新登录方式时误清后者
-        if (cancelFn && this.pendingExternalCancel === cancelFn) {
-          this.pendingExternalCancel = null;
-        }
         server.close();
       }
     } catch (err) {
@@ -799,6 +805,9 @@ export class AuthService {
         message: err instanceof Error ? err.message : '浏览器快捷登录失败，请稍后重试。',
         canFallbackWeb: true,
       };
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+      if (this.pendingExternalCancel === cancel) this.pendingExternalCancel = null;
     }
   }
 

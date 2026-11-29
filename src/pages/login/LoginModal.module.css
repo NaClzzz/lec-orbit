@@ -122,14 +122,56 @@
 
 .browserWaitBox {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 12px;
+  flex-direction: column;
+  min-width: 0;
+  gap: 8px;
+  padding: 10px 12px;
   border-radius: 10px;
   font-size: 12.5px;
   line-height: 1.45;
+  overflow-wrap: anywhere;
   color: var(--orbit-text);
   background: rgba(10, 132, 255, 0.09);
   border: 1px solid rgba(10, 132, 255, 0.22);
+}
+
+.browserLinkField {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 4px;
+}
+
+.browserLinkInput {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--orbit-border);
+  border-radius: 6px;
+  background: var(--orbit-surface);
+  color: var(--orbit-text);
+  font: 12px / 1.5 var(--orbit-mono);
+  text-overflow: ellipsis;
+  user-select: text;
+}
+
+.browserLinkInput:focus {
+  text-overflow: clip;
+}
+
+.browserLinkInput:focus-visible {
+  outline: 2px solid var(--orbit-accent);
+  outline-offset: 1px;
+}
+
+.browserWaitActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px 8px;
+}
+
+.browserCopyStatus {
+  margin: 0;
+  font-size: 12px;
 }

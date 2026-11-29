@@ -418,12 +418,19 @@ function registerIpcHandlers(): void {
   ipcMain.handle('orbit:auth:verifyMfa', (_e, raw) =>
     authService.verifyMfa(MfaVerifyInputSchema.parse(raw)),
   );
-  ipcMain.handle('orbit:auth:signInWithEmbeddedWindow', (_e, raw) =>
-    authService.signInWithEmbeddedWindow(
+  ipcMain.handle('orbit:auth:signInWithEmbeddedWindow', ({ sender }, raw) => {
+    const { options, requestId } = z.object({
+      options: ExternalSignInOptionsSchema,
+      requestId: z.number().int().positive(),
+    }).parse(raw);
+    return authService.signInWithEmbeddedWindow(
       windowManager.getMainWindow(),
-      ExternalSignInOptionsSchema.parse(raw),
-    ),
-  );
+      options,
+      (url) => {
+        if (!sender.isDestroyed()) sender.send('orbit:auth:authorizationUrl', requestId, url);
+      },
+    );
+  });
   ipcMain.handle('orbit:auth:cancelExternalSignIn', () => {
     authService.cancelExternalSignIn();
   });
