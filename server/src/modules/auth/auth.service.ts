@@ -144,7 +144,7 @@ export class AuthService {
     const now = Date.now();
     const cached = this.opaqueCache.get(cacheKey);
     if (cached && cached.expiresAt > now) {
-      return cached.user;
+      return structuredClone(cached.user);
     }
 
     const resp = await fetch(`${this.cfg.ssoIssuer}/me`, {
@@ -197,6 +197,6 @@ export class AuthService {
       this.opaqueCache.clear();
     }
     this.opaqueCache.set(cacheKey, { user, expiresAt: now + 60_000 });
-    return user;
+    return structuredClone(user);
   }
 }

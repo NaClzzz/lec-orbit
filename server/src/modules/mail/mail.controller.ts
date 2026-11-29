@@ -259,8 +259,15 @@ export class MailController {
     });
   }
 
+  private assertOutboxAccess(user: AuthUser): void {
+    if (user.isTestAccount) {
+      throw new ForbiddenException('受控测试账号不可查看正式发件箱');
+    }
+  }
+
   @Get('messages')
   listMessages(
+    @CurrentUser() user: AuthUser,
     @Query('status') rawStatus?: string,
     @Query('batchId') rawBatchId?: string,
     @Query('templateId') templateId?: string,
@@ -268,6 +275,7 @@ export class MailController {
     @Query('limit') rawLimit?: string,
     @Query('offset') rawOffset?: string,
   ) {
+    this.assertOutboxAccess(user);
     const status = rawStatus ? (StatusFilterSchema.parse(rawStatus) as MailMessageStatus) : undefined;
     const batchId = rawBatchId ? UuidSchema.parse(rawBatchId) : undefined;
     const limit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
@@ -283,7 +291,8 @@ export class MailController {
   }
 
   @Get('messages/:id')
-  getMessage(@Param('id') id: string) {
+  getMessage(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    this.assertOutboxAccess(user);
     return this.mailService.getMessage(UuidSchema.parse(id));
   }
 
@@ -302,7 +311,8 @@ export class MailController {
   }
 
   @Get('batches/:batchId')
-  getBatch(@Param('batchId') batchId: string) {
+  getBatch(@CurrentUser() user: AuthUser, @Param('batchId') batchId: string) {
+    this.assertOutboxAccess(user);
     return this.mailService.getBatchSummary(UuidSchema.parse(batchId));
   }
 

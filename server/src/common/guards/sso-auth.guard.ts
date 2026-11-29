@@ -9,6 +9,7 @@ import {
   ForbiddenException,
   Injectable,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ORBIT_AUTH_USER_KEY } from '../decorators/current-user.decorator.js';
 import { AuthService } from '../../modules/auth/auth.service.js';
@@ -42,7 +43,9 @@ export class SsoAuthGuard implements CanActivate {
         alreadyConfirmedTestInCache =
           this.rosterService.isUserTestAccountCached?.(user.userId) === true;
       } else {
-        const dbIsTest = await this.rosterService.isUserTestAccount(user.userId).catch(() => false);
+        const dbIsTest = await this.rosterService.isUserTestAccount(user.userId).catch(() => {
+          throw new ServiceUnavailableException('暂时无法确认账号权限，请稍后重试');
+        });
         if (dbIsTest) {
           user.isTestAccount = true;
           alreadyConfirmedTestInCache = true;

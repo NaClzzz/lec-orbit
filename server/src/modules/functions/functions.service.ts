@@ -692,8 +692,8 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
 
   async upsertSecret(user: AuthUser, appId: string, name: string, value: string) {
     const app = await this.requireAvailableApp(appId);
-    if (!user.isCaptain && app.ownerId !== user.userId) {
-      throw new ForbiddenException('仅作品作者或队长可配置环境变量');
+    if (app.ownerId !== user.userId && (!user.isCaptain || user.isTestAccount)) {
+      throw new ForbiddenException('仅作品作者或正式队长可配置环境变量');
     }
     const cleanName = name.trim().toUpperCase();
     if (!SECRET_NAME_RE.test(cleanName)) {
@@ -723,8 +723,8 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
 
   async deleteSecret(user: AuthUser, appId: string, name: string) {
     const app = await this.requireAvailableApp(appId);
-    if (!user.isCaptain && app.ownerId !== user.userId) {
-      throw new ForbiddenException('仅作品作者或队长可删除环境变量');
+    if (app.ownerId !== user.userId && (!user.isCaptain || user.isTestAccount)) {
+      throw new ForbiddenException('仅作品作者或正式队长可删除环境变量');
     }
     await this.secretRepo.delete({ appId, name: name.trim().toUpperCase() });
     return { ok: true };

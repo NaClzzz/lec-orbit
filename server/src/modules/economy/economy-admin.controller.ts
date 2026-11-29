@@ -9,6 +9,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -48,6 +49,10 @@ export class EconomyAdminController {
     private readonly ledger: EconomyLedgerService,
   ) {}
 
+  private assertWritableCaptain(captain: AuthUser) {
+    if (captain.isTestAccount) throw new ForbiddenException('受控测试账号不可管理正式经济数据');
+  }
+
   @Get('credentials')
   async listCredentials() {
     const items = await this.gateway.listCredentials();
@@ -61,13 +66,15 @@ export class EconomyAdminController {
     @Param('appId') appId: string,
     @Body() rawBody: unknown,
   ) {
+    this.assertWritableCaptain(captain);
     const input = IssueCredentialSchema.parse(rawBody);
     return this.gateway.issueOrRotateCredential(captain, appId.trim(), input);
   }
 
   @Delete('apps/:appId/credential')
   @HttpCode(HttpStatus.OK)
-  revokeCredential(@Param('appId') appId: string) {
+  revokeCredential(@CurrentUser() captain: AuthUser, @Param('appId') appId: string) {
+    this.assertWritableCaptain(captain);
     return this.gateway.revokeCredential(appId.trim());
   }
 
@@ -84,13 +91,15 @@ export class EconomyAdminController {
     @Param('orderId') orderId: string,
     @Body() rawBody: unknown,
   ) {
+    this.assertWritableCaptain(captain);
     const input = AdminResolveOrderSchema.parse(rawBody ?? {});
     return this.gateway.adminResolveOrder(captain, UuidSchema.parse(orderId.trim()), input);
   }
 
   @Post('orders/:orderId/refund')
   @HttpCode(HttpStatus.OK)
-  forceRefundOrder(@Param('orderId') orderId: string, @Body() rawBody: unknown) {
+  forceRefundOrder(@CurrentUser() captain: AuthUser, @Param('orderId') orderId: string, @Body() rawBody: unknown) {
+    this.assertWritableCaptain(captain);
     const body = AdminRefundSchema.parse(rawBody ?? {});
     return this.gateway.adminForceRefund(UuidSchema.parse(orderId.trim()), body.note ?? '');
   }
@@ -98,6 +107,7 @@ export class EconomyAdminController {
   @Post('grant')
   @HttpCode(HttpStatus.CREATED)
   grantActivityCoins(@CurrentUser() captain: AuthUser, @Body() rawBody: unknown) {
+    this.assertWritableCaptain(captain);
     const input = AdminGrantSchema.parse(rawBody);
     return this.ledger.mintCoins({
       userId: input.userId,

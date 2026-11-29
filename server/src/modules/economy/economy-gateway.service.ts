@@ -22,6 +22,8 @@ import { APP_CONFIG, type AppConfig } from '../../config/env.config.js';
 import { generateAppSecret, openAppSecret, sealAppSecret } from '../../common/utils/crypto-secret.js';
 import { InMemoryNonceStore, verifyS2SSignature } from '../../common/utils/hmac.js';
 import { getShanghaiDayBounds, getShanghaiWeekKey } from '../../common/utils/week-key.js';
+import { isTestAccountIdentity } from '../auth/auth.service.js';
+import { OrbitMemberEntity } from '../roster/entities/orbit-member.entity.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import { MiniAppEntity } from '../miniapps/entities/mini-app.entity.js';
 import { MiniAppVersionEntity } from '../miniapps/entities/mini-app-version.entity.js';
@@ -146,6 +148,24 @@ export class EconomyGatewayService {
     return Number(row?.cnt ?? 0);
   }
 
+  private assertTradingAccount(user: AuthUser): void {
+    if (user.isTestAccount) {
+      throw new ForbiddenException('受控测试账号不可发起或接受经济交易');
+    }
+  }
+
+  private async assertTradingCounterparty(manager: EntityManager, userId: string): Promise<void> {
+    const member = await manager.findOne(OrbitMemberEntity, {
+      where: { userId },
+      select: { username: true, isTestAccount: true },
+    });
+    if (member?.isTestAccount || isTestAccountIdentity({
+      userId, username: member?.username, configuredIds: this.cfg.testAccountIdentifiers,
+    })) {
+      throw new ForbiddenException('受控测试账号不可参与经济交易');
+    }
+  }
+
   // ── 托管赌约（escrow_wager）全生命周期 ──
 
   async createWager(
@@ -153,6 +173,7 @@ export class EconomyGatewayService {
     appId: string,
     input: CreateWagerInput,
   ): Promise<EconomyOrderDTO> {
+    this.assertTradingAccount(user);
     const requiredScope =
       input.asset === 'coin' ? 'economy.wager.coin' : 'economy.wager.punch';
     const now = new Date();
@@ -171,6 +192,10 @@ export class EconomyGatewayService {
         input.asset,
         false,
       );
+
+      if (input.opponentUserId) {
+        await this.assertTradingCounterparty(manager, input.opponentUserId);
+      }
 
       // 校验单笔上限（若存在应用专属凭证则取平台与专属上限较小值，否则取平台安全默认值）
       const maxPerOrder =
@@ -315,6 +340,7 @@ export class EconomyGatewayService {
   }
 
   async acceptWager(user: AuthUser, appId: string, orderId: string): Promise<EconomyOrderDTO> {
+    this.assertTradingAccount(user);
     const now = new Date();
     const currentWeekKey = getShanghaiWeekKey(now);
     const ec = this.cfg.economy;
@@ -336,6 +362,8 @@ export class EconomyGatewayService {
       const parts = await manager.find(EconomyOrderParticipantEntity, {
         where: { orderId: target.id },
       });
+
+      await this.assertTradingCounterparty(manager, target.creatorUserId);
 
       // 懒触发过期检查：过期或 punch_minutes 跨周则立即自动解冻退还发起人
       const expired =
@@ -469,6 +497,9 @@ export class EconomyGatewayService {
       if (!target) {
         throw new NotFoundException('托管赌约单不存在');
       }
+      if (user.isTestAccount && target.creatorUserId !== user.userId) {
+        throw new ForbiddenException('受控测试账号仅可取消自己发起的历史赌约');
+      }
       if (target.status === 'cancelled' || target.status === 'refunded' || target.status === 'expired') {
         return;
       }
@@ -501,11 +532,13 @@ export class EconomyGatewayService {
     input: TipCoinInput,
     viaMiniApp: boolean,
   ): Promise<EconomyOrderDTO> {
+    this.assertTradingAccount(user);
     const now = new Date();
     const weekKey = getShanghaiWeekKey(now);
     const ec = this.cfg.economy;
 
     const { order, participants, duplicated } = await this.dataSource.transaction(async (manager) => {
+      await this.assertTradingCounterparty(manager, input.toUserId);
       const orderId = input.idempotencyKey ?? randomUUID();
       if (input.idempotencyKey) {
         const existing = await manager.findOne(EconomyOrderEntity, { where: { id: orderId } });
