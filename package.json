@@ -33,8 +33,8 @@
     "ical.js": "^2.2.1"
   },
   "devDependencies": {
-    "@lec-space/icons": "file:../../packages/icons",
-    "@lec-space/liquidglass": "file:../../packages/liquidglass",
+    "@lec-space/icons": "1.0.0",
+    "@lec-space/liquidglass": "1.1.0",
     "@tiptap/extension-link": "^3.35.1",
     "@tiptap/extension-placeholder": "^3.35.1",
     "@tiptap/extension-text-align": "^3.35.1",
