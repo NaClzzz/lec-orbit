@@ -998,11 +998,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 6px 2px;
+  padding: 6px;
   border: none;
   border-top: 1px solid var(--orbit-border);
   border-radius: 0 0 8px 8px;
   background: transparent;
+  font-family: inherit;
   font-size: 12px;
   color: var(--orbit-text-muted);
   cursor: pointer;

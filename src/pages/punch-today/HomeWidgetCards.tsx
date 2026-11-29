@@ -627,6 +627,7 @@ function TodayAgendaWidget({ ctx }: WidgetProps): JSX.Element {
 function WeeklyRankingWidget({ ctx }: WidgetProps): JSX.Element {
   // 不做固定条数截断：根据卡片高度自然铺满，超出区域支持内部平滑滚动查看完整榜单
   const rankingList = ctx.teamRanking;
+  const scrollAreaRef = useRef<HTMLDivElement | null>(null);
   const myRowRef = useRef<HTMLDivElement | null>(null);
 
   const myEntry = useMemo(() => {
@@ -642,7 +643,16 @@ function WeeklyRankingWidget({ ctx }: WidgetProps): JSX.Element {
 
   const handleLocateMe = () => {
     if (ctx.editMode) return;
-    myRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const container = scrollAreaRef.current;
+    const row = myRowRef.current;
+    if (!container || !row) return;
+    // 仅滚动排行榜卡片内部容器并居中定位，避免 scrollIntoView 沿祖先链牵动外层看板整页滚动
+    const top =
+      row.getBoundingClientRect().top -
+      container.getBoundingClientRect().top +
+      container.scrollTop -
+      (container.clientHeight - row.clientHeight) / 2;
+    container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
   };
 
   return (
@@ -664,7 +674,7 @@ function WeeklyRankingWidget({ ctx }: WidgetProps): JSX.Element {
         </button>
       </div>
 
-      <div className={styles.widgetScrollArea}>
+      <div ref={scrollAreaRef} className={styles.widgetScrollArea}>
         {rankingList.length === 0 ? (
           <div className={styles.compactEmpty}>
             <Crown size={20} className={styles.compactEmptyIcon} />
@@ -679,9 +689,7 @@ function WeeklyRankingWidget({ ctx }: WidgetProps): JSX.Element {
           <div className={styles.listStack}>
             {rankingList.map((member, index) => {
               const rank = member.rank ?? index + 1;
-              const isMe =
-                (ctx.currentSubject && member.userId === ctx.currentSubject) ||
-                (ctx.currentUsername && member.username === ctx.currentUsername);
+              const isMe = myEntry?.item.userId === member.userId;
               return (
                 <div
                   key={member.userId}

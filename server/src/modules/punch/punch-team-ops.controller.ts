@@ -698,7 +698,7 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
       qb.andWhere(
         `NOT EXISTS (
           SELECT 1 FROM punch_users pu
-          WHERE pu.id = r.reporter_id AND pu.status = 'test'
+          WHERE pu.id = r.reporter_user_id AND pu.status = 'test'
         )`,
       );
     }

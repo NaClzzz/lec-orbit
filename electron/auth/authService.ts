@@ -257,13 +257,16 @@ export class AuthService {
 
   async restoreSession(): Promise<AuthState> {
     this.startKeepAlive();
+    const epoch = this.authEpoch;
     const token = await this.getApiToken('orbit');
-    if (token) {
+    if (token && this.authEpoch === epoch) {
       // 每次启动都在后台刷新最新资料（同步头像/角色变更），同时断网时保留 cachedProfile 不掉登录
-      await this.refreshUserProfile(token).catch(() => undefined);
+      await this.refreshUserProfile(token, epoch).catch(() => undefined);
     }
     const state = this.getState();
-    this.emit(state);
+    if (this.authEpoch === epoch) {
+      this.emit(state);
+    }
     return state;
   }
 

@@ -4,7 +4,7 @@
  * - 「模板管理」：MailTemplatesView —— 独立维护模板库（新建 / 编辑 / 复制 / 删除 / 恢复系统默认）；
  * - 「发件箱记录」：MailOutboxView —— 投递审计、失败重投与取消。
  */
-import { useCallback, useEffect, useMemo, useState, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Button, Dialog, Message, SegmentedControl, Tag } from '@lec-space/liquidglass';
 import { RefreshCw } from '@lec-space/icons';
 import { Mail } from 'lucide-react';
@@ -69,8 +69,10 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
   const [isLocalTemplateFallback, setIsLocalTemplateFallback] = useState(false);
   const [selectedTemplateCode, setSelectedTemplateCode] = useState<string>('recruit-offer');
   const [editingTemplateCode, setEditingTemplateCode] = useState<string | null>(null);
+  const loadSeqRef = useRef(0);
 
   const loadAll = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoadingInit(true);
     setServiceNotice(null);
 
@@ -78,6 +80,8 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
       orbitServerApi.getMailStatus(),
       orbitServerApi.listMailTemplates(),
     ]);
+    // 丢弃过期慢响应，防止切号或连点刷新时覆写最新状态
+    if (seq !== loadSeqRef.current) return;
 
     const statusIs404 =
       statusResult.status === 'rejected' &&
@@ -209,6 +213,9 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
 
   useEffect(() => {
     void loadAll();
+    return () => {
+      loadSeqRef.current += 1;
+    };
   }, [loadAll]);
 
   // 确保发信页选中的模板始终存在于当前模板库

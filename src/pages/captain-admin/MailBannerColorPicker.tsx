@@ -56,7 +56,7 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
   const lastEmittedRef = useRef<string | null>(null);
 
   const emitChange = (nextTheme: string) => {
-    lastEmittedRef.current = nextTheme;
+    lastEmittedRef.current = nextTheme === value ? null : nextTheme;
     onChange(nextTheme);
   };
 
@@ -66,6 +66,8 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
       lastEmittedRef.current = null;
       return;
     }
+    // 外部直接变更 value 时同步清零过期 ref，避免 A → B → A 切回误跳过同步
+    lastEmittedRef.current = null;
     const p = resolveMailBannerPaint(value);
     setSolidHex((p.stops[0] ?? p.fallbackColor).toUpperCase());
     if (p.stops.length >= 2) {

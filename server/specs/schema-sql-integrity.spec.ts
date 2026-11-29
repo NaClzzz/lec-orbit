@@ -82,6 +82,11 @@ describe('TypeORM 真实实体 Schema 与 SQL 物理列名一致性门禁', () =
     expect(miniAppCols).toBeDefined();
     expect(miniAppCols!.has('play_count')).toBe(true);
     expect(miniAppCols!.has('owner_id')).toBe(true);
+
+    const reportCols = tableColumns.get('punch_reports');
+    expect(reportCols).toBeDefined();
+    expect(reportCols!.has('reporter_user_id')).toBe(true);
+    expect(reportCols!.has('reporter_id')).toBe(false);
   });
 
   it('扫描 src/modules 所有 UPDATE 语句的 SET 物理列名必须全部存在于真实 TypeORM 实体中', async () => {

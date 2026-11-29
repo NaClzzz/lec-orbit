@@ -154,7 +154,7 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
     document.body.style.userSelect = 'none';
 
     let finished = false;
-    const finish = (syncFinalBounds: boolean) => {
+    const finish = ({ persist, unmounting }: { persist: boolean; unmounting: boolean }) => {
       if (finished) return;
       finished = true;
       activeDragCleanupRef.current = null;
@@ -169,13 +169,13 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
       setDragging(false);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
-      popOverlay();
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
       window.removeEventListener('blur', onCancel);
       handleEl.removeEventListener('lostpointercapture', onCancel);
-      if (syncFinalBounds) {
+      // 除组件卸载外（含 onUp 与 blur/pointercancel/lostpointercapture），均先同步最新 bounds 再 popOverlay 恢复原生视图，彻底杜绝外壳与 WebContentsView 错位
+      if (!unmounting) {
         const el = viewportRef.current;
         if (el) {
           const rect = el.getBoundingClientRect();
@@ -186,9 +186,13 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
             height: Math.max(0, Math.round(rect.height)),
           };
           lastBoundsRef.current = next;
-          void getOrbitClient().hub.setSidepanelBounds(next, Math.round(widthRef.current));
+          void getOrbitClient().hub.setSidepanelBounds(
+            next,
+            persist ? Math.round(widthRef.current) : undefined,
+          );
         }
       }
+      popOverlay();
     };
 
     const onMove = (ev: PointerEvent) => {
@@ -198,11 +202,11 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
     };
     const onUp = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
-      finish(true);
+      finish({ persist: true, unmounting: false });
     };
-    const onCancel = () => finish(false);
+    const onCancel = () => finish({ persist: false, unmounting: false });
 
-    activeDragCleanupRef.current = () => finish(false);
+    activeDragCleanupRef.current = () => finish({ persist: false, unmounting: true });
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);

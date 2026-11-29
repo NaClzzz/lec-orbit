@@ -237,7 +237,7 @@ export function MailTemplatesView({
   };
 
   const handleConfirmDeleteOrReset = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || deleting) return;
     setDeleting(true);
     try {
       await onDeleteOrResetTemplate(deleteTarget.code);
@@ -420,7 +420,7 @@ export function MailTemplatesView({
       <Dialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
+          if (!open && !deleting) setDeleteTarget(null);
         }}
         title={deleteTarget?.isSystem ? '恢复系统默认模板' : '删除自定义模板'}
       >
@@ -437,6 +437,7 @@ export function MailTemplatesView({
             <Button
               variant="filled"
               loading={deleting}
+              disabled={deleting}
               onClick={() => void handleConfirmDeleteOrReset()}
             >
               {deleteTarget?.isSystem ? '确认恢复默认' : '确认删除'}

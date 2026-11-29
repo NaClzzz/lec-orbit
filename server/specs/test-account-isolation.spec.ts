@@ -10,8 +10,10 @@ import {
   isTestAccountIdentity,
 } from '../src/modules/auth/auth.service.js';
 import { PunchAttendanceSessionEntity } from '../src/modules/punch/entities/punch-attendance.entities.js';
+import { PunchReportEntity } from '../src/modules/punch/entities/punch-collab.entities.js';
 import { PunchTeamEntity, PunchUserEntity } from '../src/modules/punch/entities/punch-core.entities.js';
 import { PunchAuthGuard } from '../src/modules/punch/punch-auth.guard.js';
+import { PunchTeamOpsController } from '../src/modules/punch/punch-team-ops.controller.js';
 import { OrbitMemberEntity } from '../src/modules/roster/entities/orbit-member.entity.js';
 import { RosterService } from '../src/modules/roster/roster.service.js';
 
@@ -247,5 +249,45 @@ describe('受控测试账号隔离（Logto customData.isTestAccount + ORBIT_TEST
     for (const writeMethod of ['POST', 'PUT', 'PATCH', 'DELETE']) {
       await expect(guard.canActivate(makeCtx(writeMethod))).rejects.toThrow(ForbiddenException);
     }
+  });
+
+  it('PunchTeamOpsController.listReports 过滤测试号反馈时使用真实物理列 r.reporter_user_id（绝不引用 r.reporter_id）', async () => {
+    const { ds, calls } = await createRecordingDataSource((sql) => {
+      if (sql.includes('COUNT(')) {
+        return [{ cnt: '0', count: '0' }];
+      }
+      return [];
+    });
+
+    const controller = new PunchTeamOpsController(
+      {} as never,
+      {} as never,
+      ds.getRepository(PunchReportEntity),
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    await controller.listReports(
+      {
+        userId: 'pu-real-admin',
+        ssoSub: 'sub-real-admin',
+        teamId: 'team-1',
+        username: 'real.admin',
+        displayName: '正式队长',
+        role: 'admin',
+        enrollYear: 2023,
+        isTestAccount: false,
+      },
+      '1',
+      '20',
+    );
+
+    const reportQuery = calls.find((c) => c.sql.includes('FROM "punch_reports"'));
+    expect(reportQuery).toBeDefined();
+    expect(reportQuery!.sql).toContain('reporter_user_id');
+    expect(reportQuery!.sql).not.toContain('reporter_id');
   });
 });

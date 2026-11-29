@@ -453,7 +453,13 @@ export function PunchTodayPage(): JSX.Element {
     };
   }, [selectedMember]);
 
+  const gridMetricsRef = useRef(gridMetrics);
+  gridMetricsRef.current = gridMetrics;
+  const commitLayoutRef = useRef(commitLayout);
+  commitLayoutRef.current = commitLayout;
+
   // 拖拽移动与跨格缩放全局指针监听（rAF 节流 + 边缘自动滚动 + 累加 scrollTop + 独立取消）
+  // 使用 ref 读取最新 gridMetrics / commitLayout，避免拖拽期间窗口缩放触发 cleanup 误释放 pointer capture
   useEffect(() => {
     if (!dragState) return;
 
@@ -465,6 +471,7 @@ export function PunchTodayPage(): JSX.Element {
       const e = latestEvent;
       const cur = dragStateRef.current;
       if (!e || !cur || e.pointerId !== cur.pointerId) return;
+      const metrics = gridMetricsRef.current;
 
       // 鼠标接近画布上下边缘 56px 时平滑滚动，方便拖放到第二屏
       const board = boardRef.current;
@@ -481,20 +488,20 @@ export function PunchTodayPage(): JSX.Element {
       const scrollDeltaY = currentScrollTop - cur.startScrollTop;
       const deltaX = e.clientX - cur.startClientX;
       const deltaY = e.clientY - cur.startClientY + scrollDeltaY;
-      const stepX = cur.cellWidth + gridMetrics.gap;
-      const stepY = cur.cellHeight + gridMetrics.gap;
+      const stepX = cur.cellWidth + metrics.gap;
+      const stepY = cur.cellHeight + metrics.gap;
 
       if (cur.mode === 'move') {
         const dxCols = Math.round(deltaX / stepX);
         const dyRows = Math.round(deltaY / stepY);
-        const nextX = Math.max(0, Math.min(gridMetrics.cols - cur.origin.w, cur.origin.x + dxCols));
+        const nextX = Math.max(0, Math.min(metrics.cols - cur.origin.w, cur.origin.x + dxCols));
         const nextY = Math.max(0, Math.min(cur.rows - cur.origin.h, cur.origin.y + dyRows));
         const result = moveHomeWidget(
           cur.baseItems,
           cur.id,
           nextX,
           nextY,
-          gridMetrics.cols,
+          metrics.cols,
         );
         const nextState: DragInteraction = {
           ...cur,
@@ -511,8 +518,8 @@ export function PunchTodayPage(): JSX.Element {
         const dw = Math.round(deltaX / stepX);
         const dh = Math.round(deltaY / stepY);
         const targetW = Math.max(
-          Math.min(def.minW, gridMetrics.cols),
-          Math.min(Math.min(def.maxW, gridMetrics.cols - cur.origin.x), cur.origin.w + dw),
+          Math.min(def.minW, metrics.cols),
+          Math.min(Math.min(def.maxW, metrics.cols - cur.origin.x), cur.origin.w + dw),
         );
         const targetH = Math.max(
           def.minH,
@@ -523,7 +530,7 @@ export function PunchTodayPage(): JSX.Element {
           cur.id,
           targetW,
           targetH,
-          gridMetrics.cols,
+          metrics.cols,
         );
         const nextState: DragInteraction = {
           ...cur,
@@ -571,6 +578,7 @@ export function PunchTodayPage(): JSX.Element {
       const cur = dragStateRef.current;
       releaseCapture();
       if (!cur) return;
+      const metrics = gridMetricsRef.current;
 
       if (cur.mode === 'move') {
         const res = moveHomeWidget(
@@ -578,10 +586,10 @@ export function PunchTodayPage(): JSX.Element {
           cur.id,
           cur.preview.x,
           cur.preview.y,
-          gridMetrics.cols,
+          metrics.cols,
         );
         if (res.ok) {
-          commitLayout(res.items);
+          commitLayoutRef.current(res.items);
         }
       } else {
         const res = resizeHomeWidget(
@@ -589,10 +597,10 @@ export function PunchTodayPage(): JSX.Element {
           cur.id,
           cur.preview.w,
           cur.preview.h,
-          gridMetrics.cols,
+          metrics.cols,
         );
         if (res.ok) {
-          commitLayout(res.items);
+          commitLayoutRef.current(res.items);
         } else if (res.reason) {
           notifyToast({
             tone: 'info',
@@ -635,7 +643,7 @@ export function PunchTodayPage(): JSX.Element {
       window.removeEventListener('keydown', onKeyDown);
       captureEl?.removeEventListener('lostpointercapture', cancelDrag);
     };
-  }, [dragState !== null, gridMetrics, commitLayout]);
+  }, [dragState !== null]);
 
   // 编辑态底部额外预留 2 行空槽，钳位不超过 HOME_GRID_MAX_ROWS（40 行）
   const editCanvasRows = Math.min(
