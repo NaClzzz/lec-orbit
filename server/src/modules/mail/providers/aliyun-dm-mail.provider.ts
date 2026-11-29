@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import type { MailDispatchPayload, MailDispatchResult } from '../mail.types.js';
-import type { MailProvider } from './mail-provider.interface.js';
+import { MailDeliveryUncertainError, type MailProvider } from './mail-provider.interface.js';
 
 export interface AliyunDmProviderConfig {
   accessKeyId: string;
@@ -34,6 +34,7 @@ function resolveEndpoint(region: string, override?: string): string {
  */
 export class AliyunDmMailProvider implements MailProvider {
   readonly kind = 'aliyun-dm' as const;
+  readonly dispatchBudgetMs = 20_000;
 
   constructor(private readonly cfg: AliyunDmProviderConfig) {}
 
@@ -93,12 +94,25 @@ export class AliyunDmMailProvider implements MailProvider {
       },
       body: formBody,
       signal: AbortSignal.timeout(15_000),
+      redirect: 'error',
+    }).catch((err: unknown) => {
+      throw new MailDeliveryUncertainError('DirectMail 请求未收到响应', { cause: err });
     });
 
-    const rawText = await resp.text();
+    if (resp.status >= 500) {
+      throw new MailDeliveryUncertainError(`DirectMail 网关未确认投递（HTTP ${resp.status}）`);
+    }
+
+    const rawText = await resp.text().catch((err: unknown) => {
+      if (resp.ok) throw new MailDeliveryUncertainError('DirectMail 投递响应读取中断', { cause: err });
+      return '';
+    });
     let parsed: Record<string, unknown> = {};
     try {
-      parsed = JSON.parse(rawText) as Record<string, unknown>;
+      const decoded: unknown = JSON.parse(rawText);
+      if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)) {
+        parsed = decoded as Record<string, unknown>;
+      }
     } catch {
       // 保留原始文本用于报错
     }
@@ -112,8 +126,10 @@ export class AliyunDmMailProvider implements MailProvider {
 
     const providerMessageId =
       (typeof parsed.EnvId === 'string' && parsed.EnvId) ||
-      (typeof parsed.RequestId === 'string' && parsed.RequestId) ||
-      `aliyun-dm-${randomUUID()}`;
+      (typeof parsed.RequestId === 'string' && parsed.RequestId);
+    if (!providerMessageId) {
+      throw new MailDeliveryUncertainError('DirectMail 成功响应缺少投递回执');
+    }
 
     return {
       provider: this.kind,

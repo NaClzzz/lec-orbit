@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { createServer, type Server as HttpServer } from 'node:http';
+import { createServer as createSmtpServer, type AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { Module, type INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -22,7 +23,7 @@ import {
 } from '../src/modules/mail/mail-templates.js';
 import { AliyunDmMailProvider } from '../src/modules/mail/providers/aliyun-dm-mail.provider.js';
 import { DryRunMailProvider } from '../src/modules/mail/providers/dry-run-mail.provider.js';
-import type { MailProvider } from '../src/modules/mail/providers/mail-provider.interface.js';
+import { MailDeliveryUncertainError, type MailProvider } from '../src/modules/mail/providers/mail-provider.interface.js';
 import { SmtpMailProvider } from '../src/modules/mail/providers/smtp-mail.provider.js';
 
 interface StoredMailRow {
@@ -170,7 +171,7 @@ async function createInMemoryMailHarness(options?: {
         });
     }
     if (low.startsWith('select pg_advisory_xact_lock(73910422)')) return [];
-    if (low.startsWith('select distinct batch_id from mail_messages')) {
+    if (low.startsWith('select batch_id from mail_messages where batch_id = $1 union')) {
       const [stableId, keys, template, prefix] = params as [string, string[], string, string];
       const batchIds = [...rows.values()].filter((row) => row.batch_id && (
         row.batch_id === stableId || keys.includes(row.idempotency_key) ||
@@ -248,8 +249,7 @@ async function createInMemoryMailHarness(options?: {
     }
 
     if (normalized.includes('FOR UPDATE SKIP LOCKED')) {
-      const limit = Number(params[0]);
-      const workerId = String(params[1]);
+      const workerId = String(params[0]);
       const now = Date.now();
       const due = [...rows.values()]
         .filter(
@@ -258,7 +258,7 @@ async function createInMemoryMailHarness(options?: {
             r.next_retry_at.getTime() <= now,
         )
         .sort((a, b) => a.created_at.getTime() - b.created_at.getTime())
-        .slice(0, limit);
+        .slice(0, 1);
 
       for (const row of due) {
         row.status = 'sending';
@@ -270,7 +270,7 @@ async function createInMemoryMailHarness(options?: {
       return due;
     }
 
-    if (low.startsWith('update "mail_messages"') && low.includes('"locked_at" = now()')) {
+    if (low.startsWith('update "mail_messages"') && low.includes('"locked_at" = clock_timestamp()')) {
       const [id, workerId, leaseSeconds] = params;
       const row = rows.get(String(id));
       if (row?.status === 'sending' && row.locked_by === workerId &&
@@ -587,6 +587,81 @@ describe('MailModule Provider 选择与阿里云 DirectMail 签名请求', () =>
     await new Promise<void>((resolve) => mockServer.close(() => resolve()));
   });
 
+  const payload = {
+    messageId: 'mail-test', fromAddress: 'offer@example.test', fromName: 'LEC',
+    toEmail: 'student@example.test', subject: '测试', htmlBody: '<p>Hello</p>', textBody: 'Hello',
+  };
+
+  it('DirectMail 网关超时或发出请求后断连时保留待核对状态', async () => {
+    const cfg = { accessKeyId: 'test-key', accessKeySecret: 'test-secret', region: 'cn-hangzhou' };
+    const provider = new AliyunDmMailProvider({ ...cfg, endpoint: mockUrl });
+    nextStatus = 504;
+    nextResponseBody = '';
+    try {
+      await expect(provider.send(payload)).rejects.toBeInstanceOf(MailDeliveryUncertainError);
+    } finally {
+      nextStatus = 200;
+      nextResponseBody = JSON.stringify({ EnvId: 'env-123456', RequestId: 'req-abc' });
+    }
+    const dropped = createServer((req) => {
+      req.resume();
+      req.on('end', () => req.socket.destroy());
+    });
+    await new Promise<void>((resolve) => dropped.listen(0, '127.0.0.1', resolve));
+    try {
+      const endpoint = 'http://127.0.0.1:' + (dropped.address() as AddressInfo).port;
+      await expect(new AliyunDmMailProvider({ ...cfg, endpoint }).send(payload))
+        .rejects.toBeInstanceOf(MailDeliveryUncertainError);
+    } finally {
+      await new Promise<void>((resolve) => dropped.close(() => resolve()));
+    }
+  });
+
+  it('SMTP 在 DATA 后掉线时保留待核对状态，明确拒绝建连仍可重试', async () => {
+    let acceptedData = 0;
+    const server = createSmtpServer((socket) => {
+      socket.setEncoding('utf8');
+      socket.write('220 test SMTP\r\n');
+      let buffer = '';
+      let dataStarted = false;
+      socket.on('data', (chunk: string) => {
+        buffer += chunk;
+        const lines = buffer.split('\r\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          if (dataStarted) {
+            if (line === '.') {
+              acceptedData += 1;
+              socket.resetAndDestroy();
+            }
+          } else if (line === 'DATA') {
+            dataStarted = true;
+            socket.write('354 continue\r\n');
+          } else {
+            socket.write('250 OK\r\n');
+          }
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const config = { host: '127.0.0.1', port, secure: false, user: 'test', pass: 'test' };
+    const provider = new SmtpMailProvider(config);
+    try {
+      await expect(provider.send(payload)).rejects.toBeInstanceOf(MailDeliveryUncertainError);
+      expect(acceptedData).toBe(1);
+    } finally {
+      provider.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+    const disconnected = new SmtpMailProvider(config);
+    try {
+      await expect(disconnected.send(payload)).rejects.not.toBeInstanceOf(MailDeliveryUncertainError);
+    } finally {
+      disconnected.close();
+    }
+  });
+
   it('createMailProvider 按配置返回 DryRun / SMTP / AliyunDM 实例', () => {
     expect(createMailProvider(loadAppConfig({ MAIL_PROVIDER: 'dry-run' }))).toBeInstanceOf(
       DryRunMailProvider,
@@ -685,6 +760,9 @@ describe('MailService Outbox 幂等、批量校验、限速、退避与死信重
     expect(second.deduplicated).toBe(true);
     expect(second.message.id).toBe(first.message.id);
     expect(first.message.toEmail).toBe('alice@qq.com');
+    await expect(service.enqueue({
+      idempotencyKey: 'offer:2026-fall:20260001', templateId: 'recruit-offer', toEmail: 'other@qq.com', vars,
+    }, captainActor)).rejects.toMatchObject({ status: 409 });
     expect(rows.size).toBe(1);
   });
 

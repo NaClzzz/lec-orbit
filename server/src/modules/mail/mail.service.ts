@@ -259,6 +259,7 @@ export class MailService {
   private stopping = false;
   private activeDrainPromise: Promise<DispatchBatchReport> | null = null;
   private lastImmediateWakeAt = 0;
+  private lastReceiptWarningAt = 0;
   /** 外发成功但数据库写回 sent 遇瞬断时暂存待补写记录，在下一轮巡检和停机前优先落库，杜绝重发。 */
   private readonly pendingSentWrites = new Map<string, PendingSentWrite>();
 
@@ -267,7 +268,7 @@ export class MailService {
   }
 
   private get leaseSeconds(): number {
-    return Math.max(this.cfg.mail.staleLockSeconds, Math.ceil(this.dispatchBudgetMs / 1000) + 1);
+    return Math.max(this.cfg.mail.staleLockSeconds, Math.ceil((this.dispatchBudgetMs + 15_000) / 1000));
   }
 
   /** 优雅停机：阻止认领新任务并等待在途发信落库。 */
@@ -653,6 +654,9 @@ export class MailService {
       ? mapRawRowToEntity(inserted)
       : await this.mailRepo.findOne({ where: { idempotencyKey: entry.idempotencyKey } });
     if (!existing) throw new Error('幂等键冲突后未查询到原邮件记录');
+    if (existing.templateId !== template.code || existing.toEmail !== entry.toEmail) {
+      throw new ConflictException('幂等键已被其他模板或收件人使用');
+    }
     const result = { deduplicated: !inserted, message: toSummaryDto(existing) };
     if (!result.deduplicated && this.cfg.mail.workerEnabled) {
       this.scheduleImmediateWake();
@@ -713,13 +717,19 @@ export class MailService {
     const { batchId, items } = await this.dataSource.transaction(async (manager) => {
       // 批次合并涵盖共享自定义幂等键和历史批次，串行决定归属，单封发信仍可独立入队。
       await manager.query('SELECT pg_advisory_xact_lock(73910422)');
+      // 前缀末尾固定为 ASCII 冒号，替换为分号即得到 C 排序下此前缀的排他上界。
       const batchRows = await manager.query<Array<{ batch_id: string }>>(
-        `SELECT DISTINCT batch_id FROM mail_messages
-         WHERE batch_id IS NOT NULL AND (
-           batch_id = $1 OR idempotency_key = ANY($2::text[])
-           OR (template_id = $3 AND idempotency_key = $4 || to_email)
-         )`,
-        [stableBatchId, keys, template.code, keyPrefix],
+        `SELECT batch_id FROM mail_messages WHERE batch_id = $1
+         UNION
+         SELECT batch_id FROM mail_messages
+          WHERE batch_id IS NOT NULL AND idempotency_key = ANY($2::text[])
+         UNION
+         SELECT batch_id FROM mail_messages
+          WHERE batch_id IS NOT NULL AND template_id = $3
+            AND idempotency_key COLLATE "C" >= $4 AND idempotency_key COLLATE "C" < $5
+            AND idempotency_key = $4 || to_email
+         LIMIT 2`,
+        [stableBatchId, keys, template.code, keyPrefix, keyPrefix.slice(0, -1) + ';'],
       );
       if (batchRows.length > 1) {
         throw new ConflictException('这些邮件已分属不同批次，请分别提交');
@@ -1002,90 +1012,45 @@ export class MailService {
     return toSummaryDto(mapRawRowToEntity(updated[0]));
   }
 
-  /**
-   * 后台投递主循环（单轮）：
-   * 1. 回收超时失联的 sending 锁；
-   * 2. 计算滑动 1 分钟发送预算，防止触发第三方并发/频率风控；
-   * 3. 使用 PostgreSQL FOR UPDATE SKIP LOCKED 原子认领待发任务（多副本安全），单批数量受租约安全上限约束；
-   * 4. 逐封投递并携带租约围栏（AND status='sending' AND locked_by=$workerId）写回结果；停机时归还未发送任务。
-   */
+  /** 每次只认领即将投递的一封，随后重新核对跨副本限速预算。 */
   async processQueueBatch(): Promise<DispatchBatchReport> {
-    if (this.draining || this.stopping) {
-      return { recoveredStale: 0, claimed: 0, sent: 0, failed: 0, dead: 0 };
-    }
+    const report: DispatchBatchReport = { recoveredStale: 0, claimed: 0, sent: 0, failed: 0, dead: 0 };
+    if (this.draining || this.stopping) return report;
 
     this.draining = true;
-    const run = (async (): Promise<DispatchBatchReport> => {
-      const report: DispatchBatchReport = {
-        recoveredStale: 0,
-        claimed: 0,
-        sent: 0,
-        failed: 0,
-        dead: 0,
-      };
-
-      let claimed: MailMessageEntity[] = [];
-      let nextIndex = 0;
-
+    const run = (async () => {
+      let unstartedId: string | undefined;
       try {
-        // 先补写此前外发成功但因 DB 瞬断未落库的 sent 记录，避免随后被僵死锁回收误判为状态未知
         await this.flushPendingSentWrites();
         if (this.stopping) return report;
 
         report.recoveredStale = await this.recoverStaleLocks();
-        if (this.stopping) return report;
-
-        const remainingBudget = await this.getRemainingMinuteBudget();
-        if (remainingBudget <= 0) {
-          return report;
-        }
-
         const ticksPerMinute = Math.max(1, Math.floor(60_000 / this.cfg.mail.workerIntervalMs));
-        const smoothBatchCap = Math.max(
-          1,
-          Math.ceil(this.cfg.mail.rateLimitPerMinute / ticksPerMinute),
-        );
-        const leaseSafeCap = Math.max(1, Math.floor((this.leaseSeconds * 1000) / this.dispatchBudgetMs));
-        const claimLimit = Math.min(remainingBudget, smoothBatchCap, leaseSafeCap, 20);
+        const tickLimit = Math.min(20, Math.ceil(this.cfg.mail.rateLimitPerMinute / ticksPerMinute));
+        for (let i = 0; i < tickLimit && !this.stopping; i += 1) {
+          const message = await this.claimNextMessage();
+          if (!message) break;
+          report.claimed += 1;
+          unstartedId = message.id;
+          if (this.stopping || !(await this.renewDispatchLease(message.id)) || this.stopping) break;
 
-        const claimStartedAt = Date.now();
-        claimed = await this.claimDueMessages(claimLimit);
-        report.claimed = claimed.length;
-
-        for (let i = 0; i < claimed.length; i += 1) {
-          if (
-            this.stopping ||
-            Date.now() - claimStartedAt + this.dispatchBudgetMs >= this.leaseSeconds * 1000 ||
-            !(await this.renewDispatchLease(claimed[i].id))
-          ) {
-            break;
-          }
-          if (this.stopping) break;
-          nextIndex = i + 1;
-          const outcome = await this.dispatchClaimedMessage(claimed[i]);
-          if (outcome === 'sent') report.sent += 1;
-          else if (outcome === 'dead') report.dead += 1;
-          else report.failed += 1;
+          unstartedId = undefined;
+          const outcome = await this.dispatchClaimedMessage(message);
+          report[outcome] += 1;
         }
-
         return report;
       } finally {
-        // 无论是停机中断还是中途异常，统一将尚未开始外发的剩余已认领邮件归还队列，避免等待 staleLockSeconds
-        if (nextIndex < claimed.length) {
-          const remainingIds = claimed.slice(nextIndex).map((item) => item.id);
+        if (unstartedId) {
           try {
-            await this.releaseClaimedMessages(remainingIds);
-          } catch (releaseErr) {
-            this.logger.warn(
-              `归还未投递邮件锁失败 count=${remainingIds.length} err=${releaseErr instanceof Error ? releaseErr.message : String(releaseErr)}`,
-            );
+            await this.releaseUnstartedMessage(unstartedId);
+          } catch (err) {
+            this.logger.warn(`归还未投递邮件锁失败 id=${unstartedId} err=${err instanceof Error ? err.message : String(err)}`);
           }
         }
         this.draining = false;
         this.activeDrainPromise = null;
       }
     })();
-
     this.activeDrainPromise = run;
     return run;
   }
@@ -1095,11 +1060,11 @@ export class MailService {
     const result = await this.mailRepo
       .createQueryBuilder()
       .update(MailMessageEntity)
-      .set({ lockedAt: () => 'NOW()' })
+      .set({ lockedAt: () => 'clock_timestamp()' })
       .where("id = :id AND status = 'sending' AND locked_by = :workerId", {
         id, workerId: this.workerId,
       })
-      .andWhere("locked_at >= NOW() - (:leaseSeconds * INTERVAL '1 second')", {
+      .andWhere("locked_at >= clock_timestamp() - (:leaseSeconds * INTERVAL '1 second')", {
         leaseSeconds: this.leaseSeconds,
       })
       .returning('id')
@@ -1107,8 +1072,7 @@ export class MailService {
     return (result.raw as Array<{ id: string }>).length > 0;
   }
 
-  private async releaseClaimedMessages(ids: string[]): Promise<void> {
-    if (ids.length === 0) return;
+  private async releaseUnstartedMessage(id: string): Promise<void> {
     await this.mailRepo
       .createQueryBuilder()
       .update(MailMessageEntity)
@@ -1119,8 +1083,8 @@ export class MailService {
         lockedBy: '',
         updatedAt: () => 'NOW()',
       })
-      .where('id IN (:...ids) AND status = :sending AND locked_by = :workerId', {
-        ids,
+      .where('id = :id AND status = :sending AND locked_by = :workerId', {
+        id,
         sending: 'sending',
         workerId: this.workerId,
       })
@@ -1171,12 +1135,16 @@ export class MailService {
         if (await this.writeDeliveredReceipt(pending)) {
           this.pendingSentWrites.delete(id);
           flushed += 1;
-          this.logger.log(`已补偿写回邮件 sent 状态 id=${id} to=${pending.maskedTo}`);
+          this.logger.log(`已处理待补写发信回执 id=${id} to=${pending.maskedTo}`);
         }
       } catch (dbErr) {
-        this.logger.warn(
-          `补偿写回 sent 仍失败，保留待下轮重试 id=${pending.id} err=${dbErr instanceof Error ? dbErr.message : String(dbErr)}`,
-        );
+        const now = Date.now();
+        if (now - this.lastReceiptWarningAt >= 60_000) {
+          this.lastReceiptWarningAt = now;
+          this.logger.warn(
+            `发信回执待补写 count=${this.pendingSentWrites.size} err=${dbErr instanceof Error ? dbErr.message : String(dbErr)}`,
+          );
+        }
       }
     }
     return flushed;
@@ -1208,84 +1176,48 @@ export class MailService {
       where: { id: receipt.id },
       select: { status: true },
     });
-    return existing?.status === 'sent' || existing?.status === 'cancelled';
-  }
-
-  private async getRemainingMinuteBudget(): Promise<number> {
-    const used = await this.mailRepo
-      .createQueryBuilder('m')
-      .where(
-        "(m.status = 'sent' AND m.sent_at >= NOW() - INTERVAL '1 minute') OR m.status = 'sending' OR (m.status IN ('failed', 'dead') AND m.updated_at >= NOW() - INTERVAL '1 minute')",
-      )
-      .getCount();
-    return Math.max(0, this.cfg.mail.rateLimitPerMinute - used);
-  }
-
-  /** 防御性解包 TypeORM PostgresQueryRunner 对原生 UPDATE/DELETE 返回的 [rows, rowCount] 元组。 */
-  private unwrapQueryRows<T>(raw: unknown): T[] {
-    if (!Array.isArray(raw)) return [];
-    if (
-      raw.length === 2 &&
-      Array.isArray(raw[0]) &&
-      (typeof raw[1] === 'number' || raw[1] === null)
-    ) {
-      return raw[0] as T[];
+    if (!existing) {
+      this.logger.error(`已投递邮件的发件箱记录缺失 id=${receipt.id} provider=${receipt.provider}`);
+      return true;
     }
-    return raw as T[];
+    return existing.status === 'sent' || existing.status === 'cancelled';
   }
 
-  private async claimDueMessages(limit: number): Promise<MailMessageEntity[]> {
-    if (limit <= 0) return [];
-    // 使用顶层 SELECT 的写 CTE：PostgreSQL 返回 command='SELECT'，确保 TypeORM PostgresQueryRunner 恒返回平铺 RawMailRow[] 而非 [rows, rowCount] 元组
-    const claimSql = `
-      WITH candidate AS (
-        SELECT id
-        FROM mail_messages
-        WHERE status IN ('pending', 'failed')
-          AND next_retry_at <= NOW()
-        ORDER BY next_retry_at ASC, created_at ASC
-        LIMIT $1
-        FOR UPDATE SKIP LOCKED
-      ),
-      claimed AS (
-        UPDATE mail_messages m
-        SET status = 'sending',
-            locked_at = NOW(),
-            locked_by = $2,
-            attempts = m.attempts + 1,
-            updated_at = NOW()
-        FROM candidate
-        WHERE m.id = candidate.id
-        RETURNING m.*
-      )
-      SELECT * FROM claimed
-    `;
+  private async claimNextMessage(): Promise<MailMessageEntity | null> {
+    return this.dataSource.transaction(async (manager) => {
+      // 跨副本串行计算速率与认领，投递期间不持有该锁。
+      const [lease] = await manager.query<Array<{ locked: boolean }>>(
+        'SELECT pg_try_advisory_xact_lock(73910421) AS locked',
+      );
+      if (!lease?.locked) return null;
+      const used = await manager.getRepository(MailMessageEntity).createQueryBuilder('m')
+        .where(
+          "(m.status = 'sent' AND m.sent_at >= NOW() - INTERVAL '1 minute') OR m.status = 'sending' OR (m.status IN ('failed', 'dead') AND m.updated_at >= NOW() - INTERVAL '1 minute')",
+        )
+        .getCount();
+      if (used >= this.cfg.mail.rateLimitPerMinute) return null;
 
-    // 多副本部署时使用 PostgreSQL 事务级咨询锁串行化“限速计算 + 认领”，防止多副本并发击穿每分钟发信预算
-    if (typeof this.dataSource.transaction === 'function') {
-      const raw = await this.dataSource.transaction(async (manager) => {
-        const lockRes = await manager.query<Array<{ locked: boolean }>>(
-          `SELECT pg_try_advisory_xact_lock(73910421) AS locked`,
-        );
-        if (!lockRes[0]?.locked) {
-          return [];
-        }
-        const used = await manager
-          .getRepository(MailMessageEntity)
-          .createQueryBuilder('m')
-          .where(
-            "(m.status = 'sent' AND m.sent_at >= NOW() - INTERVAL '1 minute') OR m.status = 'sending' OR (m.status IN ('failed', 'dead') AND m.updated_at >= NOW() - INTERVAL '1 minute')",
-          )
-          .getCount();
-        const safeLimit = Math.min(limit, Math.max(0, this.cfg.mail.rateLimitPerMinute - used));
-        if (safeLimit <= 0) return [];
-        return manager.query<RawMailRow[]>(claimSql, [safeLimit, this.workerId]);
-      });
-      return this.unwrapQueryRows<RawMailRow>(raw).map(mapRawRowToEntity);
-    }
-
-    const raw = await this.dataSource.query<RawMailRow[]>(claimSql, [limit, this.workerId]);
-    return this.unwrapQueryRows<RawMailRow>(raw).map(mapRawRowToEntity);
+      // 顶层 SELECT 让 TypeORM 返回行数组，避免原生 UPDATE 的 [rows, rowCount] 结构。
+      const [claimed] = await manager.query<RawMailRow[]>(
+        `WITH candidate AS (
+           SELECT id FROM mail_messages
+           WHERE status IN ('pending', 'failed') AND next_retry_at <= NOW()
+           ORDER BY next_retry_at ASC, created_at ASC
+           LIMIT 1
+           FOR UPDATE SKIP LOCKED
+         ), claimed AS (
+           UPDATE mail_messages m
+           SET status = 'sending', locked_at = clock_timestamp(), locked_by = $1,
+               attempts = m.attempts + 1, updated_at = NOW()
+           FROM candidate
+           WHERE m.id = candidate.id
+           RETURNING m.*
+         )
+         SELECT * FROM claimed`,
+        [this.workerId],
+      );
+      return claimed ? mapRawRowToEntity(claimed) : null;
+    });
   }
 
   private async dispatchClaimedMessage(

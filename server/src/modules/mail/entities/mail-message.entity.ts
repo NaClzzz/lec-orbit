@@ -18,6 +18,7 @@ export type MailMessageStatus =
 @Index('idx_mail_messages_created', ['createdAt'])
 @Index('idx_mail_messages_to_email', ['toEmail', 'createdAt'])
 @Index('idx_mail_messages_sent_recent', ['sentAt'], { where: "status = 'sent'" })
+@Index('idx_mail_messages_batch_key_prefix', { synchronize: false })
 export class MailMessageEntity {
   @PrimaryColumn({ name: 'id', type: 'uuid' })
   id: string;

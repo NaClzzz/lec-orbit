@@ -18,6 +18,25 @@ function toMailboxAddress(email: string, name?: string): string | { name: string
   return { name: cleanName, address: email };
 }
 
+const BEFORE_DATA_COMMAND = /^(?:EHLO|HELO|LHLO|STARTTLS|AUTH|MAIL|RCPT)\b/;
+const CONNECT_FAILURES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH']);
+
+function isUncertainSmtpDelivery(err: unknown): boolean {
+  const failure = err as {
+    code?: string; command?: string; originalCode?: string;
+    timeoutType?: string; responseCode?: number; syscall?: string;
+  } | null;
+  if (!failure || failure.responseCode) return false;
+  if (BEFORE_DATA_COMMAND.test(failure.command ?? '') ||
+      CONNECT_FAILURES.has(failure.originalCode ?? failure.code ?? '') ||
+      failure.syscall === 'connect' || failure.syscall === 'getaddrinfo' ||
+      ['CONNECT_TIMEOUT', 'GREETING_TIMEOUT', 'UPGRADE_TIMEOUT'].includes(failure.timeoutType ?? '')) {
+    return false;
+  }
+  // Nodemailer 会将已发出 DATA 终止符后的断连也标为 CONN。
+  return ['ESOCKET', 'ECONNECTION', 'ETIMEDOUT', 'EABORT'].includes(failure.code ?? '');
+}
+
 /**
  * 标准 SMTP 发信适配器（默认对接阿里云邮件推送 smtpdm.aliyun.com:465 SSL）。
  */
@@ -62,6 +81,7 @@ export class SmtpMailProvider implements MailProvider {
   async send(payload: MailDispatchPayload): Promise<MailDispatchResult> {
     const transporter = this.getTransporter();
     const info = await transporter.sendMail({
+      signal: AbortSignal.timeout(this.dispatchBudgetMs),
       from: toMailboxAddress(payload.fromAddress, payload.fromName),
       to: toMailboxAddress(payload.toEmail, payload.toName),
       ...(payload.replyTo ? { replyTo: payload.replyTo } : {}),
@@ -73,8 +93,7 @@ export class SmtpMailProvider implements MailProvider {
         ...(payload.tagName ? { 'X-LEC-Mail-Tag': payload.tagName } : {}),
       },
     }).catch((err: unknown) => {
-      const failure = err as { code?: string; timeoutType?: string; responseCode?: number } | null;
-      if (!failure?.responseCode && (failure?.code === 'ECONNECTION' || failure?.timeoutType === 'SOCKET_TIMEOUT')) {
+      if (isUncertainSmtpDelivery(err)) {
         throw new MailDeliveryUncertainError('SMTP 连接在确认投递前中断', { cause: err });
       }
       throw err;

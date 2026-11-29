@@ -73,6 +73,7 @@ import { AddTitleAchievementRecords1765100000000 } from './migrations/1765100000
 import { AddMailOutboxTable1765200000000 } from './migrations/1765200000000-AddMailOutboxTable.js';
 import { AddOrbitMemberTestAccountFlag1765300000000 } from './migrations/1765300000000-AddOrbitMemberTestAccountFlag.js';
 import { AddMailTemplatesTable1765400000000 } from './migrations/1765400000000-AddMailTemplatesTable.js';
+import { IndexMailBatchKeys1765500000000 } from './migrations/1765500000000-IndexMailBatchKeys.js';
 
 export const ALL_ENTITIES = [
   OrbitMemberEntity,
@@ -142,6 +143,7 @@ export const ALL_MIGRATIONS = [
   AddMailOutboxTable1765200000000,
   AddOrbitMemberTestAccountFlag1765300000000,
   AddMailTemplatesTable1765400000000,
+  IndexMailBatchKeys1765500000000,
 ];
 
 export function buildTypeOrmOptions(cfg: AppConfig): DataSourceOptions {
