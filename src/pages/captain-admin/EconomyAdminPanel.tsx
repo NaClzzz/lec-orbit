@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button, Dialog, Input, SegmentedControl, Select, Switch, Tag, TextArea } from '@lec-space/liquidglass';
 import type { EconomyAsset, EconomyCredential, EconomyCredentialInput, EconomyIssuedCredential, EconomyOrder, EconomyResolveInput } from '@shared/economy';
 import { EconomyTransferForm } from '@/components/EconomyTransferForm';
+import { getOrbitClient } from '@/services/orbitClient';
 import { orbitServerApi } from '@/services/orbitServerApi';
 import { useOrbitStore } from '@/stores/useOrbitStore';
 import { AdminConfirm, AdminEmpty, AdminQueryState, useAdminAction, useAdminQuery, useOrbitOverlay } from './adminPanelShared';
@@ -67,7 +68,9 @@ function Credentials() {
       onOpenChange={(open) => { if (!open) setIssued(null); }}
       footer={<><Button onClick={() => setIssued(null)}>关闭</Button>
         <Button variant="filled" onClick={() => void action.run(async () => {
-          if (issued.secret) await navigator.clipboard.writeText(issued.secret);
+          if (!issued.secret) return;
+          if (window.orbit) await getOrbitClient().system.copyText(issued.secret);
+          else await navigator.clipboard.writeText(issued.secret);
         }, '复制密钥失败', '密钥已复制')}>复制密钥</Button></>}>
       <code className={styles.phase2Secret}>{issued.secret}</code>
     </Dialog>}

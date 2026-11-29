@@ -154,7 +154,7 @@ export class EconomyGatewayService {
     }
   }
 
-  private async assertTradingCounterparty(manager: EntityManager, userId: string): Promise<void> {
+  async assertTradingCounterparty(userId: string, manager: EntityManager = this.dataSource.manager): Promise<void> {
     const member = await manager.findOne(OrbitMemberEntity, {
       where: { userId },
       select: { username: true, isTestAccount: true },
@@ -194,7 +194,7 @@ export class EconomyGatewayService {
       );
 
       if (input.opponentUserId) {
-        await this.assertTradingCounterparty(manager, input.opponentUserId);
+        await this.assertTradingCounterparty(input.opponentUserId, manager);
       }
 
       // 校验单笔上限（若存在应用专属凭证则取平台与专属上限较小值，否则取平台安全默认值）
@@ -328,11 +328,8 @@ export class EconomyGatewayService {
     // 待应战的公开约战允许任意工作室成员查看详情以确认画押；其余状态仅参与方或队长可见
     const isParticipant = participants.some((p) => p.userId === user.userId);
     const hasDesignatedOpponent = participants.some((p) => p.role === 'opponent');
-    if (
-      !isParticipant &&
-      !user.isCaptain &&
-      !(order.status === 'pending_accept' && !hasDesignatedOpponent)
-    ) {
+    const isPublic = order.status === 'pending_accept' && !hasDesignatedOpponent;
+    if (!isParticipant && (user.isTestAccount || (!user.isCaptain && !isPublic))) {
       throw new ForbiddenException('无权查看该托管单详情');
     }
 
@@ -363,7 +360,7 @@ export class EconomyGatewayService {
         where: { orderId: target.id },
       });
 
-      await this.assertTradingCounterparty(manager, target.creatorUserId);
+      await this.assertTradingCounterparty(target.creatorUserId, manager);
 
       // 懒触发过期检查：过期或 punch_minutes 跨周则立即自动解冻退还发起人
       const expired =
@@ -538,7 +535,7 @@ export class EconomyGatewayService {
     const ec = this.cfg.economy;
 
     const { order, participants, duplicated } = await this.dataSource.transaction(async (manager) => {
-      await this.assertTradingCounterparty(manager, input.toUserId);
+      await this.assertTradingCounterparty(input.toUserId, manager);
       const orderId = input.idempotencyKey?.toLowerCase() ?? randomUUID();
       if (input.idempotencyKey) {
         // 同一幂等键在事务提交前只能由一个请求扣款。

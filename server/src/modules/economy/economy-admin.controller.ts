@@ -49,12 +49,13 @@ export class EconomyAdminController {
     private readonly ledger: EconomyLedgerService,
   ) {}
 
-  private assertWritableCaptain(captain: AuthUser) {
+  private assertProductionCaptain(captain: AuthUser) {
     if (captain.isTestAccount) throw new ForbiddenException('受控测试账号不可管理正式经济数据');
   }
 
   @Get('credentials')
-  async listCredentials() {
+  async listCredentials(@CurrentUser() captain: AuthUser) {
+    this.assertProductionCaptain(captain);
     const items = await this.gateway.listCredentials();
     return { items };
   }
@@ -66,7 +67,7 @@ export class EconomyAdminController {
     @Param('appId') appId: string,
     @Body() rawBody: unknown,
   ) {
-    this.assertWritableCaptain(captain);
+    this.assertProductionCaptain(captain);
     const input = IssueCredentialSchema.parse(rawBody);
     return this.gateway.issueOrRotateCredential(captain, appId.trim(), input);
   }
@@ -74,12 +75,13 @@ export class EconomyAdminController {
   @Delete('apps/:appId/credential')
   @HttpCode(HttpStatus.OK)
   revokeCredential(@CurrentUser() captain: AuthUser, @Param('appId') appId: string) {
-    this.assertWritableCaptain(captain);
+    this.assertProductionCaptain(captain);
     return this.gateway.revokeCredential(appId.trim());
   }
 
   @Get('orders/disputed')
-  async listDisputedOrders() {
+  async listDisputedOrders(@CurrentUser() captain: AuthUser) {
+    this.assertProductionCaptain(captain);
     const items = await this.gateway.listDisputedOrders();
     return { items };
   }
@@ -91,7 +93,7 @@ export class EconomyAdminController {
     @Param('orderId') orderId: string,
     @Body() rawBody: unknown,
   ) {
-    this.assertWritableCaptain(captain);
+    this.assertProductionCaptain(captain);
     const input = AdminResolveOrderSchema.parse(rawBody ?? {});
     return this.gateway.adminResolveOrder(captain, UuidSchema.parse(orderId.trim()), input);
   }
@@ -99,16 +101,17 @@ export class EconomyAdminController {
   @Post('orders/:orderId/refund')
   @HttpCode(HttpStatus.OK)
   forceRefundOrder(@CurrentUser() captain: AuthUser, @Param('orderId') orderId: string, @Body() rawBody: unknown) {
-    this.assertWritableCaptain(captain);
+    this.assertProductionCaptain(captain);
     const body = AdminRefundSchema.parse(rawBody ?? {});
     return this.gateway.adminForceRefund(UuidSchema.parse(orderId.trim()), body.note ?? '');
   }
 
   @Post('grant')
   @HttpCode(HttpStatus.CREATED)
-  grantActivityCoins(@CurrentUser() captain: AuthUser, @Body() rawBody: unknown) {
-    this.assertWritableCaptain(captain);
+  async grantActivityCoins(@CurrentUser() captain: AuthUser, @Body() rawBody: unknown) {
+    this.assertProductionCaptain(captain);
     const input = AdminGrantSchema.parse(rawBody);
+    await this.gateway.assertTradingCounterparty(input.userId);
     return this.ledger.mintCoins({
       userId: input.userId,
       amount: input.amount,
