@@ -1,12 +1,15 @@
-import { json } from '@nestjs/platform-node/body-parser/body-parser.js';
+import type { NestNodeApplication } from '@nestjs/platform-node';
 
-// 2 MiB 的凭证编码为 Base64 后约 2.67 MiB，给 JSON 元数据留出空间。
-const parseLedgerEntry = json({ limit: '3mb' });
-
-export const parseLedgerEntryBody: typeof parseLedgerEntry = (request, response, next) => {
-  const path = request.url?.split('?', 1)[0]?.replace(/\/$/, '');
-  if (request.method === 'POST' && path === '/team-ledger/admin/entries') {
-    return parseLedgerEntry(request, response, next);
-  }
-  return next();
-};
+export function registerLedgerEntryBodyParser(app: NestNodeApplication): void {
+  // 2 MiB 凭证经 Base64 编码后约 2.67 MiB，仅新增流水接口使用较大的 JSON 上限。
+  app.useBodyParser('json', {
+    limit: '3mb',
+    type: (request) => {
+      const path = request.url?.split('?', 1)[0]?.replace(/\/$/, '');
+      const mediaType = request.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase();
+      return request.method === 'POST' && path === '/team-ledger/admin/entries' && mediaType === 'application/json';
+    },
+  });
+  // 注册了定制 JSON parser 后，NodeAdapter 不会再自动注册默认 JSON parser。
+  app.useBodyParser('json');
+}

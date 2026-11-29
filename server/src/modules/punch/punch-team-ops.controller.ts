@@ -397,17 +397,25 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
     @Param('entryId') entryId: string,
     @Body() rawBody: { reason?: string },
   ) {
-    const rec = await this.ledgerRepo.findOne({
-      where: { id: entryId.trim(), teamId: user.teamId },
+    return this.ledgerRepo.manager.transaction(async (manager) => {
+      const repo = manager.getRepository(PunchTeamLedgerEntryEntity);
+      const rec = await repo.findOne({
+        where: { id: entryId.trim(), teamId: user.teamId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!rec) throw new NotFoundException('账本记录不存在');
+      if (rec.status === 'voided') return rec;
+      if (await repo.exists({ where: { teamId: user.teamId, reversalOfEntryId: rec.id, status: 'active' } })) {
+        throw new ConflictException('请先作废该流水的有效冲正记录');
+      }
+      const now = new Date();
+      rec.status = 'voided';
+      rec.voidedAt = now;
+      rec.voidedBy = user.userId;
+      rec.voidReason = rawBody?.reason?.trim() || null;
+      rec.updatedAt = now;
+      return repo.save(rec);
     });
-    if (!rec) throw new NotFoundException('账本记录不存在');
-    const now = new Date();
-    rec.status = 'voided';
-    rec.voidedAt = now;
-    rec.voidedBy = user.userId;
-    rec.voidReason = rawBody?.reason?.trim() || null;
-    rec.updatedAt = now;
-    return this.ledgerRepo.save(rec);
   }
 
   @Post('team-ledger/admin/entries/:entryId/reversal')
@@ -418,43 +426,64 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
     @Body() rawBody: unknown,
   ) {
     const input = ReverseLedgerSchema.parse(rawBody ?? {});
-    const orig = await this.ledgerRepo.findOne({
-      where: { id: entryId.trim(), teamId: user.teamId },
+    return this.ledgerRepo.manager.transaction(async (manager) => {
+      const repo = manager.getRepository(PunchTeamLedgerEntryEntity);
+      const orig = await repo.findOne({
+        where: { id: entryId.trim(), teamId: user.teamId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!orig) throw new NotFoundException('原账本记录不存在');
+      const reversalKey = input.requestKey ?? `original:${orig.id}`;
+      const id = createHash('sha256').update(`reversal:${user.teamId}:${reversalKey}`).digest('hex').slice(0, 24);
+      const note = input.note || `冲正记录 ${orig.id}`;
+      const replay = await repo.findOne({ where: { id, teamId: user.teamId } });
+      if (replay) {
+        if (replay.reversalOfEntryId !== orig.id || replay.note !== note) {
+          throw new ConflictException('请求键已用于不同的冲正流水');
+        }
+        return replay;
+      }
+      if (orig.status !== 'active' || orig.reversalOfEntryId) {
+        throw new ConflictException('仅有效的原始流水可以冲正');
+      }
+      if (await repo.exists({ where: { teamId: user.teamId, reversalOfEntryId: orig.id, status: 'active' } })) {
+        throw new ConflictException('此流水已有有效的冲正记录');
+      }
+      const now = new Date();
+      const rev = repo.create({
+        id,
+        teamId: user.teamId,
+        occurredAt: now,
+        type: orig.type === 'income' ? 'expense' : 'income',
+        status: 'active',
+        amountCents: orig.amountCents,
+        category: orig.category,
+        counterparty: orig.counterparty,
+        note,
+        proofFileName: null,
+        proofFileMimeType: null,
+        proofFileBase64: null,
+        createdBy: user.userId,
+        reversalOfEntryId: orig.id,
+        voidedAt: null,
+        voidedBy: null,
+        voidReason: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      const existing = await this.insertLedgerEntry(rev, repo);
+      if (existing && (existing.reversalOfEntryId !== orig.id || existing.note !== rev.note)) {
+        throw new ConflictException('请求键已用于不同的冲正流水');
+      }
+      return existing ?? rev;
     });
-    if (!orig) throw new NotFoundException('原账本记录不存在');
-    const now = new Date();
-    const reversalKey = input.requestKey ?? `original:${orig.id}`;
-    const id = createHash('sha256').update(`reversal:${user.teamId}:${reversalKey}`).digest('hex').slice(0, 24);
-    const rev = this.ledgerRepo.create({
-      id,
-      teamId: user.teamId,
-      occurredAt: now,
-      type: orig.type === 'income' ? 'expense' : 'income',
-      status: 'active',
-      amountCents: orig.amountCents,
-      category: orig.category,
-      counterparty: orig.counterparty,
-      note: input.note || `冲正记录 ${orig.id}`,
-      proofFileName: null,
-      proofFileMimeType: null,
-      proofFileBase64: null,
-      createdBy: user.userId,
-      reversalOfEntryId: orig.id,
-      voidedAt: null,
-      voidedBy: null,
-      voidReason: null,
-      createdAt: now,
-      updatedAt: now,
-    });
-    const existing = await this.insertLedgerEntry(rev);
-    if (existing && (existing.reversalOfEntryId !== orig.id || existing.note !== rev.note)) {
-      throw new ConflictException('请求键已用于不同的冲正流水');
-    }
-    return existing ?? rev;
   }
 
-  private async insertLedgerEntry(entry: PunchTeamLedgerEntryEntity): Promise<PunchTeamLedgerEntryEntity | null> {
-    const result = await this.ledgerRepo.createQueryBuilder()
+  private async insertLedgerEntry(
+    entry: PunchTeamLedgerEntryEntity,
+    repo = this.ledgerRepo,
+  ): Promise<PunchTeamLedgerEntryEntity | null> {
+    const result = await repo.createQueryBuilder()
       .insert()
       .values(entry)
       .orIgnore()
@@ -462,7 +491,7 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
       .execute();
     if (result.raw.length > 0) return null;
 
-    const existing = await this.ledgerRepo.findOne({ where: { id: entry.id, teamId: entry.teamId } });
+    const existing = await repo.findOne({ where: { id: entry.id, teamId: entry.teamId } });
     if (!existing) throw new ConflictException('账本流水编号已被占用');
     return existing;
   }

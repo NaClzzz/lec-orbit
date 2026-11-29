@@ -1,17 +1,17 @@
 import 'reflect-metadata';
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { Body, Controller, Module, Post, type INestApplication } from '@nestjs/common';
+import { Body, Controller, Module, Post } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { NodeAdapter } from '@nestjs/platform-node';
+import { NodeAdapter, type NestNodeApplication } from '@nestjs/platform-node';
 import { OrbitHttpExceptionFilter } from '../src/common/filters/http-exception.filter.js';
 import { HealthController } from '../src/modules/health/health.controller.js';
 import { EconomyS2SController } from '../src/modules/economy/economy-s2s.controller.js';
 import { EconomyGatewayService } from '../src/modules/economy/economy-gateway.service.js';
 
-import { parseLedgerEntryBody } from '../src/modules/punch/punch-ledger-body.js';
+import { registerLedgerEntryBodyParser } from '../src/modules/punch/punch-ledger-body.js';
 
 describe('NestJS 12 (@nestjs/platform-node) HTTP 与 rawBody 冒烟测试', () => {
-  let app: INestApplication;
+  let app: NestNodeApplication;
   let baseUrl = '';
   let capturedRawBody: Buffer | undefined;
 
@@ -40,11 +40,11 @@ describe('NestJS 12 (@nestjs/platform-node) HTTP 与 rawBody 冒烟测试', () =
   class SmokeModule {}
 
   beforeAll(async () => {
-    app = await NestFactory.create(SmokeModule, new NodeAdapter(), {
+    app = await NestFactory.create<NestNodeApplication>(SmokeModule, new NodeAdapter(), {
       rawBody: true,
       logger: ['error'],
     });
-    app.use(parseLedgerEntryBody);
+    registerLedgerEntryBodyParser(app);
     app.useGlobalFilters(new OrbitHttpExceptionFilter());
     await app.listen(0, '127.0.0.1');
     baseUrl = await app.getUrl();

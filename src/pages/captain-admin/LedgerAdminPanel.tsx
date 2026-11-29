@@ -55,6 +55,9 @@ export function LedgerAdminPanel() {
   const action = useAdminAction();
   const refresh = () => { entries.reload(); summary.reload(); trend.reload(); };
   const rows = trend.data ?? [];
+  const reversedIds = new Set((entries.data ?? [])
+    .filter((entry) => entry.status === 'active' && entry.reversalOfEntryId)
+    .map((entry) => entry.reversalOfEntryId));
   const maximum = Math.max(1, ...rows.map((row) => Math.max(row.incomeCents, row.expenseCents)));
 
   return <div className={surfaceStyles.adminStack}>
@@ -99,8 +102,9 @@ export function LedgerAdminPanel() {
           <td data-label="操作"><div className={surfaceStyles.adminToolbar}>
             {entry.proofFileBase64 && <Button size="small" onClick={() => setProof(entry)}>凭证</Button>}
             {entry.status === 'active' && <>
-              <Button size="small" onClick={() => { setReason(''); setMutation({ entry, kind: 'reversal' }); }}>冲正</Button>
-              <Button size="small" destructive onClick={() => { setReason(''); setMutation({ entry, kind: 'void' }); }}>作废</Button>
+              {!entry.reversalOfEntryId && !reversedIds.has(entry.id) &&
+                <Button size="small" onClick={() => { setReason(''); setMutation({ entry, kind: 'reversal' }); }}>冲正</Button>}
+              <Button size="small" destructive disabled={reversedIds.has(entry.id)} onClick={() => { setReason(''); setMutation({ entry, kind: 'void' }); }}>作废</Button>
             </>}
           </div></td>
         </tr>)}</tbody>
