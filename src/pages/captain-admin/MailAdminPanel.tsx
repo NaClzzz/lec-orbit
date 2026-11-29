@@ -57,6 +57,7 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
   const [topView, setTopView] = useState<MailTopView>('templates');
   const [isTemplateEditorOpen, setIsTemplateEditorOpen] = useState(false);
   const [status, setStatus] = useState<OrbitMailServiceStatus | null>(null);
+  const readOnly = status?.readOnly === true;
   const [counts, setCounts] = useState<OrbitMailStatusCounts | null>(null);
   const [loadingInit, setLoadingInit] = useState(true);
   const [serviceNotice, setServiceNotice] = useState<string | null>(null);
@@ -252,11 +253,13 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
   };
 
   const handleEditTemplateFromCompose = (code: string) => {
+    if (readOnly) return;
     setEditingTemplateCode(code);
     setTopView('templates');
   };
 
   const handleUseTemplateForCompose = (code: string) => {
+    if (readOnly) return;
     setSelectedTemplateCode(code);
     setEditingTemplateCode(null);
     setTopView('compose');
@@ -281,7 +284,7 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
             <div className={styles.statusGroup}>
               <span className={styles.mailCompactTitle}>招新发信</span>
               <SegmentedControl
-                value={topView}
+                value={readOnly ? 'templates' : topView}
                 onValueChange={(v) => {
                   const next = v as MailTopView;
                   setTopView(next);
@@ -297,7 +300,7 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
                     value: 'outbox',
                     label: counts ? `发件箱记录 (${counts.total})` : '发件箱记录',
                   },
-                ]}
+                ].filter((item) => !readOnly || item.value === 'templates')}
               />
 
               <Tag
@@ -345,7 +348,8 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
           </div>
 
           {serviceNotice && <Message tone="info">{serviceNotice}</Message>}
-          {!isLocalTemplateFallback && pendingLocalDrafts.length > 0 && (
+          {readOnly && <Message tone="info">受控测试账号仅可查看及预览邮件模板。发信和发件箱仅对正式队长开放。</Message>}
+          {!readOnly && !isLocalTemplateFallback && pendingLocalDrafts.length > 0 && (
             <Message
               tone="info"
               action={{
@@ -376,7 +380,7 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
         </>
       )}
 
-      {topView === 'compose' && templates.length > 0 && (
+      {!readOnly && topView === 'compose' && templates.length > 0 && (
         <MailComposeView
           templates={templates}
           selectedTemplateCode={selectedTemplateCode}
@@ -390,10 +394,11 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
         />
       )}
 
-      {topView === 'templates' && (
+      {(readOnly || topView === 'templates') && (
         <MailTemplatesView
           templates={templates}
-          editingCode={editingTemplateCode}
+          editingCode={readOnly ? null : editingTemplateCode}
+          readOnly={readOnly}
           isLocalFallback={isLocalTemplateFallback}
           onStartEdit={setEditingTemplateCode}
           onEditorOpenChange={handleTemplateEditorOpenChange}
@@ -403,12 +408,12 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
         />
       )}
 
-      {topView === 'outbox' && (
+      {!readOnly && topView === 'outbox' && (
         <MailOutboxView isLocalFallback={isLocalTemplateFallback} onCountsUpdated={setCounts} />
       )}
 
       <OrbitDialog
-        open={Boolean(overwriteConfirmDrafts)}
+        open={!readOnly && Boolean(overwriteConfirmDrafts)}
         onOpenChange={(open) => {
           if (!open && !migratingDrafts) {
             setOverwriteConfirmDrafts(null);

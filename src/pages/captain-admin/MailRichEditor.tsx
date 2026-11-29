@@ -42,6 +42,7 @@ import {
 import {
   bodyTemplateToEditorHtml,
   editorHtmlToSubjectTemplate,
+  isAbsoluteMailUrl,
   subjectTemplateToEditorHtml,
   type MailTemplateInfoRowDef,
   type MailTemplateVariableDef,
@@ -51,6 +52,7 @@ import {
   createMailInfoRowExtension,
 } from './mailBlockExtensions';
 import { createMailVariableExtension } from './mailVariableExtension';
+import { notifyToast } from '@/services/orbitToast';
 import styles from './CaptainAdmin.module.css';
 
 export interface MailEditorHandle {
@@ -100,6 +102,19 @@ const CLOSED_SLASH: SlashPopupState = {
   y: 0,
   activeIndex: 0,
 };
+
+function insertSlashVariable(editor: Editor | null, from: number, key: string): void {
+  if (!editor || editor.isDestroyed) return;
+  const to = editor.state.selection.from;
+  if (from < 0 || from > to) return;
+  editor.chain().focus().deleteRange({ from, to })
+    .insertContent({ type: 'mailVariable', attrs: { varKey: key } }).run();
+}
+
+function isValidMailLink(href: string): boolean {
+  return /^\{\{\s*[a-zA-Z0-9_]+\s*\}\}$/.test(href) ||
+    isAbsoluteMailUrl(href);
+}
 
 /** 扫描当前光标前文本，识别是否正处于 `{xxx` 或 `/xxx` 变量触发态。 */
 function detectVariableTrigger(editor: Editor): { from: number; query: string } | null {
@@ -298,7 +313,7 @@ export const MailSubjectChipEditor = forwardRef<MailEditorHandle, MailSubjectChi
         attributes: {
           class: styles.ttSubjectProse,
         },
-        handleKeyDown: (view, event) => {
+        handleKeyDown: (_view, event) => {
           const curSlash = slashRef.current;
           if (curSlash.open) {
             const q = curSlash.query.trim().toLowerCase();
@@ -330,13 +345,8 @@ export const MailSubjectChipEditor = forwardRef<MailEditorHandle, MailSubjectChi
             if (event.key === 'Enter' && list.length > 0) {
               event.preventDefault();
               const picked = list[curSlash.activeIndex % list.length];
-              if (picked && editor) {
-                editor
-                  .chain()
-                  .focus()
-                  .deleteRange({ from: curSlash.triggerFrom, to: view.state.selection.from })
-                  .insertContent({ type: 'mailVariable', attrs: { varKey: picked.key } })
-                  .run();
+              if (picked) {
+                insertSlashVariable(editor, curSlash.triggerFrom, picked.key);
                 setSlash(CLOSED_SLASH);
               }
               return true;
@@ -382,7 +392,7 @@ export const MailSubjectChipEditor = forwardRef<MailEditorHandle, MailSubjectChi
 
     // 仅在切换模板时重载编辑器内容
     useEffect(() => {
-      if (!editor) return;
+      if (!editor || editor.isDestroyed) return;
       editor.commands.setContent(subjectTemplateToEditorHtml(value), { emitUpdate: false });
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [templateIdentity, editor]);
@@ -394,7 +404,7 @@ export const MailSubjectChipEditor = forwardRef<MailEditorHandle, MailSubjectChi
       for (const listener of listenersRef.current) {
         listener();
       }
-      if (editor) {
+      if (editor && !editor.isDestroyed) {
         editor.view.dispatch(editor.state.tr.setMeta('refreshVarLabels', true));
       }
     }, [varsFingerprint, editor]);
@@ -418,13 +428,7 @@ export const MailSubjectChipEditor = forwardRef<MailEditorHandle, MailSubjectChi
     }));
 
     const handlePickSlashVar = (varKey: string) => {
-      if (!editor) return;
-      editor
-        .chain()
-        .focus()
-        .deleteRange({ from: slash.triggerFrom, to: editor.state.selection.from })
-        .insertContent({ type: 'mailVariable', attrs: { varKey } })
-        .run();
+      insertSlashVariable(editor, slash.triggerFrom, varKey);
       setSlash(CLOSED_SLASH);
     };
 
@@ -568,6 +572,7 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
         Link.configure({
           openOnClick: false,
           autolink: false,
+          isAllowedUri: isValidMailLink,
           HTMLAttributes: {
             rel: 'noopener noreferrer',
           },
@@ -660,13 +665,8 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
           if ((event.key === 'Enter' || event.key === 'Tab') && list.length > 0) {
             event.preventDefault();
             const picked = list[curSlash.activeIndex % list.length];
-            if (picked && editor) {
-              editor
-                .chain()
-                .focus()
-                .deleteRange({ from: curSlash.triggerFrom, to: view.state.selection.from })
-                .insertContent({ type: 'mailVariable', attrs: { varKey: picked.key } })
-                .run();
+            if (picked) {
+                insertSlashVariable(editor, curSlash.triggerFrom, picked.key);
               setSlash(CLOSED_SLASH);
             }
             return true;
@@ -716,7 +716,7 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
     }, [editor, onEditorReady]);
 
     useEffect(() => {
-      if (!editor) return;
+      if (!editor || editor.isDestroyed) return;
       editor.commands.setContent(bodyTemplateToEditorHtml(value, legacyInfoRows), {
         emitUpdate: false,
       });
@@ -730,7 +730,7 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
       for (const listener of bodyListenersRef.current) {
         listener();
       }
-      if (editor) {
+      if (editor && !editor.isDestroyed) {
         editor.view.dispatch(editor.state.tr.setMeta('refreshVarLabels', true));
       }
     }, [varsFingerprint, editor]);
@@ -798,19 +798,17 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
     }));
 
     const handlePickSlashVar = (varKey: string) => {
-      if (!editor) return;
-      editor
-        .chain()
-        .focus()
-        .deleteRange({ from: slash.triggerFrom, to: editor.state.selection.from })
-        .insertContent({ type: 'mailVariable', attrs: { varKey } })
-        .run();
+      insertSlashVariable(editor, slash.triggerFrom, varKey);
       setSlash(CLOSED_SLASH);
     };
 
     const handleApplyLink = (nextText: string, nextHref: string) => {
-      if (!editor) return;
+      if (!editor || editor.isDestroyed) return;
       const href = nextHref.trim();
+      if (href && !isValidMailLink(href)) {
+        notifyToast({ tone: 'error', title: '请填写完整的 HTTP(S) 链接或链接变量' });
+        return;
+      }
       const label = nextText.trim() || href;
       const { from, to } = linkPopover;
 
@@ -837,7 +835,7 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
     };
 
     const handleUnlink = () => {
-      if (!editor) return;
+      if (!editor || editor.isDestroyed) return;
       const { from, to } = linkPopover;
       editor.chain().focus().setTextSelection({ from, to }).unsetLink().run();
       setLinkPopover(CLOSED_LINK_POPOVER);

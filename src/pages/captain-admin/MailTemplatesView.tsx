@@ -23,6 +23,7 @@ interface MailTemplatesViewProps {
   templates: MailTemplateDefinition[];
   editingCode: string | null;
   isLocalFallback: boolean;
+  readOnly: boolean;
   onStartEdit: (code: string | null) => void;
   onEditorOpenChange?: (open: boolean) => void;
   onUseForCompose: (code: string) => void;
@@ -56,6 +57,7 @@ export function MailTemplatesView({
   templates,
   editingCode,
   isLocalFallback,
+  readOnly,
   onStartEdit,
   onEditorOpenChange,
   onUseForCompose,
@@ -70,6 +72,7 @@ export function MailTemplatesView({
   });
   const [draftSyncVersion, setDraftSyncVersion] = useState(0);
   const [saving, setSaving] = useState(false);
+  const saveInProgress = useRef(false);
   const [deleteTarget, setDeleteTarget] = useState<MailTemplateDefinition | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [selectedListCode, setSelectedListCode] = useState<string>(
@@ -111,7 +114,7 @@ export function MailTemplatesView({
   }, [editingCode, activeEditingTemplate, creatingNew]);
 
 
-  const isEditorOpen = creatingNew || Boolean(activeEditingTemplate);
+  const isEditorOpen = !readOnly && (creatingNew || Boolean(activeEditingTemplate));
 
   // 通知父容器开关沉浸模式（编辑画板打开时隐藏外层多余顶栏与二级侧栏）
   useEffect(() => {
@@ -142,7 +145,7 @@ export function MailTemplatesView({
     const copied = toDraftFromTemplate(tpl);
     setDraft({
       ...copied,
-      code: `${tpl.code}-copy`,
+      code: `${tpl.code.slice(0, 59)}-copy`,
       name: `${tpl.name}（副本）`,
     });
   };
@@ -154,6 +157,7 @@ export function MailTemplatesView({
   };
 
   const handleSave = async () => {
+    if (readOnly || saveInProgress.current) return;
     const trimmedName = draft.name.trim();
     const trimmedSubject = draft.subjectTemplate.trim();
     const trimmedBody = draft.bodyTemplate.trim();
@@ -192,6 +196,7 @@ export function MailTemplatesView({
       return;
     }
 
+    saveInProgress.current = true;
     setSaving(true);
     try {
       const saved = await onSaveTemplate(creatingNew ? 'create' : 'update', targetCode, {
@@ -225,12 +230,13 @@ export function MailTemplatesView({
         description: err instanceof Error ? err.message : '请核对模板编码与字段格式',
       });
     } finally {
+      saveInProgress.current = false;
       setSaving(false);
     }
   };
 
   const handleConfirmDeleteOrReset = async () => {
-    if (!deleteTarget || deleting) return;
+    if (readOnly || !deleteTarget || deleting) return;
     setDeleting(true);
     try {
       await onDeleteOrResetTemplate(deleteTarget.code);
@@ -286,6 +292,7 @@ export function MailTemplatesView({
               variant="filled"
               size="small"
               icon={<Plus size={14} />}
+              disabled={readOnly}
               onClick={openCreateEditor}
             >
               新建模板
@@ -361,6 +368,7 @@ export function MailTemplatesView({
                   variant="filled"
                   size="small"
                   icon={<Send size={13} />}
+                  disabled={readOnly}
                   onClick={() => onUseForCompose(selectedListTemplate.code)}
                 >
                   用它发信
@@ -369,6 +377,7 @@ export function MailTemplatesView({
                   variant="glass"
                   size="small"
                   icon={<PencilLine size={13} />}
+                  disabled={readOnly}
                   onClick={() => openEditEditor(selectedListTemplate)}
                 >
                   画板编辑
@@ -377,6 +386,7 @@ export function MailTemplatesView({
                   variant="glass"
                   size="small"
                   icon={<Copy size={13} />}
+                  disabled={readOnly}
                   onClick={() => openDuplicateEditor(selectedListTemplate)}
                   title="基于此模板复制一份新模板"
                 >
@@ -393,6 +403,7 @@ export function MailTemplatesView({
                         <Trash2 size={13} />
                       )
                     }
+                    disabled={readOnly}
                     onClick={() => setDeleteTarget(selectedListTemplate)}
                   >
                     {selectedListTemplate.isSystem ? '恢复默认' : '删除'}
@@ -411,7 +422,7 @@ export function MailTemplatesView({
       </div>
 
       <OrbitDialog
-        open={Boolean(deleteTarget)}
+        open={!readOnly && Boolean(deleteTarget)}
         onOpenChange={(open) => {
           if (!open && !deleting) setDeleteTarget(null);
         }}

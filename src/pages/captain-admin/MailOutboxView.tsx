@@ -126,7 +126,10 @@ export function MailOutboxView({
 
   useEffect(() => {
     void loadMessages();
+    return () => { reqSeqRef.current += 1; };
   }, [loadMessages]);
+
+  useEffect(() => () => { detailReqSeqRef.current += 1; }, []);
 
   const handleOpenDetail = async (id: string) => {
     const seq = ++detailReqSeqRef.current;
@@ -268,7 +271,7 @@ export function MailOutboxView({
                     >
                       详情
                     </Button>
-                    {msg.retryable && (
+                    {(msg.retryable ?? (msg.status === 'failed' || msg.status === 'dead')) && (
                       <Button
                         variant="filled"
                         size="small"

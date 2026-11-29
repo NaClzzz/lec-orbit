@@ -5,6 +5,10 @@ import { escapeHtml, renderSafeRichBodyHtml, RICH_HTML_BODY_RE, trySafeHttpUrl }
  * - 发信工作台按模板声明的 `variables` 自动渲染极简关键字段，未填项在预览时自动回落 `sample` 示例值，真正做到开箱即所见即所得。
  */
 
+export function isAbsoluteMailUrl(value: string): boolean {
+  return /^https?:\/\//i.test(value) && URL.canParse(value);
+}
+
 export type MailPresetBannerTheme = 'ocean' | 'cobalt' | 'emerald' | 'slate' | 'amber';
 
 /** 支持 5 套官方预设主题，以及自定义 `#RRGGBB` 纯色或 `#RRGGBB,#RRGGBB` 双色渐变。 */

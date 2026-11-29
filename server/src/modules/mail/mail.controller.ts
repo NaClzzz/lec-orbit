@@ -183,8 +183,8 @@ export class MailController {
   }
 
   @Get('status')
-  getStatus() {
-    return this.mailService.getStatus();
+  async getStatus(@CurrentUser() user: AuthUser) {
+    return { ...await this.mailService.getStatus(), readOnly: Boolean(user.isTestAccount) };
   }
 
   @Get('templates')

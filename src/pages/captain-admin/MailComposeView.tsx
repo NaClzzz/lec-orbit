@@ -6,7 +6,7 @@
  * - 右侧常驻零延迟实时预览，未填字段自动以模板示例值展示，批量名单点选任意行即时切换右侧成稿。
  */
 import { OrbitDialog } from '@/components/OrbitDialog';
-import { useEffect, useMemo, useState, type JSX } from 'react';
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import {
   Button,
   Card,
@@ -33,6 +33,7 @@ import {
 } from '@shared/mailBatchParser';
 import {
   buildServerVarsForTemplate,
+  isAbsoluteMailUrl,
   RECIPIENT_NAME_VAR_KEYS,
   renderTemplatePreview,
   resolveMailBannerPaint,
@@ -68,18 +69,21 @@ interface MailComposeViewProps {
   onSentSuccess: () => void;
 }
 
+const shanghaiDateFormatter = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
 function defaultIdempotencyKey(templateCode: string, toEmail: string): string {
-  const datePart = new Date().toISOString().slice(0, 10);
+  const datePart = shanghaiDateFormatter.format(new Date());
   const emailPart = toEmail.trim().toLowerCase() || 'recipient';
   return `${templateCode}:${datePart}:${emailPart}`;
 }
 
 function buildDefaultBatchKey(templateCode: string): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${templateCode}-${y}-${m}-${d}`;
+  return `${templateCode}-${shanghaiDateFormatter.format(new Date())}`;
 }
 
 export function MailComposeView({
@@ -101,17 +105,15 @@ export function MailComposeView({
   const [singleEmail, setSingleEmail] = useState('');
   const [batchRawText, setBatchRawText] = useState('');
   const [selectedBatchIndex, setSelectedBatchIndex] = useState(0);
-  const [batchKey, setBatchKey] = useState(() => buildDefaultBatchKey(selectedTemplateCode));
-  const [batchKeyManuallyEdited, setBatchKeyManuallyEdited] = useState(false);
-
-  // 切换模板时自动更新默认批次幂等前缀（除非用户手动自定义过），杜绝同日换模板群发被误去重
-  useEffect(() => {
-    if (!batchKeyManuallyEdited) {
-      setBatchKey(buildDefaultBatchKey(activeTemplate.code));
-    }
-  }, [activeTemplate.code, batchKeyManuallyEdited]);
+  const [customBatchKey, setCustomBatchKey] = useState<string | null>(null);
+  const batchKey = customBatchKey ?? buildDefaultBatchKey(activeTemplate.code);
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [subjectOverride, setSubjectOverride] = useState('');
+  useEffect(() => {
+    setCustomBatchKey(null);
+    setIdempotencyKey('');
+    setSubjectOverride('');
+  }, [activeTemplate.code]);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   // 按模板 code 分别记住用户已填变量值，切换模板不丢草稿
@@ -123,6 +125,16 @@ export function MailComposeView({
   const [sending, setSending] = useState(false);
   const [activeBatchId, setActiveBatchId] = useState<string | null>(null);
   const [activeBatchCounts, setActiveBatchCounts] = useState<OrbitMailStatusCounts | null>(null);
+  const activeBatchRef = useRef<string | null>(null);
+  const batchRequestSeq = useRef(0);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      batchRequestSeq.current += 1;
+    };
+  }, []);
 
 
   const currentValues = valuesByTemplate[activeTemplate.code] ?? {};
@@ -265,8 +277,11 @@ export function MailComposeView({
         );
 
   const refreshActiveBatch = async (batchId: string) => {
+    if (!mounted.current || activeBatchRef.current !== batchId) return;
+    const sequence = ++batchRequestSeq.current;
     try {
       const res = await orbitServerApi.getMailBatch(batchId);
+      if (sequence !== batchRequestSeq.current || activeBatchRef.current !== batchId) return;
       setActiveBatchCounts(res.counts);
     } catch {
       // 忽略瞬时轮询失败
@@ -298,35 +313,31 @@ export function MailComposeView({
       });
       return;
     }
-    // 发前统一校验必填模板变量与 URL 字段格式（批量模式按每条收件人逐行校验，防止部分行空列触发后端整批 400）
+    const singleVars = buildServerVarsForTemplate(activeTemplate, currentValues, singleName);
+    const batchRecipients = recipientMode === 'batch' ? parsedBatch.validRows.map((row) => ({
+      toEmail: row.email,
+      toName: row.name,
+      subjectOverride: subjectOverride.trim() || undefined,
+      vars: buildServerVarsForTemplate(activeTemplate, currentValues, row.name, row),
+      lineNumber: row.lineNumber,
+    })) : [];
+    const recipients = recipientMode === 'single' ? [{ vars: singleVars, lineNumber: undefined }] : batchRecipients;
+
     const requiredMissing = new Set<string>();
-    for (const def of activeTemplate.variables) {
-      if (RECIPIENT_NAME_VAR_KEYS.has(def.key)) continue;
-      if (def.kind === 'boolean') continue;
-      const rawVal = currentValues[def.key];
-      const strVal = typeof rawVal === 'string' ? rawVal.trim() : '';
-      if (def.kind === 'url' && strVal && !/^https?:\/\//i.test(strVal)) {
-        notifyToast({
-          tone: 'error',
-          title: `链接字段「${def.label}」格式无效`,
-          description: '请填写以 http:// 或 https:// 开头的完整地址。',
-        });
-        return;
-      }
-      if (!def.required) continue;
-      if (recipientMode === 'single') {
-        if (!strVal) requiredMissing.add(def.label);
-      } else if (!strVal) {
-        // 全局未填时，要求每一条有效收件人行都提供了该变量值
-        const missingRow = parsedBatch.validRows.find((row) => {
-          const rowVal =
-            row.mappedVars[def.key] ||
-            (def.batchColumn === 'extra1' ? row.extra1 : def.batchColumn === 'extra2' ? row.extra2 : '');
-          return !rowVal || !rowVal.trim();
-        });
-        if (missingRow) {
-          requiredMissing.add(`${def.label}（第 ${missingRow.lineNumber} 行缺失）`);
+    for (const { vars, lineNumber } of recipients) {
+      for (const def of activeTemplate.variables) {
+        if (def.kind === 'boolean') continue;
+        const value = vars[def.key];
+        const label = lineNumber === undefined ? def.label : `${def.label}（第 ${lineNumber} 行）`;
+        if (def.kind === 'url' && typeof value === 'string' && !isAbsoluteMailUrl(value)) {
+          notifyToast({
+            tone: 'error',
+            title: `链接字段「${label}」格式无效`,
+            description: '请填写以 http:// 或 https:// 开头的完整地址。',
+          });
+          return;
         }
+        if (def.required && !value) requiredMissing.add(label);
       }
     }
     if (requiredMissing.size > 0) {
@@ -341,7 +352,6 @@ export function MailComposeView({
     setSending(true);
     try {
       if (recipientMode === 'single') {
-        const vars = buildServerVarsForTemplate(activeTemplate, currentValues, singleName);
         const resolvedKey =
           idempotencyKey.trim() || defaultIdempotencyKey(activeTemplate.code, singleEmail);
         const res = await orbitServerApi.sendMail({
@@ -350,7 +360,7 @@ export function MailComposeView({
           toEmail: singleEmail.trim(),
           toName: singleName.trim() || undefined,
           subjectOverride: subjectOverride.trim() || undefined,
-          vars,
+          vars: singleVars,
         });
         setConfirmOpen(false);
         notifyToast({
@@ -364,25 +374,19 @@ export function MailComposeView({
         const res = await orbitServerApi.sendMailBatch({
           batchKey: batchKey.trim(),
           templateId: activeTemplate.code,
-          recipients: parsedBatch.validRows.map((row) => ({
-            toEmail: row.email,
-            toName: row.name,
-            subjectOverride: subjectOverride.trim() || undefined,
-            vars: buildServerVarsForTemplate(activeTemplate, currentValues, row.name, {
-              extra1: row.extra1,
-              extra2: row.extra2,
-              mappedVars: row.mappedVars,
-            }),
-          })),
+          recipients: batchRecipients.map(({ lineNumber: _lineNumber, ...recipient }) => recipient),
         });
+        if (!mounted.current) return;
         setConfirmOpen(false);
+        activeBatchRef.current = res.batchId;
+        setActiveBatchCounts(null);
         setActiveBatchId(res.batchId);
         notifyToast({
           tone: res.deduplicated > 0 && res.queued === 0 ? 'info' : 'success',
           title: `批量发信已入队（新入队 ${res.queued} 封，去重跳过 ${res.deduplicated} 封）`,
           description:
             res.deduplicated > 0
-              ? `批次键 ${batchKey.trim()} 命中 ${res.deduplicated} 条历史幂等记录；若需重发请修改批次幂等前缀。`
+              ? `批次键 ${batchKey.trim()} 命中 ${res.deduplicated} 条历史幂等记录。`
               : `批次 ${res.batchId.slice(0, 8)} 正在后台按限速匀速投递。`,
         });
         void refreshActiveBatch(res.batchId);
@@ -786,10 +790,7 @@ export function MailComposeView({
                           variant="fill"
                           placeholder="recruit-2026-fall-offer"
                           value={batchKey}
-                          onValueChange={(v) => {
-                            setBatchKeyManuallyEdited(true);
-                            setBatchKey(v);
-                          }}
+                          onValueChange={setCustomBatchKey}
                         />
                       </label>
                     )}

@@ -320,6 +320,7 @@ export interface OrbitMailStatusCounts {
 }
 
 export interface OrbitMailServiceStatus {
+  readOnly?: boolean;
   provider: string;
   configured: boolean;
   fromAddress: string;
@@ -361,7 +362,7 @@ export interface OrbitMailMessageSummary {
   attempts: number;
   maxAttempts: number;
   lastError: string;
-  retryable: boolean;
+  retryable?: boolean;
   nextRetryAt: string;
   sentAt: string | null;
   createdBy: string;
