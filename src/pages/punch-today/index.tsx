@@ -241,7 +241,10 @@ export function PunchTodayPage(): JSX.Element {
   };
 
   const handleFinishEditMode = () => {
-    saveStoredLayout(storageKey, storedLayout);
+    const snapshot = editSnapshotRef.current;
+    if (!snapshot || JSON.stringify(snapshot) !== JSON.stringify(storedLayout)) {
+      saveStoredLayout(storageKey, storedLayout);
+    }
     editSnapshotRef.current = null;
     dragStateRef.current = null;
     setDragState(null);
@@ -787,8 +790,8 @@ export function PunchTodayPage(): JSX.Element {
     );
     notifyToast({
       tone: 'success',
-      title: `已切换「${preset.name}」排版`,
-      description: preset.description,
+      title: `已预览「${preset.name}」排版`,
+      description: `${preset.description} · 点击「完成布局」保存，误操作可点「取消」还原。`,
     });
   };
 
