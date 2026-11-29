@@ -514,7 +514,7 @@ export function advanceGameState(state: GameState, context: GameContext): void {
       if (week.accelerationAt === undefined) continue;
       if (weekKey > context.week) continue;
       const historical = weekKey < context.week;
-      const endMs = shanghaiDayStartMs(addShanghaiDays(weekKey, 7), 0);
+      const settleUntil = shanghaiDayStartMs(addShanghaiDays(weekKey, 7), 0) + 5 * 3_600_000;
       const session = context.sessions
         ?.filter(
           (item) =>
@@ -524,12 +524,12 @@ export function advanceGameState(state: GameState, context: GameContext): void {
             item.durationSeconds < 18_000 &&
             item.checkOutAt > week.accelerationAt! &&
             item.checkOutAt <= context.now &&
-            (!historical || item.checkOutAt < endMs) &&
+            (!historical || item.checkOutAt < settleUntil) &&
             !(week.boostedSessionIds ?? []).includes(item.id),
         )
         .sort((a, b) => a.checkOutAt - b.checkOutAt || a.id.localeCompare(b.id))[0];
       if (!session) {
-        if (historical) {
+        if (historical && context.now >= settleUntil) {
           delete week.accelerationAt;
           delete week.accelerationHalf;
         }
