@@ -16,21 +16,25 @@ import {
 } from '../src/shared/homeWidgets';
 
 describe('首页自由小组件看板引擎 (homeWidgets)', () => {
-  test('根据窗口宽高动态计算网格行列数', () => {
+  test('根据窗口宽度动态计算列数，且行高恒定协调不被高视口强行拉变形', () => {
     const compact = computeGridMetrics(680, 440);
     expect(compact.cols).toBe(4);
-    expect(compact.rows).toBe(3);
+    expect(compact.cellHeight).toBeGreaterThanOrEqual(122);
+    expect(compact.cellHeight).toBeLessThanOrEqual(148);
 
     const standard = computeGridMetrics(980, 600);
     expect(standard.cols).toBe(6);
-    expect(standard.rows).toBe(4);
+
+    // 同一宽度下，即使把窗口高度拉到极高（1400px），单格行高依然保持恒定，不拉伸小组件
+    const tallSameWidth = computeGridMetrics(980, 1400);
+    expect(tallSameWidth.cols).toBe(standard.cols);
+    expect(tallSameWidth.cellHeight).toBe(standard.cellHeight);
 
     const ultrawide = computeGridMetrics(1680, 920);
     expect(ultrawide.cols).toBeGreaterThanOrEqual(8);
-    expect(ultrawide.rows).toBe(6);
   });
 
-  test('所有官方预设布局在 6×4 标准视口下无重叠且零离屏', () => {
+  test('所有官方预设布局在 6×4 标准视口下无重叠且一屏装下', () => {
     for (const preset of HOME_LAYOUT_PRESETS) {
       const resolved = resolveViewportLayout(
         {
@@ -43,7 +47,7 @@ describe('首页自由小组件看板引擎 (homeWidgets)', () => {
         4,
       );
       expect(resolved.overflowed).toBe(false);
-      expect(resolved.effectiveRows).toBe(4);
+      expect(resolved.usedRows).toBe(4);
 
       for (let i = 0; i < resolved.items.length; i += 1) {
         const a = resolved.items[i]!;
@@ -58,34 +62,33 @@ describe('首页自由小组件看板引擎 (homeWidgets)', () => {
     }
   });
 
-  test('窗口拉窄为 4×6 时执行紧致重排与行尾自动补齐，彻底消灭锯齿空洞', () => {
+  test('窗口缩放（变窄 4 列或变宽 8 列）时严格保持每个组件设定的尺寸不拉伸，仅流式重排并允许跨页', () => {
     const doc = createDefaultHomeLayoutDocument();
-    const narrow = resolveViewportLayout(doc, 4, 6);
-    expect(narrow.overflowed).toBe(false);
-    expect(narrow.usedRows).toBeLessThanOrEqual(5);
+    const expectedSizes = new Map(doc.items.map((item) => [item.id, { w: item.w, h: item.h }]));
 
-    // 验证所有组件严格不重叠、不越界，且总占用格数铺满画布（无锯齿孤儿空洞）
-    let occupiedCells = 0;
+    // 变窄到 4 列：所有组件设定尺寸 100% 保持原样（因为所有默认组件 w <= 3 <= 4），允许自然超过 4 行
+    const narrow = resolveViewportLayout(doc, 4, 4);
+    expect(narrow.usedRows).toBeGreaterThan(4);
+    expect(narrow.overflowed).toBe(true);
     for (let i = 0; i < narrow.items.length; i += 1) {
       const a = narrow.items[i]!;
+      expect({ w: a.w, h: a.h }).toEqual(expectedSizes.get(a.id)!);
       expect(a.x + a.w).toBeLessThanOrEqual(4);
-      occupiedCells += a.w * a.h;
       for (let j = i + 1; j < narrow.items.length; j += 1) {
         expect(rectsOverlap(a, narrow.items[j]!)).toBe(false);
       }
     }
-    expect(occupiedCells).toBe(4 * narrow.usedRows);
-  });
 
-  test('窗口拉宽为 8×4 时按比例自适应放大铺满全屏，不会全挤在左上角', () => {
-    const doc = createDefaultHomeLayoutDocument();
+    // 变宽到 8 列：同样严格保持用户设定的 w × h，绝不擅自拉伸组件大小
     const wide = resolveViewportLayout(doc, 8, 4);
-    expect(wide.overflowed).toBe(false);
-
-    const maxRight = Math.max(...wide.items.map((item) => item.x + item.w));
-    expect(maxRight).toBe(8);
-    const totalArea = wide.items.reduce((sum, item) => sum + item.w * item.h, 0);
-    expect(totalArea).toBe(8 * wide.usedRows);
+    for (let i = 0; i < wide.items.length; i += 1) {
+      const a = wide.items[i]!;
+      expect({ w: a.w, h: a.h }).toEqual(expectedSizes.get(a.id)!);
+      expect(a.x + a.w).toBeLessThanOrEqual(8);
+      for (let j = i + 1; j < wide.items.length; j += 1) {
+        expect(rectsOverlap(a, wide.items[j]!)).toBe(false);
+      }
+    }
   });
 
   test('必选组件（专注打卡、本周值日生）不可删除且清洗时自动补回', () => {
@@ -106,30 +109,31 @@ describe('首页自由小组件看板引擎 (homeWidgets)', () => {
     expect(repaired.some((item) => item.id === 'duty-roster')).toBe(true);
   });
 
-  test('拖拽换位支持智能互换且不重叠', () => {
-    const moved = moveHomeWidget(DEFAULT_HOME_LAYOUT, 'studio-presence', 3, 2, 6, 4);
-    expect(moved.ok).toBe(true);
-    const presence = moved.items.find((i) => i.id === 'studio-presence')!;
-    const agenda = moved.items.find((i) => i.id === 'today-agenda')!;
-    expect(presence.x).toBe(3);
-    expect(presence.y).toBe(2);
-    expect(agenda.x).toBe(0);
-    expect(agenda.y).toBe(2);
-  });
-
-  test('调整大小会遵守组件边界并在空位不足时拒绝撑爆视口', () => {
-    const blocked = resizeHomeWidget(DEFAULT_HOME_LAYOUT, 'punch-timer', 4, 2, 6, 4);
-    expect(blocked.ok).toBe(false);
-
-    const expanded = resizeHomeWidget(DEFAULT_HOME_LAYOUT, 'punch-timer', 4, 2, 8, 4);
-    expect(expanded.ok).toBe(true);
-    const punch = expanded.items.find((i) => i.id === 'punch-timer')!;
+  test('编辑态支持拖到下方跨页新行、无阻挡放大组件与无限添加小组件', () => {
+    // 1) 在 6 列满载 4 行的布局下，直接把打卡卡放大到 4×2：邻近组件自动顺滑向下避让，不再拒绝
+    const resized = resizeHomeWidget(DEFAULT_HOME_LAYOUT, 'punch-timer', 4, 2, 6);
+    expect(resized.ok).toBe(true);
+    const punch = resized.items.find((i) => i.id === 'punch-timer')!;
     expect(punch.w).toBe(4);
     expect(punch.h).toBe(2);
+
+    // 2) 直接把任意组件拖到第 5 行（超过首屏 4 行）
+    const movedDown = moveHomeWidget(DEFAULT_HOME_LAYOUT, 'team-points', 0, 5, 6);
+    expect(movedDown.ok).toBe(true);
+    const pts = movedDown.items.find((i) => i.id === 'team-points')!;
+    expect(pts.y).toBe(5);
+
+    // 3) 即使 6×4 已铺满，点击添加「今日课表」也直接成功并自动排到下方新行
+    const added = addHomeWidget(DEFAULT_HOME_LAYOUT, 'today-courses', 6);
+    expect(added.ok).toBe(true);
+    const courseWidget = added.items.find((i) => i.id === 'today-courses')!;
+    expect(courseWidget.w).toBe(3);
+    expect(courseWidget.h).toBe(2);
+    expect(courseWidget.y).toBeGreaterThanOrEqual(4);
   });
 
   test('大屏布局缩到小窗无损重排，拉回大屏后原样恢复', () => {
-    const wideAdd = addHomeWidget(DEFAULT_HOME_LAYOUT, 'today-courses', 8, 4);
+    const wideAdd = addHomeWidget(DEFAULT_HOME_LAYOUT, 'today-courses', 8);
     expect(wideAdd.ok).toBe(true);
 
     const wideDoc: HomeLayoutDocument = {
@@ -140,7 +144,6 @@ describe('首页自由小组件看板引擎 (homeWidgets)', () => {
     };
     const snapshotBefore: HomeWidgetPlacement[] = wideDoc.items.map((i) => ({ ...i }));
 
-    // 缩到 4×3 紧凑窗口：不重叠、不丢失组件、原数据不被修改
     const compactResolved = resolveViewportLayout(wideDoc, 4, 3);
     expect(compactResolved.items.length).toBe(wideDoc.items.length);
     for (let i = 0; i < compactResolved.items.length; i += 1) {
@@ -152,7 +155,7 @@ describe('首页自由小组件看板引擎 (homeWidgets)', () => {
     }
     expect(wideDoc.items).toEqual(snapshotBefore);
 
-    // 拉回 8×4 原尺寸：100% 恢复原坐标
+    // 拉回 8 列原尺寸：100% 恢复原坐标
     const restored = resolveViewportLayout(wideDoc, 8, 4);
     expect(restored.items).toEqual(
       [...snapshotBefore].sort((a, b) => a.y - b.y || a.x - b.x),

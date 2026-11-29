@@ -1,9 +1,9 @@
 /**
  * Orbit「今日专注」自由小组件看板领域引擎（纯函数，零 React/DOM 耦合）：
  * - 定义 9 类首页小组件的元数据、必选锁定策略与合法尺寸范围
- * - 根据软件窗口画布尺寸动态计算网格规格（cols × rows）与单元像素尺寸
- * - 提供「比例自适应 + Top-Left 紧致打包 + 行尾空洞自动补齐」的响应式视口投影，
- *   确保窗口任意拉宽、拉窄、拉高时组件饱满规整、不出现锯齿空洞，且拉回原尺寸无损恢复
+ * - 根据软件窗口宽度动态计算列数与恒定舒适单元高宽（不随窗口拉伸而拉变形小组件）
+ * - 窗口缩放时严格保持用户设定的组件大小 (w × h)，仅对位置做紧致流式自适应重排，允许超过一页纵向滚动
+ * - 编辑态拖拽换位、跨格缩放与添加小组件均支持自动避让并向下延展，不再被单页高度卡死
  */
 
 export type HomeWidgetId =
@@ -51,7 +51,7 @@ export interface HomeWidgetPlacement {
   h: number;
 }
 
-/** 持久化布局文档：记录用户编排时的基准网格规格，供窗口缩放时按比例自适应投影。 */
+/** 持久化布局文档：记录用户编排时的基准列数，供窗口变化时判断是否需要流式重排。 */
 export interface HomeLayoutDocument {
   version: number;
   baseCols: number;
@@ -61,19 +61,22 @@ export interface HomeLayoutDocument {
 
 export interface HomeGridMetrics {
   cols: number;
+  /** 当前一屏可视区大约可完整容纳的行数（仅供参考与编辑态最少空槽数，不限制总行数） */
   rows: number;
   gap: number;
   cellWidth: number;
+  /** 恒定舒适行高（与单元宽度保持协调比例，不因窗口拉高而把小组件拉变形） */
   cellHeight: number;
 }
 
 export interface ResolvedViewportLayout {
   items: HomeWidgetPlacement[];
   cols: number;
-  /** 卡片实际占用的最大行高（日常浏览态据此等分撑满视口高度，杜绝底部大白块） */
+  /** 所有小组件实际占用的总行数 */
   usedRows: number;
-  /** 画布总行数：常规等于视口 rows，极小窗口塞不下时按需向下扩行兜底 */
+  /** 有效展示行数（至少不小于当前一屏可视行数） */
   effectiveRows: number;
+  /** 是否超出单屏高度（超出时画布平滑纵向滚动） */
   overflowed: boolean;
 }
 
@@ -91,13 +94,15 @@ export const HOME_GRID_GAP = 12;
 export const HOME_GRID_MIN_COLS = 4;
 export const HOME_GRID_MAX_COLS = 10;
 export const HOME_GRID_MIN_ROWS = 3;
-export const HOME_GRID_MAX_ROWS = 6;
+export const HOME_GRID_MAX_ROWS = 40;
 export const DEFAULT_BASE_COLS = 6;
 export const DEFAULT_BASE_ROWS = 4;
 
-/** 目标单元基准宽高（px）：窗口拉伸时据此自动增减格子数量，保证每格视觉密度恒定舒适。 */
+/** 目标单元基准宽（px）与行高夹紧区间：保证在窄窗/标准窗/超宽屏下每格比例都精致稳定。 */
 const TARGET_CELL_WIDTH = 152;
-const TARGET_CELL_HEIGHT = 136;
+const MIN_CELL_HEIGHT = 122;
+const MAX_CELL_HEIGHT = 148;
+const CELL_ASPECT_RATIO = 0.86;
 
 export const HOME_WIDGET_CATALOG: Record<HomeWidgetId, HomeWidgetDefinition> = {
   'punch-timer': {
@@ -333,8 +338,10 @@ export function isHomeWidgetId(value: unknown): value is HomeWidgetId {
 }
 
 /**
- * 根据当前画布容器的真实可用宽高动态计算网格列数、行数与每格像素大小。
- * 窗口越小网格越紧凑（下限 4×3），窗口越宽越大则自动扩展更多格子（上限 10×6）。
+ * 根据当前画布容器的真实宽高计算列数与每格尺寸：
+ * - 列数随窗口宽度动态伸缩（4 ~ 10 列）；
+ * - 行高依据单元宽度按恒定比例计算（122 ~ 148px），不再随视口高度强行拉长变形，
+ *   确保用户在任意窗口尺寸下看到的每个小组件比例一致、舒适耐看。
  */
 export function computeGridMetrics(
   width: number,
@@ -349,14 +356,12 @@ export function computeGridMetrics(
     HOME_GRID_MIN_COLS,
     HOME_GRID_MAX_COLS,
   );
-  const rows = clamp(
-    Math.floor((safeHeight + gap) / (TARGET_CELL_HEIGHT + gap)),
+  const cellWidth = Math.max(104, (safeWidth - gap * (cols - 1)) / cols);
+  const cellHeight = clamp(Math.round(cellWidth * CELL_ASPECT_RATIO), MIN_CELL_HEIGHT, MAX_CELL_HEIGHT);
+  const rows = Math.max(
     HOME_GRID_MIN_ROWS,
-    HOME_GRID_MAX_ROWS,
+    Math.floor((safeHeight + gap) / (cellHeight + gap)),
   );
-
-  const cellWidth = Math.max(88, (safeWidth - gap * (cols - 1)) / cols);
-  const cellHeight = Math.max(96, (safeHeight - gap * (rows - 1)) / rows);
 
   return { cols, rows, gap, cellWidth, cellHeight };
 }
@@ -369,12 +374,12 @@ export function rectsOverlap(
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
-function isWithinBounds(
+function isWithinHorizontalBounds(
   rect: Pick<HomeWidgetPlacement, 'x' | 'y' | 'w' | 'h'>,
   cols: number,
-  rows: number,
+  maxRows: number = HOME_GRID_MAX_ROWS,
 ): boolean {
-  return rect.x >= 0 && rect.y >= 0 && rect.x + rect.w <= cols && rect.y + rect.h <= rows;
+  return rect.x >= 0 && rect.y >= 0 && rect.x + rect.w <= cols && rect.y + rect.h <= maxRows;
 }
 
 function hasAnyOverlap(
@@ -385,19 +390,19 @@ function hasAnyOverlap(
 }
 
 /**
- * 扫描网格寻找第一个空闲位置（按行优先、从左到右 Top-Left 重力紧致排布），
- * 避免窗口变窄重排时组件偏向一侧造成锯齿大空洞。
+ * 扫描网格寻找第一个空闲位置（按行优先、从左到右 Top-Left 流式紧致排布），
+ * 保持组件设定尺寸不拉伸，自动顺延到下方新行。
  */
 function findFirstTopLeftSlot(
   w: number,
   h: number,
   placed: readonly HomeWidgetPlacement[],
   cols: number,
-  maxSearchRows = 32,
+  maxSearchRows = HOME_GRID_MAX_ROWS,
 ): { x: number; y: number } {
   const safeW = clamp(w, 1, cols);
   const maxStartX = Math.max(0, cols - safeW);
-  for (let y = 0; y < maxSearchRows; y += 1) {
+  for (let y = 0; y <= Math.max(0, maxSearchRows - h); y += 1) {
     for (let x = 0; x <= maxStartX; x += 1) {
       if (!hasAnyOverlap({ x, y, w: safeW, h }, placed)) {
         return { x, y };
@@ -409,111 +414,53 @@ function findFirstTopLeftSlot(
 }
 
 /**
- * 在指定网格范围内，寻找距离期望坐标 `(preferX, preferY)` 最近的合法空位。
+ * 寻找距离期望坐标 `(preferX, preferY)` 最近的合法空位（允许向下延展超过一页）。
  */
 export function findNearestAvailableSlot(
   w: number,
   h: number,
   placed: readonly HomeWidgetPlacement[],
   cols: number,
-  rows: number,
   preferX = 0,
   preferY = 0,
-  allowExtendRows = false,
-): { x: number; y: number } | null {
+  maxRows: number = HOME_GRID_MAX_ROWS,
+): { x: number; y: number } {
   const safeW = clamp(w, 1, cols);
   const maxStartX = Math.max(0, cols - safeW);
+  const currentMaxY = placed.reduce((acc, item) => Math.max(acc, item.y + item.h), 0);
+  const searchLimitY = Math.min(Math.max(0, maxRows - h), Math.max(preferY + 4, currentMaxY + 2));
 
   let best: { x: number; y: number; dist: number } | null = null;
-  const maxStartY = rows - h;
-
-  if (maxStartY >= 0) {
-    for (let y = 0; y <= maxStartY; y += 1) {
-      for (let x = 0; x <= maxStartX; x += 1) {
-        if (!hasAnyOverlap({ x, y, w: safeW, h }, placed)) {
-          const dist = Math.abs(x - preferX) + Math.abs(y - preferY) * 1.15;
-          if (
-            !best ||
-            dist < best.dist ||
-            (dist === best.dist && (y < best.y || (y === best.y && x < best.x)))
-          ) {
-            best = { x, y, dist };
-          }
+  for (let y = 0; y <= searchLimitY; y += 1) {
+    for (let x = 0; x <= maxStartX; x += 1) {
+      if (!hasAnyOverlap({ x, y, w: safeW, h }, placed)) {
+        const dist = Math.abs(x - preferX) + Math.abs(y - preferY) * 1.15;
+        if (
+          !best ||
+          dist < best.dist ||
+          (dist === best.dist && (y < best.y || (y === best.y && x < best.x)))
+        ) {
+          best = { x, y, dist };
         }
       }
     }
   }
 
   if (best) return { x: best.x, y: best.y };
-  if (!allowExtendRows) return null;
-
-  return findFirstTopLeftSlot(safeW, h, placed, cols, Math.max(rows + 24, 32));
+  return findFirstTopLeftSlot(safeW, h, placed, cols, maxRows);
 }
 
 /**
- * 行尾与纵向空洞自动补齐：
- * 当窗口尺寸变化触发响应式重排后：
- * 1) 横向：若某卡片右侧紧邻的格子在其完整高度区间内为空且未达 maxW，自动向右延展填满孤儿空洞；
- * 2) 纵向：若某卡片正下方在 usedRows 范围内的整段宽度为空且未达 maxH，自动向下延展对齐底边，
- *    使窄窗/宽窗下的 Bento 看板四边齐整、零锯齿空洞。
- */
-function expandTrailingGaps(
-  items: HomeWidgetPlacement[],
-  cols: number,
-): HomeWidgetPlacement[] {
-  const next = items.map((item) => ({ ...item }));
-
-  // 1) 横向补齐：从右往左优先延展靠右卡片吃掉行尾空隙
-  const horizOrder = next
-    .map((item, idx) => ({ idx, x: item.x, y: item.y }))
-    .sort((a, b) => a.y - b.y || b.x - a.x);
-
-  for (const entry of horizOrder) {
-    const cur = next[entry.idx]!;
-    const def = HOME_WIDGET_CATALOG[cur.id];
-    const maxAllowedW = Math.min(def.maxW, cols - cur.x);
-    while (cur.w < maxAllowedW) {
-      const probe = { x: cur.x + cur.w, y: cur.y, w: 1, h: cur.h };
-      const blocked = next.some((other, i) => i !== entry.idx && rectsOverlap(probe, other));
-      if (blocked) break;
-      cur.w += 1;
-    }
-  }
-
-  // 2) 纵向补齐（不超出当前 usedRows）：从下往上让靠底卡片自然向下对齐，消灭阶梯状底部空洞
-  const usedRows = next.reduce((acc, item) => Math.max(acc, item.y + item.h), 0);
-  const vertOrder = next
-    .map((item, idx) => ({ idx, bottom: item.y + item.h, x: item.x }))
-    .sort((a, b) => b.bottom - a.bottom || a.x - b.x);
-
-  for (const entry of vertOrder) {
-    const cur = next[entry.idx]!;
-    const def = HOME_WIDGET_CATALOG[cur.id];
-    const maxAllowedH = Math.min(def.maxH, usedRows - cur.y);
-    while (cur.h < maxAllowedH) {
-      const probe = { x: cur.x, y: cur.y + cur.h, w: cur.w, h: 1 };
-      const blocked = next.some((other, i) => i !== entry.idx && rectsOverlap(probe, other));
-      if (blocked) break;
-      cur.h += 1;
-    }
-  }
-
-  return next;
-}
-
-/**
- * 将用户持久化的布局文档无损投影到当前窗口的 `(cols, rows)` 网格中：
- * - 绝不修改原始布局文档；
- * - 若当前列数等于用户编排时的基准列数且所有卡片均在当前视口内无冲突，100% 保持用户原始坐标与留白；
- * - 若窗口宽度变化导致列数改变（变窄如 4 列，或拉宽如 8 列），执行：
- *   1) 按 `cols / baseCols` 比例自适应缩放组件宽度；
- *   2) Top-Left 紧致重力打包（彻底消灭左侧/中间锯齿空洞）；
- *   3) 行尾空洞自动补齐（向右延展吞掉孤儿空白格）。
+ * 将用户持久化的布局文档无损投影到当前窗口的 `cols` 列网格中：
+ * - 严格保持每个小组件用户设定的 `(w, h)`，绝不擅自拉伸或缩放组件尺寸（仅在 `w > cols` 时做兜底夹紧）；
+ * - 若当前列数等于用户编排时的基准列数且无冲突，100% 保持原坐标（支持多页）；
+ * - 若窗口宽度变化导致列数改变，则按阅读顺序（y 优先、再 x）执行 Top-Left 流式自适应重排，
+ *   自然折行或补位，绝不篡改组件大小；拉回原列数时无损恢复原排布。
  */
 export function resolveViewportLayout(
   input: HomeLayoutDocument | readonly HomeWidgetPlacement[],
   cols: number,
-  rows: number,
+  visibleRows: number,
 ): ResolvedViewportLayout {
   const doc: HomeLayoutDocument = Array.isArray(input)
     ? {
@@ -526,70 +473,62 @@ export function resolveViewportLayout(
 
   const ordered = [...doc.items].sort((a, b) => a.y - b.y || a.x - b.x);
 
-  // 情况 A：列数与基准一致，优先 100% 尊重用户原坐标（含用户刻意留出的空位）
+  // 情况 A：列数与用户编排时的基准列数一致 → 100% 原样保持用户坐标与组件尺寸（允许超过一页）
   if (cols === doc.baseCols) {
     const exactPlaced: HomeWidgetPlacement[] = [];
-    let allFit = true;
+    let allValid = true;
     for (const item of ordered) {
       const def = HOME_WIDGET_CATALOG[item.id];
       if (!def) continue;
       const w = clamp(item.w, Math.min(def.minW, cols), Math.min(def.maxW, cols));
-      const h = clamp(item.h, def.minH, Math.min(def.maxH, Math.max(rows, def.minH)));
+      const h = clamp(item.h, def.minH, def.maxH);
       const direct: HomeWidgetPlacement = { id: item.id, x: item.x, y: item.y, w, h };
-      if (isWithinBounds(direct, cols, rows) && !hasAnyOverlap(direct, exactPlaced)) {
+      if (isWithinHorizontalBounds(direct, cols) && !hasAnyOverlap(direct, exactPlaced)) {
         exactPlaced.push(direct);
       } else {
-        allFit = false;
+        allValid = false;
         break;
       }
     }
-    if (allFit) {
+    if (allValid) {
       const usedRows = Math.max(1, exactPlaced.reduce((acc, item) => Math.max(acc, item.y + item.h), 0));
       return {
         items: exactPlaced,
         cols,
         usedRows,
-        effectiveRows: Math.max(rows, usedRows),
-        overflowed: usedRows > rows,
+        effectiveRows: Math.max(visibleRows, usedRows),
+        overflowed: usedRows > visibleRows,
       };
     }
   }
 
-  // 情况 B：窗口宽高发生变化 → 按宽度比例自适应 + Top-Left 紧致重力打包 + 行尾自动补齐
-  const scaleX = cols / Math.max(1, doc.baseCols);
-  const packed: HomeWidgetPlacement[] = [];
-
+  // 情况 B：窗口列数发生变化 → 保持每个小组件用户设定的 (w, h) 不拉伸，仅按新列数做流式紧凑重排
+  const reflowed: HomeWidgetPlacement[] = [];
   for (const item of ordered) {
     const def = HOME_WIDGET_CATALOG[item.id];
     if (!def) continue;
 
-    // 宽度按窗口列数比例弹性缩放，保持每个组件在不同屏幕下的视觉占比稳定
-    const proportionalW = Math.round(item.w * scaleX);
-    const w = clamp(proportionalW, Math.min(def.minW, cols), Math.min(def.maxW, cols));
-    // 高度保持紧凑舒适，极矮窗口时自动夹紧到当前可视行数
-    const h = clamp(item.h, Math.min(def.minH, rows), Math.min(def.maxH, Math.max(rows, def.minH)));
-
-    const slot = findFirstTopLeftSlot(w, h, packed, cols);
-    packed.push({ id: item.id, x: slot.x, y: slot.y, w, h });
+    // 严格保持用户设定尺寸，仅在极窄窗口单组件宽于总列数时最小限度夹紧到 cols
+    const w = clamp(item.w, Math.min(def.minW, cols), Math.min(def.maxW, cols));
+    const h = clamp(item.h, def.minH, def.maxH);
+    const slot = findFirstTopLeftSlot(w, h, reflowed, cols);
+    reflowed.push({ id: item.id, x: slot.x, y: slot.y, w, h });
   }
 
-  const balanced = expandTrailingGaps(packed, cols);
-  const usedRows = Math.max(1, balanced.reduce((acc, item) => Math.max(acc, item.y + item.h), 0));
-  const effectiveRows = Math.max(rows, usedRows);
-
+  const usedRows = Math.max(1, reflowed.reduce((acc, item) => Math.max(acc, item.y + item.h), 0));
   return {
-    items: balanced,
+    items: reflowed,
     cols,
     usedRows,
-    effectiveRows,
-    overflowed: usedRows > rows,
+    effectiveRows: Math.max(visibleRows, usedRows),
+    overflowed: usedRows > visibleRows,
   };
 }
 
 /**
- * 清洗并兜底持久化布局（同时兼容 v1 纯数组和 v2 HomeLayoutDocument）：
+ * 清洗并兜底持久化布局：
  * - 去重、过滤未知 ID、按定义范围修正 w/h；
- * - 强制补回任何缺失的核心必选组件（如打卡计时、本周值日生）。
+ * - 强制补回任何缺失的核心必选组件（专注打卡、本周值日生）。
  */
 export function sanitizeHomeLayout(rawItems: unknown): HomeWidgetPlacement[] {
   const seen = new Set<HomeWidgetId>();
@@ -633,7 +572,6 @@ export function sanitizeHomeLayout(rawItems: unknown): HomeWidgetPlacement[] {
     return DEFAULT_HOME_LAYOUT.map((item) => ({ ...item }));
   }
 
-  // 确保必选组件永远存在（即使外部手工篡改了 localStorage）
   for (const def of HOME_WIDGET_LIST) {
     if (!def.required || seen.has(def.id)) continue;
     const cols = Math.max(DEFAULT_BASE_COLS, ...cleaned.map((item) => item.x + item.w));
@@ -691,17 +629,18 @@ export function sanitizeHomeLayoutDocument(raw: unknown): HomeLayoutDocument {
 }
 
 /**
- * 在编辑态中，将指定组件放置到新矩形 `nextRect`，并对被碰撞组件执行智能互换/避让。
- * 所有组件都能留在当前 `(cols, rows)` 单屏内时返回新布局；否则返回 null 表示当前空位不足。
+ * 编辑态智能放置与跨页自动避让：
+ * - 允许目标矩形或被撞避让的组件自然延展超过一页（上限 HOME_GRID_MAX_ROWS）；
+ * - 若仅撞到 1 个组件且能塞进原位置，优先丝滑对调；否则为被撞组件寻找最近空位（支持向下顺延）。
  */
 function placeWithSmartRelocate(
   items: readonly HomeWidgetPlacement[],
   targetId: HomeWidgetId,
   nextRect: HomeWidgetPlacement,
   cols: number,
-  rows: number,
+  maxRows: number = HOME_GRID_MAX_ROWS,
 ): HomeWidgetPlacement[] | null {
-  if (!isWithinBounds(nextRect, cols, rows)) return null;
+  if (!isWithinHorizontalBounds(nextRect, cols, maxRows)) return null;
 
   const original = items.find((item) => item.id === targetId);
   if (!original) return null;
@@ -722,27 +661,24 @@ function placeWithSmartRelocate(
     return untouched;
   }
 
-  // 优先尝试单组件互换：如果只有一个被撞组件且刚好塞得进原位置，直接丝滑对调
+  // 单组件碰撞：优先尝试丝滑互换
   if (displaced.length === 1) {
     const other = displaced[0]!;
     const swapped: HomeWidgetPlacement = {
       ...other,
       x: clamp(original.x, 0, Math.max(0, cols - other.w)),
-      y: clamp(original.y, 0, Math.max(0, rows - other.h)),
+      y: Math.max(0, original.y),
     };
-    if (isWithinBounds(swapped, cols, rows) && !hasAnyOverlap(swapped, untouched)) {
+    if (isWithinHorizontalBounds(swapped, cols, maxRows) && !hasAnyOverlap(swapped, untouched)) {
       return [...untouched, swapped];
     }
   }
 
-  // 通用避让：为所有被撞组件寻找离原位置最近的空位，要求全部留在当前视口内（不撑出离屏滚动）
+  // 通用避让：允许顺延到下方新行，保证拖拽与缩放永远丝滑不卡死
   const placed = [...untouched];
-  displaced.sort((a, b) => b.w * b.h - a.w * a.h);
+  displaced.sort((a, b) => a.y - b.y || a.x - b.x);
   for (const other of displaced) {
-    const slot = findNearestAvailableSlot(other.w, other.h, placed, cols, rows, other.x, other.y, false);
-    if (!slot) {
-      return null;
-    }
+    const slot = findNearestAvailableSlot(other.w, other.h, placed, cols, other.x, other.y, maxRows);
     placed.push({ ...other, x: slot.x, y: slot.y });
   }
 
@@ -755,13 +691,13 @@ export function moveHomeWidget(
   targetX: number,
   targetY: number,
   cols: number,
-  rows: number,
+  maxRows: number = HOME_GRID_MAX_ROWS,
 ): { ok: boolean; items: HomeWidgetPlacement[] } {
   const current = items.find((item) => item.id === id);
   if (!current) return { ok: false, items: [...items] };
 
   const clampedX = clamp(Math.round(targetX), 0, Math.max(0, cols - current.w));
-  const clampedY = clamp(Math.round(targetY), 0, Math.max(0, rows - current.h));
+  const clampedY = clamp(Math.round(targetY), 0, Math.max(0, maxRows - current.h));
   if (clampedX === current.x && clampedY === current.y) {
     return { ok: true, items: [...items] };
   }
@@ -771,7 +707,7 @@ export function moveHomeWidget(
     id,
     { ...current, x: clampedX, y: clampedY },
     cols,
-    rows,
+    maxRows,
   );
 
   if (!next) {
@@ -786,7 +722,7 @@ export function resizeHomeWidget(
   rawW: number,
   rawH: number,
   cols: number,
-  rows: number,
+  maxRows: number = HOME_GRID_MAX_ROWS,
 ): { ok: boolean; items: HomeWidgetPlacement[]; reason?: string } {
   const current = items.find((item) => item.id === id);
   const def = HOME_WIDGET_CATALOG[id];
@@ -795,9 +731,9 @@ export function resizeHomeWidget(
   }
 
   const nextW = clamp(Math.round(rawW), Math.min(def.minW, cols), Math.min(def.maxW, cols));
-  const nextH = clamp(Math.round(rawH), Math.min(def.minH, rows), Math.min(def.maxH, rows));
+  const nextH = clamp(Math.round(rawH), def.minH, def.maxH);
   const nextX = clamp(current.x, 0, Math.max(0, cols - nextW));
-  const nextY = clamp(current.y, 0, Math.max(0, rows - nextH));
+  const nextY = clamp(current.y, 0, Math.max(0, maxRows - nextH));
 
   if (nextW === current.w && nextH === current.h && nextX === current.x && nextY === current.y) {
     return { ok: true, items: [...items] };
@@ -808,14 +744,14 @@ export function resizeHomeWidget(
     id,
     { ...current, x: nextX, y: nextY, w: nextW, h: nextH },
     cols,
-    rows,
+    maxRows,
   );
 
   if (!next) {
     return {
       ok: false,
       items: [...items],
-      reason: '当前画布空间不足以放大该组件，可先缩小/移除其他组件或拉大窗口',
+      reason: '已超出画布最大支持尺寸范围',
     };
   }
 
@@ -826,7 +762,7 @@ export function addHomeWidget(
   items: readonly HomeWidgetPlacement[],
   id: HomeWidgetId,
   cols: number,
-  rows: number,
+  _visibleRows?: number,
 ): { ok: boolean; items: HomeWidgetPlacement[]; reason?: string } {
   const def = HOME_WIDGET_CATALOG[id];
   if (!def) {
@@ -836,33 +772,14 @@ export function addHomeWidget(
     return { ok: false, items: [...items], reason: '该小组件已在看板中' };
   }
 
-  const candidates: Array<{ w: number; h: number }> = [
-    { w: def.defaultW, h: def.defaultH },
-    ...def.sizePresets.map((p) => ({ w: p.w, h: p.h })),
-    { w: def.minW, h: def.minH },
-  ];
-
-  const tried = new Set<string>();
-  for (const cand of candidates) {
-    const w = clamp(cand.w, Math.min(def.minW, cols), Math.min(def.maxW, cols));
-    const h = clamp(cand.h, Math.min(def.minH, rows), Math.min(def.maxH, rows));
-    const key = `${w}x${h}`;
-    if (tried.has(key)) continue;
-    tried.add(key);
-
-    const slot = findNearestAvailableSlot(w, h, items, cols, rows, 0, 0, false);
-    if (slot) {
-      return {
-        ok: true,
-        items: [...items, { id, x: slot.x, y: slot.y, w, h }],
-      };
-    }
-  }
+  // 严格按组件默认大小加入（仅当默认宽超过当前列数时夹紧到 cols），允许自然追加到下方新行
+  const w = clamp(def.defaultW, Math.min(def.minW, cols), Math.min(def.maxW, cols));
+  const h = clamp(def.defaultH, def.minH, def.maxH);
+  const slot = findFirstTopLeftSlot(w, h, items, cols);
 
   return {
-    ok: false,
-    items: [...items],
-    reason: `当前 ${cols}×${rows} 画布暂无足够空位，可先缩小/移除其它小组件，或拉大软件窗口获得更多格子`,
+    ok: true,
+    items: [...items, { id, x: slot.x, y: slot.y, w, h }],
   };
 }
 

@@ -212,26 +212,41 @@ export function PunchTodayPage(): JSX.Element {
     auth.profile?.subject,
   ]);
 
+  const editModeRef = useRef(editMode);
+  editModeRef.current = editMode;
+
   useEffect(() => {
     const el = boardRef.current;
     if (!el) return;
+    let rafId: number | null = null;
     const measure = () => {
+      rafId = null;
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       const next = computeGridMetrics(rect.width, rect.height, HOME_GRID_GAP);
-      setGridMetrics((prev) =>
-        prev.cols === next.cols &&
-        prev.rows === next.rows &&
-        Math.abs(prev.cellWidth - next.cellWidth) < 1 &&
-        Math.abs(prev.cellHeight - next.cellHeight) < 1
-          ? prev
-          : next,
-      );
+      setGridMetrics((prev) => {
+        const gridShapeSame =
+          prev.cols === next.cols &&
+          prev.rows === next.rows &&
+          Math.abs(prev.cellHeight - next.cellHeight) < 2;
+        if (!gridShapeSame) return next;
+        // 非编辑态下 CSS Grid 自动用 1fr 分配列宽，避免拖动侧栏时逐像素触发整页 React 重渲染
+        if (!editModeRef.current) return prev;
+        return Math.abs(prev.cellWidth - next.cellWidth) < 2 ? prev : next;
+      });
+    };
+    const scheduleMeasure = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(measure);
+      }
     };
     measure();
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(scheduleMeasure);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
   }, []);
 
   const resolvedLayout = useMemo(
@@ -414,7 +429,7 @@ export function PunchTodayPage(): JSX.Element {
     };
   }, [selectedMember]);
 
-  // 拖拽移动与跨格缩放全局指针监听
+  // 拖拽移动与跨格缩放全局指针监听（支持自由向下拖放超过一页，行高恒定不拉伸小组件）
   useEffect(() => {
     if (!dragState) return;
 
@@ -438,7 +453,6 @@ export function PunchTodayPage(): JSX.Element {
           nextX,
           nextY,
           gridMetrics.cols,
-          cur.rows,
         );
         setDragState({
           ...cur,
@@ -456,8 +470,8 @@ export function PunchTodayPage(): JSX.Element {
           Math.min(Math.min(def.maxW, gridMetrics.cols - cur.origin.x), cur.origin.w + dw),
         );
         const targetH = Math.max(
-          Math.min(def.minH, cur.rows),
-          Math.min(Math.min(def.maxH, cur.rows - cur.origin.y), cur.origin.h + dh),
+          def.minH,
+          Math.min(def.maxH, cur.origin.h + dh),
         );
         const result = resizeHomeWidget(
           cur.baseItems,
@@ -465,7 +479,6 @@ export function PunchTodayPage(): JSX.Element {
           targetW,
           targetH,
           gridMetrics.cols,
-          cur.rows,
         );
         setDragState({
           ...cur,
@@ -488,16 +501,9 @@ export function PunchTodayPage(): JSX.Element {
           cur.preview.x,
           cur.preview.y,
           gridMetrics.cols,
-          cur.rows,
         );
         if (res.ok) {
           commitLayout(res.items);
-        } else {
-          notifyToast({
-            tone: 'info',
-            title: '该位置空间不足',
-            description: '目标区域与其他组件冲突，可先挪出空位或缩小组件再试。',
-          });
         }
       } else {
         const res = resizeHomeWidget(
@@ -506,7 +512,6 @@ export function PunchTodayPage(): JSX.Element {
           cur.preview.w,
           cur.preview.h,
           gridMetrics.cols,
-          cur.rows,
         );
         if (res.ok) {
           commitLayout(res.items);
@@ -531,6 +536,9 @@ export function PunchTodayPage(): JSX.Element {
     };
   }, [dragState !== null, gridMetrics, commitLayout]);
 
+  // 编辑态底部额外预留 2 行空槽，方便用户拖放或拉大组件跨越当前一页
+  const editCanvasRows = Math.max(gridMetrics.rows, resolvedLayout.usedRows + 2);
+
   const startDrag = (
     mode: 'move' | 'resize',
     item: HomeWidgetPlacement,
@@ -553,27 +561,20 @@ export function PunchTodayPage(): JSX.Element {
       origin: { ...item },
       preview: { ...item },
       valid: true,
-      rows: resolvedLayout.effectiveRows,
+      rows: editCanvasRows,
       baseItems: resolvedLayout.items.map((p) => ({ ...p })),
     });
   };
 
   const handleQuickResize = (id: HomeWidgetId, w: number, h: number) => {
-    const res = resizeHomeWidget(
-      resolvedLayout.items,
-      id,
-      w,
-      h,
-      gridMetrics.cols,
-      resolvedLayout.effectiveRows,
-    );
+    const res = resizeHomeWidget(resolvedLayout.items, id, w, h, gridMetrics.cols);
     if (res.ok) {
       commitLayout(res.items);
-    } else {
+    } else if (res.reason) {
       notifyToast({
         tone: 'info',
         title: '无法切换到该尺寸',
-        description: res.reason || '当前画布空位不足，可先调整其他小组件或拉大窗口。',
+        description: res.reason,
       });
     }
   };
@@ -592,12 +593,7 @@ export function PunchTodayPage(): JSX.Element {
   };
 
   const handleAddWidget = (id: HomeWidgetId) => {
-    const res = addHomeWidget(
-      resolvedLayout.items,
-      id,
-      gridMetrics.cols,
-      resolvedLayout.effectiveRows,
-    );
+    const res = addHomeWidget(resolvedLayout.items, id, gridMetrics.cols);
     if (res.ok) {
       commitLayout(res.items);
       notifyToast({
@@ -608,7 +604,7 @@ export function PunchTodayPage(): JSX.Element {
     } else {
       notifyToast({
         tone: 'info',
-        title: '当前空位不足',
+        title: '无法添加',
         description: res.reason,
       });
     }
@@ -688,10 +684,9 @@ export function PunchTodayPage(): JSX.Element {
     onNavigateTab: setActiveTab,
   };
 
-  // 日常态按实际占用行数均匀撑满视口（避免底部大片空白），编辑态展示完整有效行数以便拖拽到空行
-  const renderRows = editMode
-    ? resolvedLayout.effectiveRows
-    : Math.min(resolvedLayout.effectiveRows, Math.max(1, resolvedLayout.usedRows));
+  // 使用恒定舒适行高：日常态仅渲染实际占用的行数，编辑态在底部额外预留 2 行空槽支持跨页拖放
+  const renderRows = editMode ? editCanvasRows : Math.max(1, resolvedLayout.usedRows);
+  const rowHeightPx = Math.round(gridMetrics.cellHeight);
   const totalSlotCount = gridMetrics.cols * renderRows;
 
   return (
@@ -732,9 +727,9 @@ export function PunchTodayPage(): JSX.Element {
             <>
               <span
                 className={styles.gridSpecBadge}
-                title="网格行列会随软件窗口尺寸自动适配"
+                title="列数随窗口宽度自适应，保持组件设定尺寸不拉伸，可向下自由延展超过一页"
               >
-                <LayoutGrid size={13} /> {gridMetrics.cols} × {resolvedLayout.effectiveRows} 格
+                <LayoutGrid size={13} /> {gridMetrics.cols} 列 · 自由延展
               </span>
               <Button
                 variant="glass"
@@ -817,32 +812,23 @@ export function PunchTodayPage(): JSX.Element {
         </div>
       </header>
 
-      <div
-        ref={boardRef}
-        className={`${styles.boardViewport} ${
-          resolvedLayout.overflowed ? styles.boardViewportScrollable : ''
-        }`}
-      >
+      <div ref={boardRef} className={styles.boardViewport}>
         <div
           className={styles.boardGrid}
           style={{
             gridTemplateColumns: `repeat(${gridMetrics.cols}, minmax(0, 1fr))`,
-            gridTemplateRows: resolvedLayout.overflowed
-              ? `repeat(${renderRows}, ${Math.round(gridMetrics.cellHeight)}px)`
-              : `repeat(${renderRows}, minmax(0, 1fr))`,
+            gridTemplateRows: `repeat(${renderRows}, ${rowHeightPx}px)`,
             gap: `${HOME_GRID_GAP}px`,
           }}
         >
-          {/* 编辑态背景虚线网格槽位：直观呈现当前窗口自动生成的格子数量 */}
+          {/* 编辑态背景虚线网格槽位：直观呈现当前列数与底部预留延展空槽 */}
           {editMode && (
             <div
               className={styles.gridBackdrop}
               aria-hidden="true"
               style={{
                 gridTemplateColumns: `repeat(${gridMetrics.cols}, minmax(0, 1fr))`,
-                gridTemplateRows: resolvedLayout.overflowed
-                  ? `repeat(${renderRows}, ${Math.round(gridMetrics.cellHeight)}px)`
-                  : `repeat(${renderRows}, minmax(0, 1fr))`,
+                gridTemplateRows: `repeat(${renderRows}, ${rowHeightPx}px)`,
                 gap: `${HOME_GRID_GAP}px`,
               }}
             >
@@ -907,7 +893,7 @@ export function PunchTodayPage(): JSX.Element {
                     <div className={styles.widgetEditRight} data-widget-control="true">
                       <div className={styles.sizePresetGroup}>
                         {def.sizePresets
-                          .filter((p) => p.w <= gridMetrics.cols && p.h <= resolvedLayout.effectiveRows)
+                          .filter((p) => p.w <= gridMetrics.cols)
                           .map((preset) => {
                             const active = item.w === preset.w && item.h === preset.h;
                             return (

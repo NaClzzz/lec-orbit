@@ -63,7 +63,7 @@ export function HomeWidgetDrawer({
               <LayoutGrid size={16} /> 小组件库
             </h2>
             <p className={styles.drawerSub}>
-              当前窗口画布 {cols} × {rows} 格（拉大窗口可自动扩展更多格子）
+              当前窗口 {cols} 列网格 · 保持组件设定尺寸不拉伸，支持向下自由延展
             </p>
           </div>
           <Button variant="glass" size="small" icon={<X size={14} />} onClick={onClose}>
