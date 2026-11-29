@@ -519,6 +519,8 @@ export interface CardCollectionItem {
   targetMode?: 'none' | 'self-or-other' | 'other' | 'two' | 'recipient';
   targetScope?: 'same-grade' | 'assessment';
   usable?: boolean;
+  /** 为 true 表示发动前需选择一张本周已结算的主动卡（如复制卡）。 */
+  requiresCopyCard?: boolean;
 }
 
 export interface CardGamePlayer {
@@ -606,7 +608,19 @@ export interface CardGameView {
     immuneUntil: string | null;
     lockedUntil: string | null;
     starvedUntil: string | null;
+    capsuleStored?: boolean;
+    pendingCapsuleSeconds?: number;
+    teamAuraActive?: boolean;
+    teamAuraSettled?: boolean;
   };
+  /** 本周团队已结算且可被「复制卡」复刻的主动卡列表。 */
+  copyableCards?: {
+    id: string;
+    name: string;
+    rarity: CardRarity;
+    effect: string;
+    targetMode: 'none' | 'self-or-other' | 'other' | 'two' | 'recipient';
+  }[];
   events: CardGameEvent[];
   incomingGifts?: CardGiftNotice[];
   incomingDefenses?: CardDefenseNotice[];
@@ -620,6 +634,7 @@ export interface CardGameActionInput {
   cardId?: string;
   targetId?: string;
   secondTargetId?: string;
+  copyCardId?: string;
 }
 
 export interface CardGameActionResult {
