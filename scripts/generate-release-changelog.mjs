@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const releaseTag = (process.env.RELEASE_TAG || '').trim();
+const targetRef = (process.env.RELEASE_TARGET_REF || process.env.GITHUB_SHA || 'HEAD').trim();
 const repo = (process.env.GITHUB_REPOSITORY || 'lec-org/lec-orbit').trim();
 const token = (process.env.GITHUB_TOKEN || '').trim();
 const outPath = process.argv[2] || path.resolve('artifacts/release-changelog.json');
@@ -16,6 +17,18 @@ const outPath = process.argv[2] || path.resolve('artifacts/release-changelog.jso
 if (!releaseTag) {
   console.error('缺少 RELEASE_TAG 环境变量');
   process.exit(1);
+}
+
+/** 检测本地仓库是否已存在目标标签；自动发版流程在创建 Release 前尚无新 tag，需回退到本次构建提交。 */
+function hasLocalTag(tag) {
+  try {
+    execFileSync('git', ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`], {
+      stdio: 'ignore',
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const cleanVersion = releaseTag.replace(/^v/i, '');
@@ -60,9 +73,9 @@ function findPreviousTag() {
   }
 }
 
-async function fetchCompareCommits(prevTag) {
+async function fetchCompareCommits(prevTag, headRef) {
   if (!prevTag) return null;
-  const url = `https://api.github.com/repos/${repo}/compare/${encodeURIComponent(prevTag)}...${encodeURIComponent(releaseTag)}`;
+  const url = `https://api.github.com/repos/${repo}/compare/${encodeURIComponent(prevTag)}...${encodeURIComponent(headRef)}`;
   const headers = {
     Accept: 'application/vnd.github+json',
     'User-Agent': 'lec-orbit-release-ci',
@@ -74,7 +87,7 @@ async function fetchCompareCommits(prevTag) {
   const data = await res.json();
   if (!Array.isArray(data.commits)) return null;
   return {
-    compareUrl: data.html_url || `https://github.com/${repo}/compare/${prevTag}...${releaseTag}`,
+    compareUrl: `https://github.com/${repo}/compare/${prevTag}...${releaseTag}`,
     commits: data.commits.map((c) => ({
       sha: c.sha,
       message: c.commit?.message || '',
@@ -87,11 +100,11 @@ async function fetchCompareCommits(prevTag) {
   };
 }
 
-function readLocalGitCommits(prevTag) {
-  const range = prevTag ? `${prevTag}..${releaseTag}` : `${releaseTag}`;
+function readLocalGitCommits(prevTag, headRef) {
+  const range = prevTag ? `${prevTag}..${headRef}` : `${headRef}`;
   const args = prevTag
     ? ['log', range, '--pretty=format:%H%x1f%an%x1f%aI%x1f%B%x1e']
-    : ['log', '-n', '20', '--pretty=format:%H%x1f%an%x1f%aI%x1f%B%x1e'];
+    : ['log', '-n', '20', headRef, '--pretty=format:%H%x1f%an%x1f%aI%x1f%B%x1e'];
   const out = execFileSync('git', args, { encoding: 'utf8' });
   return out
     .split('\x1e')
@@ -113,15 +126,16 @@ function readLocalGitCommits(prevTag) {
 
 async function main() {
   const prevTag = findPreviousTag();
+  const headRef = hasLocalTag(releaseTag) ? releaseTag : targetRef;
   let compareUrl = prevTag ? `https://github.com/${repo}/compare/${prevTag}...${releaseTag}` : undefined;
   let rawCommits = [];
 
-  const apiResult = await fetchCompareCommits(prevTag).catch(() => null);
+  const apiResult = await fetchCompareCommits(prevTag, headRef).catch(() => null);
   if (apiResult && apiResult.commits.length > 0) {
     compareUrl = apiResult.compareUrl;
     rawCommits = apiResult.commits;
   } else {
-    rawCommits = readLocalGitCommits(prevTag);
+    rawCommits = readLocalGitCommits(prevTag, headRef);
   }
 
   const items = [];
