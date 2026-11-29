@@ -7,6 +7,7 @@ import { SocialBrandGlyph } from '@/components/SocialBrandGlyph';
 import { getOrbitClient } from '@/services/orbitClient';
 import { notifyToast } from '@/services/orbitToast';
 import { useOrbitStore } from '@/stores/useOrbitStore';
+import type { SignInStepResult } from '@shared/ipc';
 import styles from './LoginModal.module.css';
 
 export interface LoginModalProps {
@@ -17,9 +18,9 @@ export interface LoginModalProps {
 type ExternalSignInTarget = 'github' | 'feishu' | 'register';
 
 const EXTERNAL_WAIT_COPY: Record<ExternalSignInTarget, string> = {
-  github: '已在默认浏览器打开 GitHub 授权页，完成授权后将自动返回 Orbit…',
-  feishu: '已在默认浏览器打开飞书授权页，完成授权后将自动返回 Orbit…',
-  register: '已在默认浏览器打开注册页，完成注册后将自动返回 Orbit…',
+  github: '请在浏览器中完成 GitHub 授权。',
+  feishu: '请在浏览器中完成飞书授权。',
+  register: '请在浏览器中完成注册。',
 };
 
 export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element {
@@ -33,6 +34,8 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
   const [mfaCode, setMfaCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [waitingTarget, setWaitingTarget] = useState<ExternalSignInTarget | null>(null);
+  const [browserLink, setBrowserLink] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** 递增外部登录请求序号，防止取消后快速切换平台时旧请求返回误清当前等待态。 */
   const externalRequestIdRef = useRef(0);
@@ -46,6 +49,7 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
     if (!open && waitingBrowser) {
       externalRequestIdRef.current += 1;
       setWaitingTarget(null);
+      setBrowserLink(null);
       setSubmitting(false);
       void getOrbitClient().auth.cancelExternalSignIn();
     }
@@ -112,15 +116,24 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
   const handleExternalSignIn = async (target: ExternalSignInTarget) => {
     const requestId = ++externalRequestIdRef.current;
     setWaitingTarget(target);
+    setBrowserLink(null);
+    setCopyStatus(null);
     setSubmitting(true);
     setError(null);
     const options =
       target === 'register' ? { firstScreen: 'register' as const } : { provider: target };
-    const res = await getOrbitClient().auth.signInWithEmbeddedWindow(options);
+    const res = await getOrbitClient().auth.signInWithEmbeddedWindow(options, (url) => {
+      if (externalRequestIdRef.current === requestId) setBrowserLink(url);
+    }).catch((): SignInStepResult => ({
+      status: 'error',
+      message: '无法启动浏览器登录，请重试。',
+      canFallbackWeb: true,
+    }));
     if (externalRequestIdRef.current !== requestId) {
       return;
     }
     setWaitingTarget(null);
+    setBrowserLink(null);
     setSubmitting(false);
     if (res.status === 'authenticated') {
       setAuthState(res.auth);
@@ -140,8 +153,18 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
   const handleCancelBrowserSignIn = () => {
     externalRequestIdRef.current += 1;
     setWaitingTarget(null);
+    setBrowserLink(null);
     setSubmitting(false);
     void getOrbitClient().auth.cancelExternalSignIn();
+  };
+
+  const handleCopyBrowserLink = async () => {
+    if (!browserLink) return;
+    const requestId = externalRequestIdRef.current;
+    const copied = await getOrbitClient().system.copyText(browserLink).then(() => true, () => false);
+    if (externalRequestIdRef.current === requestId) {
+      setCopyStatus(copied ? '链接已复制。' : '复制失败，请选中链接手动复制。');
+    }
   };
 
   return (
@@ -191,15 +214,32 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
           {waitingTarget && (
             <div className={styles.browserWaitBox}>
               <span>{EXTERNAL_WAIT_COPY[waitingTarget]}</span>
-              <Button
-                variant="glass"
-                size="small"
-                type="button"
-                icon={<X size={13} />}
-                onClick={handleCancelBrowserSignIn}
-              >
-                取消
-              </Button>
+              {browserLink && (
+                <>
+                  <span>如果浏览器未打开，请复制链接并粘贴到浏览器地址栏。</span>
+                  <label className={styles.browserLinkField}>
+                    <span className={styles.label}>{waitingTarget === 'register' ? '注册链接' : '授权链接'}</span>
+                    <input className={styles.browserLinkInput} value={browserLink} readOnly spellCheck={false} />
+                  </label>
+                  <div className={styles.browserCopyStatus} role="status">{copyStatus}</div>
+                </>
+              )}
+              <div className={styles.browserWaitActions}>
+                {browserLink && (
+                  <Button variant="glass" size="small" type="button" onClick={() => void handleCopyBrowserLink()}>
+                    复制链接
+                  </Button>
+                )}
+                <Button
+                  variant="glass"
+                  size="small"
+                  type="button"
+                  icon={<X size={13} />}
+                  onClick={handleCancelBrowserSignIn}
+                >
+                  取消
+                </Button>
+              </div>
             </div>
           )}
           <div className={styles.actions}>
@@ -223,7 +263,7 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
                 type="button"
                 icon={<SocialBrandGlyph target="github" size={17} />}
                 loading={waitingTarget === 'github'}
-                disabled={submitting && waitingTarget !== 'github'}
+                disabled={submitting}
                 className={styles.socialBtn}
                 onClick={() => void handleExternalSignIn('github')}
               >
@@ -234,7 +274,7 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
                 type="button"
                 icon={<SocialBrandGlyph target="feishu" size={17} />}
                 loading={waitingTarget === 'feishu'}
-                disabled={submitting && waitingTarget !== 'feishu'}
+                disabled={submitting}
                 className={styles.socialBtn}
                 onClick={() => void handleExternalSignIn('feishu')}
               >

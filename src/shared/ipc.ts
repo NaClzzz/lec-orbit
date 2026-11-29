@@ -409,7 +409,10 @@ export interface OrbitBridge {
     getState: () => Promise<AuthState>;
     signInWithPassword: (input: PasswordSignInInput) => Promise<SignInStepResult>;
     verifyMfa: (input: MfaVerifyInput) => Promise<SignInStepResult>;
-    signInWithEmbeddedWindow: (options?: ExternalSignInOptions) => Promise<SignInStepResult>;
+    signInWithEmbeddedWindow: (
+      options: ExternalSignInOptions,
+      onAuthorizationUrl: (url: string) => void,
+    ) => Promise<SignInStepResult>;
     cancelExternalSignIn: () => Promise<void>;
     getApiToken: (target: 'punch' | 'orbit') => Promise<string | null>;
     pickAndUploadAvatar: () => Promise<AccountActionResult>;
