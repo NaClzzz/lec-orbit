@@ -69,7 +69,7 @@ const UpdateEventSchema = z.object({
 const CreateLedgerSchema = z.object({
   occurredAt: z.string().datetime(),
   type: z.enum(['income', 'expense']),
-  amountCents: z.number().int().min(1),
+  amountCents: z.number().int().min(1).max(2_147_483_647),
   category: z.string().trim().min(1).max(64),
   counterparty: z.string().max(120).optional(),
   note: z.string().max(500).optional(),
@@ -78,6 +78,16 @@ const CreateLedgerSchema = z.object({
   proofFileBase64: z.string().optional(),
   requestKey: z.string().trim().min(1).max(128).optional(),
 });
+
+const ReverseLedgerSchema = z.object({
+  note: z.string().trim().max(500).optional(),
+  requestKey: z.string().trim().min(1).max(128).optional(),
+});
+
+function csvText(value: string): string {
+  const safe = /^[\t\r\n]|^\s*[=+\-@＝＋－＠]/u.test(value) ? `'${value}` : value;
+  return `"${safe.replaceAll('"', '""')}"`;
+}
 
 const CreateReportSchema = z.object({
   description: z.string().trim().min(1).max(2000),
@@ -344,10 +354,6 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
     const id = input.requestKey
       ? createHash('sha256').update(`${user.teamId}:${input.requestKey}`).digest('hex').slice(0, 24)
       : newObjectIdHex();
-    if (input.requestKey) {
-      const existing = await this.ledgerRepo.findOne({ where: { id, teamId: user.teamId } });
-      if (existing) return existing;
-    }
     const now = new Date();
     const rec = this.ledgerRepo.create({
       id,
@@ -370,7 +376,18 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
       createdAt: now,
       updatedAt: now,
     });
-    return this.ledgerRepo.save(rec);
+    const existing = await this.insertLedgerEntry(rec);
+    if (existing && (
+      existing.reversalOfEntryId !== null ||
+      existing.occurredAt.getTime() !== rec.occurredAt.getTime() ||
+      existing.type !== rec.type || existing.amountCents !== rec.amountCents ||
+      existing.category !== rec.category || existing.counterparty !== rec.counterparty ||
+      existing.note !== rec.note || existing.proofFileName !== rec.proofFileName ||
+      existing.proofFileMimeType !== rec.proofFileMimeType || existing.proofFileBase64 !== rec.proofFileBase64
+    )) {
+      throw new ConflictException('请求键已用于不同的账本流水');
+    }
+    return existing ?? rec;
   }
 
   @Patch('team-ledger/admin/entries/:entryId/void')
@@ -398,15 +415,18 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
   async reverseLedger(
     @PunchCurrentUser() user: PunchAuthUser,
     @Param('entryId') entryId: string,
-    @Body() rawBody: { note?: string },
+    @Body() rawBody: unknown,
   ) {
+    const input = ReverseLedgerSchema.parse(rawBody ?? {});
     const orig = await this.ledgerRepo.findOne({
       where: { id: entryId.trim(), teamId: user.teamId },
     });
     if (!orig) throw new NotFoundException('原账本记录不存在');
     const now = new Date();
+    const reversalKey = input.requestKey ?? `original:${orig.id}`;
+    const id = createHash('sha256').update(`reversal:${user.teamId}:${reversalKey}`).digest('hex').slice(0, 24);
     const rev = this.ledgerRepo.create({
-      id: newObjectIdHex(),
+      id,
       teamId: user.teamId,
       occurredAt: now,
       type: orig.type === 'income' ? 'expense' : 'income',
@@ -414,7 +434,7 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
       amountCents: orig.amountCents,
       category: orig.category,
       counterparty: orig.counterparty,
-      note: rawBody?.note?.trim() || `冲正记录 ${orig.id}`,
+      note: input.note || `冲正记录 ${orig.id}`,
       proofFileName: null,
       proofFileMimeType: null,
       proofFileBase64: null,
@@ -426,7 +446,25 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
       createdAt: now,
       updatedAt: now,
     });
-    return this.ledgerRepo.save(rev);
+    const existing = await this.insertLedgerEntry(rev);
+    if (existing && (existing.reversalOfEntryId !== orig.id || existing.note !== rev.note)) {
+      throw new ConflictException('请求键已用于不同的冲正流水');
+    }
+    return existing ?? rev;
+  }
+
+  private async insertLedgerEntry(entry: PunchTeamLedgerEntryEntity): Promise<PunchTeamLedgerEntryEntity | null> {
+    const result = await this.ledgerRepo.createQueryBuilder()
+      .insert()
+      .values(entry)
+      .orIgnore()
+      .returning('id')
+      .execute();
+    if (result.raw.length > 0) return null;
+
+    const existing = await this.ledgerRepo.findOne({ where: { id: entry.id, teamId: entry.teamId } });
+    if (!existing) throw new ConflictException('账本流水编号已被占用');
+    return existing;
   }
 
   @Get('team-ledger/admin/summary')
@@ -548,9 +586,9 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
           r.type,
           r.status,
           r.amountCents,
-          r.category,
-          r.counterparty ?? '',
-          (r.note ?? '').replace(/[\r\n,]/g, ' '),
+          csvText(r.category),
+          csvText(r.counterparty ?? ''),
+          csvText(r.note ?? ''),
         ].join(','),
       );
     }

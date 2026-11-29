@@ -539,14 +539,20 @@ export class EconomyGatewayService {
 
     const { order, participants, duplicated } = await this.dataSource.transaction(async (manager) => {
       await this.assertTradingCounterparty(manager, input.toUserId);
-      const orderId = input.idempotencyKey ?? randomUUID();
+      const orderId = input.idempotencyKey?.toLowerCase() ?? randomUUID();
       if (input.idempotencyKey) {
+        // 同一幂等键在事务提交前只能由一个请求扣款。
+        await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`economy-tip:${orderId}`]);
         const existing = await manager.findOne(EconomyOrderEntity, { where: { id: orderId } });
         if (existing) {
           if (existing.creatorUserId !== user.userId || existing.appId !== appId || existing.orderType !== 'p2p_tip') {
             throw new ConflictException('幂等键已被其他订单占用');
           }
           const existingParts = await manager.find(EconomyOrderParticipantEntity, { where: { orderId } });
+          if (existing.amount !== input.amount || existing.title !== input.note ||
+              !existingParts.some((part) => part.role === 'recipient' && part.userId === input.toUserId)) {
+            throw new ConflictException('幂等键已用于不同的打赏请求');
+          }
           return { order: existing, participants: existingParts, duplicated: true };
         }
       }

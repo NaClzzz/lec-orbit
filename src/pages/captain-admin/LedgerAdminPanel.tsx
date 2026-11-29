@@ -33,6 +33,7 @@ export function LedgerAdminPanel() {
   const [granularity, setGranularity] = useState<'day' | 'month'>('month');
   const [editor, setEditor] = useState(false);
   const [proof, setProof] = useState<AdminLedgerEntry | null>(null);
+  const reversalRequest = useRef<{ entryId: string; note: string; key: string } | null>(null);
   const [mutation, setMutation] = useState<{ entry: AdminLedgerEntry; kind: 'void' | 'reversal' } | null>(null);
   useOrbitOverlay(Boolean(mutation));
   const [reason, setReason] = useState('');
@@ -133,7 +134,15 @@ export function LedgerAdminPanel() {
         <Button destructive loading={action.busy} disabled={mutation.kind === 'void' && !reason.trim()}
           onClick={() => void action.run(async () => {
             if (mutation.kind === 'void') await punchApi.voidAdminLedgerEntry(mutation.entry.id, reason.trim());
-            else await punchApi.reverseAdminLedgerEntry(mutation.entry.id, reason.trim() || undefined);
+            else {
+              const entryId = mutation.entry.id;
+              const note = reason.trim();
+              if (reversalRequest.current?.entryId !== entryId || reversalRequest.current.note !== note) {
+                reversalRequest.current = { entryId, note, key: crypto.randomUUID() };
+              }
+              await punchApi.reverseAdminLedgerEntry(entryId, reversalRequest.current.key, note || undefined);
+              reversalRequest.current = null;
+            }
             setMutation(null);
             refresh();
           }, '更新流水失败', '流水已更新')}>确认{mutation.kind === 'void' ? '作废' : '冲正'}</Button></>}>
@@ -158,8 +167,8 @@ function LedgerEditor({ busy, onClose, onSave }: { busy: boolean; onClose: () =>
   const requestKey = useRef<string | undefined>(undefined);
   const cents = yuanToCents(amount);
   const date = new Date(time);
-  return <Dialog open title="新增记账" dismissible={!busy} onOpenChange={(open) => { if (!open) onClose(); }}
-    footer={<><Button disabled={busy} onClick={onClose}>取消</Button>
+  return <Dialog open title="新增记账" dismissible={!busy && !reading} onOpenChange={(open) => { if (!open) onClose(); }}
+    footer={<><Button disabled={busy || reading} onClick={onClose}>取消</Button>
       <Button variant="filled" loading={busy} disabled={reading || !cents || cents > 2147483647 || !category.trim() || !Number.isFinite(date.getTime())}
         onClick={() => { if (cents) {
           requestKey.current ??= crypto.randomUUID();
@@ -181,8 +190,8 @@ function LedgerEditor({ busy, onClose, onSave }: { busy: boolean; onClose: () =>
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = '';
         if (!file) return;
-        if (file.size > 2 * 1024 * 1024 || file.name.length > 160 || file.type.length > 80) {
-          notifyToast({ tone: 'error', title: '凭证大小或文件名超出限制' });
+        if (file.size === 0 || file.size > 2 * 1024 * 1024 || file.name.length > 160 || file.type.length > 80) {
+          notifyToast({ tone: 'error', title: '凭证为空或大小、文件名超出限制' });
           return;
         }
         const reader = new FileReader();

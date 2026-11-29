@@ -287,8 +287,8 @@ export const punchApi = {
     return data;
   },
 
-  async reverseAdminLedgerEntry(entryId: string, note?: string) {
-    const { data } = await client.post<AdminLedgerEntry>(PUNCH_ENDPOINTS.adminLedgerEntry(entryId) + '/reversal', { note });
+  async reverseAdminLedgerEntry(entryId: string, requestKey: string, note?: string) {
+    const { data } = await client.post<AdminLedgerEntry>(PUNCH_ENDPOINTS.adminLedgerEntry(entryId) + '/reversal', { note, requestKey });
     return data;
   },
 
