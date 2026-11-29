@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import nodemailer, { type Transporter } from 'nodemailer';
 import type { MailDispatchPayload, MailDispatchResult } from '../mail.types.js';
-import type { MailProvider } from './mail-provider.interface.js';
+import { MailDeliveryUncertainError, type MailProvider } from './mail-provider.interface.js';
 
 export interface SmtpProviderConfig {
   host: string;
@@ -23,6 +23,7 @@ function toMailboxAddress(email: string, name?: string): string | { name: string
  */
 export class SmtpMailProvider implements MailProvider {
   readonly kind = 'smtp' as const;
+  readonly dispatchBudgetMs = 50_000;
   private transporter: Transporter | null = null;
 
   constructor(private readonly cfg: SmtpProviderConfig) {}
@@ -33,6 +34,9 @@ export class SmtpMailProvider implements MailProvider {
     }
     if (!this.transporter) {
       this.transporter = nodemailer.createTransport({
+        pool: true,
+        maxConnections: 1,
+        maxRequeues: 0, // 发件箱负责重试，SMTP 连接中断时不能由连接池隐式重发。
         host: this.cfg.host,
         port: this.cfg.port,
         secure: this.cfg.secure,
@@ -50,6 +54,11 @@ export class SmtpMailProvider implements MailProvider {
     return this.transporter;
   }
 
+  close(): void {
+    this.transporter?.close();
+    this.transporter = null;
+  }
+
   async send(payload: MailDispatchPayload): Promise<MailDispatchResult> {
     const transporter = this.getTransporter();
     const info = await transporter.sendMail({
@@ -63,6 +72,12 @@ export class SmtpMailProvider implements MailProvider {
         'X-LEC-Mail-Id': payload.messageId,
         ...(payload.tagName ? { 'X-LEC-Mail-Tag': payload.tagName } : {}),
       },
+    }).catch((err: unknown) => {
+      const failure = err as { code?: string; timeoutType?: string; responseCode?: number } | null;
+      if (!failure?.responseCode && (failure?.code === 'ECONNECTION' || failure?.timeoutType === 'SOCKET_TIMEOUT')) {
+        throw new MailDeliveryUncertainError('SMTP 连接在确认投递前中断', { cause: err });
+      }
+      throw err;
     });
 
     return {

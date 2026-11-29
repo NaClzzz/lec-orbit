@@ -275,7 +275,7 @@ export function MailOutboxView({
                     >
                       详情
                     </Button>
-                    {(msg.status === 'failed' || msg.status === 'dead') && (
+                    {msg.retryable && (
                       <Button
                         variant="filled"
                         size="small"

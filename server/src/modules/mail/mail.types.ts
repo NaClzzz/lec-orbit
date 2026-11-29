@@ -118,6 +118,7 @@ export interface MailMessageSummaryDto {
   attempts: number;
   maxAttempts: number;
   lastError: string;
+  retryable: boolean;
   nextRetryAt: string;
   sentAt: string | null;
   createdBy: string;

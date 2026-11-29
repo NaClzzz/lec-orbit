@@ -33,7 +33,7 @@ import type {
   RenderedMailTemplate,
   SaveMailTemplateInput,
 } from './mail.types.js';
-import { MAIL_PROVIDER, type MailProvider } from './providers/mail-provider.interface.js';
+import { MAIL_PROVIDER, MailDeliveryUncertainError, type MailProvider } from './providers/mail-provider.interface.js';
 
 export interface EnqueueMailInput {
   idempotencyKey: string;
@@ -111,6 +111,8 @@ interface RawMailRow {
   created_at: Date | string;
   updated_at: Date | string;
 }
+
+const UNCERTAIN_DELIVERY_PREFIX = '投递状态未知';
 
 function toDate(value: Date | string | null | undefined): Date | null {
   if (!value) return null;
@@ -209,6 +211,8 @@ function toSummaryDto(entity: MailMessageEntity): MailMessageSummaryDto {
     attempts: entity.attempts,
     maxAttempts: entity.maxAttempts,
     lastError: entity.lastError,
+    retryable: (entity.status === 'failed' || entity.status === 'dead') &&
+      !entity.lastError.startsWith(UNCERTAIN_DELIVERY_PREFIX),
     nextRetryAt: entity.nextRetryAt.toISOString(),
     sentAt: entity.sentAt ? entity.sentAt.toISOString() : null,
     createdBy: entity.createdBy,
@@ -250,7 +254,15 @@ export class MailService {
   /** 外发成功但数据库写回 sent 遇瞬断时暂存待补写记录，在下一轮巡检和停机前优先落库，杜绝重发。 */
   private readonly pendingSentWrites = new Map<string, PendingSentWrite>();
 
-  /** 优雅停机：阻止认领新任务并等待当前正在处理的发信落库（20s 超时兜底防止卡死关机流程）。 */
+  private get dispatchBudgetMs(): number {
+    return (this.provider.dispatchBudgetMs ?? 20_000) + 5_000;
+  }
+
+  private get leaseSeconds(): number {
+    return Math.max(this.cfg.mail.staleLockSeconds, Math.ceil(this.dispatchBudgetMs / 1000) + 1);
+  }
+
+  /** 优雅停机：阻止认领新任务并等待在途发信落库。 */
   async beginShutdown(): Promise<void> {
     this.stopping = true;
     if (this.activeDrainPromise) {
@@ -258,14 +270,18 @@ export class MailService {
       await Promise.race([
         this.activeDrainPromise.catch(() => undefined),
         new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, 20_000);
+          timer = setTimeout(resolve, this.dispatchBudgetMs);
           timer.unref?.();
         }),
       ]);
       if (timer) clearTimeout(timer);
     }
+    this.provider.close?.();
     if (this.pendingSentWrites.size > 0) {
-      await this.flushPendingSentWrites().catch(() => undefined);
+      await this.flushPendingSentWrites();
+      if (this.pendingSentWrites.size > 0) {
+        this.logger.error(`停机时仍有 ${this.pendingSentWrites.size} 条发信回执未落库，投递状态待核对`);
+      }
     }
   }
 
@@ -901,6 +917,7 @@ export class MailService {
         updatedAt: () => 'NOW()',
       })
       .where('id = :id AND status IN (:...allowed)', { id, allowed: ['failed', 'dead'] })
+      .andWhere('NOT starts_with(last_error, :uncertain)', { uncertain: UNCERTAIN_DELIVERY_PREFIX })
       .returning('*')
       .execute();
     const updated = (res.raw as RawMailRow[]) ?? [];
@@ -909,6 +926,9 @@ export class MailService {
       const existing = await this.mailRepo.findOne({ where: { id } });
       if (!existing) {
         throw new NotFoundException('未找到对应邮件记录');
+      }
+      if (existing.lastError.startsWith(UNCERTAIN_DELIVERY_PREFIX)) {
+        throw new ConflictException('投递状态待核对，请先核实服务商的投递记录');
       }
       throw new BadRequestException(`当前状态为 ${existing.status}，仅失败或死信邮件允许重试`);
     }
@@ -934,6 +954,7 @@ export class MailService {
         batchId,
         allowed: ['failed', 'dead'],
       })
+      .andWhere('NOT starts_with(last_error, :uncertain)', { uncertain: UNCERTAIN_DELIVERY_PREFIX })
       .returning('id')
       .execute();
     const updated = (res.raw as Array<{ id: string }>) ?? [];
@@ -1018,17 +1039,22 @@ export class MailService {
           1,
           Math.ceil(this.cfg.mail.rateLimitPerMinute / ticksPerMinute),
         );
-        // 单批认领受 staleLockSeconds / 25 约束（假设单封最坏网络超时约 15~20s），避免串行批次总耗时击穿锁租期
-        const leaseSafeCap = Math.max(1, Math.floor(this.cfg.mail.staleLockSeconds / 25));
+        const leaseSafeCap = Math.max(1, Math.floor((this.leaseSeconds * 1000) / this.dispatchBudgetMs));
         const claimLimit = Math.min(remainingBudget, smoothBatchCap, leaseSafeCap, 20);
 
+        const claimStartedAt = Date.now();
         claimed = await this.claimDueMessages(claimLimit);
         report.claimed = claimed.length;
 
         for (let i = 0; i < claimed.length; i += 1) {
-          if (this.stopping) {
+          if (
+            this.stopping ||
+            Date.now() - claimStartedAt + this.dispatchBudgetMs >= this.leaseSeconds * 1000 ||
+            !(await this.renewDispatchLease(claimed[i].id))
+          ) {
             break;
           }
+          if (this.stopping) break;
           nextIndex = i + 1;
           const outcome = await this.dispatchClaimedMessage(claimed[i]);
           if (outcome === 'sent') report.sent += 1;
@@ -1056,6 +1082,23 @@ export class MailService {
 
     this.activeDrainPromise = run;
     return run;
+  }
+
+  /** 在调用服务商之前确认当前副本仍持有有效租约，并给本次投递续租。 */
+  private async renewDispatchLease(id: string): Promise<boolean> {
+    const result = await this.mailRepo
+      .createQueryBuilder()
+      .update(MailMessageEntity)
+      .set({ lockedAt: () => 'NOW()' })
+      .where("id = :id AND status = 'sending' AND locked_by = :workerId", {
+        id, workerId: this.workerId,
+      })
+      .andWhere("locked_at >= NOW() - (:leaseSeconds * INTERVAL '1 second')", {
+        leaseSeconds: this.leaseSeconds,
+      })
+      .returning('id')
+      .execute();
+    return (result.raw as Array<{ id: string }>).length > 0;
   }
 
   private async releaseClaimedMessages(ids: string[]): Promise<void> {
@@ -1090,14 +1133,14 @@ export class MailService {
       .set({
         status: 'dead',
         lastError:
-          '投递状态未知（可能已发出但写回超时或进程中断），为防止重复发信已转入待核对死信，请核实上游发信日志后按需手动重试',
+          `${UNCERTAIN_DELIVERY_PREFIX}（可能已发出但写回超时或进程中断），请通过发信服务商核对投递记录`,
         lockedAt: null,
         lockedBy: '',
         updatedAt: () => 'NOW()',
       })
       .where(
         "status = :sending AND locked_at IS NOT NULL AND locked_at < NOW() - (:staleSeconds * INTERVAL '1 second')",
-        { sending: 'sending', staleSeconds: this.cfg.mail.staleLockSeconds },
+        { sending: 'sending', staleSeconds: this.leaseSeconds },
       )
       .returning('id')
       .execute();
@@ -1119,32 +1162,10 @@ export class MailService {
     let flushed = 0;
     for (const [id, pending] of [...this.pendingSentWrites.entries()]) {
       try {
-        const res = await this.mailRepo
-          .createQueryBuilder()
-          .update(MailMessageEntity)
-          .set({
-            status: 'sent',
-            provider: pending.provider,
-            providerMessageId: pending.providerMessageId,
-            lastError: '',
-            lockedAt: null,
-            lockedBy: '',
-            sentAt: pending.sentAt,
-            updatedAt: () => 'NOW()',
-          })
-          .where('id = :id AND status IN (:...allowed)', {
-            id: pending.id,
-            allowed: ['sending', 'failed', 'dead'],
-          })
-          .returning('id')
-          .execute();
-        const updated = (res.raw as Array<{ id: string }>) ?? [];
-        this.pendingSentWrites.delete(id);
-        if (updated.length > 0) {
+        if (await this.writeDeliveredReceipt(pending)) {
+          this.pendingSentWrites.delete(id);
           flushed += 1;
-          this.logger.log(
-            `已补偿写回邮件 sent 状态 id=${pending.id} to=${pending.maskedTo} providerMsgId=${pending.providerMessageId}`,
-          );
+          this.logger.log(`已补偿写回邮件 sent 状态 id=${id} to=${pending.maskedTo}`);
         }
       } catch (dbErr) {
         this.logger.warn(
@@ -1153,6 +1174,35 @@ export class MailService {
       }
     }
     return flushed;
+  }
+
+  private async writeDeliveredReceipt(receipt: PendingSentWrite): Promise<boolean> {
+    const result = await this.mailRepo
+      .createQueryBuilder()
+      .update(MailMessageEntity)
+      .set({
+        status: 'sent',
+        provider: receipt.provider,
+        providerMessageId: receipt.providerMessageId,
+        lastError: '',
+        lockedAt: null,
+        lockedBy: '',
+        sentAt: receipt.sentAt,
+        updatedAt: () => 'NOW()',
+      })
+      .where("id = :id AND provider_message_id = '' AND status IN (:...allowed)", {
+        id: receipt.id,
+        allowed: ['pending', 'sending', 'failed', 'dead'],
+      })
+      .returning('id')
+      .execute();
+    if ((result.raw as Array<{ id: string }>).length > 0) return true;
+
+    const existing = await this.mailRepo.findOne({
+      where: { id: receipt.id },
+      select: { status: true },
+    });
+    return existing?.status === 'sent' || existing?.status === 'cancelled';
   }
 
   private async getRemainingMinuteBudget(): Promise<number> {
@@ -1251,8 +1301,10 @@ export class MailService {
         tagName: message.tagName || undefined,
       });
     } catch (err) {
-      const errorMessage = (err instanceof Error ? err.message : String(err)).slice(0, 1000);
-      const isDead = message.attempts >= message.maxAttempts;
+      const uncertain = err instanceof MailDeliveryUncertainError;
+      const detail = err instanceof Error ? err.message : String(err);
+      const errorMessage = (uncertain ? `${UNCERTAIN_DELIVERY_PREFIX}，${detail}，请通过发信服务商核对` : detail).slice(0, 1000);
+      const isDead = uncertain || message.attempts >= message.maxAttempts;
       const delaySec = computeRetryDelaySeconds(
         message.attempts,
         this.cfg.mail.retryBaseDelaySeconds,
@@ -1298,56 +1350,20 @@ export class MailService {
       return isDead ? 'dead' : 'failed';
     }
 
-    // 外发成功后单独写回 sent：遇 DB 瞬断自动短退避重试最多 2 次，即便仍失败也绝不回退为 failed 触发重复发信
-    const sentRetryDelaysMs = [0, 150, 400];
-    let lastSentDbErr: unknown = null;
-    for (let attempt = 0; attempt < sentRetryDelaysMs.length; attempt += 1) {
-      if (sentRetryDelaysMs[attempt] > 0) {
-        await new Promise((resolve) => setTimeout(resolve, sentRetryDelaysMs[attempt]));
-      }
+    const receipt: PendingSentWrite = { id: message.id, ...sendResult, maskedTo, sentAt: new Date() };
+    let lastError: unknown;
+    for (const delayMs of [0, 150, 400]) {
+      if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
       try {
-        const sentRes = await this.mailRepo
-          .createQueryBuilder()
-          .update(MailMessageEntity)
-          .set({
-            status: 'sent',
-            provider: sendResult.provider,
-            providerMessageId: sendResult.providerMessageId,
-            lastError: '',
-            lockedAt: null,
-            lockedBy: '',
-            sentAt: () => 'NOW()',
-            updatedAt: () => 'NOW()',
-          })
-          .where('id = :id AND status = :sending AND locked_by = :workerId', {
-            id: message.id,
-            sending: 'sending',
-            workerId: this.workerId,
-          })
-          .returning('id')
-          .execute();
-        const updated = (sentRes.raw as Array<{ id: string }>) ?? [];
-        if (updated.length === 0) {
-          this.logger.warn(`邮件写回 sent 时租约已失效（可能已被其他副本接管）id=${message.id}`);
-        }
-        lastSentDbErr = null;
-        break;
-      } catch (dbErr) {
-        lastSentDbErr = dbErr;
+        if (await this.writeDeliveredReceipt(receipt)) return 'sent';
+      } catch (err) {
+        lastError = err;
       }
     }
-    if (lastSentDbErr) {
-      this.pendingSentWrites.set(message.id, {
-        id: message.id,
-        provider: sendResult.provider,
-        providerMessageId: sendResult.providerMessageId,
-        maskedTo,
-        sentAt: new Date(),
-      });
-      this.logger.error(
-        `邮件已成功投递但写回 sent 重试后仍失败（已加入待补写队列，严禁自动回退 failed 以免重发）id=${message.id} to=${maskedTo} providerMsgId=${sendResult.providerMessageId} err=${lastSentDbErr instanceof Error ? lastSentDbErr.message : String(lastSentDbErr)}`,
-      );
-    }
+    this.pendingSentWrites.set(message.id, receipt);
+    this.logger.error(
+      `邮件已投递，回执待补写 id=${message.id} to=${maskedTo} err=${lastError instanceof Error ? lastError.message : String(lastError ?? '状态未更新')}`,
+    );
     return 'sent';
   }
 

@@ -248,33 +248,12 @@ async function createInMemoryMailHarness(options?: {
       return due;
     }
 
-    // dispatchClaimedMessage: 写回 sent (TypeORM UpdateQueryBuilder)
-    if (low.startsWith('update "mail_messages"') && low.includes('"sent_at" = now()')) {
-      if (remainingSentWriteFailures > 0) {
-        remainingSentWriteFailures -= 1;
-        throw new Error('simulated postgres transient outage on sent writeback');
-      }
-      const [status, provider, providerMessageId, lastError, lockedAt, lockedBy, id, expectedStatus, expectedLock] = params as [
-        MailMessageEntity['status'],
-        string,
-        string,
-        string,
-        Date | null,
-        string,
-        string,
-        string,
-        string,
-      ];
+    if (low.startsWith('update "mail_messages"') && low.includes('"locked_at" = now()')) {
+      const [id, workerId, leaseSeconds] = params;
       const row = rows.get(String(id));
-      if (row && row.status === expectedStatus && (!expectedLock || row.locked_by === expectedLock)) {
-        row.status = status;
-        row.provider = String(provider);
-        row.provider_message_id = String(providerMessageId);
-        row.last_error = String(lastError);
-        row.locked_at = lockedAt;
-        row.locked_by = String(lockedBy);
-        row.sent_at = new Date();
-        row.updated_at = new Date();
+      if (row?.status === 'sending' && row.locked_by === workerId &&
+          row.locked_at && row.locked_at.getTime() >= Date.now() - Number(leaseSeconds) * 1000) {
+        row.locked_at = new Date();
         return [{ id: row.id }];
       }
       return [];
@@ -298,7 +277,7 @@ async function createInMemoryMailHarness(options?: {
         ...string[],
       ];
       const row = rows.get(String(id));
-      if (row && allowedStatuses.includes(row.status)) {
+      if (row && !row.provider_message_id && allowedStatuses.includes(row.status)) {
         row.status = status;
         row.provider = String(provider);
         row.provider_message_id = String(providerMessageId);
@@ -349,7 +328,7 @@ async function createInMemoryMailHarness(options?: {
       if (low.includes('where "id" = $') || low.includes('where id = $')) {
         const id = String(params[5]);
         const row = rows.get(id);
-        if (row && (row.status === 'failed' || row.status === 'dead')) {
+        if (row && !row.last_error.startsWith(String(params.at(-1))) && (row.status === 'failed' || row.status === 'dead')) {
           row.status = 'pending';
           row.attempts = 0;
           row.last_error = '';
@@ -365,7 +344,7 @@ async function createInMemoryMailHarness(options?: {
         const batchId = String(params[5]);
         const retried: Array<{ id: string }> = [];
         for (const row of rows.values()) {
-          if (row.batch_id === batchId && (row.status === 'failed' || row.status === 'dead')) {
+          if (row.batch_id === batchId && !row.last_error.startsWith(String(params.at(-1))) && (row.status === 'failed' || row.status === 'dead')) {
             row.status = 'pending';
             row.attempts = 0;
             row.last_error = '';
@@ -779,7 +758,8 @@ describe('MailService Outbox 幂等、批量校验、限速、退避与死信重
 
     // 模拟锁已超过 staleLockSeconds，随后 DB 恢复执行下一轮巡检：
     // 必须优先通过补偿队列写回 sent，且绝不能被 recoverStaleLocks 回退为 failed 再次发信
-    rows.get(message.id)!.locked_at = new Date(Date.now() - 300_000);
+    rows.get(message.id)!.status = 'pending'; // 混合版本部署中，旧副本可能已回收并重排该记录。
+    rows.get(message.id)!.locked_at = null;
     const secondTick = await service.processQueueBatch();
     expect(secondTick.recoveredStale).toBe(0);
     expect(secondTick.claimed).toBe(0);
@@ -808,7 +788,9 @@ describe('MailService Outbox 幂等、批量校验、限速、退避与死信重
     expect(thirdTick.claimed).toBe(0);
     expect(sendCalls).toBe(1);
     expect(rows.get(crashedMsg.id)!.status).toBe('dead');
-    expect(rows.get(crashedMsg.id)!.last_error).toContain('防止重复发信');
+    expect(rows.get(crashedMsg.id)!.last_error).toContain('投递状态未知');
+    expect((await service.getMessage(crashedMsg.id)).retryable).toBe(false);
+    await expect(service.retryMessage(crashedMsg.id)).rejects.toThrow('投递状态待核对');
   });
 
   it('失败按指数退避并在达到 maxAttempts 后进入 dead，支持手动重投与取消', async () => {
@@ -1219,6 +1201,9 @@ describe('MailController 与 InternalMailController 权限与 HTTP 校验', () =
           { toEmail: 'real-member@qq.com', vars: MAIL_TEMPLATE_DESCRIPTORS[0].sampleVars },
         ],
       }],
+      ['GET', '/api/v1/mail/messages'],
+      ['GET', `/api/v1/mail/messages/${dummyUuid}`],
+      ['GET', `/api/v1/mail/batches/${dummyUuid}`],
       ['POST', `/api/v1/mail/messages/${dummyUuid}/retry`],
       ['POST', `/api/v1/mail/messages/${dummyUuid}/cancel`],
       ['POST', `/api/v1/mail/batches/${dummyUuid}/retry`],

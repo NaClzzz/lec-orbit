@@ -361,6 +361,7 @@ export interface OrbitMailMessageSummary {
   attempts: number;
   maxAttempts: number;
   lastError: string;
+  retryable: boolean;
   nextRetryAt: string;
   sentAt: string | null;
   createdBy: string;
