@@ -18,6 +18,7 @@ export type ProductIconKey =
   | 'github'
   | 'liquidglass'
   | 'icons'
+  | 'hub-docs'
   | 'logto'
   | 'logto-admin'
   | 'punch-admin';
@@ -208,6 +209,18 @@ export const STUDIO_PRODUCTS: readonly StudioProductItem[] = [
     icon: 'icons',
     accent: '#ec4899',
     keywords: ['icons', '图标', '图标库', 'svg', '素材', 'brand', 'lucide'],
+  },
+  {
+    id: 'orbit-hub-docs',
+    name: 'Orbit 工坊开发文档',
+    subtitle: '小程序与小游戏容器指南',
+    description: 'Orbit 工坊应用与小游戏开发指南，覆盖 SDK、托管云函数、Nakama 联机及 Web / Cocos / Unity / Godot 引擎接入。',
+    url: 'https://lec-org.github.io/lec-orbit/docs/',
+    hostLabel: 'lec-org.github.io/lec-orbit/docs',
+    group: 'dev',
+    icon: 'hub-docs',
+    accent: '#7c3aed',
+    keywords: ['orbit', '工坊', 'hub', 'miniapp', '小程序', '小游戏', '开发文档', 'sdk', '云函数', 'godot', 'unity', 'cocos', 'nakama'],
   },
 
   // ── 管理后台 ──
