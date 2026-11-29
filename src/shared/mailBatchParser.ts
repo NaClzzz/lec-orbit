@@ -6,6 +6,11 @@
  * - 若无表头，自动兼容「邮箱,姓名[,extra1][,extra2]」与「姓名,邮箱」顺序，并逐行校验邮箱格式与重复项。
  */
 
+/** 代表收件人姓名的标准模板变量键，与 mailTemplates.ts 保持单一事实来源。 */
+export const RECIPIENT_NAME_VAR_KEYS = new Set(['candidateName', 'recipientName']);
+
+export type BatchMappingMode = 'header' | 'positional';
+
 export interface BatchTemplateVariableHint {
   key: string;
   label: string;
@@ -16,10 +21,12 @@ export interface ParsedBatchRecipient {
   lineNumber: number;
   email: string;
   name: string;
-  /** 第三列可选字段（向后兼容无表头模式）。 */
+  /** 第三列可选字段（仅无表头位置映射模式下填充，避免表头映射模式发生串列污染）。 */
   extra1: string;
-  /** 第四列可选字段（向后兼容无表头模式）。 */
+  /** 第四列可选字段（仅无表头位置映射模式下填充，避免表头映射模式发生串列污染）。 */
   extra2: string;
+  /** 当前行采用的列映射模式：header=表头动态映射（禁止位置回退）；positional=无表头位置映射。 */
+  mappingMode: BatchMappingMode;
   /** 按表头名称或位置规则解析出的「模板变量 key → 该行值」映射，用于个性化覆写。 */
   mappedVars: Record<string, string>;
   error?: string;
@@ -32,6 +39,8 @@ export interface BatchRecipientParseResult {
   invalidCount: number;
   duplicateCount: number;
   skippedHeader: boolean;
+  /** 整批名单采用的映射模式：header=命中表头变量列；positional=按固定位置列解析。 */
+  mappingMode: BatchMappingMode;
   /** 被成功匹配到模板变量的动态列清单（用于在预览表头展示）。 */
   matchedColumns: Array<{ colIndex: number; header: string; varKey: string; varLabel: string }>;
 }
@@ -47,6 +56,7 @@ const NAME_HEADER_KEYS = new Set([
   '姓名',
   '收件人',
   '收件人姓名',
+  '收件人称呼',
   '候选人',
   '候选人姓名',
   '同学',
@@ -159,14 +169,24 @@ function detectHeaderMapping(
       return;
     }
     const matchedVar = matchVariableByHeader(rawHeader, variables);
-    if (matchedVar && !seenVarKeys.has(matchedVar.key)) {
-      seenVarKeys.add(matchedVar.key);
-      matchedColumns.push({
-        colIndex: idx,
-        header: cleanCellText(rawHeader),
-        varKey: matchedVar.key,
-        varLabel: matchedVar.label,
-      });
+    if (matchedVar) {
+      // 若表头命中模板声明的收件人姓名变量（如 studio-notice 的「收件人称呼（选填）」或自定义姓名标签），
+      // 直接将其识别为姓名列，不再仅塞入 matchedColumns 而导致 row.name 为空。
+      if (RECIPIENT_NAME_VAR_KEYS.has(matchedVar.key)) {
+        if (nameCol < 0) {
+          nameCol = idx;
+        }
+        return;
+      }
+      if (!seenVarKeys.has(matchedVar.key)) {
+        seenVarKeys.add(matchedVar.key);
+        matchedColumns.push({
+          colIndex: idx,
+          header: cleanCellText(rawHeader),
+          varKey: matchedVar.key,
+          varLabel: matchedVar.label,
+        });
+      }
     }
   });
 
@@ -219,6 +239,9 @@ export function parseMailBatchRecipients(
     let extra1 = '';
     let extra2 = '';
 
+    const isHeaderMapped = skippedHeader && matchedColumns.length > 0;
+    const mappingMode: BatchMappingMode = isHeaderMapped ? 'header' : 'positional';
+
     if (skippedHeader && (headerEmailCol >= 0 || headerNameCol >= 0)) {
       email = headerEmailCol >= 0 ? (cells[headerEmailCol] ?? '') : '';
       name = headerNameCol >= 0 ? (cells[headerNameCol] ?? '') : '';
@@ -229,10 +252,13 @@ export function parseMailBatchRecipients(
         const autoEmailIdx = cells.findIndex((c) => BASIC_EMAIL_RE.test(c));
         if (autoEmailIdx >= 0) email = cells[autoEmailIdx];
       }
-      // 同时填充 extra1/extra2（取非邮箱/非姓名的前两列，保持向后兼容）
-      const extraCells = cells.filter((_, idx) => idx !== headerEmailCol && idx !== headerNameCol);
-      extra1 = extraCells[0] ?? '';
-      extra2 = extraCells[1] ?? '';
+      // 仅在未命中动态表头变量列时才按前两列填充 extra1/extra2（保持无变量提示时的向后兼容）；
+      // 一旦进入表头动态映射模式，禁止塞入 extra1/extra2，杜绝未含列或留空列被前两列串列污染。
+      if (!isHeaderMapped) {
+        const extraCells = cells.filter((_, idx) => idx !== headerEmailCol && idx !== headerNameCol);
+        extra1 = extraCells[0] ?? '';
+        extra2 = extraCells[1] ?? '';
+      }
     } else {
       // 无表头模式：自动兼容「邮箱,姓名」与「姓名,邮箱」两种顺序
       const first = cells[0] ?? '';
@@ -247,12 +273,14 @@ export function parseMailBatchRecipients(
         email = first;
         name = second;
       }
-      extra1 = cells[2] ?? '';
-      extra2 = cells[3] ?? '';
+      if (!isHeaderMapped) {
+        extra1 = cells[2] ?? '';
+        extra2 = cells[3] ?? '';
+      }
     }
 
     const mappedVars: Record<string, string> = {};
-    if (matchedColumns.length > 0) {
+    if (isHeaderMapped) {
       for (const col of matchedColumns) {
         const cellVal = (cells[col.colIndex] ?? '').trim();
         if (cellVal) {
@@ -276,6 +304,7 @@ export function parseMailBatchRecipients(
       name: trimmedName,
       extra1: extra1.trim(),
       extra2: extra2.trim(),
+      mappingMode,
       mappedVars,
     };
 
@@ -303,6 +332,7 @@ export function parseMailBatchRecipients(
     invalidCount,
     duplicateCount,
     skippedHeader,
+    mappingMode: skippedHeader && matchedColumns.length > 0 ? 'header' : 'positional',
     matchedColumns,
   };
 }

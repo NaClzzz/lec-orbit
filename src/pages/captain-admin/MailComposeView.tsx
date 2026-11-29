@@ -34,6 +34,7 @@ import {
 import {
   buildServerVarsForTemplate,
   isAbsoluteMailUrl,
+  mergeTemplateVariableValues,
   RECIPIENT_NAME_VAR_KEYS,
   renderTemplatePreview,
   resolveMailBannerPaint,
@@ -193,43 +194,17 @@ export function MailComposeView({
       ? (safeSelectedBatchRow?.email ?? 'student@qq.com')
       : singleEmail.trim() || 'student@qq.com';
 
-  // 合并收件人姓名与当前选中批量行的个性化覆盖字段（优先支持 CSV 按表头动态映射任意变量）
-  const mergedPreviewValues = useMemo(() => {
-    const merged: Record<string, string | boolean> = { ...currentValues };
-    if (nameVarDef && previewRecipientName.trim()) {
-      merged[nameVarDef.key] = previewRecipientName.trim();
-    }
-    if (safeSelectedBatchRow) {
-      for (const [varKey, varVal] of Object.entries(safeSelectedBatchRow.mappedVars)) {
-        if (!varVal) continue;
-        const def = activeTemplate.variables.find((v) => v.key === varKey);
-        if (def?.kind === 'boolean') {
-          const lower = varVal.trim().toLowerCase();
-          if (['true', '是', '通过', '1'].includes(lower)) merged[varKey] = true;
-          else if (['false', '否', '未通过', '0'].includes(lower)) merged[varKey] = false;
-        } else {
-          merged[varKey] = varVal;
-        }
-      }
-      if (Object.keys(safeSelectedBatchRow.mappedVars).length === 0) {
-        if (extra1Var && safeSelectedBatchRow.extra1) {
-          merged[extra1Var.key] = safeSelectedBatchRow.extra1;
-        }
-        if (extra2Var && safeSelectedBatchRow.extra2) {
-          merged[extra2Var.key] = safeSelectedBatchRow.extra2;
-        }
-      }
-    }
-    return merged;
-  }, [
-    currentValues,
-    nameVarDef,
-    previewRecipientName,
-    safeSelectedBatchRow,
-    activeTemplate.variables,
-    extra1Var,
-    extra2Var,
-  ]);
+  // 预览侧与实发侧共用同一套变量合并规则（含收件人姓名与批量名单映射模式判定），消除两者分叉
+  const mergedPreviewValues = useMemo(
+    () =>
+      mergeTemplateVariableValues(
+        activeTemplate,
+        currentValues,
+        previewRecipientName,
+        safeSelectedBatchRow ?? undefined,
+      ),
+    [activeTemplate, currentValues, previewRecipientName, safeSelectedBatchRow],
+  );
 
   const livePreview = useMemo(
     () =>

@@ -1,4 +1,6 @@
 import { escapeHtml, renderSafeRichBodyHtml, RICH_HTML_BODY_RE, trySafeHttpUrl } from '../../server/src/modules/mail/mail-rich-body.js';
+import { RECIPIENT_NAME_VAR_KEYS, type BatchMappingMode } from './mailBatchParser';
+export { RECIPIENT_NAME_VAR_KEYS };
 /**
  * Orbit 邮件声明式模板引擎（前端零延迟实时预览 + 本地离线兜底，与 server/src/modules/mail/mail-templates.ts 同构）：
  * - 模板本身由「模板管理」独立维护（支持系统预设、系统定制覆盖与自定义模板）；
@@ -306,9 +308,6 @@ export function resolveMailBannerPaint(theme: string): {
 
 export const DEFAULT_DISCLAIMER =
   '本邮件包含乐程软件工作室（LEC Studio）招新及团队内部通知信息，仅限发送给上述收件人，请妥善保存。如您误收本邮件，请忽略或联系招新负责同学。';
-
-/** 这些变量键代表收件人称呼，发信工作台会自动由「收件人」姓名字段带入，避免重复填写。 */
-export const RECIPIENT_NAME_VAR_KEYS = new Set(['candidateName', 'recipientName']);
 
 export function buildMailTemplateDefinition(
   base: Omit<MailTemplateDefinition, 'id' | 'requiredFields' | 'optionalFields' | 'sampleVars'>,
@@ -1103,18 +1102,36 @@ export function renderTemplatePreview(
   };
 }
 
+export interface BatchVariableOverrides {
+  extra1?: string;
+  extra2?: string;
+  mappedVars?: Record<string, string>;
+  /** 明确区分表头动态映射模式（header）与无表头位置映射模式（positional）。 */
+  mappingMode?: BatchMappingMode;
+}
+
 /**
- * 将发信工作台输入值组装为服务端正式发送用的模板变量（绝不混入预览占位符），
- * 并自动应用收件人姓名与批量名单的列覆盖值。
+ * 统一的模板变量合并规则（供发信预览与服务端实发共用，杜绝预览与实发分叉）：
+ * - 收件人姓名自动覆写 `RECIPIENT_NAME_VAR_KEYS` 对应变量；
+ * - 优先使用表头动态映射出的 `mappedVars`；
+ * - 仅在无表头位置映射模式下才允许按 `def.batchColumn === 'extra1' | 'extra2'` 回退，
+ *   防止表头映射模式未包含某列或某行留空时被无关前两列静默串列污染。
  */
-export function buildServerVarsForTemplate(
+export function mergeTemplateVariableValues(
   template: MailTemplateDefinition,
   userValues: Record<string, string | boolean>,
   recipientName: string,
-  batchOverrides?: { extra1?: string; extra2?: string; mappedVars?: Record<string, string> },
-): Record<string, unknown> {
-  const vars: Record<string, unknown> = {};
+  batchOverrides?: BatchVariableOverrides,
+): Record<string, string | boolean> {
+  const vars: Record<string, string | boolean> = {};
   const trimmedName = recipientName.trim();
+  const hasExplicitMappedVars = Boolean(
+    batchOverrides?.mappedVars && Object.keys(batchOverrides.mappedVars).length > 0,
+  );
+  // 显式标记为表头映射模式，或未传 mappingMode 但提供了非空 mappedVars 时，一律禁用 extra1/extra2 位置回退
+  const allowPositionalFallback =
+    batchOverrides?.mappingMode !== 'header' &&
+    !(batchOverrides?.mappingMode === undefined && hasExplicitMappedVars);
 
   for (const def of template.variables) {
     if (def.kind === 'boolean') {
@@ -1138,14 +1155,15 @@ export function buildServerVarsForTemplate(
     if (RECIPIENT_NAME_VAR_KEYS.has(def.key) && trimmedName) {
       value = trimmedName;
     }
-    // 优先使用批量 CSV 按表头动态映射出的字段值，其次回退到传统 extra1/extra2 位置列
     const mappedVal = batchOverrides?.mappedVars?.[def.key]?.trim();
     if (mappedVal) {
       value = mappedVal;
-    } else if (def.batchColumn === 'extra1' && batchOverrides?.extra1?.trim()) {
-      value = batchOverrides.extra1.trim();
-    } else if (def.batchColumn === 'extra2' && batchOverrides?.extra2?.trim()) {
-      value = batchOverrides.extra2.trim();
+    } else if (allowPositionalFallback) {
+      if (def.batchColumn === 'extra1' && batchOverrides?.extra1?.trim()) {
+        value = batchOverrides.extra1.trim();
+      } else if (def.batchColumn === 'extra2' && batchOverrides?.extra2?.trim()) {
+        value = batchOverrides.extra2.trim();
+      }
     }
 
     if (value) {
@@ -1154,6 +1172,19 @@ export function buildServerVarsForTemplate(
   }
 
   return vars;
+}
+
+/**
+ * 将发信工作台输入值组装为服务端正式发送用的模板变量（绝不混入预览占位符），
+ * 与预览侧共用 `mergeTemplateVariableValues` 变量覆盖规则。
+ */
+export function buildServerVarsForTemplate(
+  template: MailTemplateDefinition,
+  userValues: Record<string, string | boolean>,
+  recipientName: string,
+  batchOverrides?: BatchVariableOverrides,
+): Record<string, unknown> {
+  return mergeTemplateVariableValues(template, userValues, recipientName, batchOverrides);
 }
 
 /** 自动扫描模板中用到的所有 {{varKey}} 与 {{#if varKey}} 变量键，供编辑器一键同步声明。 */

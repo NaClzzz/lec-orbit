@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { parseMailBatchRecipients } from '../src/shared/mailBatchParser';
 import {
   bodyTemplateToEditorHtml,
   buildServerVarsForTemplate,
@@ -6,6 +7,7 @@ import {
   editorHtmlToSubjectTemplate,
   extractReferencedVariableKeys,
   isValidMailLink,
+  mergeTemplateVariableValues,
   renderTemplatePreview,
   subjectTemplateToEditorHtml,
   SYSTEM_MAIL_TEMPLATES,
@@ -105,6 +107,64 @@ describe('mailTemplates 同构声明式模板引擎与零延迟预览', () => {
       track: '后端方向',
       reportTime: '周六 14:00',
       reportLocation: '明理楼 B305',
+    });
+  });
+
+  it('表头映射模式未含 extraNote 或某列留空时，不回退 extra1/extra2 串列污染，且预览与实发变量合并完全一致', () => {
+    const offerTpl = SYSTEM_MAIL_TEMPLATES.find((t) => t.code === 'recruit-offer')!;
+    const offerBatch = parseMailBatchRecipients(
+      [
+        '邮箱,候选人姓名,招新批次,录取方向,报到时间,报到地点',
+        'alice@qq.com,陈同学,2026 秋招,全栈开发方向,周日 19:00,明理楼 B305',
+      ].join('\n'),
+      offerTpl.variables,
+    );
+    const offerRow = offerBatch.validRows[0]!;
+    const offerFormValues = { season: '默认批次', track: '默认方向' };
+    const offerServerVars = buildServerVarsForTemplate(offerTpl, offerFormValues, offerRow.name, offerRow);
+    const offerPreviewVars = mergeTemplateVariableValues(offerTpl, offerFormValues, offerRow.name, offerRow);
+
+    expect(offerServerVars).toEqual(offerPreviewVars);
+    expect(offerServerVars).toEqual({
+      candidateName: '陈同学',
+      season: '2026 秋招',
+      track: '全栈开发方向',
+      reportTime: '周日 19:00',
+      reportLocation: '明理楼 B305',
+    });
+    // 未提供 extraNote 列时绝不把录取方向静默注入 extraNote
+    expect(offerServerVars.extraNote).toBeUndefined();
+
+    // 即使手动带入 extra1/extra2，只要 mappingMode === 'header' 也禁止回退覆写留空列
+    const interviewTpl = SYSTEM_MAIL_TEMPLATES.find((t) => t.code === 'recruit-interview')!;
+    const interviewBatch = parseMailBatchRecipients(
+      [
+        '邮箱,候选人姓名,招新批次,考核环节,安排时间,地点 / 方式',
+        'bob@qq.com,李同学,2026 秋招,技术一面,,',
+      ].join('\n'),
+      interviewTpl.variables,
+    );
+    const interviewRow = interviewBatch.validRows[0]!;
+    expect(interviewRow.mappingMode).toBe('header');
+    expect(interviewRow.extra1).toBe('');
+    expect(interviewRow.extra2).toBe('');
+    const interviewFormValues = {
+      season: '默认批次',
+      stage: '默认环节',
+      scheduledAt: '表单默认时间',
+      location: '表单默认地点',
+    };
+    const interviewVars = buildServerVarsForTemplate(interviewTpl, interviewFormValues, interviewRow.name, {
+      ...interviewRow,
+      extra1: '不应注入的列1',
+      extra2: '不应注入的列2',
+    });
+    expect(interviewVars).toEqual({
+      candidateName: '李同学',
+      season: '2026 秋招',
+      stage: '技术一面',
+      scheduledAt: '表单默认时间',
+      location: '表单默认地点',
     });
   });
 
