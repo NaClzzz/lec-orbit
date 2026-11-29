@@ -184,6 +184,14 @@ describe('mailTemplates 同构声明式模板引擎与零延迟预览', () => {
     expect(preview.textBody).toContain('后续正文');
   });
 
+  it('预览保留正式渲染支持的未声明页脚变量并安全转义', () => {
+    const template = { ...SYSTEM_MAIL_TEMPLATES[0], variables: [], bodyTemplate: '{{footerNote}}' };
+    const preview = renderTemplatePreview(template, { footerNote: '追加 <说明>\u0000' });
+    expect(preview.htmlBody).toContain('追加 &lt;说明&gt;');
+    expect(preview.textBody).toContain('追加 <说明>');
+    expect(preview.htmlBody).not.toContain('\u0000');
+  });
+
   it('头封输出 bgcolor 与 background-color 兼容兜底，并支持多色渐变与完整 CSS 渐变安全解析', () => {
     const offerTpl = SYSTEM_MAIL_TEMPLATES.find((t) => t.code === 'recruit-offer')!;
 

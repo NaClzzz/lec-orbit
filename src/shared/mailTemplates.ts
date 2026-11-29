@@ -996,6 +996,13 @@ export function renderTemplatePreview(
     }
   }
 
+  // 保留正式渲染支持的未声明扩展变量，例如 footerNote。
+  for (const [key, value] of Object.entries(userValues)) {
+    if (FORBIDDEN_VAR_KEYS.has(key) || Object.hasOwn(resolved, key)) continue;
+    const normalized = String(value).replace(/\u0000/g, '').trim();
+    if (normalized) resolved[key] = normalized;
+  }
+
   // recruit-result 未通过时自动切沉稳灰横幅
   const effectiveTheme: MailBannerTheme =
     template.code === 'recruit-result' && resolved.passed === 'false'
