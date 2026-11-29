@@ -32,6 +32,17 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: 校验发版标签与桌面端版本一致
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        working-directory: apps/lec-orbit
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+        run: |
+          EXPECTED_TAG="v$(node -p 'require("./package.json").version')"
+          if [ "$RELEASE_TAG" != "$EXPECTED_TAG" ]; then
+            echo "::error::发版标签应为 $EXPECTED_TAG，实际为 ${RELEASE_TAG:-未填写}"
+            exit 1
+          fi
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
