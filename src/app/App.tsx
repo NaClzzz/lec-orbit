@@ -494,13 +494,14 @@ export function App(): JSX.Element {
     };
 
     const tickClassReminder = async () => {
-      let detail = useScheduleStore.getState().activeDetail;
-      if (!detail && !useScheduleStore.getState().loaded) {
-        await useScheduleStore.getState().loadAll();
-        detail = useScheduleStore.getState().activeDetail;
+      const schedule = useScheduleStore.getState();
+      if (!schedule.activeDetail && !schedule.loaded && !schedule.loading && !schedule.loadError) {
+        await schedule.loadAll();
       }
-      if (!useCalendarStore.getState().loaded) {
-        await useCalendarStore.getState().loadSnapshot();
+      const detail = useScheduleStore.getState().activeDetail;
+      const calendar = useCalendarStore.getState();
+      if (!calendar.loaded && !calendar.loading && !calendar.loadError) {
+        await calendar.loadSnapshot();
       }
       const nowDate = new Date();
       const sent = readSent();

@@ -178,6 +178,7 @@ export function PunchTodayPage(): JSX.Element {
     setStoredLayout(readStoredLayout(storageKey));
     setEditMode(false);
     setDrawerOpen(false);
+    dragStateRef.current = null;
     setDragState(null);
     setSelectedMember(null);
     setProfileSeed(null);
@@ -504,9 +505,12 @@ export function PunchTodayPage(): JSX.Element {
       const cardHeight = 166;
       const margin = 14;
       const centerX = rect.left + rect.width / 2;
+      const sidepanelWidth = Number.parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue('--orbit-sidepanel-offset'),
+      ) || 0;
       const left = Math.max(
         margin,
-        Math.min(centerX - cardWidth / 2, window.innerWidth - cardWidth - margin),
+        Math.min(centerX - cardWidth / 2, window.innerWidth - sidepanelWidth - cardWidth - margin),
       );
       const placeAbove = rect.top > cardHeight + 24;
       const top = placeAbove ? rect.top - 10 : rect.bottom + 10;
