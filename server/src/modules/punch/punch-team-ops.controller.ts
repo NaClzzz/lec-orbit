@@ -66,6 +66,23 @@ const UpdateEventSchema = z.object({
   status: z.enum(['planned', 'done', 'cancelled']).optional(),
 });
 
+const LEDGER_PROOF_MAX_BYTES = 2 * 1024 * 1024;
+const LEDGER_PROOF_MAX_BASE64_LEN = Math.ceil(LEDGER_PROOF_MAX_BYTES / 3) * 4;
+const STRICT_BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+/** 账本凭证允许的安全 MIME 白名单：保留常见静态图片、PDF 与通用二进制，严格排除 HTML/SVG 等主动脚本类型。 */
+const ALLOWED_LEDGER_PROOF_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/bmp',
+  'image/heic',
+  'image/heif',
+  'application/pdf',
+  'application/octet-stream',
+]);
+
 const CreateLedgerSchema = z.object({
   occurredAt: z.string().datetime(),
   type: z.enum(['income', 'expense']),
@@ -73,15 +90,78 @@ const CreateLedgerSchema = z.object({
   category: z.string().trim().min(1).max(64),
   counterparty: z.string().max(120).optional(),
   note: z.string().max(500).optional(),
-  proofFileName: z.string().max(200).optional(),
-  proofFileMimeType: z.string().max(100).optional(),
-  proofFileBase64: z.string().optional(),
+  proofFileName: z.string().trim().min(1).max(200).optional(),
+  proofFileMimeType: z.string().trim().min(1).max(100).optional(),
+  proofFileBase64: z.string().trim().min(1).optional(),
   requestKey: z.string().trim().min(1).max(128).optional(),
+}).superRefine((data, ctx) => {
+  const hasAnyProof =
+    data.proofFileName !== undefined ||
+    data.proofFileMimeType !== undefined ||
+    data.proofFileBase64 !== undefined;
+  if (!hasAnyProof) return;
+
+  // 凭证文件名、MIME 类型与 Base64 内容必须成对完整提供
+  if (!data.proofFileName || !data.proofFileMimeType || !data.proofFileBase64) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: '账本凭证的文件名、MIME 类型与 Base64 内容必须同时提供',
+      path: ['proofFileBase64'],
+    });
+    return;
+  }
+
+  const normalizedMime = data.proofFileMimeType.toLowerCase();
+  if (!ALLOWED_LEDGER_PROOF_MIMES.has(normalizedMime)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: '不支持的账本凭证文件类型，仅支持常见图片、PDF 或通用二进制文件',
+      path: ['proofFileMimeType'],
+    });
+  }
+
+  const base64 = data.proofFileBase64;
+  if (base64.length > LEDGER_PROOF_MAX_BASE64_LEN) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: '账本凭证解码体积不能超过 2 MiB',
+      path: ['proofFileBase64'],
+    });
+    return;
+  }
+  if (!STRICT_BASE64_RE.test(base64)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: '账本凭证 Base64 格式无效',
+      path: ['proofFileBase64'],
+    });
+    return;
+  }
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  const decodedBytes = (base64.length / 4) * 3 - padding;
+  if (decodedBytes <= 0 || decodedBytes > LEDGER_PROOF_MAX_BYTES) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: '账本凭证解码体积不能超过 2 MiB',
+      path: ['proofFileBase64'],
+    });
+  }
+});
+
+const VoidLedgerSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
 });
 
 const ReverseLedgerSchema = z.object({
   note: z.string().trim().max(500).optional(),
   requestKey: z.string().trim().min(1).max(128).optional(),
+});
+
+const ProcessReportSchema = z.object({
+  status: z.enum(['open', 'processed']).optional(),
+  processingStatus: z.enum(['open', 'processed']).optional(),
+  note: z.string().trim().max(2000).optional(),
+  processingNote: z.string().trim().max(2000).optional(),
 });
 
 function csvText(value: string): string {
@@ -366,7 +446,7 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
       counterparty: input.counterparty ?? null,
       note: input.note ?? null,
       proofFileName: input.proofFileName ?? null,
-      proofFileMimeType: input.proofFileMimeType ?? null,
+      proofFileMimeType: input.proofFileMimeType?.toLowerCase() ?? null,
       proofFileBase64: input.proofFileBase64 ?? null,
       createdBy: user.userId,
       reversalOfEntryId: null,
@@ -395,8 +475,9 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
   async voidLedger(
     @PunchCurrentUser() user: PunchAuthUser,
     @Param('entryId') entryId: string,
-    @Body() rawBody: { reason?: string },
+    @Body() rawBody: unknown,
   ) {
+    const input = VoidLedgerSchema.parse(rawBody ?? {});
     return this.ledgerRepo.manager.transaction(async (manager) => {
       const repo = manager.getRepository(PunchTeamLedgerEntryEntity);
       const rec = await repo.findOne({
@@ -412,7 +493,7 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
       rec.status = 'voided';
       rec.voidedAt = now;
       rec.voidedBy = user.userId;
-      rec.voidReason = rawBody?.reason?.trim() || null;
+      rec.voidReason = input.reason || null;
       rec.updatedAt = now;
       return repo.save(rec);
     });
@@ -433,15 +514,24 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
         lock: { mode: 'pessimistic_write' },
       });
       if (!orig) throw new NotFoundException('原账本记录不存在');
-      const reversalKey = input.requestKey ?? `original:${orig.id}`;
-      const id = createHash('sha256').update(`reversal:${user.teamId}:${reversalKey}`).digest('hex').slice(0, 24);
       const note = input.note || `冲正记录 ${orig.id}`;
-      const replay = await repo.findOne({ where: { id, teamId: user.teamId } });
-      if (replay) {
-        if (replay.reversalOfEntryId !== orig.id || replay.note !== note) {
-          throw new ConflictException('请求键已用于不同的冲正流水');
+      // 仅调用方显式传入 requestKey 时才按确定性哈希主键做幂等查重；
+      // 未传 requestKey 时若历史冲正已被作废，在锁住 orig 并确认无有效冲正后生成新主键，支持重新冲正
+      let id: string;
+      if (input.requestKey) {
+        id = createHash('sha256')
+          .update(`reversal:${user.teamId}:${input.requestKey}`)
+          .digest('hex')
+          .slice(0, 24);
+        const replay = await repo.findOne({ where: { id, teamId: user.teamId } });
+        if (replay) {
+          if (replay.reversalOfEntryId !== orig.id || replay.note !== note) {
+            throw new ConflictException('请求键已用于不同的冲正流水');
+          }
+          return replay;
         }
-        return replay;
+      } else {
+        id = newObjectIdHex();
       }
       if (orig.status !== 'active' || orig.reversalOfEntryId) {
         throw new ConflictException('仅有效的原始流水可以冲正');
@@ -522,21 +612,28 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
       if (!Number.isNaN(toDate.getTime())) qb.andWhere('e.occurred_at <= :to', { to: toDate });
     }
 
-    const rows = await qb.getMany();
-    let incomeCents = 0;
-    let expenseCents = 0;
-    for (const r of rows) {
-      if (r.type === 'income') incomeCents += r.amountCents;
-      else expenseCents += r.amountCents;
-    }
+    // 直接在数据库侧执行 SQL 聚合，避免加载 proof_file_base64 大字段导致全表 OOM
+    const agg = await qb
+      .select("COALESCE(SUM(CASE WHEN e.type = 'income' THEN e.amount_cents ELSE 0 END), 0)", 'incomeCents')
+      .addSelect("COALESCE(SUM(CASE WHEN e.type = 'expense' THEN e.amount_cents ELSE 0 END), 0)", 'expenseCents')
+      .addSelect('COUNT(*)', 'entryCount')
+      .getRawOne<{
+        incomeCents?: string | number;
+        expenseCents?: string | number;
+        entryCount?: string | number;
+      }>();
+
+    const incomeCents = Number(agg?.incomeCents ?? 0);
+    const expenseCents = Number(agg?.expenseCents ?? 0);
+    const entryCount = Number(agg?.entryCount ?? 0);
     const netCents = incomeCents - expenseCents;
     return {
       incomeCents,
       expenseCents,
       netCents,
       balanceCents: netCents,
-      entryCount: rows.length,
-      count: rows.length,
+      entryCount,
+      count: entryCount,
     };
   }
 
@@ -551,8 +648,10 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
     @Query('category') rawCategory?: string,
   ) {
     const granularity: 'day' | 'month' = rawGranularity === 'day' ? 'day' : 'month';
+    // 显式投影趋势所需最小字段，排除 proof_file_base64 等大列（保留主键 e.id 防止 TypeORM 去重塌缩）
     const qb = this.ledgerRepo
       .createQueryBuilder('e')
+      .select(['e.id', 'e.occurredAt', 'e.type', 'e.amountCents'])
       .where('e.team_id = :teamId', { teamId: user.teamId })
       .andWhere('e.status = :status', { status: 'active' });
 
@@ -602,7 +701,18 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
   @PunchAdminOnly()
   @Header('Content-Type', 'text/csv; charset=utf-8')
   async exportLedger(@PunchCurrentUser() user: PunchAuthUser) {
+    // 显式投影导出 CSV 所需业务字段，严格排除 proofFileBase64 防止全表导出 OOM
     const rows = await this.ledgerRepo.find({
+      select: {
+        id: true,
+        occurredAt: true,
+        type: true,
+        status: true,
+        amountCents: true,
+        category: true,
+        counterparty: true,
+        note: true,
+      },
       where: { teamId: user.teamId },
       order: { occurredAt: 'DESC' },
     });
@@ -790,16 +900,17 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
   async processReport(
     @PunchCurrentUser() user: PunchAuthUser,
     @Param('reportId') reportId: string,
-    @Body() rawBody: { status?: 'open' | 'processed'; note?: string; processingStatus?: 'open' | 'processed'; processingNote?: string },
+    @Body() rawBody: unknown,
   ) {
+    const input = ProcessReportSchema.parse(rawBody ?? {});
     const rec = await this.reportRepo.findOne({
       where: { id: reportId.trim(), teamId: user.teamId },
     });
     if (!rec) throw new NotFoundException('反馈记录不存在');
     const now = new Date();
-    rec.processingStatus = rawBody.processingStatus ?? rawBody.status ?? 'processed';
-    const nextNote = rawBody.processingNote ?? rawBody.note;
-    if (nextNote !== undefined) rec.processingNote = nextNote.trim();
+    rec.processingStatus = input.processingStatus ?? input.status ?? 'processed';
+    const nextNote = input.processingNote ?? input.note;
+    if (nextNote !== undefined) rec.processingNote = nextNote;
     rec.processedBy = user.userId;
     rec.processedByDisplayName = user.displayName;
     rec.processedAt = now;

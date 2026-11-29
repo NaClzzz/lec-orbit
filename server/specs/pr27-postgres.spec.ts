@@ -93,6 +93,14 @@ describe.skipIf(!dsn)('PR #27 PostgreSQL 并发回归', () => {
     const toVoid = await api.createLedger(captain, { ...input, requestKey: 'void-original' });
     await api.voidLedger(captain, toVoid.id, { reason: '撤销' });
     await expect(api.reverseLedger(captain, toVoid.id, {})).rejects.toMatchObject({ status: 409 });
+
+    // 无 requestKey 冲正 → 作废冲正 → 再次无 requestKey 冲正成功
+    const keylessOrig = await api.createLedger(captain, { ...input, requestKey: 'keyless-orig' });
+    const keylessRev1 = await api.reverseLedger(captain, keylessOrig.id, {});
+    await api.voidLedger(captain, keylessRev1.id, { reason: '作废旧冲正' });
+    const keylessRev2 = await api.reverseLedger(captain, keylessOrig.id, { note: '重新冲正' });
+    expect(keylessRev2.id).not.toBe(keylessRev1.id);
+    expect(keylessRev2.status).toBe('active');
     expect(await api.exportLedger(captain)).toContain('"材料,""纸""","","\'=1+1"');
   });
 
