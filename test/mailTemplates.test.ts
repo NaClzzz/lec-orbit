@@ -390,4 +390,49 @@ describe('mailTemplates 同构声明式模板引擎与零延迟预览', () => {
     expect(rendered.htmlBody).not.toContain('<p style="margin:0 0 14px;"><br />');
     expect(rendered.textBody).toContain('<b>第一段</b>\n\n第二段\n第三行');
   });
+
+  it('isValidMailLink 允许变量与固定路径/域名/参数组合，拦截危险协议与无效相对路径', () => {
+    // 合法静态地址、单变量、以及组合变量模板链接
+    expect(isValidMailLink('https://lecspace.top/join')).toBe(true);
+    expect(isValidMailLink('http://localhost:3000/confirm?a=1')).toBe(true);
+    expect(isValidMailLink('{{confirmUrl}}')).toBe(true);
+    expect(isValidMailLink('{{baseUrl}}/join')).toBe(true);
+    expect(isValidMailLink('{{baseUrl}}/join?token={{token}}#top')).toBe(true);
+    expect(isValidMailLink('{{baseUrl}}?code={{code}}')).toBe(true);
+    expect(isValidMailLink('https://{{tenant}}.lecspace.top/invite/{{id}}')).toBe(true);
+    expect(isValidMailLink('https://lecspace.top/join?token={{token}}')).toBe(true);
+
+    // 危险协议、非 HTTP(S) 协议与相对路径必须拒绝
+    expect(isValidMailLink('')).toBe(false);
+    expect(isValidMailLink('javascript:alert(1)')).toBe(false);
+    expect(isValidMailLink('javascript:{{payload}}')).toBe(false);
+    expect(isValidMailLink('data:text/html,{{payload}}')).toBe(false);
+    expect(isValidMailLink('vbscript:{{code}}')).toBe(false);
+    expect(isValidMailLink('mailto:{{email}}')).toBe(false);
+    expect(isValidMailLink('{{scheme}}:alert(1)')).toBe(false);
+    expect(isValidMailLink('/join/{{id}}')).toBe(false);
+    expect(isValidMailLink('//evil.com/{{id}}')).toBe(false);
+    expect(isValidMailLink('{{baseUrl}} extra')).toBe(false);
+
+    // 组合变量链接在渲染阶段展开后再由 trySafeHttpUrl 二次校验
+    const noticeTpl = SYSTEM_MAIL_TEMPLATES.find((t) => t.code === 'studio-notice')!;
+    const comboTpl = {
+      ...noticeTpl,
+      bodyTemplate: '<p><a href="{{baseUrl}}/join?token={{token}}">立即加入</a></p>',
+    };
+    const safeRendered = renderTemplatePreview(
+      comboTpl,
+      { title: '邀请', body: '内容', baseUrl: 'https://lecspace.top', token: 'abc123' },
+      { useSampleFallback: false },
+    );
+    expect(safeRendered.htmlBody).toContain('href="https://lecspace.top/join?token=abc123"');
+
+    const unsafeRendered = renderTemplatePreview(
+      comboTpl,
+      { title: '邀请', body: '内容', baseUrl: 'javascript:alert(1)', token: 'abc123' },
+      { useSampleFallback: false },
+    );
+    expect(unsafeRendered.htmlBody).not.toContain('javascript:');
+    expect(unsafeRendered.htmlBody).not.toContain('href=');
+  });
 });

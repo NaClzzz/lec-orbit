@@ -567,7 +567,7 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
         Link.configure({
           openOnClick: false,
           autolink: false,
-          isAllowedUri: isValidMailLink,
+          isAllowedUri: (url) => isValidMailLink(url),
           HTMLAttributes: {
             rel: 'noopener noreferrer',
           },
@@ -801,7 +801,7 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
       if (!editor || editor.isDestroyed) return;
       const href = nextHref.trim();
       if (href && !isValidMailLink(href)) {
-        notifyToast({ tone: 'error', title: '请填写完整的 HTTP(S) 链接或链接变量' });
+        notifyToast({ tone: 'error', title: '请填写完整的 HTTP(S) 链接或含变量的模板链接' });
         return;
       }
       const label = nextText.trim() || href;
