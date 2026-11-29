@@ -617,6 +617,26 @@ describe('MailModule Provider 选择与阿里云 DirectMail 签名请求', () =>
     }
   });
 
+  it('DirectMail 明确拒绝建连时允许队列退避重试', async () => {
+    const unused = createServer();
+    await new Promise<void>((resolve) => unused.listen(0, '127.0.0.1', resolve));
+    const { port } = unused.address() as AddressInfo;
+    await new Promise<void>((resolve) => unused.close(() => resolve()));
+
+    const provider = new AliyunDmMailProvider({
+      accessKeyId: 'test-key', accessKeySecret: 'test-secret', region: 'cn-hangzhou',
+      endpoint: 'http://127.0.0.1:' + port,
+    });
+    await expect(provider.send(payload)).rejects.toThrow('DirectMail 建连失败');
+    const { service } = await createInMemoryMailHarness({ provider });
+    const { message } = await service.enqueue({
+      idempotencyKey: 'connection-refused', templateId: 'recruit-offer', toEmail: payload.toEmail,
+      vars: MAIL_TEMPLATE_DESCRIPTORS.find(({ code }) => code === 'recruit-offer')!.sampleVars,
+    }, { userId: 'captain-1', displayName: '队长', source: 'test' });
+    expect(await service.processQueueBatch()).toMatchObject({ failed: 1, dead: 0 });
+    expect(await service.getMessage(message.id)).toMatchObject({ status: 'failed', retryable: true });
+  });
+
   it('SMTP 在 DATA 后掉线时保留待核对状态，明确拒绝建连仍可重试', async () => {
     let acceptedData = 0;
     const server = createSmtpServer((socket) => {

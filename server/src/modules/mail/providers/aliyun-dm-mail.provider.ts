@@ -9,6 +9,24 @@ export interface AliyunDmProviderConfig {
   endpoint?: string;
 }
 
+const CONNECTION_SETUP_ERROR_CODES = new Set([
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+
+function isConnectionSetupError(error: unknown): boolean {
+  // Bun 通常直接返回 code，Node fetch 会将底层错误放入 cause。
+  const cause = error instanceof Error ? error.cause : undefined;
+  return [error, cause].some((failure) => {
+    if (!failure || typeof failure !== 'object') return false;
+    const { code, syscall } = failure as { code?: string; syscall?: string };
+    return syscall === 'connect' || syscall === 'getaddrinfo' ||
+      CONNECTION_SETUP_ERROR_CODES.has(code ?? '');
+  });
+}
+
 /**
  * 阿里云 RPC 1.0 签名专用 RFC 3986 百分号编码：
  * encodeURIComponent 不会转义 ! ' ( ) *，但阿里云验签严格要求把这 5 个字符一并转义，否则会返回 SignatureDoesNotMatch。
@@ -96,6 +114,9 @@ export class AliyunDmMailProvider implements MailProvider {
       signal: AbortSignal.timeout(15_000),
       redirect: 'error',
     }).catch((err: unknown) => {
+      if (isConnectionSetupError(err)) {
+        throw new Error('DirectMail 建连失败，可重试', { cause: err });
+      }
       throw new MailDeliveryUncertainError('DirectMail 请求未收到响应', { cause: err });
     });
 
