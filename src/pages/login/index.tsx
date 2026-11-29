@@ -63,8 +63,9 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
     }
     setSubmitting(true);
     setError(null);
-    const res = await getOrbitClient().auth.signInWithPassword({ handle: handle.trim(), password });
-    setSubmitting(false);
+    const res = await getOrbitClient().auth.signInWithPassword({ handle: handle.trim(), password })
+      .catch((): SignInStepResult => ({ status: 'error', message: '无法提交登录请求，请重试。', canFallbackWeb: true }))
+      .finally(() => setSubmitting(false));
 
     if (res.status === 'authenticated') {
       setPassword('');
@@ -94,8 +95,9 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
     }
     setSubmitting(true);
     setError(null);
-    const res = await getOrbitClient().auth.verifyMfa({ method: mfaMethod, code: mfaCode.trim() });
-    setSubmitting(false);
+    const res = await getOrbitClient().auth.verifyMfa({ method: mfaMethod, code: mfaCode.trim() })
+      .catch((): SignInStepResult => ({ status: 'error', message: '无法提交验证码，请重试。', canFallbackWeb: true }))
+      .finally(() => setSubmitting(false));
 
     if (res.status === 'authenticated') {
       setPassword('');

@@ -732,6 +732,7 @@ export class AuthService {
     let cancelError: Error | undefined;
     let rejectWait!: (error: Error) => void;
     const cancelPromise = new Promise<never>((_, reject) => { rejectWait = reject; });
+    void cancelPromise.catch(() => undefined);
     const cancel = () => {
       cancelError = new Error('已取消浏览器登录。');
       rejectWait(cancelError);
@@ -787,8 +788,15 @@ export class AuthService {
         }).catch(() => undefined);
 
         const code = await Promise.race([callbackPromise, cancelPromise]);
-        await this.exchangeCodeAndPersist(code, redirectUri, verifier);
+        clearTimeout(timeoutHandle);
+        timeoutHandle = undefined;
+        await this.exchangeCodeAndPersist(code, redirectUri, verifier, () => {
+          if (cancelError) throw cancelError;
+          if (this.pendingExternalCancel === cancel) this.pendingExternalCancel = null;
+        });
+        if (cancelError) throw cancelError;
         const auth = this.getState();
+        if (!auth.authenticated) throw new Error('登录会话已结束，请重新登录。');
         this.emit(auth);
         if (parentWindow && !parentWindow.isDestroyed()) {
           if (parentWindow.isMinimized()) parentWindow.restore();
@@ -815,6 +823,7 @@ export class AuthService {
     code: string,
     redirectUri: string,
     verifier: string,
+    beforePersist?: () => void,
   ): Promise<void> {
     const epochAtStart = this.authEpoch;
     const cfg = getOrbitEndpoints();
@@ -833,6 +842,8 @@ export class AuthService {
     if (this.authEpoch !== epochAtStart) {
       return;
     }
+
+    beforePersist?.();
 
     // 正式落盘新会话前推进会话代际号，确保旧会话任何在途 refresh_token / userinfo 请求均无法再回写或误踢新账号
     const nextEpoch = ++this.authEpoch;
@@ -1510,6 +1521,7 @@ export class AuthService {
 
   async signOut(): Promise<AuthState> {
     this.authEpoch += 1;
+    this.cancelExternalSignIn();
     this.cleanupPendingFlow();
     const refreshToken = this.secrets.getRefreshToken(REFRESH_SECRET_KEY);
     this.secrets.deleteRefreshToken(REFRESH_SECRET_KEY);
