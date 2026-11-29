@@ -1,7 +1,7 @@
 /**
  * 独立视图 3：发件箱记录与详情审计（状态筛选、邮箱检索、投递正文查看、失败重投与取消）。
  */
-import { useCallback, useEffect, useState, type JSX } from 'react';
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import { Button, Card, Dialog, Empty, Input, Tag } from '@lec-space/liquidglass';
 import { RefreshCw, Search } from '@lec-space/icons';
 import { Eye, RotateCcw, XCircle } from 'lucide-react';
@@ -45,16 +45,33 @@ export function MailOutboxView({ onCountsUpdated }: MailOutboxViewProps): JSX.El
   const pushOverlay = useOrbitStore((s) => s.pushOverlay);
   const popOverlay = useOrbitStore((s) => s.popOverlay);
 
+  const PAGE_SIZE = 50;
   const [messages, setMessages] = useState<OrbitMailMessageSummary[]>([]);
   const [counts, setCounts] = useState<OrbitMailStatusCounts | null>(null);
   const [statusFilter, setStatusFilter] = useState<OrbitMailStatus | 'all'>('all');
   const [searchEmail, setSearchEmail] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [pageOffset, setPageOffset] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
+  const reqSeqRef = useRef(0);
   const [detailDialog, setDetailDialog] = useState<{
     open: boolean;
     loading: boolean;
     detail: OrbitMailMessageDetail | null;
   }>({ open: false, loading: false, detail: null });
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchEmail.trim());
+      setPageOffset(0);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchEmail]);
+
+  useEffect(() => {
+    setPageOffset(0);
+  }, [statusFilter]);
 
   useEffect(() => {
     if (!detailDialog.open) return;
@@ -63,26 +80,32 @@ export function MailOutboxView({ onCountsUpdated }: MailOutboxViewProps): JSX.El
   }, [detailDialog.open, pushOverlay, popOverlay]);
 
   const loadMessages = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     try {
       const res = await orbitServerApi.listMailMessages({
         status: statusFilter === 'all' ? undefined : statusFilter,
-        toEmail: searchEmail.trim() || undefined,
-        limit: 80,
+        toEmail: debouncedSearch || undefined,
+        limit: PAGE_SIZE,
+        offset: pageOffset,
       });
+      if (seq !== reqSeqRef.current) return;
       setMessages(res.items);
       setCounts(res.counts);
       onCountsUpdated?.(res.counts);
     } catch (err) {
+      if (seq !== reqSeqRef.current) return;
       notifyToast({
         tone: 'error',
         title: '加载发件箱记录失败',
         description: err instanceof Error ? err.message : '请稍后重试',
       });
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [statusFilter, searchEmail, onCountsUpdated]);
+  }, [statusFilter, debouncedSearch, pageOffset, onCountsUpdated]);
 
   useEffect(() => {
     void loadMessages();
@@ -104,6 +127,8 @@ export function MailOutboxView({ onCountsUpdated }: MailOutboxViewProps): JSX.El
   };
 
   const handleRetry = async (id: string) => {
+    if (busyActionId) return;
+    setBusyActionId(id);
     try {
       await orbitServerApi.retryMailMessage(id);
       notifyToast({ tone: 'success', title: '已重新加入发信队列' });
@@ -114,10 +139,14 @@ export function MailOutboxView({ onCountsUpdated }: MailOutboxViewProps): JSX.El
         title: '重投失败',
         description: err instanceof Error ? err.message : '请稍后重试',
       });
+    } finally {
+      setBusyActionId(null);
     }
   };
 
   const handleCancel = async (id: string) => {
+    if (busyActionId) return;
+    setBusyActionId(id);
     try {
       await orbitServerApi.cancelMailMessage(id);
       notifyToast({ tone: 'info', title: '已取消该邮件投递' });
@@ -128,6 +157,8 @@ export function MailOutboxView({ onCountsUpdated }: MailOutboxViewProps): JSX.El
         title: '取消失败',
         description: err instanceof Error ? err.message : '请稍后重试',
       });
+    } finally {
+      setBusyActionId(null);
     }
   };
 
@@ -217,6 +248,8 @@ export function MailOutboxView({ onCountsUpdated }: MailOutboxViewProps): JSX.El
                         variant="filled"
                         size="small"
                         icon={<RotateCcw size={13} />}
+                        loading={busyActionId === msg.id}
+                        disabled={Boolean(busyActionId)}
                         onClick={() => void handleRetry(msg.id)}
                       >
                         重投
@@ -227,6 +260,8 @@ export function MailOutboxView({ onCountsUpdated }: MailOutboxViewProps): JSX.El
                         variant="glass"
                         size="small"
                         icon={<XCircle size={13} />}
+                        loading={busyActionId === msg.id}
+                        disabled={Boolean(busyActionId)}
                         onClick={() => void handleCancel(msg.id)}
                       >
                         取消
@@ -235,6 +270,34 @@ export function MailOutboxView({ onCountsUpdated }: MailOutboxViewProps): JSX.El
                   </div>
                 </div>
               ))}
+              {(pageOffset > 0 || messages.length === PAGE_SIZE) && (
+                <div
+                  className={styles.actionRow}
+                  style={{ justifyContent: 'space-between', paddingTop: 10 }}
+                >
+                  <span style={{ fontSize: 12, color: 'var(--orbit-text-muted)' }}>
+                    第 {Math.floor(pageOffset / PAGE_SIZE) + 1} 页（本页 {messages.length} 条）
+                  </span>
+                  <div className={styles.actionRow}>
+                    <Button
+                      variant="glass"
+                      size="small"
+                      disabled={pageOffset === 0 || loading}
+                      onClick={() => setPageOffset((prev) => Math.max(0, prev - PAGE_SIZE))}
+                    >
+                      上一页
+                    </Button>
+                    <Button
+                      variant="glass"
+                      size="small"
+                      disabled={messages.length < PAGE_SIZE || loading}
+                      onClick={() => setPageOffset((prev) => prev + PAGE_SIZE)}
+                    >
+                      下一页
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -271,9 +334,17 @@ export function MailOutboxView({ onCountsUpdated }: MailOutboxViewProps): JSX.El
               )}
               <iframe
                 title="历史邮件正文"
-                className={styles.previewFrame}
+                className={styles.previewCanvasIframe}
                 sandbox=""
-                srcDoc={detailDialog.detail.htmlBody}
+                referrerPolicy="no-referrer"
+                srcDoc={
+                  detailDialog.detail.htmlBody.includes('</head>')
+                    ? detailDialog.detail.htmlBody.replace(
+                        '</head>',
+                        `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: http: data:;" /><style>a { pointer-events: none; cursor: default; }</style></head>`,
+                      )
+                    : detailDialog.detail.htmlBody
+                }
               />
             </>
           )}

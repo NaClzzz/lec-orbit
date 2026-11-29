@@ -103,11 +103,10 @@ export class InMemoryNonceStore {
   }
 }
 
-/** 常量时间比对字符串令牌。 */
+/** 常量时间比对字符串令牌（通过 SHA-256 定长摘要比对，不泄露长度信息）。 */
 export function constantTimeEqualString(a: string, b: string): boolean {
   if (!a || !b) return false;
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return timingSafeEqual(bufA, bufB);
+  const digestA = createHash('sha256').update(a, 'utf8').digest();
+  const digestB = createHash('sha256').update(b, 'utf8').digest();
+  return timingSafeEqual(digestA, digestB);
 }

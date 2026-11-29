@@ -34,12 +34,16 @@ export class InternalTokenGuard implements CanActivate {
       return (Array.isArray(v) ? v[0] : v ?? '').trim();
     };
 
+    const pathname = (req.url ?? '').split('?')[0];
+    // 邮件内部接口严禁通过 URL query ?token= 传递密钥，避免进入反向代理与访问日志
+    const allowQueryToken = !pathname.includes('/internal/v1/mail');
+
     let got = readHeader('x-orbit-service-token') || readHeader('x-orbit-internal-token');
-    if (!got) {
+    if (!got && allowQueryToken) {
       const qToken = req.query?.token;
       if (typeof qToken === 'string') got = qToken.trim();
     }
-    if (!got && req.url) {
+    if (!got && allowQueryToken && req.url) {
       try {
         got = new URL(req.url, 'http://localhost').searchParams.get('token')?.trim() ?? '';
       } catch {
@@ -52,7 +56,6 @@ export class InternalTokenGuard implements CanActivate {
       matched = true;
     }
 
-    const pathname = (req.url ?? '').split('?')[0];
     if (
       !matched &&
       this.cfg.lecDocInternalToken &&

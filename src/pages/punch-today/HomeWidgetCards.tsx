@@ -209,15 +209,17 @@ function PunchTimerWidget({ placement, ctx }: WidgetProps): JSX.Element {
 }
 
 function DutyRosterWidget({ placement, ctx }: WidgetProps): JSX.Element {
+  const dutyGroup =
+    ctx.dutySchedule && ctx.duty.index >= 0 ? ctx.dutySchedule.groups[ctx.duty.index] : undefined;
   const dutyText = !ctx.authenticated
     ? '登录后查看值日安排'
     : !ctx.isStudioMember
       ? '仅工作室成员可查看'
       : !ctx.dutySchedule
         ? ctx.dutyMessage || '正在读取排班…'
-        : ctx.duty.index < 0
+        : !dutyGroup || dutyGroup.length === 0
           ? '本周暂未安排值日生'
-          : `第 ${ctx.duty.index + 1} 组 · ${ctx.dutySchedule.groups[ctx.duty.index].join('、')}`;
+          : `第 ${ctx.duty.index + 1} 组 · ${dutyGroup.join('、')}`;
 
   const wide = placement.w >= 4 && placement.h === 1;
 

@@ -1667,6 +1667,9 @@ export class MiniAppContainerManager {
         if (!alreadyAttached) {
           mainWin.contentView.addChildView(inst.view);
         }
+        if (typeof inst.view.setBorderRadius === 'function') {
+          inst.view.setBorderRadius(13);
+        }
         inst.view.setVisible(true);
         inst.view.setBounds(targetBounds);
       } else {

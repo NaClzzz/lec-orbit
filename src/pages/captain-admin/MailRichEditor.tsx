@@ -242,11 +242,21 @@ export const MailSubjectChipEditor = forwardRef<MailEditorHandle, MailSubjectChi
     const slashRef = useRef(slash);
     slashRef.current = slash;
 
+    const listenersRef = useRef<Set<() => void>>(new Set());
+    const versionRef = useRef(0);
+
     const varExt = useMemo(
       () =>
         createMailVariableExtension({
           variablesRef,
           onClickVariableRef: onClickVarRef,
+          subscribe: (listener) => {
+            listenersRef.current.add(listener);
+            return () => {
+              listenersRef.current.delete(listener);
+            };
+          },
+          getVersion: () => versionRef.current,
         }),
       [],
     );
@@ -265,6 +275,8 @@ export const MailSubjectChipEditor = forwardRef<MailEditorHandle, MailSubjectChi
           italic: false,
           strike: false,
           code: false,
+          link: false,
+          underline: false,
         }),
         Placeholder.configure({
           placeholder: '输入邮件主题，敲 { 或 / 可插入变量芯片…',
@@ -357,11 +369,16 @@ export const MailSubjectChipEditor = forwardRef<MailEditorHandle, MailSubjectChi
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [templateIdentity, editor]);
 
-    // 当变量中文名被修改时，强制刷新节点视图显示最新中文标签
+    // 当变量中文名或示例值被修改时，递增版本号通知所有芯片视图实时刷新
     const varsFingerprint = variables.map((v) => `${v.key}:${v.label}:${v.sample}`).join('|');
     useEffect(() => {
-      if (!editor) return;
-      editor.view.dispatch(editor.state.tr.setMeta('refreshVarLabels', true));
+      versionRef.current += 1;
+      for (const listener of listenersRef.current) {
+        listener();
+      }
+      if (editor) {
+        editor.view.dispatch(editor.state.tr.setMeta('refreshVarLabels', true));
+      }
     }, [varsFingerprint, editor]);
 
     useImperativeHandle(ref, () => ({
@@ -484,10 +501,20 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
       };
     }, [linkPopover.open]);
 
+    const bodyListenersRef = useRef<Set<() => void>>(new Set());
+    const bodyVersionRef = useRef(0);
+
     const { varExt, infoRowExt, buttonExt } = useMemo(() => {
       const bridge = {
         variablesRef,
         onClickVariableRef: onClickVarRef,
+        subscribe: (listener: () => void) => {
+          bodyListenersRef.current.add(listener);
+          return () => {
+            bodyListenersRef.current.delete(listener);
+          };
+        },
+        getVersion: () => bodyVersionRef.current,
       };
       return {
         varExt: createMailVariableExtension(bridge),
@@ -502,6 +529,8 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
           heading: { levels: [2, 3] },
           codeBlock: false,
           code: false,
+          link: false,
+          underline: false,
         }),
         Underline,
         TextAlign.configure({
@@ -662,11 +691,16 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [templateIdentity, editor]);
 
-    // 变量中文名变化时同步刷新正文里已插入的所有芯片标签
+    // 变量中文名或示例值变化时递增版本号，驱动正文芯片视图实时刷新
     const varsFingerprint = variables.map((v) => `${v.key}:${v.label}:${v.sample}`).join('|');
     useEffect(() => {
-      if (!editor) return;
-      editor.view.dispatch(editor.state.tr.setMeta('refreshVarLabels', true));
+      bodyVersionRef.current += 1;
+      for (const listener of bodyListenersRef.current) {
+        listener();
+      }
+      if (editor) {
+        editor.view.dispatch(editor.state.tr.setMeta('refreshVarLabels', true));
+      }
     }, [varsFingerprint, editor]);
 
     const handleOpenSlashButton = () => {

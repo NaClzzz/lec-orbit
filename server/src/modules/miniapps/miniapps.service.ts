@@ -230,6 +230,8 @@ export class MiniAppsService {
   }
 
   private async notifyPending(user: AuthUser, app: MiniAppEntity, version: MiniAppVersionEntity) {
+    // 测试账号提交测试作品时不向正式队长群发审核通知，防止打扰正式成员
+    if (user.isTestAccount) return;
     try {
       const captains = await this.roster.listActiveCaptains();
       const metadata = versionMetadata(app, version);
@@ -251,6 +253,15 @@ export class MiniAppsService {
     query: { type?: string; engine?: string; q?: string; mine?: boolean; pending?: boolean },
   ): Promise<MiniAppCatalogDTO[]> {
     const qb = this.appRepo.createQueryBuilder('a').where('a.status <> :deleted', { deleted: 'deleted' });
+    // 单向可见：正式成员（含正式队长）在工坊目录与待审核队列中均不看到测试账号名下作品
+    if (!user.isTestAccount) {
+      qb.andWhere(
+        `NOT EXISTS (
+           SELECT 1 FROM orbit_members om
+           WHERE om.user_id = a.owner_id AND om.is_test_account = TRUE
+         )`,
+      );
+    }
     const keyword = query.q?.trim();
     const filterType = query.type === 'miniapp' || query.type === 'minigame';
     const filterEngine = Boolean(query.engine && query.engine !== 'all');

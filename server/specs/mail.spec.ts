@@ -170,6 +170,10 @@ function createInMemoryMailHarness(options?: {
       return recovered;
     }
 
+    if (normalized.includes('pg_try_advisory_xact_lock')) {
+      return [{ locked: true }];
+    }
+
     if (normalized.includes("INTERVAL '1 minute'")) {
       const cutoff = Date.now() - 60_000;
       let count = 0;
@@ -209,7 +213,8 @@ function createInMemoryMailHarness(options?: {
 
     if (normalized.startsWith("UPDATE mail_messages SET status = 'sent'")) {
       const row = rows.get(String(params[0]));
-      if (row) {
+      const expectedLock = params[3] ? String(params[3]) : null;
+      if (row && row.status === 'sending' && (!expectedLock || row.locked_by === expectedLock)) {
         row.status = 'sent';
         row.provider = String(params[1]);
         row.provider_message_id = String(params[2]);
@@ -218,13 +223,15 @@ function createInMemoryMailHarness(options?: {
         row.locked_by = '';
         row.sent_at = new Date();
         row.updated_at = new Date();
+        return [{ id: row.id }];
       }
       return [];
     }
 
     if (normalized.startsWith('UPDATE mail_messages SET status = $2')) {
       const row = rows.get(String(params[0]));
-      if (row) {
+      const expectedLock = params[5] ? String(params[5]) : null;
+      if (row && row.status === 'sending' && (!expectedLock || row.locked_by === expectedLock)) {
         row.status = params[1] as MailMessageEntity['status'];
         row.provider = String(params[2]);
         row.last_error = String(params[3]);
@@ -232,6 +239,34 @@ function createInMemoryMailHarness(options?: {
         row.locked_at = null;
         row.locked_by = '';
         row.updated_at = new Date();
+        return [{ id: row.id }];
+      }
+      return [];
+    }
+
+    if (normalized.startsWith("UPDATE mail_messages SET status = 'pending'") && normalized.includes('WHERE id = $1')) {
+      const row = rows.get(String(params[0]));
+      if (row && (row.status === 'failed' || row.status === 'dead')) {
+        row.status = 'pending';
+        row.attempts = 0;
+        row.last_error = '';
+        row.next_retry_at = new Date();
+        row.locked_at = null;
+        row.locked_by = '';
+        row.updated_at = new Date();
+        return [row];
+      }
+      return [];
+    }
+
+    if (normalized.startsWith("UPDATE mail_messages SET status = 'cancelled'") && normalized.includes('WHERE id = $1')) {
+      const row = rows.get(String(params[0]));
+      if (row && (row.status === 'pending' || row.status === 'failed')) {
+        row.status = 'cancelled';
+        row.locked_at = null;
+        row.locked_by = '';
+        row.updated_at = new Date();
+        return [row];
       }
       return [];
     }

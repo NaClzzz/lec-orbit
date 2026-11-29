@@ -161,8 +161,7 @@ export class AuthService {
     });
 
     if (!resp.ok) {
-      const text = (await resp.text().catch(() => '')).slice(0, 512).trim();
-      throw new UnauthorizedException(`LecSSO 令牌无效（HTTP ${resp.status}）: ${text}`);
+      throw new UnauthorizedException(`LecSSO 令牌无效或已过期（HTTP ${resp.status}）`);
     }
 
     const payload = (await resp.json().catch(() => null)) as Record<string, unknown> | null;

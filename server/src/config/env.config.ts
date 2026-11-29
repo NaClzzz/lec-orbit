@@ -118,10 +118,13 @@ const RawEnvSchema = z.object({
     .optional()
     .transform((v): 'dry-run' | 'smtp' | 'aliyun-dm' => {
       const normalized = (v ?? '').trim().toLowerCase();
+      if (!normalized) return 'dry-run';
       if (normalized === 'smtp' || normalized === 'aliyun-dm' || normalized === 'dry-run') {
         return normalized;
       }
-      return 'dry-run';
+      throw new Error(
+        `非法的 MAIL_PROVIDER 配置 "${v}"，仅支持 dry-run / smtp / aliyun-dm`,
+      );
     }),
   MAIL_FROM_ADDRESS: envStr('offer@mail.lecspace.top'),
   MAIL_FROM_NAME: envStr('LEC 乐程软件工作室'),
@@ -135,7 +138,8 @@ const RawEnvSchema = z.object({
   MAIL_ALIYUN_ACCESS_KEY_SECRET: envStr(''),
   MAIL_ALIYUN_REGION: envStr('cn-hangzhou'),
   MAIL_ALIYUN_ENDPOINT: envStr(''),
-  MAIL_ALIYUN_TAG_NAME: envStr('lec-orbit-recruit'),
+  // 留空时自动沿用模板自身的 defaultTag，仅显式配置环境变量时才全局覆写
+  MAIL_ALIYUN_TAG_NAME: envStr(''),
   MAIL_WORKER_ENABLED: envBool(true),
   MAIL_WORKER_INTERVAL_MS: envInt(2000, 500, 60000),
   MAIL_RATE_LIMIT_PER_MINUTE: envInt(60, 1, 600),

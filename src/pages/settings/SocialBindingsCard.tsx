@@ -94,13 +94,18 @@ export function SocialBindingsCard(): JSX.Element {
       setLoading(true);
     }
     setError(null);
-    const res = await getOrbitClient().auth.getSocialConnections();
-    setLoading(false);
-    if (res.ok) {
-      setItems(res.items);
-      return;
+    try {
+      const res = await getOrbitClient().auth.getSocialConnections();
+      if (res.ok) {
+        setItems(res.items);
+        return;
+      }
+      setError(res.message || '获取第三方账号绑定状态失败，请稍后重试。');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '获取第三方账号绑定状态失败，请稍后重试。');
+    } finally {
+      setLoading(false);
     }
-    setError(res.message || '获取第三方账号绑定状态失败，请稍后重试。');
   }, []);
 
   useEffect(() => {

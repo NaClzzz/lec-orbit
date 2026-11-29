@@ -328,9 +328,22 @@ export class StudioCalendarService {
     );
   }
 
-  async list(range?: { from?: string; to?: string }): Promise<StudioCalendarEventDTO[]> {
+  async list(
+    range?: { from?: string; to?: string },
+    viewer?: Pick<AuthUser, 'isTestAccount'>,
+  ): Promise<StudioCalendarEventDTO[]> {
     const hasRange = Boolean(range?.from || range?.to);
     const qb = this.repo.createQueryBuilder('e').where('e.deleted_at IS NULL');
+
+    // 单向隔离：正式成员绝不看到测试账号创建的团队日程；测试账号可见正式日程 + 自己的测试日程
+    if (!viewer?.isTestAccount) {
+      qb.andWhere(
+        `NOT EXISTS (
+           SELECT 1 FROM orbit_members am
+           WHERE am.user_id = e.creator_id AND am.is_test_account = TRUE
+         )`,
+      );
+    }
 
     if (range?.from) {
       qb.andWhere('e.end_date >= :from', { from: range.from });
@@ -406,7 +419,12 @@ export class StudioCalendarService {
 
     await this.repo.save(entity);
     const dto = toDto(entity);
-    await this.emitCalendarRealtime('studio_calendar.created', dto, [entity]);
+    if (user.isTestAccount) {
+      // 测试账号新建日程仅实时推给自己，不广播也不推送给正式成员
+      await this.hub.pushToUser(user.userId, { type: 'studio_calendar.created', payload: dto });
+    } else {
+      await this.emitCalendarRealtime('studio_calendar.created', dto, [entity]);
+    }
     return dto;
   }
 
@@ -418,6 +436,9 @@ export class StudioCalendarService {
     const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!existing) {
       throw new NotFoundException('工作室日程不存在或已被删除');
+    }
+    if (user.isTestAccount && existing.creatorId !== user.userId) {
+      throw new ForbiddenException('受控测试账号仅可修改自己创建的测试日程，不可改动正式团队日程');
     }
     if (existing.creatorId !== user.userId && !user.isCaptain) {
       throw new ForbiddenException('仅日程发起人或工作室队长可以修改该团队日程');
@@ -482,7 +503,11 @@ export class StudioCalendarService {
 
     await this.repo.save(existing);
     const dto = toDto(existing);
-    await this.emitCalendarRealtime('studio_calendar.updated', dto, [prevScope, existing]);
+    if (user.isTestAccount) {
+      await this.hub.pushToUser(user.userId, { type: 'studio_calendar.updated', payload: dto });
+    } else {
+      await this.emitCalendarRealtime('studio_calendar.updated', dto, [prevScope, existing]);
+    }
     return dto;
   }
 
@@ -495,6 +520,13 @@ export class StudioCalendarService {
     const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!existing) {
       throw new NotFoundException('工作室日程不存在或已被删除');
+    }
+
+    // 测试账号对正式成员日程的 RSVP 不落库、不广播，避免污染正式日程参与人回复
+    if (user.isTestAccount && existing.creatorId !== user.userId) {
+      const dto = toDto(existing);
+      dto.attendeeResponses = { ...dto.attendeeResponses, [user.userId]: status };
+      return dto;
     }
 
     if (isTargetedStudioEvent(existing)) {
@@ -530,7 +562,11 @@ export class StudioCalendarService {
       throw new NotFoundException('工作室日程不存在或已被删除');
     }
     const dto = toDto(fresh);
-    await this.emitCalendarRealtime('studio_calendar.updated', dto, [fresh]);
+    if (user.isTestAccount) {
+      await this.hub.pushToUser(user.userId, { type: 'studio_calendar.updated', payload: dto });
+    } else {
+      await this.emitCalendarRealtime('studio_calendar.updated', dto, [fresh]);
+    }
     return dto;
   }
 
@@ -539,6 +575,9 @@ export class StudioCalendarService {
     if (!existing) {
       throw new NotFoundException('工作室日程不存在或已被删除');
     }
+    if (user.isTestAccount && existing.creatorId !== user.userId) {
+      throw new ForbiddenException('受控测试账号仅可删除自己创建的测试日程，不可删除正式团队日程');
+    }
     if (existing.creatorId !== user.userId && !user.isCaptain) {
       throw new ForbiddenException('仅日程发起人或工作室队长可以删除该团队日程');
     }
@@ -546,7 +585,11 @@ export class StudioCalendarService {
     existing.deletedAt = new Date();
     existing.updatedAt = new Date();
     await this.repo.save(existing);
-    await this.emitCalendarRealtime('studio_calendar.deleted', { id }, [existing]);
+    if (user.isTestAccount) {
+      await this.hub.pushToUser(user.userId, { type: 'studio_calendar.deleted', payload: { id } });
+    } else {
+      await this.emitCalendarRealtime('studio_calendar.deleted', { id }, [existing]);
+    }
     return { ok: true, id };
   }
 
@@ -609,6 +652,12 @@ export class StudioCalendarService {
       this.repo
         .createQueryBuilder('e')
         .where('e.deleted_at IS NULL')
+        .andWhere(
+          `NOT EXISTS (
+             SELECT 1 FROM orbit_members am
+             WHERE am.user_id = e.creator_id AND am.is_test_account = TRUE
+           )`,
+        )
         .andWhere('e.start_date <= :date', { date: input.date })
         .andWhere('e.end_date >= :date', { date: input.date })
         .getMany(),

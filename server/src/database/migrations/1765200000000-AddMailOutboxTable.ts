@@ -66,9 +66,16 @@ export class AddMailOutboxTable1765200000000 implements MigrationInterface {
       CREATE INDEX IF NOT EXISTS idx_mail_messages_to_email
         ON mail_messages (to_email, created_at DESC);
     `);
+
+    await queryRunner.query(`
+      CREATE INDEX IF NOT EXISTS idx_mail_messages_sent_recent
+        ON mail_messages (sent_at DESC)
+        WHERE status = 'sent';
+    `);
   }
 
   async down(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(`DROP INDEX IF EXISTS idx_mail_messages_sent_recent;`);
     await queryRunner.query(`DROP INDEX IF EXISTS idx_mail_messages_to_email;`);
     await queryRunner.query(`DROP INDEX IF EXISTS idx_mail_messages_created;`);
     await queryRunner.query(`DROP INDEX IF EXISTS idx_mail_messages_batch;`);

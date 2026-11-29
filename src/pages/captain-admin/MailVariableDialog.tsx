@@ -51,6 +51,7 @@ export function MailVariableDialog({
   const popOverlay = useOrbitStore((s) => s.popOverlay);
 
   const [form, setForm] = useState<MailTemplateVariableDef>(initial);
+  const [optionsRawText, setOptionsRawText] = useState<string>(() => (initial.options ?? []).join(', '));
   const [keyManuallyEdited, setKeyManuallyEdited] = useState(mode === 'edit');
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,6 +59,7 @@ export function MailVariableDialog({
   useEffect(() => {
     if (!open) return;
     setForm(initial);
+    setOptionsRawText((initial.options ?? []).join(', '));
     setKeyManuallyEdited(mode === 'edit');
     setShowAdvanced(false);
     setError(null);
@@ -112,7 +114,10 @@ export function MailVariableDialog({
         placeholder: form.placeholder?.trim() || undefined,
         options:
           form.kind === 'select'
-            ? (form.options ?? []).map((s) => s.trim()).filter(Boolean)
+            ? optionsRawText
+                .split(/[,，]/)
+                .map((s) => s.trim())
+                .filter(Boolean)
             : undefined,
       },
       mode === 'edit' ? initial.key : undefined,
@@ -176,12 +181,16 @@ export function MailVariableDialog({
           <div className={styles.advancedBox}>
             <div className={styles.fieldRow}>
               <label className={styles.field}>
-                <span className={styles.fieldLabel}>英文变量键</span>
+                <span className={styles.fieldLabel}>
+                  英文变量键{mode === 'edit' ? '（编辑态已锁定，防正文断链）' : ''}
+                </span>
                 <Input
                   variant="fill"
                   placeholder="自动生成，如 mentor"
                   value={form.key}
+                  disabled={mode === 'edit'}
                   onValueChange={(v) => {
+                    if (mode === 'edit') return;
                     setKeyManuallyEdited(true);
                     setForm((p) => ({ ...p, key: v }));
                     setError(null);
@@ -195,14 +204,10 @@ export function MailVariableDialog({
                   value={form.kind ?? 'text'}
                   onChange={(e) => {
                     const nextKind = e.target.value as MailTemplateVariableDef['kind'];
-                    setForm((p) => ({
-                      ...p,
-                      kind: nextKind,
-                      options:
-                        nextKind === 'select' && (!p.options || p.options.length === 0)
-                          ? [p.sample || '选项一', '选项二']
-                          : p.options,
-                    }));
+                    setForm((p) => ({ ...p, kind: nextKind }));
+                    if (nextKind === 'select' && !optionsRawText.trim()) {
+                      setOptionsRawText(`${form.sample || '选项一'}, 选项二`);
+                    }
                   }}
                 >
                   <option value="text">单行文本</option>
@@ -220,16 +225,8 @@ export function MailVariableDialog({
                 <Input
                   variant="fill"
                   placeholder="全栈开发方向, 后端方向, 算法方向, AI 工程方向"
-                  value={(form.options ?? []).join(', ')}
-                  onValueChange={(val) =>
-                    setForm((p) => ({
-                      ...p,
-                      options: val
-                        .split(/[,，]/)
-                        .map((s) => s.trim())
-                        .filter(Boolean),
-                    }))
-                  }
+                  value={optionsRawText}
+                  onValueChange={setOptionsRawText}
                 />
               </label>
             )}

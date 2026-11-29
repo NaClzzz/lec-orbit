@@ -302,8 +302,8 @@ export function MailCanvasEditor({
         </div>
       </header>
 
-      {/* 主体：成稿预览态 OR 「居中 WYSIWYG 信纸画板 + 右侧 272px 极简变量目录」 */}
-      {mode === 'preview' ? (
+      {/* 主体：成稿预览态 OR 「居中 WYSIWYG 信纸画板 + 右侧 272px 极简变量目录」（保持编辑器常驻挂载以保留 Undo/Redo 历史） */}
+      {mode === 'preview' && (
         <div className={styles.canvasPreviewStage}>
           <div className={styles.canvasPreviewInner}>
             <MailPreviewPane
@@ -314,8 +314,11 @@ export function MailCanvasEditor({
             />
           </div>
         </div>
-      ) : (
-        <div className={styles.canvasBodyGrid}>
+      )}
+      <div
+        className={styles.canvasBodyGrid}
+        style={mode === 'preview' ? { display: 'none' } : undefined}
+      >
           {/* 中央：顶部吸顶排版工具栏（在信纸外）+ 100% 纯净所见即所得邮件信纸画板 */}
           <div className={styles.canvasMainCol}>
             <MailFormattingToolbar
@@ -588,7 +591,6 @@ export function MailCanvasEditor({
             )}
           </aside>
         </div>
-      )}
 
       {/* 居中轻量变量配置弹窗 */}
       <MailVariableDialog

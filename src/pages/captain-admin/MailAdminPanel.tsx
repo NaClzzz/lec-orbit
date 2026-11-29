@@ -4,12 +4,15 @@
  * - 「模板管理」：MailTemplatesView —— 独立维护模板库（新建 / 编辑 / 复制 / 删除 / 恢复系统默认）；
  * - 「发件箱记录」：MailOutboxView —— 投递审计、失败重投与取消。
  */
-import { useCallback, useEffect, useState, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useState, type JSX } from 'react';
 import { Button, Message, SegmentedControl, Tag } from '@lec-space/liquidglass';
 import { RefreshCw } from '@lec-space/icons';
 import { Mail } from 'lucide-react';
+import { getOrbitEndpoints } from '@shared/env';
 import {
+  clearLocalDraftTemplates,
   deleteOrResetLocalTemplateFallback,
+  listLocalDraftTemplates,
   loadLocalTemplatesFallback,
   saveLocalTemplateFallback,
   SYSTEM_MAIL_TEMPLATES,
@@ -22,6 +25,8 @@ import {
   type OrbitMailServiceStatus,
   type OrbitMailStatusCounts,
 } from '@/services/orbitServerApi';
+import { notifyToast } from '@/services/orbitToast';
+import { useOrbitStore } from '@/stores/useOrbitStore';
 import { MailComposeView } from './MailComposeView';
 import { MailOutboxView } from './MailOutboxView';
 import { MailTemplatesView } from './MailTemplatesView';
@@ -41,17 +46,25 @@ interface MailAdminPanelProps {
 }
 
 export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.Element {
+  const userSubject = useOrbitStore((s) => s.auth.profile?.subject ?? 'guest');
+  const draftScope = useMemo(() => {
+    const apiBase = getOrbitEndpoints().orbitApiBase;
+    return `${apiBase}::${userSubject}`;
+  }, [userSubject]);
+
   const [topView, setTopView] = useState<MailTopView>('templates');
   const [isTemplateEditorOpen, setIsTemplateEditorOpen] = useState(false);
   const [status, setStatus] = useState<OrbitMailServiceStatus | null>(null);
   const [counts, setCounts] = useState<OrbitMailStatusCounts | null>(null);
   const [loadingInit, setLoadingInit] = useState(true);
   const [serviceNotice, setServiceNotice] = useState<string | null>(null);
+  const [pendingLocalDrafts, setPendingLocalDrafts] = useState<MailTemplateDefinition[]>([]);
+  const [migratingDrafts, setMigratingDrafts] = useState(false);
 
-  // 模板库数据（服务端优先；若连线上的旧版服务端返回 404，则无缝降级为本地持久化草稿）
-  const [templates, setTemplates] = useState<MailTemplateDefinition[]>(() =>
-    loadLocalTemplatesFallback(),
-  );
+  // 模板库数据（服务端优先；仅当明确探测到线上服务端未部署 MailModule（状态接口 404）时才启用本地持久化草稿）
+  const [templates, setTemplates] = useState<MailTemplateDefinition[]>(() => [
+    ...SYSTEM_MAIL_TEMPLATES,
+  ]);
   const [isLocalTemplateFallback, setIsLocalTemplateFallback] = useState(false);
   const [selectedTemplateCode, setSelectedTemplateCode] = useState<string>('recruit-offer');
   const [editingTemplateCode, setEditingTemplateCode] = useState<string | null>(null);
@@ -65,41 +78,98 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
       orbitServerApi.listMailTemplates(),
     ]);
 
+    const statusIs404 =
+      statusResult.status === 'rejected' &&
+      statusResult.reason instanceof OrbitHttpError &&
+      statusResult.reason.status === 404;
+
     if (statusResult.status === 'fulfilled') {
       setStatus(statusResult.value);
       setCounts(statusResult.value.counts);
     } else {
+      setStatus(null);
       const err = statusResult.reason;
-      if (err instanceof OrbitHttpError && err.status === 404) {
+      if (statusIs404) {
         setServiceNotice(
-          '当前连接的线上服务端尚未升级 MailModule，模板编辑暂存本机、可完整预览排版；升级后自动连通云端与发信队列。',
+          '当前连接的线上服务端尚未升级 MailModule，模板编辑暂存本机、可完整预览排版；升级后将提示一键同步至云端。',
         );
       } else if (err instanceof OrbitHttpError && err.status === 403) {
         setServiceNotice('仅工作室现任队长有权调用发信接口。');
       } else {
         setServiceNotice(
-          err instanceof Error ? err.message : '暂未连接到邮件服务（预览与本地模板编辑可正常使用）',
+          err instanceof Error ? err.message : '暂未连接到邮件服务，请检查网络或重新登录后重试。',
         );
       }
     }
 
     if (templatesResult.status === 'fulfilled' && templatesResult.value.length > 0) {
-      // 兼容旧后端返回的不完整模板结构：仅当带有完整声明式 bodyTemplate 时才直接采用
       const hasRichSchema = typeof templatesResult.value[0].bodyTemplate === 'string';
       if (hasRichSchema) {
         setTemplates(templatesResult.value);
         setIsLocalTemplateFallback(false);
+        // 服务端已上线：检查本机是否留有未同步的离线草稿，提供迁移选项而非静默覆盖丢弃
+        setPendingLocalDrafts(listLocalDraftTemplates(draftScope));
       } else {
-        setTemplates(loadLocalTemplatesFallback());
+        setTemplates(loadLocalTemplatesFallback(draftScope));
         setIsLocalTemplateFallback(true);
+        setPendingLocalDrafts([]);
       }
-    } else {
-      setTemplates(loadLocalTemplatesFallback());
+    } else if (statusIs404) {
+      // 仅确认服务端路由 404 未升级时才进入本地草稿降级态，避免把 401/403/5xx 误判为离线模式
+      setTemplates(loadLocalTemplatesFallback(draftScope));
       setIsLocalTemplateFallback(true);
+      setPendingLocalDrafts([]);
+    } else {
+      setIsLocalTemplateFallback(false);
+      setPendingLocalDrafts([]);
     }
 
     setLoadingInit(false);
-  }, []);
+  }, [draftScope]);
+
+  const handleMigrateLocalDrafts = async () => {
+    if (pendingLocalDrafts.length === 0 || migratingDrafts) return;
+    setMigratingDrafts(true);
+    let synced = 0;
+    try {
+      for (const draft of pendingLocalDrafts) {
+        const payload: SaveMailTemplatePayload = {
+          code: draft.code,
+          name: draft.name,
+          description: draft.description,
+          defaultTag: draft.defaultTag,
+          bannerTheme: draft.bannerTheme,
+          bannerSubtitle: draft.bannerSubtitle,
+          bannerSlogan: draft.bannerSlogan,
+          subjectTemplate: draft.subjectTemplate,
+          bodyTemplate: draft.bodyTemplate,
+          infoRows: draft.infoRows,
+          signature: draft.signature,
+          disclaimer: draft.disclaimer,
+          variables: draft.variables,
+        };
+        const existsRemote = templates.some((t) => t.code === draft.code);
+        if (existsRemote) {
+          await orbitServerApi.updateMailTemplate(draft.code, payload);
+        } else {
+          await orbitServerApi.createMailTemplate(payload);
+        }
+        synced += 1;
+      }
+      clearLocalDraftTemplates(draftScope);
+      setPendingLocalDrafts([]);
+      notifyToast({ tone: 'success', title: `已将 ${synced} 份本地模板草稿同步至云端` });
+      await loadAll();
+    } catch (err) {
+      notifyToast({
+        tone: 'error',
+        title: '同步本地草稿失败',
+        description: err instanceof Error ? err.message : '请稍后重试',
+      });
+    } finally {
+      setMigratingDrafts(false);
+    }
+  };
 
   useEffect(() => {
     void loadAll();
@@ -118,44 +188,30 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
     payload: SaveMailTemplatePayload,
   ): Promise<MailTemplateDefinition> => {
     if (!isLocalTemplateFallback) {
-      try {
-        const saved =
-          mode === 'create'
-            ? await orbitServerApi.createMailTemplate(payload)
-            : await orbitServerApi.updateMailTemplate(code, payload);
-        const latest = await orbitServerApi.listMailTemplates();
-        setTemplates(latest.length > 0 ? latest : [...SYSTEM_MAIL_TEMPLATES]);
-        return saved;
-      } catch (err) {
-        if (!(err instanceof OrbitHttpError && err.status === 404)) {
-          throw err;
-        }
-        setIsLocalTemplateFallback(true);
-      }
+      const saved =
+        mode === 'create'
+          ? await orbitServerApi.createMailTemplate(payload)
+          : await orbitServerApi.updateMailTemplate(code, payload);
+      const latest = await orbitServerApi.listMailTemplates();
+      setTemplates(latest.length > 0 ? latest : [...SYSTEM_MAIL_TEMPLATES]);
+      return saved;
     }
 
-    const savedLocal = saveLocalTemplateFallback(code, payload);
-    setTemplates(loadLocalTemplatesFallback());
+    const savedLocal = saveLocalTemplateFallback(code, payload, draftScope);
+    setTemplates(loadLocalTemplatesFallback(draftScope));
     return savedLocal;
   };
 
   const handleDeleteOrResetTemplate = async (code: string): Promise<void> => {
     if (!isLocalTemplateFallback) {
-      try {
-        await orbitServerApi.deleteOrResetMailTemplate(code);
-        const latest = await orbitServerApi.listMailTemplates();
-        setTemplates(latest.length > 0 ? latest : [...SYSTEM_MAIL_TEMPLATES]);
-        return;
-      } catch (err) {
-        if (!(err instanceof OrbitHttpError && err.status === 404)) {
-          throw err;
-        }
-        setIsLocalTemplateFallback(true);
-      }
+      await orbitServerApi.deleteOrResetMailTemplate(code);
+      const latest = await orbitServerApi.listMailTemplates();
+      setTemplates(latest.length > 0 ? latest : [...SYSTEM_MAIL_TEMPLATES]);
+      return;
     }
 
-    deleteOrResetLocalTemplateFallback(code);
-    setTemplates(loadLocalTemplatesFallback());
+    deleteOrResetLocalTemplateFallback(code, draftScope);
+    setTemplates(loadLocalTemplatesFallback(draftScope));
   };
 
   const handleEditTemplateFromCompose = (code: string) => {
@@ -245,6 +301,32 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
           </div>
 
           {serviceNotice && <Message tone="info">{serviceNotice}</Message>}
+          {!isLocalTemplateFallback && pendingLocalDrafts.length > 0 && (
+            <Message
+              tone="info"
+              action={{
+                label: migratingDrafts ? '同步中…' : `同步 ${pendingLocalDrafts.length} 份本地草稿至云端`,
+                onClick: () => void handleMigrateLocalDrafts(),
+              }}
+            >
+              检测到本机尚有 {pendingLocalDrafts.length} 份离线期间编辑的模板草稿（
+              {pendingLocalDrafts.map((d) => d.name).join('、')}
+              ），云端服务已恢复连通，可一键上传同步，或
+              <button
+                type="button"
+                className={styles.linkBtn}
+                style={{ marginLeft: 4 }}
+                onClick={() => {
+                  clearLocalDraftTemplates(draftScope);
+                  setPendingLocalDrafts([]);
+                  notifyToast({ tone: 'info', title: '已忽略并清理本地暂存草稿' });
+                }}
+              >
+                忽略并清理
+              </button>
+              。
+            </Message>
+          )}
         </>
       )}
 

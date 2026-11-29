@@ -106,32 +106,35 @@ export class PunchAttendanceService {
     }
 
     const [members, titlesByUserId] = await Promise.all([
-      this.userRepo.find({ where: { teamId } }),
+      // 仅加载正式在岗成员（排除 status = 'test' / 'disabled'），防止测试账号出现在全员在岗列表与狂热计数中
+      this.userRepo.find({ where: { teamId, status: 'active' } }),
       this.titlesService.getTeamDisplayTitlesByUserId(teamId).catch(() => undefined),
     ]);
     const byId = new Map(members.map((m) => [m.id, m]));
 
-    const items = live.map((s) => {
-      const m = byId.get(s.userId);
-      return {
-        sessionId: s.id,
-        memberKey: this.usersService.getMemberKey(s.userId),
-        userId: s.userId,
-        username: m?.username ?? '',
-        displayName: m?.displayName ?? '成员',
-        realName: m?.realName ?? undefined,
-        avatarUrl: m?.avatarUrl ?? undefined,
-        avatarBase64: m?.avatarBase64 ?? undefined,
-        avatarColor: m?.avatarColor ?? undefined,
-        avatarEmoji: m?.avatarEmoji ?? undefined,
-        enrollYear: m?.enrollYear ?? 0,
-        equippedTitleId: m?.equippedTitleId ?? undefined,
-        titles: titlesByUserId?.get(s.userId) ?? [],
-        weekKey: s.weekKey,
-        checkInAt: s.checkInAt.toISOString(),
-        elapsedSeconds: this.getElapsedSeconds(s, now),
-      };
-    });
+    const items = live
+      .filter((s) => byId.has(s.userId))
+      .map((s) => {
+        const m = byId.get(s.userId)!;
+        return {
+          sessionId: s.id,
+          memberKey: this.usersService.getMemberKey(s.userId),
+          userId: s.userId,
+          username: m.username ?? '',
+          displayName: m.displayName ?? '成员',
+          realName: m.realName ?? undefined,
+          avatarUrl: m.avatarUrl ?? undefined,
+          avatarBase64: m.avatarBase64 ?? undefined,
+          avatarColor: m.avatarColor ?? undefined,
+          avatarEmoji: m.avatarEmoji ?? undefined,
+          enrollYear: m.enrollYear ?? 0,
+          equippedTitleId: m.equippedTitleId ?? undefined,
+          titles: titlesByUserId?.get(s.userId) ?? [],
+          weekKey: s.weekKey,
+          checkInAt: s.checkInAt.toISOString(),
+          elapsedSeconds: this.getElapsedSeconds(s, now),
+        };
+      });
 
     return {
       items,
@@ -412,6 +415,9 @@ export class PunchAttendanceService {
   ) {
     const target = await this.userRepo.findOne({ where: { id: input.userId } });
     if (!target) throw new NotFoundException('目标成员不存在');
+    if (target.status === 'test') {
+      throw new BadRequestException('受控测试账号不参与考勤时长调整');
+    }
     if (target.teamId !== admin.teamId) {
       throw new ForbiddenException({
         code: PUNCH_ERROR_CODES.ATTENDANCE_CROSS_TEAM_FORBIDDEN,

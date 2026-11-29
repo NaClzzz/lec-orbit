@@ -26,7 +26,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, Repository, type EntityManager } from 'typeorm';
+import { DataSource, In, Not, Repository, type EntityManager } from 'typeorm';
 import { z } from 'zod';
 import { getShanghaiWeekKey } from '../../common/utils/week-key.js';
 import { APP_CONFIG, type AppConfig } from '../../config/env.config.js';
@@ -285,7 +285,11 @@ export class PunchCardsService {
 
     const [activeMembers, allMembers, baseSeconds, rawSessions] = await Promise.all([
       this.userRepo.find({ where: { teamId, status: 'active' } }),
-      this.userRepo.find({ where: { teamId }, select: { id: true, enrollYear: true } }),
+      // 排除测试账号，避免测试号年份污染卡牌必考届别集合
+      this.userRepo.find({
+        where: { teamId, status: Not('test') },
+        select: { id: true, enrollYear: true },
+      }),
       this.getTeamWeekBaseSeconds(teamId, week),
       this.sessionRepo.find({
         where: {

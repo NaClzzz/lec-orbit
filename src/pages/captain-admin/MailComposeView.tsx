@@ -75,6 +75,14 @@ function defaultIdempotencyKey(templateCode: string, toEmail: string): string {
   return `${templateCode}:${datePart}:${emailPart}`;
 }
 
+function buildDefaultBatchKey(templateCode: string): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${templateCode}-${y}-${m}-${d}`;
+}
+
 export function MailComposeView({
   templates,
   selectedTemplateCode,
@@ -96,9 +104,15 @@ export function MailComposeView({
   const [singleEmail, setSingleEmail] = useState('');
   const [batchRawText, setBatchRawText] = useState('');
   const [selectedBatchIndex, setSelectedBatchIndex] = useState(0);
-  const [batchKey, setBatchKey] = useState(
-    () => `recruit-${new Date().toISOString().slice(0, 10)}`,
-  );
+  const [batchKey, setBatchKey] = useState(() => buildDefaultBatchKey(selectedTemplateCode));
+  const [batchKeyManuallyEdited, setBatchKeyManuallyEdited] = useState(false);
+
+  // 切换模板时自动更新默认批次幂等前缀（除非用户手动自定义过），杜绝同日换模板群发被误去重
+  useEffect(() => {
+    if (!batchKeyManuallyEdited) {
+      setBatchKey(buildDefaultBatchKey(activeTemplate.code));
+    }
+  }, [activeTemplate.code, batchKeyManuallyEdited]);
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [subjectOverride, setSubjectOverride] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -144,9 +158,13 @@ export function MailComposeView({
     };
   }, [activeTemplate]);
 
+  const requireRecipientName = Boolean(nameVarDef?.required);
   const parsedBatch = useMemo(
-    () => parseMailBatchRecipients(batchRawText, activeTemplate.variables),
-    [batchRawText, activeTemplate.variables],
+    () =>
+      parseMailBatchRecipients(batchRawText, activeTemplate.variables, {
+        requireName: requireRecipientName,
+      }),
+    [batchRawText, activeTemplate.variables, requireRecipientName],
   );
 
   const safeSelectedBatchRow: ParsedBatchRecipient | null = useMemo(() => {
@@ -236,9 +254,12 @@ export function MailComposeView({
 
   const canSubmitSend =
     recipientMode === 'single'
-      ? Boolean(singleEmail.trim())
+      ? Boolean(singleEmail.trim() && (!requireRecipientName || singleName.trim()))
       : Boolean(
-          batchKey.trim() && parsedBatch.validRows.length > 0 && parsedBatch.invalidCount === 0,
+          batchKey.trim() &&
+            parsedBatch.validRows.length > 0 &&
+            parsedBatch.validRows.length <= 1000 &&
+            parsedBatch.invalidCount === 0,
         );
 
   const refreshActiveBatch = async (batchId: string) => {
@@ -266,6 +287,47 @@ export function MailComposeView({
   };
 
   const handleConfirmSend = async () => {
+    if (sending) return;
+    if (recipientMode === 'batch' && parsedBatch.validRows.length > 1000) {
+      notifyToast({
+        tone: 'error',
+        title: '超出单次批量发信上限',
+        description: '单次最多支持 1000 位收件人，请分批发送。',
+      });
+      return;
+    }
+    // 发前统一校验必填模板变量与 URL 字段格式，避免服务端入队后被拦截
+    const requiredMissing: string[] = [];
+    for (const def of activeTemplate.variables) {
+      if (RECIPIENT_NAME_VAR_KEYS.has(def.key)) continue;
+      if (def.kind === 'boolean') continue;
+      const rawVal = currentValues[def.key];
+      const strVal = typeof rawVal === 'string' ? rawVal.trim() : '';
+      const coveredByBatch =
+        recipientMode === 'batch' &&
+        (parsedBatch.matchedColumns.some((c) => c.varKey === def.key) ||
+          Boolean(def.batchColumn));
+      if (def.required && !strVal && !coveredByBatch) {
+        requiredMissing.push(def.label);
+      }
+      if (def.kind === 'url' && strVal && !/^https?:\/\//i.test(strVal)) {
+        notifyToast({
+          tone: 'error',
+          title: `链接字段「${def.label}」格式无效`,
+          description: '请填写以 http:// 或 https:// 开头的完整地址。',
+        });
+        return;
+      }
+    }
+    if (requiredMissing.length > 0) {
+      notifyToast({
+        tone: 'error',
+        title: '请先补全必填关键信息',
+        description: `缺少：${requiredMissing.join('、')}`,
+      });
+      return;
+    }
+
     setSending(true);
     try {
       if (recipientMode === 'single') {
@@ -306,9 +368,12 @@ export function MailComposeView({
         setConfirmOpen(false);
         setActiveBatchId(res.batchId);
         notifyToast({
-          tone: 'success',
-          title: `批量发信已入队（新入队 ${res.queued} 封，去重 ${res.deduplicated} 封）`,
-          description: `批次 ${res.batchId.slice(0, 8)} 正在后台按限速匀速投递。`,
+          tone: res.deduplicated > 0 && res.queued === 0 ? 'info' : 'success',
+          title: `批量发信已入队（新入队 ${res.queued} 封，去重跳过 ${res.deduplicated} 封）`,
+          description:
+            res.deduplicated > 0
+              ? `批次键 ${batchKey.trim()} 命中 ${res.deduplicated} 条历史幂等记录；若需重发请修改批次幂等前缀。`
+              : `批次 ${res.batchId.slice(0, 8)} 正在后台按限速匀速投递。`,
         });
         void refreshActiveBatch(res.batchId);
       }
@@ -708,7 +773,10 @@ export function MailComposeView({
                           variant="fill"
                           placeholder="recruit-2026-fall-offer"
                           value={batchKey}
-                          onValueChange={setBatchKey}
+                          onValueChange={(v) => {
+                            setBatchKeyManuallyEdited(true);
+                            setBatchKey(v);
+                          }}
                         />
                       </label>
                     )}

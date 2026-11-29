@@ -163,9 +163,9 @@ export class StudioCalendarController {
   constructor(private readonly service: StudioCalendarService) {}
 
   @Get('events')
-  async list(@Query() rawQuery: Record<string, unknown>) {
+  async list(@CurrentUser() user: AuthUser, @Query() rawQuery: Record<string, unknown>) {
     const query = ListQuerySchema.parse(rawQuery);
-    const items = await this.service.list(query);
+    const items = await this.service.list(query, user);
     return { items };
   }
 

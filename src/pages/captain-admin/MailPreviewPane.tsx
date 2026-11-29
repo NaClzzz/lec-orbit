@@ -47,22 +47,28 @@ interface MailPreviewPaneProps {
 }
 
 /**
- * 在预览 iframe 中可选模拟深色模式邮箱客户端（如 iOS Mail / 手机 QQ 邮箱深色模式），
+ * 在预览 iframe 中注入严格 CSP（阻断脚本与外链跳转），并按需模拟深色模式邮箱客户端，
  * 仅作用于本地预览，不影响实际发出的标准邮件 HTML。
  */
 function applyPreviewColorScheme(html: string, scheme: OrbitColorScheme): string {
-  if (scheme === 'light') return html;
-  const darkOverride = `<style>
+  const securityHead = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: http: data:;" />
+  <style>a { pointer-events: none; cursor: default; }</style>`;
+  const darkOverride =
+    scheme === 'dark'
+      ? `<style>
     html, body { background: #14171f !important; color: #e5e7eb !important; }
     table[role="presentation"] { background: #14171f !important; }
     td, p, div { color: #d8dee9 !important; }
     strong { color: #f8fafc !important; }
     a { color: #60a5fa !important; }
+    a[style*="background:#1677ff"] { color: #ffffff !important; }
     td[style*="border-top"] { border-top-color: rgba(148,163,184,0.22) !important; color: #8b95a5 !important; }
     td[style*="border-top"] div { color: #8b95a5 !important; }
-    td[style*="linear-gradient"] div { color: #ffffff !important; }
-  </style>`;
-  return html.includes('</head>') ? html.replace('</head>', `${darkOverride}</head>`) : `${darkOverride}${html}`;
+    td[bgcolor] div { color: #ffffff !important; }
+  </style>`
+      : '';
+  const injected = `${securityHead}${darkOverride}`;
+  return html.includes('</head>') ? html.replace('</head>', `${injected}</head>`) : `${injected}${html}`;
 }
 
 export function MailPreviewPane({
@@ -193,6 +199,7 @@ export function MailPreviewPane({
               title="邮件实时渲染预览"
               className={styles.previewCanvasIframe}
               sandbox=""
+              referrerPolicy="no-referrer"
               srcDoc={srcDoc}
             />
           </div>

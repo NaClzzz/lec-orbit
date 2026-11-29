@@ -219,6 +219,30 @@ export class MailService {
   private readonly logger = new Logger(MailService.name);
   private readonly workerId = `orbit-mail-${process.pid}-${randomUUID().slice(0, 8)}`;
   private draining = false;
+  private stopping = false;
+  private activeDrainPromise: Promise<DispatchBatchReport> | null = null;
+  private lastImmediateWakeAt = 0;
+
+  /** 优雅停机：阻止认领新任务并等待当前正在处理的发信落库，防止进程关闭前已外发邮件未写回 sent。 */
+  async beginShutdown(): Promise<void> {
+    this.stopping = true;
+    if (this.activeDrainPromise) {
+      await this.activeDrainPromise.catch(() => undefined);
+    }
+  }
+
+  /** 对立即唤醒投递做 500ms 节流，防止短时多次批量入队击穿每分钟限速预算。 */
+  private scheduleImmediateWake(): void {
+    if (this.stopping || !this.cfg.mail.workerEnabled) return;
+    const now = Date.now();
+    if (now - this.lastImmediateWakeAt < 500) return;
+    this.lastImmediateWakeAt = now;
+    void this.processQueueBatch().catch((err) => {
+      this.logger.warn(
+        `邮件队列即时唤醒失败（将由后台轮询兜底）: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
+  }
 
   constructor(
     @Inject(APP_CONFIG) private readonly cfg: AppConfig,
@@ -385,12 +409,22 @@ export class MailService {
     entity.disclaimer = clean.disclaimer;
     entity.variables = clean.variables;
     entity.isSystem = false;
-    entity.updatedBy = actor.userId;
-    entity.updatedByName = actor.displayName;
+    entity.updatedBy = actor.userId.slice(0, 64);
+    entity.updatedByName = actor.displayName.slice(0, 64);
     entity.createdAt = now;
     entity.updatedAt = now;
 
-    await this.templateRepo.save(entity);
+    try {
+      await this.templateRepo.save(entity);
+    } catch (err) {
+      const pgCode =
+        (err as { code?: string; driverError?: { code?: string } })?.code ??
+        (err as { driverError?: { code?: string } })?.driverError?.code;
+      if (pgCode === '23505') {
+        throw new ConflictException(`模板编码 ${code} 已存在，请更换编码`);
+      }
+      throw err;
+    }
     return this.mapTemplateEntityToDescriptor(entity);
   }
 
@@ -424,8 +458,8 @@ export class MailService {
     entity.disclaimer = clean.disclaimer;
     entity.variables = clean.variables;
     entity.isSystem = isSystem;
-    entity.updatedBy = actor.userId;
-    entity.updatedByName = actor.displayName;
+    entity.updatedBy = actor.userId.slice(0, 64);
+    entity.updatedByName = actor.displayName.slice(0, 64);
     entity.updatedAt = now;
 
     await this.templateRepo.save(entity);
@@ -562,49 +596,50 @@ export class MailService {
     const batchId = randomUUID();
     const batchKey = input.batchKey.trim();
 
-    // 先在事务外完成全部模板校验与渲染，确保只要有一条参数错误就整体 400 拒绝，避免半截入队
+    // 先在事务外完成全部模板校验与渲染（结果直接复用入库，避免二次渲染），只要有一条参数错误就整体 400 拒绝
+    const resolvedTemplate = await this.resolveTemplate(input.templateId);
     const prepared = input.recipients.map((recipient, idx) => {
       const toEmail = recipient.toEmail.trim().toLowerCase();
+      // 幂等键纳入 templateId，防止同日切换模板群发给同一批候选人时被静默去重漏发
       const idempotencyKey =
-        recipient.idempotencyKey?.trim() || `${batchKey}:${toEmail}`;
+        recipient.idempotencyKey?.trim() || `${resolvedTemplate.code}:${batchKey}:${toEmail}`;
       if (!idempotencyKey) {
         throw new BadRequestException(`第 ${idx + 1} 位收件人缺少幂等键`);
       }
+      const subjectOverride = sanitizeHeaderText(recipient.subjectOverride) || undefined;
+      let preRendered: RenderedMailTemplate;
+      try {
+        preRendered = renderDynamicMailTemplate(resolvedTemplate, recipient.vars, subjectOverride);
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        throw new BadRequestException(
+          `第 ${idx + 1} 位收件人（${toEmail}）模板参数校验失败: ${reason}`,
+        );
+      }
       return {
         idempotencyKey,
-        templateId: input.templateId,
+        templateId: resolvedTemplate.code,
         toEmail,
         toName: sanitizeHeaderText(recipient.toName),
-        subjectOverride: sanitizeHeaderText(recipient.subjectOverride) || undefined,
+        subjectOverride,
         replyTo: input.replyTo,
         tagName: input.tagName,
         vars: recipient.vars,
         batchId,
+        preRendered,
       };
     });
-
-    const resolvedTemplate = await this.resolveTemplate(input.templateId);
-
-    // 先预渲染校验所有收件人模板变量
-    for (let i = 0; i < prepared.length; i += 1) {
-      try {
-        renderDynamicMailTemplate(
-          resolvedTemplate,
-          prepared[i].vars,
-          prepared[i].subjectOverride,
-        );
-      } catch (err) {
-        const reason = err instanceof Error ? err.message : String(err);
-        throw new BadRequestException(
-          `第 ${i + 1} 位收件人（${prepared[i].toEmail}）模板参数校验失败: ${reason}`,
-        );
-      }
-    }
 
     const items = await this.dataSource.transaction(async (manager) => {
       const results: Array<{ deduplicated: boolean; message: MailMessageSummaryDto }> = [];
       for (const entry of prepared) {
-        const res = await this.insertOutboxRow(manager, entry, actor, resolvedTemplate);
+        const res = await this.insertOutboxRow(
+          manager,
+          entry,
+          actor,
+          resolvedTemplate,
+          entry.preRendered,
+        );
         results.push(res);
       }
       return results;
@@ -613,12 +648,8 @@ export class MailService {
     const queued = items.filter((item) => !item.deduplicated).length;
     const deduplicated = items.length - queued;
 
-    if (queued > 0 && this.cfg.mail.workerEnabled) {
-      void this.processQueueBatch().catch((err) => {
-        this.logger.warn(
-          `批量发信即时唤醒失败（将由后台轮询兜底）: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      });
+    if (queued > 0) {
+      this.scheduleImmediateWake();
     }
 
     return {
@@ -640,24 +671,40 @@ export class MailService {
     input: EnqueueMailInput,
     actor: MailActor,
     preloadedTemplate?: MailTemplateDescriptor,
+    preRendered?: RenderedMailTemplate,
   ): Promise<{ deduplicated: boolean; message: MailMessageSummaryDto }> {
     const idempotencyKey = input.idempotencyKey.trim();
     if (!idempotencyKey) {
       throw new BadRequestException('必须提供 idempotencyKey 以防止重复发信');
     }
 
+    const toEmail = input.toEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail) || /[\r\n]/.test(toEmail)) {
+      throw new BadRequestException(`收件人邮箱格式不合法: ${toEmail.slice(0, 64)}`);
+    }
+
+    const replyTo = (input.replyTo ?? this.cfg.mail.replyTo ?? '').trim().toLowerCase();
+    if (replyTo && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(replyTo) || /[\r\n]/.test(replyTo))) {
+      throw new BadRequestException('回复邮箱（replyTo）格式不合法');
+    }
+
     const template = preloadedTemplate ?? (await this.resolveTemplate(input.templateId));
-    const rendered = renderDynamicMailTemplate(
-      template,
-      input.vars,
-      sanitizeHeaderText(input.subjectOverride) || undefined,
-    );
+    const rendered =
+      preRendered ??
+      renderDynamicMailTemplate(
+        template,
+        input.vars,
+        sanitizeHeaderText(input.subjectOverride) || undefined,
+      );
+
+    const safeSubject = sanitizeHeaderText(rendered.subject).slice(0, 240);
+    if (!safeSubject) {
+      throw new BadRequestException('渲染后的邮件主题不能为空');
+    }
 
     const now = new Date();
     const id = randomUUID();
-    const toEmail = input.toEmail.trim().toLowerCase();
-    const toName = sanitizeHeaderText(input.toName);
-    const replyTo = (input.replyTo ?? this.cfg.mail.replyTo ?? '').trim().toLowerCase();
+    const toName = sanitizeHeaderText(input.toName).slice(0, 120);
     const tagName =
       sanitizeHeaderText(input.tagName) ||
       this.cfg.mail.aliyunTagName ||
@@ -698,7 +745,7 @@ export class MailService {
         replyTo,
         toEmail,
         toName,
-        sanitizeHeaderText(rendered.subject),
+        safeSubject,
         rendered.htmlBody,
         rendered.textBody,
         JSON.stringify(rendered.normalizedVars),
@@ -797,31 +844,35 @@ export class MailService {
     };
   }
 
+  /** 原子条件重试：仅当记录仍处于 failed / dead 时才重置为 pending，消除与并发 Worker 写回 sent 之间的 TOCTOU 竞态。 */
   async retryMessage(id: string): Promise<MailMessageSummaryDto> {
-    const entity = await this.mailRepo.findOne({ where: { id } });
-    if (!entity) {
-      throw new NotFoundException('未找到对应邮件记录');
+    const updated = await this.dataSource.query<RawMailRow[]>(
+      `
+      UPDATE mail_messages
+      SET status = 'pending',
+          attempts = 0,
+          last_error = '',
+          next_retry_at = NOW(),
+          locked_at = NULL,
+          locked_by = '',
+          updated_at = NOW()
+      WHERE id = $1
+        AND status IN ('failed', 'dead')
+      RETURNING *
+      `,
+      [id],
+    );
+
+    if (updated.length === 0) {
+      const existing = await this.mailRepo.findOne({ where: { id } });
+      if (!existing) {
+        throw new NotFoundException('未找到对应邮件记录');
+      }
+      throw new BadRequestException(`当前状态为 ${existing.status}，仅失败或死信邮件允许重试`);
     }
-    if (entity.status !== 'dead' && entity.status !== 'failed') {
-      throw new BadRequestException(`当前状态为 ${entity.status}，仅失败或死信邮件允许重试`);
-    }
 
-    const now = new Date();
-    entity.status = 'pending';
-    entity.attempts = 0;
-    entity.lastError = '';
-    entity.nextRetryAt = now;
-    entity.lockedAt = null;
-    entity.lockedBy = '';
-    entity.updatedAt = now;
-
-    await this.mailRepo.save(entity);
-
-    if (this.cfg.mail.workerEnabled) {
-      void this.processQueueBatch().catch(() => undefined);
-    }
-
-    return toSummaryDto(entity);
+    this.scheduleImmediateWake();
+    return toSummaryDto(mapRawRowToEntity(updated[0]));
   }
 
   async retryBatchFailed(batchId: string): Promise<{ batchId: string; retriedCount: number }> {
@@ -842,8 +893,8 @@ export class MailService {
       [batchId],
     );
 
-    if (updated.length > 0 && this.cfg.mail.workerEnabled) {
-      void this.processQueueBatch().catch(() => undefined);
+    if (updated.length > 0) {
+      this.scheduleImmediateWake();
     }
 
     return {
@@ -852,75 +903,118 @@ export class MailService {
     };
   }
 
+  /** 原子条件取消：仅当记录仍处于 pending / failed 时允许取消，防止覆盖已进入 sending / sent 的邮件。 */
   async cancelMessage(id: string): Promise<MailMessageSummaryDto> {
-    const entity = await this.mailRepo.findOne({ where: { id } });
-    if (!entity) {
-      throw new NotFoundException('未找到对应邮件记录');
-    }
-    if (entity.status !== 'pending' && entity.status !== 'failed') {
-      throw new BadRequestException(`当前状态为 ${entity.status}，无法取消`);
+    const updated = await this.dataSource.query<RawMailRow[]>(
+      `
+      UPDATE mail_messages
+      SET status = 'cancelled',
+          locked_at = NULL,
+          locked_by = '',
+          updated_at = NOW()
+      WHERE id = $1
+        AND status IN ('pending', 'failed')
+      RETURNING *
+      `,
+      [id],
+    );
+
+    if (updated.length === 0) {
+      const existing = await this.mailRepo.findOne({ where: { id } });
+      if (!existing) {
+        throw new NotFoundException('未找到对应邮件记录');
+      }
+      throw new BadRequestException(`当前状态为 ${existing.status}，无法取消`);
     }
 
-    entity.status = 'cancelled';
-    entity.lockedAt = null;
-    entity.lockedBy = '';
-    entity.updatedAt = new Date();
-
-    await this.mailRepo.save(entity);
-    return toSummaryDto(entity);
+    return toSummaryDto(mapRawRowToEntity(updated[0]));
   }
 
   /**
    * 后台投递主循环（单轮）：
    * 1. 回收超时失联的 sending 锁；
    * 2. 计算滑动 1 分钟发送预算，防止触发第三方并发/频率风控；
-   * 3. 使用 PostgreSQL FOR UPDATE SKIP LOCKED 原子认领待发任务（多副本安全）；
-   * 4. 逐封投递并写回 sent / 指数退避 failed / dead 状态。
+   * 3. 使用 PostgreSQL FOR UPDATE SKIP LOCKED 原子认领待发任务（多副本安全），单批数量受租约安全上限约束；
+   * 4. 逐封投递并携带租约围栏（AND status='sending' AND locked_by=$workerId）写回结果；停机时归还未发送任务。
    */
   async processQueueBatch(): Promise<DispatchBatchReport> {
-    if (this.draining) {
+    if (this.draining || this.stopping) {
       return { recoveredStale: 0, claimed: 0, sent: 0, failed: 0, dead: 0 };
     }
 
     this.draining = true;
-    const report: DispatchBatchReport = {
-      recoveredStale: 0,
-      claimed: 0,
-      sent: 0,
-      failed: 0,
-      dead: 0,
-    };
+    const run = (async (): Promise<DispatchBatchReport> => {
+      const report: DispatchBatchReport = {
+        recoveredStale: 0,
+        claimed: 0,
+        sent: 0,
+        failed: 0,
+        dead: 0,
+      };
 
-    try {
-      report.recoveredStale = await this.recoverStaleLocks();
+      try {
+        report.recoveredStale = await this.recoverStaleLocks();
+        if (this.stopping) return report;
 
-      const remainingBudget = await this.getRemainingMinuteBudget();
-      if (remainingBudget <= 0) {
+        const remainingBudget = await this.getRemainingMinuteBudget();
+        if (remainingBudget <= 0) {
+          return report;
+        }
+
+        const ticksPerMinute = Math.max(1, Math.floor(60_000 / this.cfg.mail.workerIntervalMs));
+        const smoothBatchCap = Math.max(
+          1,
+          Math.ceil(this.cfg.mail.rateLimitPerMinute / ticksPerMinute),
+        );
+        // 单批认领受 staleLockSeconds / 25 约束（假设单封最坏网络超时约 15~20s），避免串行批次总耗时击穿锁租期
+        const leaseSafeCap = Math.max(1, Math.floor(this.cfg.mail.staleLockSeconds / 25));
+        const claimLimit = Math.min(remainingBudget, smoothBatchCap, leaseSafeCap, 20);
+
+        const claimed = await this.claimDueMessages(claimLimit);
+        report.claimed = claimed.length;
+
+        for (let i = 0; i < claimed.length; i += 1) {
+          if (this.stopping) {
+            // 停机信号触发：将尚未开始发送的已认领项释放回队列，避免白白等待 staleLockSeconds
+            const remainingIds = claimed.slice(i).map((item) => item.id);
+            if (remainingIds.length > 0) {
+              await this.releaseClaimedMessages(remainingIds);
+            }
+            break;
+          }
+          const outcome = await this.dispatchClaimedMessage(claimed[i]);
+          if (outcome === 'sent') report.sent += 1;
+          else if (outcome === 'dead') report.dead += 1;
+          else report.failed += 1;
+        }
+
         return report;
+      } finally {
+        this.draining = false;
+        this.activeDrainPromise = null;
       }
+    })();
 
-      // 将每分钟限速平滑分摊到每次轮询，避免 1 秒内瞬时突发
-      const ticksPerMinute = Math.max(1, Math.floor(60_000 / this.cfg.mail.workerIntervalMs));
-      const smoothBatchCap = Math.max(
-        1,
-        Math.ceil(this.cfg.mail.rateLimitPerMinute / ticksPerMinute),
-      );
-      const claimLimit = Math.min(remainingBudget, smoothBatchCap, 20);
+    this.activeDrainPromise = run;
+    return run;
+  }
 
-      const claimed = await this.claimDueMessages(claimLimit);
-      report.claimed = claimed.length;
-
-      for (const message of claimed) {
-        const outcome = await this.dispatchClaimedMessage(message);
-        if (outcome === 'sent') report.sent += 1;
-        else if (outcome === 'dead') report.dead += 1;
-        else report.failed += 1;
-      }
-
-      return report;
-    } finally {
-      this.draining = false;
-    }
+  private async releaseClaimedMessages(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await this.dataSource.query(
+      `
+      UPDATE mail_messages
+      SET status = 'pending',
+          attempts = GREATEST(0, attempts - 1),
+          locked_at = NULL,
+          locked_by = '',
+          updated_at = NOW()
+      WHERE id = ANY($1)
+        AND status = 'sending'
+        AND locked_by = $2
+      `,
+      [ids, this.workerId],
+    );
   }
 
   /**
@@ -960,6 +1054,7 @@ export class MailService {
       FROM mail_messages
       WHERE (status = 'sent' AND sent_at >= NOW() - INTERVAL '1 minute')
          OR status = 'sending'
+         OR (status IN ('failed', 'dead') AND updated_at >= NOW() - INTERVAL '1 minute')
       `,
     );
     const used = Number(rows[0]?.cnt ?? 0);
@@ -968,8 +1063,7 @@ export class MailService {
 
   private async claimDueMessages(limit: number): Promise<MailMessageEntity[]> {
     if (limit <= 0) return [];
-    const rows = await this.dataSource.query<RawMailRow[]>(
-      `
+    const claimSql = `
       WITH candidate AS (
         SELECT id
         FROM mail_messages
@@ -988,9 +1082,35 @@ export class MailService {
       FROM candidate
       WHERE m.id = candidate.id
       RETURNING m.*
-      `,
-      [limit, this.workerId],
-    );
+    `;
+
+    // 多副本部署时使用 PostgreSQL 事务级咨询锁串行化“限速计算 + 认领”，防止多副本并发击穿每分钟发信预算
+    if (typeof this.dataSource.transaction === 'function') {
+      const rows = await this.dataSource.transaction(async (manager) => {
+        const lockRes = await manager.query<Array<{ locked: boolean }>>(
+          `SELECT pg_try_advisory_xact_lock(73910421) AS locked`,
+        );
+        if (!lockRes[0]?.locked) {
+          return [];
+        }
+        const budgetRows = await manager.query<Array<{ cnt: string }>>(
+          `
+          SELECT COUNT(*)::text AS cnt
+          FROM mail_messages
+          WHERE (status = 'sent' AND sent_at >= NOW() - INTERVAL '1 minute')
+             OR status = 'sending'
+             OR (status IN ('failed', 'dead') AND updated_at >= NOW() - INTERVAL '1 minute')
+          `,
+        );
+        const used = Number(budgetRows[0]?.cnt ?? 0);
+        const safeLimit = Math.min(limit, Math.max(0, this.cfg.mail.rateLimitPerMinute - used));
+        if (safeLimit <= 0) return [];
+        return manager.query<RawMailRow[]>(claimSql, [safeLimit, this.workerId]);
+      });
+      return rows.map(mapRawRowToEntity);
+    }
+
+    const rows = await this.dataSource.query<RawMailRow[]>(claimSql, [limit, this.workerId]);
     return rows.map(mapRawRowToEntity);
   }
 
@@ -1011,7 +1131,8 @@ export class MailService {
         tagName: message.tagName || undefined,
       });
 
-      await this.dataSource.query(
+      // 携带租约围栏条件（status='sending' AND locked_by=$workerId），防止锁超时被其他副本回收后旧副本覆盖状态
+      const updated = await this.dataSource.query<Array<{ id: string }>>(
         `
         UPDATE mail_messages
         SET status = 'sent',
@@ -1023,9 +1144,15 @@ export class MailService {
             sent_at = NOW(),
             updated_at = NOW()
         WHERE id = $1
+          AND status = 'sending'
+          AND locked_by = $4
+        RETURNING id
         `,
-        [message.id, result.provider, result.providerMessageId],
+        [message.id, result.provider, result.providerMessageId, this.workerId],
       );
+      if (updated.length === 0) {
+        this.logger.warn(`邮件写回 sent 时租约已失效（可能已被其他副本接管）id=${message.id}`);
+      }
       return 'sent';
     } catch (err) {
       const errorMessage = (err instanceof Error ? err.message : String(err)).slice(0, 1000);
@@ -1036,7 +1163,7 @@ export class MailService {
       );
       const nextRetryAt = new Date(Date.now() + delaySec * 1000);
 
-      await this.dataSource.query(
+      const updated = await this.dataSource.query<Array<{ id: string }>>(
         `
         UPDATE mail_messages
         SET status = $2,
@@ -1047,6 +1174,9 @@ export class MailService {
             locked_by = '',
             updated_at = NOW()
         WHERE id = $1
+          AND status = 'sending'
+          AND locked_by = $6
+        RETURNING id
         `,
         [
           message.id,
@@ -1054,12 +1184,20 @@ export class MailService {
           this.provider.kind,
           errorMessage,
           nextRetryAt,
+          this.workerId,
         ],
       );
 
-      this.logger.warn(
-        `邮件投递失败 id=${message.id} to=${message.toEmail} attempt=${message.attempts}/${message.maxAttempts} status=${isDead ? 'dead' : 'failed'} err=${errorMessage}`,
-      );
+      const maskedTo = message.toEmail.replace(/(^[^@]{2})[^@]*(@)/, '$1***$2');
+      if (updated.length === 0) {
+        this.logger.warn(
+          `邮件写回失败态时租约已失效 id=${message.id} to=${maskedTo} err=${errorMessage}`,
+        );
+      } else {
+        this.logger.warn(
+          `邮件投递失败 id=${message.id} to=${maskedTo} attempt=${message.attempts}/${message.maxAttempts} status=${isDead ? 'dead' : 'failed'} err=${errorMessage}`,
+        );
+      }
       return isDead ? 'dead' : 'failed';
     }
   }

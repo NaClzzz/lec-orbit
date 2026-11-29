@@ -554,13 +554,14 @@ export function sanitizeHomeLayout(rawItems: unknown): HomeWidgetPlacement[] {
         def.minH,
         def.maxH,
       );
+      // 严格钳位逻辑坐标上限，防止损坏或恶意的 localStorage 极大坐标触发海量网格扫描导致渲染进程卡死
       const x =
         typeof candidate.x === 'number' && Number.isFinite(candidate.x)
-          ? Math.max(0, Math.round(candidate.x))
+          ? clamp(Math.round(candidate.x), 0, Math.max(0, HOME_GRID_MAX_COLS - w))
           : 0;
       const y =
         typeof candidate.y === 'number' && Number.isFinite(candidate.y)
-          ? Math.max(0, Math.round(candidate.y))
+          ? clamp(Math.round(candidate.y), 0, Math.max(0, HOME_GRID_MAX_ROWS - h))
           : 0;
 
       seen.add(candidate.id);
@@ -574,7 +575,11 @@ export function sanitizeHomeLayout(rawItems: unknown): HomeWidgetPlacement[] {
 
   for (const def of HOME_WIDGET_LIST) {
     if (!def.required || seen.has(def.id)) continue;
-    const cols = Math.max(DEFAULT_BASE_COLS, ...cleaned.map((item) => item.x + item.w));
+    const cols = clamp(
+      Math.max(DEFAULT_BASE_COLS, ...cleaned.map((item) => item.x + item.w)),
+      HOME_GRID_MIN_COLS,
+      HOME_GRID_MAX_COLS,
+    );
     const slot = findFirstTopLeftSlot(def.defaultW, def.defaultH, cleaned, cols);
     cleaned.push({ id: def.id, x: slot.x, y: slot.y, w: def.defaultW, h: def.defaultH });
     seen.add(def.id);
@@ -583,24 +588,39 @@ export function sanitizeHomeLayout(rawItems: unknown): HomeWidgetPlacement[] {
   return cleaned;
 }
 
-/** 清洗完整的持久化布局文档（兼容旧版本纯数组格式自动迁移）。 */
+/** 清洗完整的持久化布局文档（兼容旧版本纯数组格式自动迁移），并用投影引擎保证零重叠与合法边界。 */
 export function sanitizeHomeLayoutDocument(raw: unknown): HomeLayoutDocument {
-  if (Array.isArray(raw)) {
-    const items = sanitizeHomeLayout(raw);
+  const buildNormalized = (
+    items: HomeWidgetPlacement[],
+    baseCols: number,
+    baseRows: number,
+  ): HomeLayoutDocument => {
+    const resolved = resolveViewportLayout(
+      { version: HOME_GRID_STORAGE_VERSION, baseCols, baseRows, items },
+      baseCols,
+      baseRows,
+    );
     return {
       version: HOME_GRID_STORAGE_VERSION,
-      baseCols: clamp(
-        Math.max(DEFAULT_BASE_COLS, ...items.map((i) => i.x + i.w)),
-        HOME_GRID_MIN_COLS,
-        HOME_GRID_MAX_COLS,
-      ),
-      baseRows: clamp(
-        Math.max(DEFAULT_BASE_ROWS, ...items.map((i) => i.y + i.h)),
-        HOME_GRID_MIN_ROWS,
-        HOME_GRID_MAX_ROWS,
-      ),
-      items,
+      baseCols,
+      baseRows: clamp(Math.max(baseRows, resolved.usedRows), HOME_GRID_MIN_ROWS, HOME_GRID_MAX_ROWS),
+      items: resolved.items,
     };
+  };
+
+  if (Array.isArray(raw)) {
+    const items = sanitizeHomeLayout(raw);
+    const baseCols = clamp(
+      Math.max(DEFAULT_BASE_COLS, ...items.map((i) => i.x + i.w)),
+      HOME_GRID_MIN_COLS,
+      HOME_GRID_MAX_COLS,
+    );
+    const baseRows = clamp(
+      Math.max(DEFAULT_BASE_ROWS, ...items.map((i) => i.y + i.h)),
+      HOME_GRID_MIN_ROWS,
+      HOME_GRID_MAX_ROWS,
+    );
+    return buildNormalized(items, baseCols, baseRows);
   }
 
   if (raw && typeof raw === 'object') {
@@ -617,12 +637,7 @@ export function sanitizeHomeLayoutDocument(raw: unknown): HomeLayoutDocument {
         ? clamp(Math.round(obj.baseRows), HOME_GRID_MIN_ROWS, HOME_GRID_MAX_ROWS)
         : clamp(Math.max(DEFAULT_BASE_ROWS, maxItemRow), HOME_GRID_MIN_ROWS, HOME_GRID_MAX_ROWS);
 
-    return {
-      version: HOME_GRID_STORAGE_VERSION,
-      baseCols,
-      baseRows,
-      items,
-    };
+    return buildNormalized(items, baseCols, baseRows);
   }
 
   return createDefaultHomeLayoutDocument();

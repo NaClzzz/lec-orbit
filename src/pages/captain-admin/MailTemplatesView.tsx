@@ -14,6 +14,7 @@ import {
   type SaveMailTemplatePayload,
 } from '@shared/mailTemplates';
 import { notifyToast } from '@/services/orbitToast';
+import { useOrbitStore } from '@/stores/useOrbitStore';
 import { MailCanvasEditor } from './MailCanvasEditor';
 import { MailPreviewPane } from './MailPreviewPane';
 import styles from './CaptainAdmin.module.css';
@@ -85,19 +86,29 @@ export function MailTemplatesView({
     [selectedListTemplate],
   );
 
-  // 当外部传入 editingCode（如发信页点击顶部高亮模板胶囊）时，自动进入画板编辑器
+  // 当外部传入 editingCode（如发信页点击顶部高亮模板胶囊）时，在副作用中同步画板草稿，避免 render 期 setState
   const activeEditingTemplate = useMemo(
     () => (editingCode ? templates.find((t) => t.code === editingCode) ?? null : null),
     [editingCode, templates],
   );
 
-  if (editingCode && activeEditingTemplate && lastEditingKeyRef.current !== editingCode) {
-    lastEditingKeyRef.current = editingCode;
-    setCreatingNew(false);
-    setDraft(toDraftFromTemplate(activeEditingTemplate));
-  } else if (!editingCode && !creatingNew && lastEditingKeyRef.current !== null) {
-    lastEditingKeyRef.current = null;
-  }
+  useEffect(() => {
+    if (editingCode && activeEditingTemplate && lastEditingKeyRef.current !== editingCode) {
+      lastEditingKeyRef.current = editingCode;
+      setCreatingNew(false);
+      setDraft(toDraftFromTemplate(activeEditingTemplate));
+    } else if (!editingCode && !creatingNew && lastEditingKeyRef.current !== null) {
+      lastEditingKeyRef.current = null;
+    }
+  }, [editingCode, activeEditingTemplate, creatingNew]);
+
+  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
+  const popOverlay = useOrbitStore((s) => s.popOverlay);
+  useEffect(() => {
+    if (!deleteTarget) return;
+    pushOverlay();
+    return () => popOverlay();
+  }, [deleteTarget, pushOverlay, popOverlay]);
 
   const isEditorOpen = creatingNew || Boolean(activeEditingTemplate);
 
@@ -142,24 +153,57 @@ export function MailTemplatesView({
   };
 
   const handleSave = async () => {
-    if (!draft.name.trim()) {
-      notifyToast({ tone: 'error', title: '请填写模板名称' });
+    const trimmedName = draft.name.trim();
+    const trimmedSubject = draft.subjectTemplate.trim();
+    const trimmedBody = draft.bodyTemplate.trim();
+    const trimmedSubtitle = (draft.bannerSubtitle || '').trim() || 'LEC STUDIO';
+    const trimmedSlogan = (draft.bannerSlogan || '').trim() || trimmedName;
+    const trimmedSignature = (draft.signature || '').trim() || '乐程软件工作室';
+    const targetCode = creatingNew
+      ? (draft.code?.trim().toLowerCase() ?? '')
+      : activeEditingTemplate!.code;
+
+    if (!trimmedName || trimmedName.length > 80) {
+      notifyToast({ tone: 'error', title: '模板名称须在 1~80 字符之间' });
       return;
     }
-    if (!draft.subjectTemplate.trim() || !draft.bodyTemplate.trim()) {
-      notifyToast({ tone: 'error', title: '邮件主题与正文不能为空' });
+    if (creatingNew && targetCode && !/^[a-z0-9][a-z0-9_-]{1,63}$/.test(targetCode)) {
+      notifyToast({
+        tone: 'error',
+        title: '模板编码格式无效',
+        description: '须为 2~64 位小写字母、数字、短横线或下划线，且以字母或数字开头',
+      });
       return;
     }
+    if (!trimmedSubject || trimmedSubject.length > 200) {
+      notifyToast({ tone: 'error', title: '邮件主题须在 1~200 字符之间' });
+      return;
+    }
+    if (!trimmedBody || trimmedBody.length > 10000) {
+      notifyToast({ tone: 'error', title: '邮件正文须在 1~10000 字符之间' });
+      return;
+    }
+    if (trimmedSubtitle.length > 80 || trimmedSlogan.length > 120 || trimmedSignature.length > 80) {
+      notifyToast({ tone: 'error', title: '顶部小标、横幅标语或落款署名超出长度上限' });
+      return;
+    }
+
     setSaving(true);
     try {
-      const targetCode = creatingNew
-        ? (draft.code?.trim().toLowerCase() ?? '')
-        : activeEditingTemplate!.code;
       const saved = await onSaveTemplate(creatingNew ? 'create' : 'update', targetCode, {
         ...draft,
         code: targetCode || undefined,
-        infoRows: draft.infoRows.filter((r) => r.label.trim() && r.value.trim()),
-        variables: draft.variables.filter((v) => v.key.trim()),
+        name: trimmedName,
+        description: (draft.description ?? '').trim().slice(0, 240),
+        defaultTag: (draft.defaultTag ?? '').trim().slice(0, 64),
+        bannerSubtitle: trimmedSubtitle,
+        bannerSlogan: trimmedSlogan,
+        subjectTemplate: trimmedSubject,
+        bodyTemplate: trimmedBody,
+        signature: trimmedSignature,
+        disclaimer: (draft.disclaimer ?? '').trim().slice(0, 500),
+        infoRows: draft.infoRows.filter((r) => r.label.trim() && r.value.trim()).slice(0, 16),
+        variables: draft.variables.filter((v) => v.key.trim()).slice(0, 30),
       });
       setSelectedListCode(saved.code);
       notifyToast({

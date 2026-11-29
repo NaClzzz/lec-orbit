@@ -36,6 +36,7 @@ import {
 } from '@shared/punch';
 import {
   HOME_GRID_GAP,
+  HOME_GRID_MAX_ROWS,
   HOME_WIDGET_CATALOG,
   addHomeWidget,
   buildHomeLayoutStorageKey,
@@ -73,6 +74,9 @@ interface DragInteraction {
   pointerId: number;
   startClientX: number;
   startClientY: number;
+  startScrollTop: number;
+  cellWidth: number;
+  cellHeight: number;
   deltaX: number;
   deltaY: number;
   origin: HomeWidgetPlacement;
@@ -163,9 +167,14 @@ export function PunchTodayPage(): JSX.Element {
   const [editMode, setEditMode] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  // 切换账号时同步读取对应账号的专属布局
+  // 切换账号时同步读取对应账号的专属布局，并重置编辑态、拖拽态与详情浮层避免跨号状态残留
   useEffect(() => {
     setStoredLayout(readStoredLayout(storageKey));
+    setEditMode(false);
+    setDrawerOpen(false);
+    setDragState(null);
+    setSelectedMember(null);
+    setPopoverPos(null);
   }, [storageKey]);
 
   // 监听主画布真实尺寸，随软件窗口大小动态计算网格规格 (cols × rows)
@@ -298,10 +307,13 @@ export function PunchTodayPage(): JSX.Element {
   } | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
 
+  // 仅在打卡计时中每秒刷新一次，非打卡态降为 30 秒刷新，避免整个自由看板每秒无谓重绘
   useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    const intervalMs = attendance?.isCheckedIn ? 1000 : 30_000;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), intervalMs);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [attendance?.isCheckedIn]);
 
   const liveSessionSeconds = useMemo(() => {
     if (!attendance?.isCheckedIn) return 0;
@@ -336,23 +348,26 @@ export function PunchTodayPage(): JSX.Element {
   const handleRecheckEnvironment = async () => {
     if (!auth.authenticated || recheckingEnv) return;
     setRecheckingEnv(true);
-    const next = await refreshNetworkStatus(true);
-    setRecheckingEnv(false);
-    if (!next) return;
-    if (next.wifiFingerprintEnabled) {
-      notifyToast({
-        tone: next.allowed ? 'success' : 'info',
-        title: next.allowed ? '已识别工作室环境' : '未识别到工作室环境',
-        description: next.allowed
-          ? `命中 ${next.matchedCount ?? 0} 个工作室信号点，可正常签到 / 签退。`
-          : next.scanError || next.reason || '请确认身处工作室并开启本机 Wi-Fi 后重试。',
-      });
-    } else {
-      notifyToast({
-        tone: next.allowed ? 'success' : 'info',
-        title: next.allowed ? '当前网络允许签到' : '当前网络禁止签到',
-        description: next.clientIp ? `出口 IP：${next.clientIp}` : next.reason,
-      });
+    try {
+      const next = await refreshNetworkStatus(true);
+      if (!next) return;
+      if (next.wifiFingerprintEnabled) {
+        notifyToast({
+          tone: next.allowed ? 'success' : 'info',
+          title: next.allowed ? '已识别工作室环境' : '未识别到工作室环境',
+          description: next.allowed
+            ? `命中 ${next.matchedCount ?? 0} 个工作室信号点，可正常签到 / 签退。`
+            : next.scanError || next.reason || '请确认身处工作室并开启本机 Wi-Fi 后重试。',
+        });
+      } else {
+        notifyToast({
+          tone: next.allowed ? 'success' : 'info',
+          title: next.allowed ? '当前网络允许签到' : '当前网络禁止签到',
+          description: next.clientIp ? `出口 IP：${next.clientIp}` : next.reason,
+        });
+      }
+    } finally {
+      setRecheckingEnv(false);
     }
   };
 
@@ -362,17 +377,20 @@ export function PunchTodayPage(): JSX.Element {
       return;
     }
     setBusy(true);
-    const res = await toggleCheckInOut();
-    setBusy(false);
-    notifyToast({
-      tone: res.ok ? 'success' : 'error',
-      title: res.ok ? (attendance?.isCheckedIn ? '已结束本次专注' : '签到成功') : '考勤操作失败',
-      description: res.message,
-      action:
-        res.status === 401
-          ? { label: '重新登录', onClick: () => setLoginModalOpen(true) }
-          : undefined,
-    });
+    try {
+      const res = await toggleCheckInOut();
+      notifyToast({
+        tone: res.ok ? 'success' : 'error',
+        title: res.ok ? (attendance?.isCheckedIn ? '已结束本次专注' : '签到成功') : '考勤操作失败',
+        description: res.message,
+        action:
+          res.status === 401
+            ? { label: '重新登录', onClick: () => setLoginModalOpen(true) }
+            : undefined,
+      });
+    } finally {
+      setBusy(false);
+    }
   }, [auth.authenticated, attendance?.isCheckedIn, setLoginModalOpen, toggleCheckInOut]);
 
   const openMemberDetail = useCallback(
@@ -429,18 +447,36 @@ export function PunchTodayPage(): JSX.Element {
     };
   }, [selectedMember]);
 
-  // 拖拽移动与跨格缩放全局指针监听（支持自由向下拖放超过一页，行高恒定不拉伸小组件）
+  // 拖拽移动与跨格缩放全局指针监听（rAF 节流 + 边缘自动滚动 + 累加 scrollTop + 独立取消）
   useEffect(() => {
     if (!dragState) return;
 
-    const onPointerMove = (e: PointerEvent) => {
-      const cur = dragStateRef.current;
-      if (!cur || e.pointerId !== cur.pointerId) return;
+    let rafId: number | null = null;
+    let latestEvent: PointerEvent | null = null;
 
+    const flushPointerMove = () => {
+      rafId = null;
+      const e = latestEvent;
+      const cur = dragStateRef.current;
+      if (!e || !cur || e.pointerId !== cur.pointerId) return;
+
+      // 鼠标接近画布上下边缘 56px 时平滑滚动，方便拖放到第二屏
+      const board = boardRef.current;
+      if (board) {
+        const bRect = board.getBoundingClientRect();
+        if (e.clientY > bRect.bottom - 56) {
+          board.scrollTop += 14;
+        } else if (e.clientY < bRect.top + 56) {
+          board.scrollTop = Math.max(0, board.scrollTop - 14);
+        }
+      }
+
+      const currentScrollTop = board?.scrollTop ?? cur.startScrollTop;
+      const scrollDeltaY = currentScrollTop - cur.startScrollTop;
       const deltaX = e.clientX - cur.startClientX;
-      const deltaY = e.clientY - cur.startClientY;
-      const stepX = gridMetrics.cellWidth + gridMetrics.gap;
-      const stepY = gridMetrics.cellHeight + gridMetrics.gap;
+      const deltaY = e.clientY - cur.startClientY + scrollDeltaY;
+      const stepX = cur.cellWidth + gridMetrics.gap;
+      const stepY = cur.cellHeight + gridMetrics.gap;
 
       if (cur.mode === 'move') {
         const dxCols = Math.round(deltaX / stepX);
@@ -490,6 +526,13 @@ export function PunchTodayPage(): JSX.Element {
       }
     };
 
+    const onPointerMove = (e: PointerEvent) => {
+      latestEvent = e;
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(flushPointerMove);
+      }
+    };
+
     const onPointerUp = (e: PointerEvent) => {
       const cur = dragStateRef.current;
       if (!cur || e.pointerId !== cur.pointerId) return;
@@ -526,18 +569,33 @@ export function PunchTodayPage(): JSX.Element {
       setDragState(null);
     };
 
+    const cancelDrag = () => {
+      setDragState(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') cancelDrag();
+    };
+
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
-    window.addEventListener('pointercancel', onPointerUp);
+    window.addEventListener('pointercancel', cancelDrag);
+    window.addEventListener('blur', cancelDrag);
+    window.addEventListener('keydown', onKeyDown);
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
-      window.removeEventListener('pointercancel', onPointerUp);
+      window.removeEventListener('pointercancel', cancelDrag);
+      window.removeEventListener('blur', cancelDrag);
+      window.removeEventListener('keydown', onKeyDown);
     };
   }, [dragState !== null, gridMetrics, commitLayout]);
 
-  // 编辑态底部额外预留 2 行空槽，方便用户拖放或拉大组件跨越当前一页
-  const editCanvasRows = Math.max(gridMetrics.rows, resolvedLayout.usedRows + 2);
+  // 编辑态底部额外预留 2 行空槽，钳位不超过 HOME_GRID_MAX_ROWS（40 行）
+  const editCanvasRows = Math.min(
+    HOME_GRID_MAX_ROWS,
+    Math.max(gridMetrics.rows, resolvedLayout.usedRows + 2),
+  );
 
   const startDrag = (
     mode: 'move' | 'resize',
@@ -549,6 +607,14 @@ export function PunchTodayPage(): JSX.Element {
     if (mode === 'move' && target?.closest('[data-widget-control="true"]')) return;
     e.preventDefault();
     e.stopPropagation();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+
+    // 起拖瞬间按画布真实宽度即时测算 cellWidth，消除非编辑态跳过 cellWidth 更新后的潜在步长偏差
+    const rect = boardRef.current?.getBoundingClientRect();
+    const liveMetrics =
+      rect && rect.width > 0 && rect.height > 0
+        ? computeGridMetrics(rect.width, rect.height, HOME_GRID_GAP)
+        : gridMetrics;
 
     setDragState({
       mode,
@@ -556,6 +622,9 @@ export function PunchTodayPage(): JSX.Element {
       pointerId: e.pointerId,
       startClientX: e.clientX,
       startClientY: e.clientY,
+      startScrollTop: boardRef.current?.scrollTop ?? 0,
+      cellWidth: liveMetrics.cellWidth,
+      cellHeight: liveMetrics.cellHeight,
       deltaX: 0,
       deltaY: 0,
       origin: { ...item },

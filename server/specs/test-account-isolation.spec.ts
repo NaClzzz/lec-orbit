@@ -55,12 +55,15 @@ describe('受控测试账号隔离（Logto customData.isTestAccount + ORBIT_TEST
       isCaptain: true,
     });
 
-    expect(calls).toHaveLength(1);
-    // 参数顺序：[userId, username, display, avatar, isCaptain, isActive, isTestAccount, now]
+    expect(calls).toHaveLength(2);
+    // 第 1 条写入 orbit_members：[userId, username, display, avatar, isCaptain, isActive, isTestAccount, now]
     expect(calls[0]!.params[4]).toBe(true);
     expect(calls[0]!.params[5]).toBe(false);
     expect(calls[0]!.params[6]).toBe(true);
     expect(calls[0]!.sql).toContain('is_test_account = orbit_members.is_test_account OR EXCLUDED.is_test_account');
+    // 第 2 条同步联动 punch_users 标记为 status = 'test'
+    expect(calls[1]!.sql).toContain("UPDATE punch_users");
+    expect(calls[1]!.params[0]).toBe('sub-qa');
 
     await service.upsertFromAuth({
       userId: 'sub-real',
@@ -72,7 +75,7 @@ describe('受控测试账号隔离（Logto customData.isTestAccount + ORBIT_TEST
       isStudio: true,
       isCaptain: false,
     });
-    expect(calls[1]!.params[5]).toBe(true);
-    expect(calls[1]!.params[6]).toBe(false);
+    expect(calls[2]!.params[5]).toBe(true);
+    expect(calls[2]!.params[6]).toBe(false);
   });
 });

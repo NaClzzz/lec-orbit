@@ -95,8 +95,15 @@ export class PunchPointsService {
       const lowerBound = new Date(input.window.start.getTime() - maxMs);
       const teamSessions = await this.sessionRepo
         .createQueryBuilder('s')
+        .innerJoin(
+          PunchUserEntity,
+          'u',
+          'u.id = s.user_id AND u.status = :activeStatus',
+          { activeStatus: 'active' },
+        )
         .select(['s.checkInAt', 's.checkOutAt'])
         .where('s.team_id = :teamId', { teamId: input.teamId })
+        .andWhere('s.status <> :invalidatedStatus', { invalidatedStatus: 'invalidated' })
         .andWhere('s.check_in_at > :lower AND s.check_in_at < :end', {
           lower: lowerBound,
           end: input.window.end,

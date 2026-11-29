@@ -600,6 +600,9 @@ export class WindowManager {
       if (!alreadyAttached) {
         win.contentView.addChildView(this.docView);
       }
+      if (typeof this.docView.setBorderRadius === 'function') {
+        this.docView.setBorderRadius(13);
+      }
       this.docView.setVisible(true);
       this.docView.setBounds(this.docBounds);
     } else {

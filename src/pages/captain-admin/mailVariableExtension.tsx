@@ -10,17 +10,28 @@ import {
   ReactNodeViewRenderer,
   type NodeViewProps,
 } from '@tiptap/react';
-import type { MutableRefObject } from 'react';
+import { useSyncExternalStore, type MutableRefObject } from 'react';
 import type { MailTemplateVariableDef } from '@shared/mailTemplates';
 import styles from './CaptainAdmin.module.css';
 
 export interface MailVariableBridge {
   variablesRef: MutableRefObject<MailTemplateVariableDef[]>;
   onClickVariableRef: MutableRefObject<(varKey: string) => void>;
+  /** 可选：变量元数据变更订阅器，确保变量改名或改示例值时芯片视图实时刷新。 */
+  subscribe?: (listener: () => void) => () => void;
+  getVersion?: () => number;
 }
+
+const NOOP_SUBSCRIBE = () => () => {};
+const NOOP_VERSION = () => 0;
 
 function createVariableNodeView(bridge: MailVariableBridge) {
   return function MailVariableChipView({ node, selected }: NodeViewProps) {
+    // 订阅外部变量表版本号，变量改名后芯片文案立即同步更新
+    useSyncExternalStore(
+      bridge.subscribe ?? NOOP_SUBSCRIBE,
+      bridge.getVersion ?? NOOP_VERSION,
+    );
     const varKey = String(node.attrs.varKey ?? '');
     const def = bridge.variablesRef.current.find((v) => v.key === varKey);
     const label = def?.label || varKey || '未命名变量';

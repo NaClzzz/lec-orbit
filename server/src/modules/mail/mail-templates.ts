@@ -259,7 +259,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDescriptor[] = [
       '{{candidateName}}，',
       '你好，恭喜你顺利通过了 {{season}} · {{track}} 的全部招新考核。现邮件向你发出正式的录用通知，真诚地邀请你加入乐程软件工作室（LEC Studio）。',
       '在这里，我们倡导「热爱技术、动手实践、开放分享、彼此成就」的团队氛围，期待和优秀的你一起打磨真正有意思的产品与工程项目。',
-      '请于截止时间前点击 [录用确认链接]({{confirmUrl}}) 完成入队确认。如有任何问题，欢迎随时与我们联系，期待你的加入！',
+      '{{#if confirmUrl}}请于截止时间前点击 [录用确认链接]({{confirmUrl}}) 完成入队确认。{{/if}}如有任何问题，欢迎随时与我们联系，期待你的加入！',
     ].join('\n\n'),
     infoRows: [
       { label: '录取方向', value: '{{track}}' },
@@ -598,6 +598,10 @@ export function getDefaultTagForTemplate(templateId: string): string {
  * - `{{#unless key}}...{{/unless}}`：当 key 对应值为空时保留块内容；
  * 从最内层循环展开，支持简单单层嵌套（如 confirmUrl 内嵌套 deadline）。
  */
+function readVar(values: Record<string, string>, key: string): string {
+  return Object.prototype.hasOwnProperty.call(values, key) ? (values[key] ?? '') : '';
+}
+
 function resolveConditionalBlocks(
   template: string,
   values: Record<string, string>,
@@ -610,12 +614,12 @@ function resolveConditionalBlocks(
     let changed = false;
     const nextIf = output.replace(ifRegex, (_match, key: string, inner: string) => {
       changed = true;
-      const val = (values[key] ?? '').trim();
+      const val = readVar(values, key).trim();
       return val && val !== 'false' ? inner : '';
     });
     const nextUnless = nextIf.replace(unlessRegex, (_match, key: string, inner: string) => {
       changed = true;
-      const val = (values[key] ?? '').trim();
+      const val = readVar(values, key).trim();
       return !val || val === 'false' ? inner : '';
     });
     output = nextUnless;
@@ -624,36 +628,48 @@ function resolveConditionalBlocks(
   return output;
 }
 
-function interpolatePlain(template: string, values: Record<string, string>): string {
-  const expanded = resolveConditionalBlocks(template, values);
-  return expanded
-    .replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_m, key: string) => values[key] ?? '')
-    .replace(/\[([^\]]+)\]\(([^)]*)\)/g, (_m, label: string, url: string) => {
-      const safe = trySafeHttpUrl(url);
-      return safe ? `${label}（${safe}）` : label;
-    });
+function interpolateVarsOnly(text: string, values: Record<string, string>): string {
+  return text.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_m, key: string) => readVar(values, key));
 }
 
-function interpolateParagraphHtml(paragraph: string, values: Record<string, string>): string {
-  // 先展开条件块与变量占位，但把 [label](url) 识别为安全超链接
-  const withVars = resolveConditionalBlocks(paragraph, values).replace(
-    /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g,
-    (_m, key: string) => values[key] ?? '',
-  );
-
-  // 按 [label](url) 切分，普通文本严格 escapeHtml，链接仅放行 http/https
-  const linkRegex = /\[([^\]]+)\]\(([^)]+)\)/g;
+function interpolatePlain(template: string, values: Record<string, string>): string {
+  const expanded = resolveConditionalBlocks(template, values);
+  const linkRegex = /\[([^\]]+)\]\(([^)]*)\)/g;
   let result = '';
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
-  while ((match = linkRegex.exec(withVars)) !== null) {
-    const before = withVars.slice(lastIndex, match.index);
-    if (before) {
-      result += escapeHtml(before).replace(/\r?\n/g, '<br />');
+  while ((match = linkRegex.exec(expanded)) !== null) {
+    if (match.index > lastIndex) {
+      result += interpolateVarsOnly(expanded.slice(lastIndex, match.index), values);
     }
-    const label = escapeHtml(match[1]);
-    const safeUrl = trySafeHttpUrl(match[2]);
+    const label = interpolateVarsOnly(match[1], values);
+    const url = interpolateVarsOnly(match[2], values);
+    const safe = trySafeHttpUrl(url);
+    result += safe ? `${label}（${safe}）` : label;
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < expanded.length) {
+    result += interpolateVarsOnly(expanded.slice(lastIndex), values);
+  }
+  return result;
+}
+
+function interpolateParagraphHtml(paragraph: string, values: Record<string, string>): string {
+  const expanded = resolveConditionalBlocks(paragraph, values);
+  const linkRegex = /\[([^\]]+)\]\(([^)]*)\)/g;
+  let result = '';
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = linkRegex.exec(expanded)) !== null) {
+    const before = expanded.slice(lastIndex, match.index);
+    if (before) {
+      result += escapeHtml(interpolateVarsOnly(before, values)).replace(/\r?\n/g, '<br />');
+    }
+    const label = escapeHtml(interpolateVarsOnly(match[1], values));
+    const safeUrl = trySafeHttpUrl(interpolateVarsOnly(match[2], values));
     if (safeUrl) {
       result += `<a href="${escapeHtml(safeUrl)}" style="color:#1677ff;text-decoration:underline;font-weight:500;">${label}</a>`;
     } else {
@@ -662,9 +678,9 @@ function interpolateParagraphHtml(paragraph: string, values: Record<string, stri
     lastIndex = match.index + match[0].length;
   }
 
-  const tail = withVars.slice(lastIndex);
+  const tail = expanded.slice(lastIndex);
   if (tail) {
-    result += escapeHtml(tail).replace(/\r?\n/g, '<br />');
+    result += escapeHtml(interpolateVarsOnly(tail, values)).replace(/\r?\n/g, '<br />');
   }
   return result;
 }
@@ -750,10 +766,12 @@ function readAttr(attrs: string, name: string): string {
  * 仅放行邮件安全白名单标签与对齐样式，支持 info-row 与 button 通用块组件，剥离脚本与事件属性。
  */
 function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>): string {
-  let html = resolveConditionalBlocks(rawHtml, values);
+  // 先剔除输入自带的 NUL 字符，阻断伪造 \u0000MAILBLK_*\u0000 内部占位符注入
+  let html = resolveConditionalBlocks(rawHtml.replace(/\u0000/g, ''), values);
   html = html.replace(/<(script|style|iframe|object|embed|form)\b[\s\S]*?<\/\1>/gi, '');
 
   const blockPlaceholders: string[] = [];
+  const varPlaceholders: string[] = [];
   html = html.replace(
     /<div\b([^>]*data-mail-block=["'](?:info-row|button)["'][^>]*)>(?:[\s\S]*?<\/div>)?/gi,
     (_m, attrs: string) => {
@@ -765,7 +783,7 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
         const varKey = readAttr(attrs, 'data-var').trim();
         const rawText = readAttr(attrs, 'data-text').trim();
         const resolvedVal = varKey
-          ? (values[varKey] ?? '').trim()
+          ? readVar(values, varKey).trim()
           : interpolatePlain(rawText, values).trim();
         if (label && resolvedVal) {
           rendered = `<p style="margin:0 0 10px;font-size:14.5px;line-height:1.75;color:#1f2329;"><strong style="color:#111827;">【${escapeHtml(label)}】</strong>${escapeHtml(resolvedVal).replace(/\r?\n/g, '<br />')}</p>`;
@@ -777,7 +795,7 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
         const alignRaw = readAttr(attrs, 'data-align').trim().toLowerCase();
         const align = alignRaw === 'center' || alignRaw === 'right' ? alignRaw : 'left';
         const candidateUrl = urlVar
-          ? (values[urlVar] ?? '').trim()
+          ? readVar(values, urlVar).trim()
           : interpolatePlain(rawHref, values).trim();
         const safeUrl = trySafeHttpUrl(candidateUrl);
         if (safeUrl) {
@@ -791,9 +809,14 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
     },
   );
 
+  // 将原子变量芯片转为独立占位令牌，避免芯片插值结果中包含 {{otherVar}} 时被后续纯文本扫描二次插值
   html = html.replace(
     /<span\b[^>]*data-mail-var=["']([a-zA-Z0-9_]+)["'][^>]*>[\s\S]*?<\/span>/gi,
-    (_m, key: string) => escapeHtml(values[key] ?? ''),
+    (_m, key: string) => {
+      const token = `\u0000MAILVAR_${varPlaceholders.length}\u0000`;
+      varPlaceholders.push(escapeHtml(readVar(values, key)));
+      return token;
+    },
   );
 
   const tokenRegex = /(<\/?[a-zA-Z][a-zA-Z0-9]*\b[^>]*\/?>)|([^<]+)/g;
@@ -806,7 +829,7 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
       const decoded = decodeBasicHtmlEntities(match[2]);
       const interpolated = decoded.replace(
         /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g,
-        (_m, key: string) => values[key] ?? '',
+        (_m, key: string) => readVar(values, key),
       );
       out.push(escapeHtml(interpolated));
       continue;
@@ -892,6 +915,7 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
 
   return out
     .join('')
+    .replace(/\u0000MAILVAR_(\d+)\u0000/g, (_m, idxStr: string) => varPlaceholders[Number(idxStr)] ?? '')
     .replace(/\u0000MAILBLK_(\d+)\u0000/g, (_m, idxStr: string) => blockPlaceholders[Number(idxStr)] ?? '');
 }
 
@@ -925,7 +949,8 @@ export function renderDynamicMailTemplate(
     inputVars.body = normalizeStringValue(inputVars.paragraphs);
   }
 
-  const values: Record<string, string> = {};
+  // 使用无原型对象存储变量值，杜绝 {{constructor}} / {{#if toString}} 访问 Object.prototype
+  const values: Record<string, string> = Object.create(null) as Record<string, string>;
   const normalizedVars: Record<string, unknown> = {};
 
   for (const def of template.variables) {

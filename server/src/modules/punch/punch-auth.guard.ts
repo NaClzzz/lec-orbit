@@ -184,10 +184,13 @@ export class PunchAuthGuard implements CanActivate {
       await this.teamRepo.save(team);
     }
 
+    // 测试账号无入学届别时落 0（非当年 UTC 年份），防止任何路径误把测试号计入最新在读届别
     const resolvedEnrollYear =
       typeof rosterRows[0]?.enroll_year === 'number' && rosterRows[0].enroll_year >= 2015
         ? rosterRows[0].enroll_year
-        : new Date().getUTCFullYear();
+        : isTestAccount
+          ? 0
+          : new Date().getUTCFullYear();
 
     const created = this.userRepo.create({
       id: newObjectIdHex(),

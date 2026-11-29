@@ -132,6 +132,12 @@ export class RosterService implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
+    // 无论是否配置 M2M 凭据，启动时均对已配置的测试账号标识执行一次本地花名册与考勤表对账
+    void this.reconcileConfiguredTestAccounts().catch((err: unknown) => {
+      this.logger.warn(
+        `启动对账测试账号隔离状态失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
     if (!this.cfg.ssoM2mClientId || !this.cfg.ssoM2mClientSecret) {
       this.logger.log('LEC_SSO_M2M_CLIENT_ID 未配置，成员列表将按登录活跃自动同步');
       return;
@@ -141,6 +147,44 @@ export class RosterService implements OnModuleInit {
         `首次同步 LecSSO 成员失败: ${err instanceof Error ? err.message : String(err)}`,
       );
     });
+  }
+
+  /** 启动时将 ORBIT_TEST_ACCOUNT_SUBS 命中的既有账号统一归入隔离态，避免无 M2M 时的窗口期污染。 */
+  async reconcileConfiguredTestAccounts(): Promise<void> {
+    const ids = this.cfg.testAccountIdentifiers
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (ids.length === 0) return;
+
+    await this.memberRepo.query(
+      `UPDATE orbit_members
+       SET is_test_account = TRUE, is_active = FALSE, updated_at = NOW()
+       WHERE (lower(user_id) = ANY($1) OR lower(username) = ANY($1))
+         AND (is_test_account = FALSE OR is_active = TRUE)`,
+      [ids],
+    );
+
+    const downgraded = (await this.memberRepo.query(
+      `UPDATE punch_users
+       SET status = 'test', updated_at = NOW()
+       WHERE status <> 'test'
+         AND (
+           lower(COALESCE(logto_user_id, '')) = ANY($1)
+           OR lower(username) = ANY($1)
+           OR logto_user_id IN (SELECT user_id FROM orbit_members WHERE is_test_account = TRUE)
+         )
+       RETURNING id`,
+      [ids],
+    )) as Array<{ id: string }>;
+
+    if (Array.isArray(downgraded) && downgraded.length > 0) {
+      await this.memberRepo.query(
+        `UPDATE punch_attendance_sessions
+         SET status = 'invalidated', ended_at = NOW(), updated_at = NOW()
+         WHERE user_id = ANY($1) AND ended_at IS NULL`,
+        [downgraded.map((r) => r.id)],
+      );
+    }
   }
 
   @Cron('*/10 * * * *')
@@ -185,6 +229,25 @@ export class RosterService implements OnModuleInit {
          updated_at = EXCLUDED.updated_at`,
       [user.userId, user.username, display, user.avatar, user.isCaptain, !isTest, isTest, now],
     );
+
+    // 若命中测试账号，同步将 punch_users 标记为 'test'，并作废其降级前残留的活跃打卡会话
+    if (isTest) {
+      const downgraded = (await this.memberRepo.query(
+        `UPDATE punch_users
+         SET status = 'test', updated_at = $2
+         WHERE logto_user_id = $1 AND status = 'active'
+         RETURNING id`,
+        [user.userId, now],
+      )) as Array<{ id: string }>;
+      if (Array.isArray(downgraded) && downgraded.length > 0) {
+        await this.memberRepo.query(
+          `UPDATE punch_attendance_sessions
+           SET status = 'invalidated', ended_at = $2, updated_at = $2
+           WHERE user_id = ANY($1) AND ended_at IS NULL`,
+          [downgraded.map((r) => r.id), now],
+        );
+      }
+    }
   }
 
   async listActive(): Promise<MemberDTO[]> {
@@ -357,12 +420,21 @@ export class RosterService implements OnModuleInit {
         ],
       );
       if (isTestAccount) {
-        // 将已建档的测试号在考勤表中同步标记为 test，自动排除出周榜、周考核、周报与卡牌池
-        await this.memberRepo.query(
+        // 将已建档的测试号在考勤表中同步标记为 test，并作废降级瞬间残留的未结束会话
+        const downgraded = (await this.memberRepo.query(
           `UPDATE punch_users SET status = 'test', updated_at = $1
-           WHERE logto_user_id = $2 AND status = 'active'`,
+           WHERE logto_user_id = $2 AND status = 'active'
+           RETURNING id`,
           [now, u.id],
-        );
+        )) as Array<{ id: string }>;
+        if (Array.isArray(downgraded) && downgraded.length > 0) {
+          await this.memberRepo.query(
+            `UPDATE punch_attendance_sessions
+             SET status = 'invalidated', ended_at = $2, updated_at = $2
+             WHERE user_id = ANY($1) AND ended_at IS NULL`,
+            [downgraded.map((r) => r.id), now],
+          );
+        }
         continue;
       }
       if (enrollYear !== null) {

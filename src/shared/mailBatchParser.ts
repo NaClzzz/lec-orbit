@@ -52,18 +52,56 @@ const NAME_HEADER_KEYS = new Set([
   '同学',
 ]);
 
+const ZERO_WIDTH_RE = /[\u200B-\u200D\uFEFF]/g;
+
+function cleanCellText(value: string): string {
+  return value.replace(ZERO_WIDTH_RE, '').replace(/\u00A0/g, ' ').trim();
+}
+
 function normalizeToken(value: string): string {
-  return value
-    .trim()
+  return cleanCellText(value)
     .toLowerCase()
     .replace(/[\s*()（）【】[\]：:]+/g, '');
 }
 
+/** 支持 Tab 与含双引号转义的 CSV 行切分（例如 `"张三, 24级",student@qq.com`）。 */
 function splitLine(line: string): string[] {
-  if (line.includes('\t')) {
-    return line.split('\t').map((cell) => cell.trim());
+  const cleaned = line.replace(ZERO_WIDTH_RE, '');
+  if (cleaned.includes('\t')) {
+    return cleaned.split('\t').map((cell) => cleanCellText(cell));
   }
-  return line.split(/[,，]/).map((cell) => cell.trim());
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const ch = cleaned[i]!;
+    if (inQuotes) {
+      if (ch === '"') {
+        if (cleaned[i + 1] === '"') {
+          current += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === '"' && current.trim() === '') {
+      inQuotes = true;
+      current = '';
+      continue;
+    }
+    if (ch === ',' || ch === '，') {
+      cells.push(cleanCellText(current));
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(cleanCellText(current));
+  return cells;
 }
 
 function matchVariableByHeader(
@@ -108,6 +146,7 @@ function detectHeaderMapping(
   const matchedColumns: Array<{ colIndex: number; header: string; varKey: string; varLabel: string }> =
     [];
 
+  const seenVarKeys = new Set<string>();
   cells.forEach((rawHeader, idx) => {
     const norm = normalizeToken(rawHeader);
     if (!norm) return;
@@ -120,10 +159,11 @@ function detectHeaderMapping(
       return;
     }
     const matchedVar = matchVariableByHeader(rawHeader, variables);
-    if (matchedVar) {
+    if (matchedVar && !seenVarKeys.has(matchedVar.key)) {
+      seenVarKeys.add(matchedVar.key);
       matchedColumns.push({
         colIndex: idx,
-        header: rawHeader.trim(),
+        header: cleanCellText(rawHeader),
         varKey: matchedVar.key,
         varLabel: matchedVar.label,
       });
@@ -137,7 +177,9 @@ function detectHeaderMapping(
 export function parseMailBatchRecipients(
   rawText: string,
   templateVariables: readonly BatchTemplateVariableHint[] = [],
+  options?: { requireName?: boolean },
 ): BatchRecipientParseResult {
+  const requireName = options?.requireName ?? true;
   const lines = rawText.split(/\r?\n/);
   const rows: ParsedBatchRecipient[] = [];
   const validRows: ParsedBatchRecipient[] = [];
@@ -240,7 +282,7 @@ export function parseMailBatchRecipients(
     if (!BASIC_EMAIL_RE.test(normalizedEmail)) {
       record.error = '邮箱格式无效';
       invalidCount += 1;
-    } else if (!trimmedName) {
+    } else if (requireName && !trimmedName) {
       record.error = '缺少收件人姓名';
       invalidCount += 1;
     } else if (seenEmails.has(normalizedEmail)) {

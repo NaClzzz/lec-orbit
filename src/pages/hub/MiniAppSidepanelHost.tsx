@@ -73,20 +73,30 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
     };
   }, [app.appId]);
 
+  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
+  const popOverlay = useOrbitStore((s) => s.popOverlay);
+
   const handleResizeStart = (e: ReactMouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
     const startW = widthRef.current;
     setDragging(true);
+    // 拖拽期间临时隐藏原生 WebContentsView，避免鼠标进入子视图上方松手后丢失 mouseup 锁死拖拽态
+    pushOverlay();
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
 
-    const onMove = (ev: MouseEvent) => {
-      const next = Math.min(640, Math.max(320, startW + (startX - ev.clientX)));
-      setWidth(next);
-    };
-    const onUp = () => {
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
       setDragging(false);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      popOverlay();
       window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('mouseup', finish);
+      window.removeEventListener('blur', finish);
       const el = viewportRef.current;
       if (el) {
         const rect = el.getBoundingClientRect();
@@ -101,8 +111,22 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
         );
       }
     };
+
+    const onMove = (ev: MouseEvent) => {
+      // 动态保护主内容区至少保留 360px 宽度，避免最小窗口 960px 下主区被压扁
+      const sidebarRaw = parseInt(
+        getComputedStyle(document.documentElement).getPropertyValue('--orbit-sidebar-width') || '214',
+        10,
+      );
+      const sidebarW = Number.isFinite(sidebarRaw) ? sidebarRaw : 214;
+      const maxAllowed = Math.max(320, Math.min(640, window.innerWidth - sidebarW - 360 - 24));
+      const next = Math.min(maxAllowed, Math.max(320, startW + (startX - ev.clientX)));
+      setWidth(next);
+    };
+
     window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('mouseup', finish);
+    window.addEventListener('blur', finish);
   };
 
   const canWorkspace = app.supportedModes.includes('workspace');

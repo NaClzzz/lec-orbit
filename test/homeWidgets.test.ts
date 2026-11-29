@@ -161,4 +161,19 @@ describe('首页自由小组件看板引擎 (homeWidgets)', () => {
       [...snapshotBefore].sort((a, b) => a.y - b.y || a.x - b.x),
     );
   });
+
+  test('损坏或恶意 localStorage 中包含千万级 x/y 坐标时瞬时安全钳位不卡死', () => {
+    const start = performance.now();
+    const repaired = sanitizeHomeLayout([
+      { id: 'today-courses', x: 10_000_000, y: 9_999_999, w: 3, h: 2 },
+    ]);
+    const elapsed = performance.now() - start;
+    expect(elapsed).toBeLessThan(100);
+    expect(repaired.some((i) => i.id === 'punch-timer')).toBe(true);
+    expect(repaired.some((i) => i.id === 'duty-roster')).toBe(true);
+    for (const item of repaired) {
+      expect(item.x).toBeLessThanOrEqual(10);
+      expect(item.y).toBeLessThanOrEqual(40);
+    }
+  });
 });

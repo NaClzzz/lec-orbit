@@ -66,12 +66,12 @@
 }
 
 .macTopDragStrip {
-  position: absolute;
+  position: fixed;
   top: 0;
   left: 0;
   right: 0;
-  height: 18px;
-  z-index: 15;
+  height: 8px;
+  z-index: 35;
 }
 
 .sidebar {
@@ -458,9 +458,9 @@
 .sidebarResizeHandle {
   position: absolute;
   top: 0;
-  right: -4px;
+  right: 0;
   bottom: 0;
-  width: 9px;
+  width: 8px;
   cursor: col-resize;
   z-index: 25;
 }
@@ -471,7 +471,7 @@
   position: absolute;
   top: 12px;
   bottom: 12px;
-  left: 4px;
+  right: 1px;
   width: 2px;
   border-radius: 999px;
   background: rgba(10, 132, 255, 0.45);

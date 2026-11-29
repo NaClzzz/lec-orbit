@@ -949,14 +949,29 @@
   background: rgba(250, 204, 21, 0.36);
 }
 
+:global([data-theme='dark']) .rankGold {
+  color: #fde047;
+  background: rgba(250, 204, 21, 0.24);
+}
+
 .rankSilver {
   color: #334155;
   background: rgba(203, 213, 225, 0.6);
 }
 
+:global([data-theme='dark']) .rankSilver {
+  color: #e2e8f0;
+  background: rgba(148, 163, 184, 0.28);
+}
+
 .rankBronze {
   color: #9a3412;
   background: rgba(251, 146, 60, 0.32);
+}
+
+:global([data-theme='dark']) .rankBronze {
+  color: #fdba74;
+  background: rgba(251, 146, 60, 0.24);
 }
 
 .rankName {

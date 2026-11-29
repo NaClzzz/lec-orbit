@@ -17,11 +17,11 @@ const PRESET_KEYS: MailPresetBannerTheme[] = ['ocean', 'cobalt', 'emerald', 'amb
 const ANGLE_PRESETS = [90, 125, 135, 180];
 const HEX_6_RE = /^#[0-9a-fA-F]{6}$/;
 
-function normalizeHexDraft(input: string): string | null {
+function normalizeHexDraft(input: string, allowShortHex = false): string | null {
   const trimmed = input.trim();
   const withHash = trimmed.startsWith('#') ? trimmed : `#${trimmed}`;
   if (HEX_6_RE.test(withHash)) return withHash.toLowerCase();
-  if (/^#[0-9a-fA-F]{3}$/.test(withHash)) {
+  if (allowShortHex && /^#[0-9a-fA-F]{3}$/.test(withHash)) {
     const [, r, g, b] = withHash;
     return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
   }
@@ -52,8 +52,18 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
   const [angle, setAngle] = useState<number>(paint.angle);
   const [exprText, setExprText] = useState<string>(paint.gradientCss ?? paint.css);
   const [exprError, setExprError] = useState<string | null>(null);
+  // 记录最近一次本控件主动提交的值，避免受控回流覆写用户正在输入的 HEX/多色草稿
+  const lastEmittedRef = useRef<string | null>(null);
+
+  const emitChange = (nextTheme: string) => {
+    lastEmittedRef.current = nextTheme;
+    onChange(nextTheme);
+  };
 
   useEffect(() => {
+    if (lastEmittedRef.current !== null && value === lastEmittedRef.current) {
+      return;
+    }
     const p = resolveMailBannerPaint(value);
     setSolidHex((p.stops[0] ?? p.fallbackColor).toUpperCase());
     if (p.stops.length >= 2) {
@@ -73,26 +83,27 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
     const expr = buildLinearGradientExpr(nextAngle, nextStops);
     setExprText(expr);
     setExprError(null);
-    onChange(expr);
+    emitChange(expr);
   };
 
   const handleUpdateStop = (idx: number, rawHex: string) => {
     const next = [...stops];
     next[idx] = rawHex;
     setStops(next);
-    const parsedAll = next.map((s) => normalizeHexDraft(s));
+    // 手输过程中仅在全部色标为完整 6 位 HEX 时提交，防止刚输到第 3 位就被强行展开覆盖
+    const parsedAll = next.map((s) => normalizeHexDraft(s, false));
     if (parsedAll.every(Boolean)) {
       const normalized = parsedAll as string[];
       const expr = buildLinearGradientExpr(angle, normalized);
       setExprText(expr);
       setExprError(null);
-      onChange(expr);
+      emitChange(expr);
     }
   };
 
   const handleAddStop = () => {
     if (stops.length >= 6) return;
-    const last = normalizeHexDraft(stops[stops.length - 1] ?? '#3556d4') ?? '#3556d4';
+    const last = normalizeHexDraft(stops[stops.length - 1] ?? '#3556d4', true) ?? '#3556d4';
     commitStops(angle, [...stops, last]);
   };
 
@@ -113,7 +124,7 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
     }
     if (isValidBannerThemeValue(trimmed)) {
       setExprError(null);
-      onChange(trimmed);
+      emitChange(trimmed);
     } else {
       setExprError('支持 linear-gradient(...)、radial-gradient(...) 或多个 #HEX 逗号分隔');
     }
@@ -128,8 +139,8 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
             className={`${styles.colorModeBtn} ${customMode === 'solid' ? styles.colorModeBtnActive : ''}`}
             onClick={() => {
               setCustomMode('solid');
-              const c = normalizeHexDraft(solidHex) ?? paint.fallbackColor;
-              onChange(c);
+              const c = normalizeHexDraft(solidHex, true) ?? paint.fallbackColor;
+              emitChange(c);
             }}
           >
             纯色
@@ -159,11 +170,11 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
           <input
             type="color"
             className={styles.nativeColorInput}
-            value={normalizeHexDraft(solidHex) ?? paint.fallbackColor}
+            value={normalizeHexDraft(solidHex, true) ?? paint.fallbackColor}
             onChange={(e) => {
               const picked = e.target.value.toLowerCase();
               setSolidHex(picked.toUpperCase());
-              onChange(picked);
+              emitChange(picked);
             }}
           />
           <input
@@ -174,12 +185,14 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
             value={solidHex}
             onChange={(e) => {
               setSolidHex(e.target.value);
-              const parsed = normalizeHexDraft(e.target.value);
-              if (parsed) onChange(parsed);
+              const parsed = normalizeHexDraft(e.target.value, false);
+              if (parsed) emitChange(parsed);
             }}
             onBlur={() => {
-              const parsed = normalizeHexDraft(solidHex);
-              setSolidHex((parsed ?? paint.fallbackColor).toUpperCase());
+              const parsed = normalizeHexDraft(solidHex, true);
+              const finalHex = parsed ?? paint.fallbackColor;
+              setSolidHex(finalHex.toUpperCase());
+              if (parsed) emitChange(parsed);
             }}
           />
         </label>

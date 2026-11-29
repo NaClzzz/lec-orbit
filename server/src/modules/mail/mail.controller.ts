@@ -90,10 +90,30 @@ const SaveTemplateSchema = z.object({
   variables: z.array(VariableDefSchema).max(30).default([]),
 });
 
+const MailVarsSchema = z
+  .record(z.string().max(64, '变量键名最长 64 字符'), z.unknown())
+  .refine((obj) => Object.keys(obj).length <= 60, '单封邮件最多允许 60 个模板变量')
+  .refine(
+    (obj) =>
+      Object.values(obj).every((v) => {
+        if (v === null || v === undefined) return true;
+        const text = typeof v === 'string' ? v : String(v);
+        return text.length <= 4000;
+      }),
+    '单个模板变量值长度不能超过 4000 字符',
+  )
+  .refine((obj) => {
+    try {
+      return Buffer.byteLength(JSON.stringify(obj), 'utf8') <= 32_768;
+    } catch {
+      return false;
+    }
+  }, '模板变量总大小不能超过 32KB');
+
 const PreviewMailSchema = z.object({
   templateId: TemplateCodeSchema,
   subjectOverride: z.string().trim().max(200).optional(),
-  vars: z.record(z.string(), z.unknown()),
+  vars: MailVarsSchema,
 });
 
 const SendMailSchema = z.object({
@@ -104,7 +124,7 @@ const SendMailSchema = z.object({
   subjectOverride: z.string().trim().max(200).optional(),
   replyTo: OptionalEmailSchema,
   tagName: z.string().trim().max(64).optional(),
-  vars: z.record(z.string(), z.unknown()),
+  vars: MailVarsSchema,
 });
 
 const SendBatchMailSchema = z.object({
@@ -119,7 +139,7 @@ const SendBatchMailSchema = z.object({
         toName: z.string().trim().max(64).optional(),
         idempotencyKey: z.string().trim().max(200).optional(),
         subjectOverride: z.string().trim().max(200).optional(),
-        vars: z.record(z.string(), z.unknown()),
+        vars: MailVarsSchema,
       }),
     )
     .min(1, '至少需要 1 位收件人')

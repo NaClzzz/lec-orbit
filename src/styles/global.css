@@ -13,10 +13,11 @@
   --orbit-content-shadow:
     0 2px 14px rgba(15, 23, 42, 0.05),
     0 1px 2px rgba(15, 23, 42, 0.03);
-  /* Layer 2：内容层内部卡片表面 */
+  /* Layer 2：内容层内部卡片与子顶栏实底表面 */
   --orbit-surface: #ffffff;
   --orbit-surface-strong: rgba(255, 255, 255, 0.96);
-  --orbit-sidebar-bg: transparent;
+  --orbit-chrome-bg: rgba(246, 248, 252, 0.95);
+  --orbit-sidebar-bg: rgba(246, 248, 252, 0.92);
   --orbit-nav-active-bg: #ffffff;
   --orbit-nav-active-shadow: 0 1px 4px rgba(15, 23, 42, 0.07);
   --orbit-border: rgba(15, 23, 42, 0.08);
@@ -42,10 +43,11 @@
   --orbit-content-shadow:
     0 4px 20px rgba(0, 0, 0, 0.34),
     inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  /* Layer 2：深色内容层内部卡片表面 */
+  /* Layer 2：深色内容层内部卡片与子顶栏实底表面 */
   --orbit-surface: rgba(28, 35, 49, 0.86);
   --orbit-surface-strong: rgba(34, 42, 58, 0.95);
-  --orbit-sidebar-bg: transparent;
+  --orbit-chrome-bg: rgba(20, 26, 37, 0.95);
+  --orbit-sidebar-bg: rgba(20, 26, 37, 0.92);
   --orbit-nav-active-bg: rgba(255, 255, 255, 0.1);
   --orbit-nav-active-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
   --orbit-border: rgba(255, 255, 255, 0.09);

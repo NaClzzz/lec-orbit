@@ -11,6 +11,7 @@ import {
   type HomeLayoutPreset,
   type HomeWidgetId,
 } from '@shared/homeWidgets';
+import { useOrbitStore } from '@/stores/useOrbitStore';
 import styles from './PunchToday.module.css';
 
 interface HomeWidgetDrawerProps {
@@ -38,14 +39,21 @@ export function HomeWidgetDrawer({
   onAddWidget,
   onApplyPreset,
 }: HomeWidgetDrawerProps): JSX.Element | null {
+  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
+  const popOverlay = useOrbitStore((s) => s.popOverlay);
+
   useEffect(() => {
     if (!open) return;
+    pushOverlay();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+    return () => {
+      popOverlay();
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, onClose, pushOverlay, popOverlay]);
 
   if (!open) return null;
 

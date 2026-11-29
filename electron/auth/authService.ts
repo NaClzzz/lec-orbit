@@ -73,7 +73,7 @@ interface CachedToken {
 }
 
 const DEFAULT_SCOPE =
-  'openid profile offline_access urn:logto:scope:organizations urn:logto:scope:organization_roles studio:access studio:admin:access';
+  'openid profile offline_access custom_data urn:logto:scope:organizations urn:logto:scope:organization_roles studio:access studio:admin:access';
 const REFRESH_SECRET_KEY = 'refresh:campus';
 
 function decodeJwtPayload(token: string): Record<string, unknown> {
@@ -456,6 +456,7 @@ export class AuthService {
         body: { interactionEvent: 'SignIn' },
       });
       if (initRes.status >= 400) {
+        this.cleanupPendingFlow();
         return {
           status: 'error',
           message: String(initRes.json.message ?? '无法初始化 LecSSO 登录会话，请尝试浏览器快捷登录。'),
@@ -474,6 +475,14 @@ export class AuthService {
       });
       if (verifyRes.status >= 400 || typeof verifyRes.json.verificationId !== 'string') {
         this.cleanupPendingFlow();
+        const code = typeof verifyRes.json.code === 'string' ? verifyRes.json.code : '';
+        if (code === 'user.suspended') {
+          return {
+            status: 'error',
+            message: '该账号已被停用，请联系管理员处理。',
+            canFallbackWeb: false,
+          };
+        }
         return {
           status: 'error',
           message: String(verifyRes.json.message ?? '账号或密码错误，请核对 Handle 后重试。'),
@@ -487,6 +496,14 @@ export class AuthService {
       });
       if (identifyRes.status >= 400) {
         this.cleanupPendingFlow();
+        const code = typeof identifyRes.json.code === 'string' ? identifyRes.json.code : '';
+        if (code === 'user.suspended') {
+          return {
+            status: 'error',
+            message: '该账号已被停用，请联系管理员处理。',
+            canFallbackWeb: false,
+          };
+        }
         return {
           status: 'error',
           message: String(identifyRes.json.message ?? '身份绑定失败，请稍后重试。'),
@@ -562,6 +579,14 @@ export class AuthService {
     const redirectTo = typeof submitRes.json.redirectTo === 'string' ? submitRes.json.redirectTo : null;
     if (submitRes.status >= 400 || !redirectTo) {
       this.cleanupPendingFlow();
+      const submitCode = typeof submitRes.json.code === 'string' ? submitRes.json.code : '';
+      if (submitCode === 'user.suspended') {
+        return {
+          status: 'error',
+          message: '该账号已被停用，请联系管理员处理。',
+          canFallbackWeb: false,
+        };
+      }
       return {
         status: 'error',
         message: String(submitRes.json.message ?? '提交登录失败，请重试或改用浏览器快捷登录。'),

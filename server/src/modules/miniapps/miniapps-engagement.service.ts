@@ -62,6 +62,7 @@ interface StoredPresence {
   username: string;
   displayName: string;
   avatar: string;
+  isTestAccount?: boolean;
   appId: string;
   appName: string;
   appType: string;
@@ -310,11 +311,13 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
     });
     if (app?.status === 'deleted') throw new NotFoundException('工坊作品不存在');
     const now = Date.now();
+    const isTest = Boolean(user.isTestAccount);
     const isNew = await this.writePresence({
       userId: user.userId,
       username: user.username,
       displayName: user.displayName,
       avatar: user.avatar,
+      isTestAccount: isTest,
       appId,
       appName: app?.name || meta?.appName?.trim() || appId,
       appType: app?.type || meta?.appType?.trim() || 'minigame',
@@ -322,28 +325,46 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
       expiresAt: now + PRESENCE_TTL_MS,
     });
     if (isNew) {
-      this.realtime.broadcast({
+      const event = {
         type: 'hub.presence.updated',
         payload: { appId, userId: user.userId, active: true },
-      });
+      };
+      if (isTest) {
+        // 测试账号在玩心跳仅推给自己，绝不向正式成员广播
+        void this.realtime.pushToUser(user.userId, event);
+      } else {
+        this.realtime.broadcast(event);
+      }
     }
     return { ok: true };
   }
 
   /** 主动退出某工坊作品时立即清理在玩状态并广播。 */
-  async clearPresence(userId: string, appId: string): Promise<{ ok: true }> {
+  async clearPresence(
+    userOrId: AuthUser | string,
+    appId: string,
+  ): Promise<{ ok: true }> {
+    const userId = typeof userOrId === 'string' ? userOrId : userOrId.userId;
+    const isTest = typeof userOrId === 'string' ? false : Boolean(userOrId.isTestAccount);
     const removed = await this.removePresence(userId, appId);
     if (removed) {
-      this.realtime.broadcast({
+      const event = {
         type: 'hub.presence.updated',
         payload: { appId, userId, active: false },
-      });
+      };
+      if (isTest) {
+        void this.realtime.pushToUser(userId, event);
+      } else {
+        this.realtime.broadcast(event);
+      }
     }
     return { ok: true };
   }
 
-  /** 查询当前所有在线游玩的同学与作品列表（用于工坊顶部实时动态条）。 */
-  async listActivePresence(): Promise<ActiveHubPlayerDTO[]> {
+  /** 查询当前所有在线游玩的同学与作品列表（用于工坊顶部实时动态条，单向过滤测试号）。 */
+  async listActivePresence(
+    viewer?: Pick<AuthUser, 'userId' | 'isTestAccount'>,
+  ): Promise<ActiveHubPlayerDTO[]> {
     const entries = await this.readAllPresence();
     if (entries.length === 0) return [];
 
@@ -353,7 +374,14 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
     const [members, apps] = await Promise.all([
       this.memberRepo.find({
         where: { userId: In(userIds) },
-        select: { userId: true, username: true, displayName: true, avatar: true, enrollYear: true },
+        select: {
+          userId: true,
+          username: true,
+          displayName: true,
+          avatar: true,
+          enrollYear: true,
+          isTestAccount: true,
+        },
       }),
       this.appRepo.find({
         where: { id: In(appIds) },
@@ -363,9 +391,18 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
 
     const memberMap = new Map(members.map((m) => [m.userId, m]));
     const appMap = new Map(apps.map((a) => [a.id, a]));
+    const viewerIsTest = Boolean(viewer?.isTestAccount);
 
     return entries
-      .filter((e) => appMap.get(e.appId)?.status !== 'deleted')
+      .filter((e) => {
+        if (appMap.get(e.appId)?.status === 'deleted') return false;
+        const entryIsTest = Boolean(e.isTestAccount || memberMap.get(e.userId)?.isTestAccount);
+        // 正式成员绝不看到测试账号在玩；测试账号可见正式成员 + 自己
+        if (entryIsTest && (!viewerIsTest || e.userId !== viewer?.userId)) {
+          return false;
+        }
+        return true;
+      })
       .sort((a, b) => b.startedAt - a.startedAt)
       .map((e) => {
         const m = memberMap.get(e.userId);
@@ -402,20 +439,26 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
     ratingChances?: number;
     dailyRatingsRemaining?: number;
   }> {
-    await this.clearPresence(user.userId, appId);
+    await this.clearPresence(user, appId);
 
     const safeDur = Math.max(0, Math.min(24 * 3600, Math.round(Number(durationSeconds) || 0)));
     const now = new Date();
+    const isTest = Boolean(user.isTestAccount);
 
     const result = await this.dataSource.transaction(
       async (manager) => {
+        // 受控测试账号游玩绝不递增公开总游玩次数 mini_apps.play_count，避免污染正式作品热度
         const [appRow] = (await manager.query(
-          `WITH updated AS (
-             UPDATE mini_apps SET play_count = play_count + 1
-             WHERE id = $1 AND status <> 'deleted'
-             RETURNING play_count::int AS "playCount", owner_id AS "ownerId"
-           )
-           SELECT "playCount", "ownerId" FROM updated`,
+          isTest
+            ? `SELECT play_count::int AS "playCount", owner_id AS "ownerId"
+               FROM mini_apps
+               WHERE id = $1 AND status <> 'deleted'`
+            : `WITH updated AS (
+                 UPDATE mini_apps SET play_count = play_count + 1
+                 WHERE id = $1 AND status <> 'deleted'
+                 RETURNING play_count::int AS "playCount", owner_id AS "ownerId"
+               )
+               SELECT "playCount", "ownerId" FROM updated`,
           [appId],
         )) as Array<{ playCount: number; ownerId: string }>;
         if (!appRow) return null;
@@ -433,17 +476,19 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
           [appId, user.userId, safeDur, now],
         )) as Array<{ myPlayCount: number }>;
 
-        // 按东八区自然日聚合每日游玩统计（用于折线图与热力图）
-        const dayKey = shanghaiDateKey(now);
-        await manager.query(
-          `INSERT INTO mini_app_play_daily
-             (app_id, day_key, user_id, play_count, total_duration_seconds)
-           VALUES ($1, $2, $3, 1, $4)
-           ON CONFLICT (app_id, day_key, user_id) DO UPDATE SET
-             play_count = mini_app_play_daily.play_count + 1,
-             total_duration_seconds = mini_app_play_daily.total_duration_seconds + EXCLUDED.total_duration_seconds`,
-          [appId, dayKey, user.userId, safeDur],
-        );
+        // 按东八区自然日聚合每日游玩统计（测试号不写入日趋势表，避免污染折线图与热力图）
+        if (!isTest) {
+          const dayKey = shanghaiDateKey(now);
+          await manager.query(
+            `INSERT INTO mini_app_play_daily
+               (app_id, day_key, user_id, play_count, total_duration_seconds)
+             VALUES ($1, $2, $3, 1, $4)
+             ON CONFLICT (app_id, day_key, user_id) DO UPDATE SET
+               play_count = mini_app_play_daily.play_count + 1,
+               total_duration_seconds = mini_app_play_daily.total_duration_seconds + EXCLUDED.total_duration_seconds`,
+            [appId, dayKey, user.userId, safeDur],
+          );
+        }
 
         let chances = 0;
         if (appRow.ownerId !== user.userId) {
@@ -563,9 +608,13 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
       await manager.save(MiniAppRatingEntity, existing);
 
       const [agg] = (await manager.query(
-        `SELECT COUNT(*)::int AS cnt, ROUND(AVG(score)::numeric, 2)::float AS avg
-         FROM mini_app_ratings
-         WHERE app_id = $1 AND score IS NOT NULL`,
+        `SELECT COUNT(*)::int AS cnt, ROUND(AVG(r.score)::numeric, 2)::float AS avg
+         FROM mini_app_ratings r
+         WHERE r.app_id = $1 AND r.score IS NOT NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM orbit_members om
+             WHERE om.user_id = r.user_id AND om.is_test_account = TRUE
+           )`,
         [appId],
       )) as Array<{ cnt: number; avg: number | null }>;
 
@@ -588,7 +637,7 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
     };
   }
 
-  /** 批量拉取工坊目录卡片的互动摘要（供 MiniAppsService.list 挂载，O(1) SQL）。 */
+  /** 批量拉取工坊目录卡片的互动摘要（供 MiniAppsService.list 挂载，O(1) SQL，自动排除测试号）。 */
   async getCatalogSummaries(
     userId: string,
     appIds: string[],
@@ -598,19 +647,27 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
 
     const [playAggs, ratingAggs, myRatings, activePresence] = await Promise.all([
       this.playRepo.query(
-        `SELECT app_id AS "appId", COUNT(*)::int AS "uniquePlayers"
-         FROM mini_app_play_records
-         WHERE app_id = ANY($1::text[])
-         GROUP BY app_id`,
+        `SELECT p.app_id AS "appId", COUNT(*)::int AS "uniquePlayers"
+         FROM mini_app_play_records p
+         WHERE p.app_id = ANY($1::text[])
+           AND NOT EXISTS (
+             SELECT 1 FROM orbit_members om
+             WHERE om.user_id = p.user_id AND om.is_test_account = TRUE
+           )
+         GROUP BY p.app_id`,
         [appIds],
       ) as Promise<Array<{ appId: string; uniquePlayers: number }>>,
       this.ratingRepo.query(
-        `SELECT app_id AS "appId",
+        `SELECT r.app_id AS "appId",
                 COUNT(*)::int AS "ratingCount",
-                ROUND(AVG(score)::numeric, 2)::float AS "avgRating"
-         FROM mini_app_ratings
-         WHERE app_id = ANY($1::text[]) AND score IS NOT NULL
-         GROUP BY app_id`,
+                ROUND(AVG(r.score)::numeric, 2)::float AS "avgRating"
+         FROM mini_app_ratings r
+         WHERE r.app_id = ANY($1::text[]) AND r.score IS NOT NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM orbit_members om
+             WHERE om.user_id = r.user_id AND om.is_test_account = TRUE
+           )
+         GROUP BY r.app_id`,
         [appIds],
       ) as Promise<Array<{ appId: string; ratingCount: number; avgRating: number | null }>>,
       this.ratingRepo.find({
@@ -619,6 +676,18 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
       }),
       this.readAllPresence(),
     ]);
+
+    const presenceUserIds = Array.from(new Set(activePresence.map((p) => p.userId)));
+    const presenceMembers =
+      presenceUserIds.length > 0
+        ? await this.memberRepo.find({
+            where: { userId: In(presenceUserIds) },
+            select: { userId: true, isTestAccount: true },
+          })
+        : [];
+    const testPresenceUsers = new Set(
+      presenceMembers.filter((m) => m.isTestAccount).map((m) => m.userId),
+    );
 
     const playMap = new Map(playAggs.map((r) => [r.appId, Number(r.uniquePlayers ?? 0)]));
     const ratingMap = new Map(
@@ -633,6 +702,7 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
     const myMap = new Map(myRatings.map((r) => [r.appId, r]));
     const activeCountMap = new Map<string, number>();
     for (const p of activePresence) {
+      if (p.isTestAccount || testPresenceUsers.has(p.userId)) continue;
       activeCountMap.set(p.appId, (activeCountMap.get(p.appId) ?? 0) + 1);
     }
 
@@ -672,16 +742,20 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
         where: { appId },
         order: { ratedAt: 'DESC', updatedAt: 'DESC' },
       }),
-      this.listActivePresence(),
+      this.listActivePresence(user),
       this.getUserDailyRatingCount(user.userId, today),
       this.playDailyRepo.query(
-        `SELECT day_key AS "day",
-                COALESCE(SUM(play_count), 0)::int AS "plays",
-                COUNT(DISTINCT user_id)::int AS "uniquePlayers"
-         FROM mini_app_play_daily
-         WHERE app_id = $1 AND day_key >= $2
-         GROUP BY day_key
-         ORDER BY day_key ASC`,
+        `SELECT d.day_key AS "day",
+                COALESCE(SUM(d.play_count), 0)::int AS "plays",
+                COUNT(DISTINCT d.user_id)::int AS "uniquePlayers"
+         FROM mini_app_play_daily d
+         WHERE d.app_id = $1 AND d.day_key >= $2
+           AND NOT EXISTS (
+             SELECT 1 FROM orbit_members om
+             WHERE om.user_id = d.user_id AND om.is_test_account = TRUE
+           )
+         GROUP BY d.day_key
+         ORDER BY d.day_key ASC`,
         [appId, startDay],
       ) as Promise<Array<{ day: string; plays: number; uniquePlayers: number }>>,
     ]);
@@ -710,13 +784,25 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
       relatedUserIds.length > 0
         ? await this.memberRepo.find({
             where: { userId: In(relatedUserIds) },
-            select: { userId: true, username: true, displayName: true, avatar: true, enrollYear: true },
+            select: {
+              userId: true,
+              username: true,
+              displayName: true,
+              avatar: true,
+              enrollYear: true,
+              isTestAccount: true,
+            },
           })
         : [];
     const memberMap = new Map(members.map((m) => [m.userId, m]));
+    const isTestUser = (uid: string) => Boolean(memberMap.get(uid)?.isTestAccount);
+
+    // 公开统计与列表彻底排除测试账号，仅保留测试号自己的 myPlay/myRating 回显
+    const publicPlayRows = playRows.filter((p) => !isTestUser(p.userId));
+    const publicRatingRows = ratingRows.filter((r) => !isTestUser(r.userId));
 
     const ratingByUser = new Map(ratingRows.map((r) => [r.userId, r]));
-    const scoredRatings = ratingRows.filter((r) => r.score !== null && r.score !== undefined);
+    const scoredRatings = publicRatingRows.filter((r) => r.score !== null && r.score !== undefined);
     const ratingCount = scoredRatings.length;
     const avgRating =
       ratingCount > 0
@@ -743,7 +829,7 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
     });
 
     const players: MiniAppPlayerStatDTO[] = canViewPlayers
-      ? playRows.map((p) => {
+      ? publicPlayRows.map((p) => {
           const m = memberMap.get(p.userId);
           const r = ratingByUser.get(p.userId);
           return {
@@ -766,7 +852,7 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
       appName: app.name,
       ownerId: app.ownerId,
       totalPlays: Number(app.playCount ?? 0),
-      uniquePlayers: playRows.length,
+      uniquePlayers: publicPlayRows.length,
       avgRating,
       ratingCount,
       activePlayers: activeAll.filter((p) => p.appId === appId),
@@ -801,6 +887,15 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
       options.sort === 'rating' || options.sort === 'plays' ? options.sort : 'composite';
 
     const qb = this.appRepo.createQueryBuilder('a').where("a.status = 'published'");
+    // 正式成员排行榜绝不展示测试账号发布的作品
+    if (!user.isTestAccount) {
+      qb.andWhere(
+        `NOT EXISTS (
+           SELECT 1 FROM orbit_members om
+           WHERE om.user_id = a.owner_id AND om.is_test_account = TRUE
+         )`,
+      );
+    }
     if (options.type === 'minigame' || options.type === 'miniapp') {
       qb.andWhere('a.type = :type', { type: options.type });
     }
@@ -894,6 +989,9 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
     const roomId = input.roomId.trim();
     if (!roomId || roomId.length > 128) {
       throw new BadRequestException('房间号长度需在 1~128 字符之间');
+    }
+    if (user.isTestAccount) {
+      throw new BadRequestException('受控测试账号不可向正式成员发送组队邀请');
     }
 
     const targets = Array.from(

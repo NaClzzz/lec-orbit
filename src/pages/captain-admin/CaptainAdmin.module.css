@@ -1669,7 +1669,8 @@
   width: 100%;
   max-width: 620px;
   border-radius: 16px;
-  overflow: hidden;
+  /* 允许内部 `/` 变量浮层、超链接气泡与头封调色气泡向下或向外自然伸展，不被容器裁切 */
+  overflow: visible;
   border: 1px solid rgba(148, 163, 184, 0.2);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.28);
   transition: background 0.18s ease, color 0.18s ease;
@@ -3643,13 +3644,6 @@
   cursor: pointer;
 }
 
-.colorPresetChipActive {
-  border-color: var(--orbit-accent);
-  color: var(--orbit-text);
-  background: color-mix(in srgb, var(--orbit-accent) 12%, transparent);
-  font-weight: 600;
-}
-
 .bannerColorPopover .colorPresetChip {
   border-color: rgba(148, 163, 184, 0.24);
   color: #cbd5e1;
@@ -3658,6 +3652,15 @@
 .canvasPaperLight .bannerColorPopover .colorPresetChip {
   border-color: #e5e7eb;
   color: #475569;
+}
+
+.colorPresetChipActive,
+.bannerColorPopover .colorPresetChipActive,
+.canvasPaperLight .bannerColorPopover .colorPresetChipActive {
+  border-color: var(--orbit-accent);
+  color: var(--orbit-accent);
+  background: color-mix(in srgb, var(--orbit-accent) 14%, transparent);
+  font-weight: 600;
 }
 
 .colorFallbackTip {
@@ -3754,13 +3757,6 @@
   cursor: pointer;
 }
 
-.colorAngleBtnActive {
-  border-color: var(--orbit-accent);
-  background: color-mix(in srgb, var(--orbit-accent) 16%, transparent);
-  color: var(--orbit-accent);
-  font-weight: 600;
-}
-
 .bannerColorPopover .colorAngleBtn {
   border-color: rgba(148, 163, 184, 0.25);
   color: #cbd5e1;
@@ -3769,6 +3765,15 @@
 .canvasPaperLight .bannerColorPopover .colorAngleBtn {
   border-color: #d1d5db;
   color: #475569;
+}
+
+.colorAngleBtnActive,
+.bannerColorPopover .colorAngleBtnActive,
+.canvasPaperLight .bannerColorPopover .colorAngleBtnActive {
+  border-color: var(--orbit-accent);
+  background: color-mix(in srgb, var(--orbit-accent) 16%, transparent);
+  color: var(--orbit-accent);
+  font-weight: 600;
 }
 
 .colorAddStopBtn {

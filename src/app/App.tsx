@@ -1,5 +1,14 @@
 /** Orbit 桌面主壳：左上角头像信息卡、精简侧栏导航、卡牌工坊、内嵌文档与悬浮球/授权子窗路由。 */
-import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
+import {
+  Suspense,
+  lazy,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+} from 'react';
 import {
   Avatar,
   Badge,
@@ -35,7 +44,10 @@ import { useOrbitStore, type OrbitNavTab } from '@/stores/useOrbitStore';
 import { useScheduleStore } from '@/stores/useScheduleStore';
 import { ApprovePage } from '@/pages/approve';
 import { BlogHubPage } from '@/pages/blog-hub';
-import { CaptainAdminPage } from '@/pages/captain-admin';
+// 队长管理页包含 TipTap 富文本邮件编辑器，按需懒加载避免拖累非队长用户的首屏渲染与包体
+const CaptainAdminPage = lazy(() =>
+  import('@/pages/captain-admin').then((m) => ({ default: m.CaptainAdminPage })),
+);
 import { DocWorkspacePage } from '@/pages/doc-workspace';
 import { FloatingBallPage } from '@/pages/floating-ball';
 import { HubPage } from '@/pages/hub';
@@ -627,12 +639,15 @@ export function App(): JSX.Element {
     handleEl.setPointerCapture?.(e.pointerId);
 
     setSidebarResizing(true);
+    // 拖拽期间临时隐藏原生 WebContentsView，避免鼠标滑入内嵌文档/工坊视图上方松手丢失事件
+    pushOverlay();
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
 
     let latestPrefs: SidebarPrefs = { ...sidebarPrefsRef.current };
     let pendingX: number | null = null;
     let rafId: number | null = null;
+    let finished = false;
 
     const applyFrame = () => {
       rafId = null;
@@ -649,14 +664,26 @@ export function App(): JSX.Element {
         if (!latestPrefs.collapsed) {
           latestPrefs = { ...latestPrefs, collapsed: true };
           shellEl?.style.setProperty('--orbit-sidebar-width', `${SIDEBAR_COLLAPSED_WIDTH}px`);
+          document.documentElement.style.setProperty('--orbit-sidebar-width', `${SIDEBAR_COLLAPSED_WIDTH}px`);
           setSidebarPrefs(latestPrefs);
         }
       } else {
-        const nextWidth = clampSidebarExpandedWidth(pointerX);
+        // 动态保护主内容区至少留出 360px（兼容开启右侧伴随栏时的最小窗口 960px）
+        const sidepanelOffset = parseInt(
+          getComputedStyle(document.documentElement).getPropertyValue('--orbit-sidepanel-offset') || '0',
+          10,
+        );
+        const safeSidepanel = Number.isFinite(sidepanelOffset) ? sidepanelOffset : 0;
+        const maxDynamicWidth = Math.max(
+          SIDEBAR_MIN_EXPANDED_WIDTH,
+          Math.min(SIDEBAR_MAX_EXPANDED_WIDTH, window.innerWidth - safeSidepanel - 360 - 24),
+        );
+        const nextWidth = Math.min(maxDynamicWidth, clampSidebarExpandedWidth(pointerX));
         const wasCollapsed = latestPrefs.collapsed;
         latestPrefs = { collapsed: false, expandedWidth: nextWidth };
         // 直接改写 CSS 变量，展开态无级拖动全程 0 React Re-render
         shellEl?.style.setProperty('--orbit-sidebar-width', `${nextWidth}px`);
+        document.documentElement.style.setProperty('--orbit-sidebar-width', `${nextWidth}px`);
         if (wasCollapsed) {
           setSidebarPrefs(latestPrefs);
         }
@@ -670,7 +697,9 @@ export function App(): JSX.Element {
       }
     };
 
-    const onUp = () => {
+    const finishDrag = () => {
+      if (finished) return;
+      finished = true;
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
         applyFrame();
@@ -679,18 +708,23 @@ export function App(): JSX.Element {
         handleEl.releasePointerCapture(e.pointerId);
       }
       setSidebarResizing(false);
+      popOverlay();
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       setSidebarPrefs(latestPrefs);
       saveSidebarPrefs(latestPrefs);
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('pointercancel', finishDrag);
+      window.removeEventListener('blur', finishDrag);
+      handleEl.removeEventListener('lostpointercapture', finishDrag);
     };
 
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', finishDrag);
+    window.addEventListener('blur', finishDrag);
+    handleEl.addEventListener('lostpointercapture', finishDrag);
   };
 
   const navItems: NavItem[] = useMemo(
@@ -785,10 +819,15 @@ export function App(): JSX.Element {
         <div
           ref={shellRef}
           className={`${styles.shell} ${!isMac ? styles.shellWin : ''} ${
-            sidebarResizing ? styles.shellResizing : ''
+            sidebarResizing || activeTab === 'doc' || activeTab === 'blogs' || activeTab === 'hub'
+              ? styles.shellResizing
+              : ''
           }`}
           style={{ ['--orbit-sidebar-width' as string]: `${sidebarWidth}px` }}
         >
+          {isMac && (
+            <div className={`${styles.macTopDragStrip} orbit-drag`} aria-hidden="true" />
+          )}
           {!isMac && (
             <header className={`${styles.winTitlebar} orbit-drag`} aria-label="窗口标题栏">
               <img src="./icon.png" alt="" className={styles.winTitleIcon} />
@@ -1064,9 +1103,6 @@ export function App(): JSX.Element {
 
           <div className={styles.mainArea}>
             <main className={styles.content}>
-              {isMac && activeTab !== 'doc' && activeTab !== 'blogs' && (
-                <div className={`${styles.macTopDragStrip} orbit-drag`} aria-hidden="true" />
-              )}
               {!ready ? (
                 <div className={styles.loadingState}>正在初始化工作台…</div>
               ) : (
@@ -1080,7 +1116,11 @@ export function App(): JSX.Element {
                   {activeTab === 'blogs' && <BlogHubPage />}
                   {activeTab === 'hub' && <HubPage />}
                   {activeTab === 'inbox' && <InboxPage />}
-                  {activeTab === 'captain-admin' && <CaptainAdminPage />}
+                  {activeTab === 'captain-admin' && (
+                    <Suspense fallback={<div className={styles.loadingState}>正在加载队长管理中心…</div>}>
+                      <CaptainAdminPage />
+                    </Suspense>
+                  )}
                   {activeTab === 'products' && <ProductNavPage />}
                   {activeTab === 'settings' && <SettingsPage />}
                 </>

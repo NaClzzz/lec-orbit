@@ -217,6 +217,9 @@ export class BlogBrowserView {
     const { active, overlayHidden, loadError } = this.state;
     if (active && !overlayHidden && !loadError && this.bounds.width > 0 && this.bounds.height > 0) {
       if (!attached) win.contentView.addChildView(view);
+      if (typeof view.setBorderRadius === 'function') {
+        view.setBorderRadius(13);
+      }
       view.setBounds(this.bounds);
       view.setVisible(true);
     } else if (attached) {

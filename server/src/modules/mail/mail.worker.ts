@@ -39,11 +39,13 @@ export class MailWorkerService implements OnModuleInit, OnApplicationShutdown {
     );
   }
 
-  onApplicationShutdown(): void {
+  async onApplicationShutdown(): Promise<void> {
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
     }
+    // 优雅停机：通知队列停止认领新任务并等待当前在途发信完成写库，防止滚动重启时重复发信
+    await this.mailService.beginShutdown();
   }
 
   async tick(): Promise<void> {

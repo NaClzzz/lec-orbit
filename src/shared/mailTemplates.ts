@@ -327,7 +327,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDefinition[] = [
       '{{candidateName}}，',
       '你好，恭喜你顺利通过了 {{season}} · {{track}} 的全部招新考核。现邮件向你发出正式的录用通知，真诚地邀请你加入乐程软件工作室（LEC Studio）。',
       '在这里，我们倡导「热爱技术、动手实践、开放分享、彼此成就」的团队氛围，期待和优秀的你一起打磨真正有意思的产品与工程项目。',
-      '请于截止时间前点击 [录用确认链接]({{confirmUrl}}) 完成入队确认。如有任何问题，欢迎随时与我们联系，期待你的加入！',
+      '{{#if confirmUrl}}请于截止时间前点击 [录用确认链接]({{confirmUrl}}) 完成入队确认。{{/if}}如有任何问题，欢迎随时与我们联系，期待你的加入！',
     ].join('\n\n'),
     infoRows: [
       { label: '录取方向', value: '{{track}}' },
@@ -429,6 +429,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDefinition[] = [
     bodyTemplate: [
       '{{candidateName}}，',
       '你好，感谢你报名参加乐程软件工作室 {{season}}。现诚挚邀请你参加本次「{{stage}}」，具体安排如下，请提前规划好时间准时参加。',
+      '{{#if meetingUrl}}如为线上面试，请届时点击 [进入线上会议室]({{meetingUrl}}) 加入。{{/if}}',
       '如因课程冲突等特殊情况需要微调时间，请及时通过招新群联系负责同学。祝你发挥顺利！',
     ].join('\n\n'),
     infoRows: [
@@ -436,7 +437,6 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDefinition[] = [
       { label: '报名方向', value: '{{track}}' },
       { label: '安排时间', value: '{{scheduledAt}}' },
       { label: '地点 / 方式', value: '{{location}}' },
-      { label: '线上会议', value: '{{meetingUrl}}' },
       { label: '准备事项', value: '{{preparationNote}}' },
     ],
     signature: '乐程软件工作室招新组',
@@ -665,6 +665,10 @@ function trySafeHttpUrl(url: string): string {
   }
 }
 
+function readVar(values: Record<string, string>, key: string): string {
+  return Object.prototype.hasOwnProperty.call(values, key) ? (values[key] ?? '') : '';
+}
+
 function resolveConditionalBlocks(template: string, values: Record<string, string>): string {
   let output = template;
   const ifRegex = /\{\{#if\s+([a-zA-Z0-9_]+)\}\}([\s\S]*?)\{\{\/if\}\}/g;
@@ -674,12 +678,12 @@ function resolveConditionalBlocks(template: string, values: Record<string, strin
     let changed = false;
     const nextIf = output.replace(ifRegex, (_m, key: string, inner: string) => {
       changed = true;
-      const val = (values[key] ?? '').trim();
+      const val = readVar(values, key).trim();
       return val && val !== 'false' ? inner : '';
     });
     const nextUnless = nextIf.replace(unlessRegex, (_m, key: string, inner: string) => {
       changed = true;
-      const val = (values[key] ?? '').trim();
+      const val = readVar(values, key).trim();
       return !val || val === 'false' ? inner : '';
     });
     output = nextUnless;
@@ -688,34 +692,48 @@ function resolveConditionalBlocks(template: string, values: Record<string, strin
   return output;
 }
 
-function interpolatePlain(template: string, values: Record<string, string>): string {
-  const expanded = resolveConditionalBlocks(template, values);
-  return expanded
-    .replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_m, key: string) => values[key] ?? '')
-    .replace(/\[([^\]]+)\]\(([^)]*)\)/g, (_m, label: string, url: string) => {
-      const safe = trySafeHttpUrl(url);
-      return safe ? `${label}（${safe}）` : label;
-    });
+function interpolateVarsOnly(text: string, values: Record<string, string>): string {
+  return text.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_m, key: string) => readVar(values, key));
 }
 
-function interpolateParagraphHtml(paragraph: string, values: Record<string, string>): string {
-  const withVars = resolveConditionalBlocks(paragraph, values).replace(
-    /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g,
-    (_m, key: string) => values[key] ?? '',
-  );
-
-  const linkRegex = /\[([^\]]+)\]\(([^)]+)\)/g;
+function interpolatePlain(template: string, values: Record<string, string>): string {
+  const expanded = resolveConditionalBlocks(template, values);
+  const linkRegex = /\[([^\]]+)\]\(([^)]*)\)/g;
   let result = '';
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
-  while ((match = linkRegex.exec(withVars)) !== null) {
-    const before = withVars.slice(lastIndex, match.index);
-    if (before) {
-      result += escapeHtml(before).replace(/\r?\n/g, '<br />');
+  while ((match = linkRegex.exec(expanded)) !== null) {
+    if (match.index > lastIndex) {
+      result += interpolateVarsOnly(expanded.slice(lastIndex, match.index), values);
     }
-    const label = escapeHtml(match[1]);
-    const safeUrl = trySafeHttpUrl(match[2]);
+    const label = interpolateVarsOnly(match[1], values);
+    const url = interpolateVarsOnly(match[2], values);
+    const safe = trySafeHttpUrl(url);
+    result += safe ? `${label}（${safe}）` : label;
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < expanded.length) {
+    result += interpolateVarsOnly(expanded.slice(lastIndex), values);
+  }
+  return result;
+}
+
+function interpolateParagraphHtml(paragraph: string, values: Record<string, string>): string {
+  const expanded = resolveConditionalBlocks(paragraph, values);
+  const linkRegex = /\[([^\]]+)\]\(([^)]*)\)/g;
+  let result = '';
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = linkRegex.exec(expanded)) !== null) {
+    const before = expanded.slice(lastIndex, match.index);
+    if (before) {
+      result += escapeHtml(interpolateVarsOnly(before, values)).replace(/\r?\n/g, '<br />');
+    }
+    const label = escapeHtml(interpolateVarsOnly(match[1], values));
+    const safeUrl = trySafeHttpUrl(interpolateVarsOnly(match[2], values));
     if (safeUrl) {
       result += `<a href="${escapeHtml(safeUrl)}" style="color:#1677ff;text-decoration:underline;font-weight:500;">${label}</a>`;
     } else {
@@ -724,9 +742,9 @@ function interpolateParagraphHtml(paragraph: string, values: Record<string, stri
     lastIndex = match.index + match[0].length;
   }
 
-  const tail = withVars.slice(lastIndex);
+  const tail = expanded.slice(lastIndex);
   if (tail) {
-    result += escapeHtml(tail).replace(/\r?\n/g, '<br />');
+    result += escapeHtml(interpolateVarsOnly(tail, values)).replace(/\r?\n/g, '<br />');
   }
   return result;
 }
@@ -823,12 +841,13 @@ function readAttr(attrs: string, name: string): string {
  * - 剥离 script/style/iframe 及全部事件属性；所有 {{varKey}} 插值均经过 escapeHtml 防 XSS。
  */
 function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>): string {
-  let html = resolveConditionalBlocks(rawHtml, values);
+  let html = resolveConditionalBlocks(rawHtml.replace(/\u0000/g, ''), values);
   // 1. 彻底移除危险容器标签及其内容
   html = html.replace(/<(script|style|iframe|object|embed|form)\b[\s\S]*?<\/\1>/gi, '');
 
   // 2. 先将自定义块级组件转为占位令牌，避免被后续白名单剥离，同时保证输出严格转义
   const blockPlaceholders: string[] = [];
+  const varPlaceholders: string[] = [];
   html = html.replace(
     /<div\b([^>]*data-mail-block=["'](?:info-row|button)["'][^>]*)>(?:[\s\S]*?<\/div>)?/gi,
     (_m, attrs: string) => {
@@ -840,7 +859,7 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
         const varKey = readAttr(attrs, 'data-var').trim();
         const rawText = readAttr(attrs, 'data-text').trim();
         const resolvedVal = varKey
-          ? (values[varKey] ?? '').trim()
+          ? readVar(values, varKey).trim()
           : interpolatePlain(rawText, values).trim();
         if (label && resolvedVal) {
           rendered = `<p style="margin:0 0 10px;font-size:14.5px;line-height:1.75;color:#1f2329;"><strong style="color:#111827;">【${escapeHtml(label)}】</strong>${escapeHtml(resolvedVal).replace(/\r?\n/g, '<br />')}</p>`;
@@ -852,7 +871,7 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
         const alignRaw = readAttr(attrs, 'data-align').trim().toLowerCase();
         const align = alignRaw === 'center' || alignRaw === 'right' ? alignRaw : 'left';
         const candidateUrl = urlVar
-          ? (values[urlVar] ?? '').trim()
+          ? readVar(values, urlVar).trim()
           : interpolatePlain(rawHref, values).trim();
         const safeUrl = trySafeHttpUrl(candidateUrl);
         if (safeUrl) {
@@ -866,13 +885,17 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
     },
   );
 
-  // 3. 将编辑器原子变量芯片 <span data-mail-var="key">...</span> 替换为安全转义后的变量值
+  // 3. 将编辑器原子变量芯片转为独立占位令牌，防止芯片值内含 {{...}} 触发二次插值
   html = html.replace(
     /<span\b[^>]*data-mail-var=["']([a-zA-Z0-9_]+)["'][^>]*>[\s\S]*?<\/span>/gi,
-    (_m, key: string) => escapeHtml(values[key] ?? ''),
+    (_m, key: string) => {
+      const token = `\u0000MAILVAR_${varPlaceholders.length}\u0000`;
+      varPlaceholders.push(escapeHtml(readVar(values, key)));
+      return token;
+    },
   );
 
-  // 3. 逐标签做白名单重建，并对标签外纯文本中的 {{varKey}} 做安全插值
+  // 4. 逐标签做白名单重建，并对标签外纯文本中的 {{varKey}} 做安全插值
   const tokenRegex = /(<\/?[a-zA-Z][a-zA-Z0-9]*\b[^>]*\/?>)|([^<]+)/g;
   const out: string[] = [];
   let skipAnchorCloseDepth = 0;
@@ -880,11 +903,10 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
   let match: RegExpExecArray | null;
   while ((match = tokenRegex.exec(html)) !== null) {
     if (match[2] !== undefined) {
-      // 纯文本片段：先把可能存在的实体还原，再对 {{varKey}} 插值后统一安全转义
       const decoded = decodeBasicHtmlEntities(match[2]);
       const interpolated = decoded.replace(
         /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g,
-        (_m, key: string) => values[key] ?? '',
+        (_m, key: string) => readVar(values, key),
       );
       out.push(escapeHtml(interpolated));
       continue;
@@ -990,6 +1012,7 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
 
   return out
     .join('')
+    .replace(/\u0000MAILVAR_(\d+)\u0000/g, (_m, idxStr: string) => varPlaceholders[Number(idxStr)] ?? '')
     .replace(/\u0000MAILBLK_(\d+)\u0000/g, (_m, idxStr: string) => blockPlaceholders[Number(idxStr)] ?? '');
 }
 
@@ -1017,9 +1040,17 @@ export function bodyTemplateToEditorHtml(
 ): string {
   let baseHtml = '';
   if (isRichHtmlBody(bodyTemplate)) {
+    // 跳过已存在的 <span data-mail-var="...">...</span> 原子芯片，防止重复嵌套包裹
     baseHtml = bodyTemplate.replace(
-      /(<[^>]+>)|(\{\{\s*([a-zA-Z0-9_]+)\s*\}\})/g,
-      (full, tag: string | undefined, _token: string | undefined, varKey: string | undefined) => {
+      /(<span\b[^>]*data-mail-var=["'][a-zA-Z0-9_]+["'][^>]*>[\s\S]*?<\/span>)|(<[^>]+>)|(\{\{\s*([a-zA-Z0-9_]+)\s*\}\})/gi,
+      (
+        full,
+        existingChip: string | undefined,
+        tag: string | undefined,
+        _token: string | undefined,
+        varKey: string | undefined,
+      ) => {
+        if (existingChip) return existingChip;
         if (tag) return tag;
         if (varKey) return `<span data-mail-var="${varKey}">{{${varKey}}}</span>`;
         return full;
@@ -1112,7 +1143,7 @@ export function renderTemplatePreview(
 ): LiveRenderedMail {
   const useSampleFallback = options?.useSampleFallback ?? true;
   let usingPlaceholders = false;
-  const resolved: Record<string, string> = {};
+  const resolved: Record<string, string> = Object.create(null) as Record<string, string>;
 
   const hasAnyUserValue = Object.values(userValues).some((v) =>
     typeof v === 'boolean' ? false : v.trim().length > 0,
@@ -1344,21 +1375,30 @@ export function createBlankTemplateDraft(): SaveMailTemplatePayload {
   };
 }
 
-// ── 本地降级存储（仅当线上服务端尚未升级模板 CRUD 接口时自动启用，保障本地完整可维护） ──
+// ── 本地降级存储（仅当线上服务端尚未升级模板 CRUD 接口时自动启用，按 apiOrigin + subject 严格隔离） ──
 
-const LOCAL_TEMPLATES_STORAGE_KEY = 'orbit.mail.templates.local.v1';
+const LOCAL_TEMPLATES_STORAGE_PREFIX = 'orbit.mail.templates.local.v2';
+const LEGACY_LOCAL_TEMPLATES_KEY = 'orbit.mail.templates.local.v1';
 
 interface LocalTemplateStore {
   saved: Record<string, MailTemplateDefinition>;
   deletedCodes: string[];
 }
 
-function readLocalStore(): LocalTemplateStore {
+function buildLocalStorageKey(scope?: string): string {
+  const safeScope = (scope ?? '').trim();
+  return safeScope ? `${LOCAL_TEMPLATES_STORAGE_PREFIX}:${safeScope}` : LOCAL_TEMPLATES_STORAGE_PREFIX;
+}
+
+function readLocalStore(scope?: string): LocalTemplateStore {
   if (typeof globalThis.localStorage === 'undefined') {
     return { saved: {}, deletedCodes: [] };
   }
   try {
-    const raw = globalThis.localStorage.getItem(LOCAL_TEMPLATES_STORAGE_KEY);
+    const scopedKey = buildLocalStorageKey(scope);
+    const raw =
+      globalThis.localStorage.getItem(scopedKey) ??
+      (scope ? null : globalThis.localStorage.getItem(LEGACY_LOCAL_TEMPLATES_KEY));
     if (!raw) return { saved: {}, deletedCodes: [] };
     const parsed = JSON.parse(raw) as Partial<LocalTemplateStore>;
     return {
@@ -1370,17 +1410,30 @@ function readLocalStore(): LocalTemplateStore {
   }
 }
 
-function writeLocalStore(store: LocalTemplateStore): void {
+function writeLocalStore(store: LocalTemplateStore, scope?: string): void {
   if (typeof globalThis.localStorage === 'undefined') return;
   try {
-    globalThis.localStorage.setItem(LOCAL_TEMPLATES_STORAGE_KEY, JSON.stringify(store));
+    globalThis.localStorage.setItem(buildLocalStorageKey(scope), JSON.stringify(store));
   } catch {
     // 忽略配额限制
   }
 }
 
-export function loadLocalTemplatesFallback(): MailTemplateDefinition[] {
-  const store = readLocalStore();
+export function listLocalDraftTemplates(scope?: string): MailTemplateDefinition[] {
+  return Object.values(readLocalStore(scope).saved);
+}
+
+export function clearLocalDraftTemplates(scope?: string): void {
+  if (typeof globalThis.localStorage === 'undefined') return;
+  try {
+    globalThis.localStorage.removeItem(buildLocalStorageKey(scope));
+  } catch {
+    // 忽略受限存储异常
+  }
+}
+
+export function loadLocalTemplatesFallback(scope?: string): MailTemplateDefinition[] {
+  const store = readLocalStore(scope);
   const systemCodes = new Set(SYSTEM_MAIL_TEMPLATES.map((t) => t.code));
   const systemList = SYSTEM_MAIL_TEMPLATES.map((sys) => store.saved[sys.code] ?? sys);
   const customList = Object.values(store.saved).filter(
@@ -1392,8 +1445,9 @@ export function loadLocalTemplatesFallback(): MailTemplateDefinition[] {
 export function saveLocalTemplateFallback(
   code: string,
   payload: SaveMailTemplatePayload,
+  scope?: string,
 ): MailTemplateDefinition {
-  const store = readLocalStore();
+  const store = readLocalStore(scope);
   const normalizedCode =
     code.trim().toLowerCase() ||
     `tpl-${Math.random().toString(36).slice(2, 8)}`;
@@ -1419,17 +1473,17 @@ export function saveLocalTemplateFallback(
   });
   store.saved[normalizedCode] = saved;
   store.deletedCodes = store.deletedCodes.filter((c) => c !== normalizedCode);
-  writeLocalStore(store);
+  writeLocalStore(store, scope);
   return saved;
 }
 
-export function deleteOrResetLocalTemplateFallback(code: string): 'deleted' | 'reset' {
-  const store = readLocalStore();
+export function deleteOrResetLocalTemplateFallback(code: string, scope?: string): 'deleted' | 'reset' {
+  const store = readLocalStore(scope);
   const isSystem = SYSTEM_MAIL_TEMPLATES.some((t) => t.code === code);
   delete store.saved[code];
   if (!isSystem && !store.deletedCodes.includes(code)) {
     store.deletedCodes.push(code);
   }
-  writeLocalStore(store);
+  writeLocalStore(store, scope);
   return isSystem ? 'reset' : 'deleted';
 }

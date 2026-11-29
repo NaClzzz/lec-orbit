@@ -11,10 +11,11 @@ export interface SmtpProviderConfig {
   pass: string;
 }
 
-function formatAddress(email: string, name?: string): string {
-  const cleanName = (name ?? '').replace(/[\r\n"]+/g, ' ').trim();
+function toMailboxAddress(email: string, name?: string): string | { name: string; address: string } {
+  const cleanName = (name ?? '').replace(/[\r\n]+/g, ' ').trim();
   if (!cleanName) return email;
-  return `"${cleanName}" <${email}>`;
+  // 直接传对象由 nodemailer 内部执行 RFC 5322 安全编码，防止引号或反斜杠逃逸
+  return { name: cleanName, address: email };
 }
 
 /**
@@ -35,6 +36,8 @@ export class SmtpMailProvider implements MailProvider {
         host: this.cfg.host,
         port: this.cfg.port,
         secure: this.cfg.secure,
+        // 587 STARTTLS 场景强制升级 TLS，防止明文降级
+        requireTLS: !this.cfg.secure && this.cfg.port === 587,
         auth: {
           user: this.cfg.user,
           pass: this.cfg.pass,
@@ -50,8 +53,8 @@ export class SmtpMailProvider implements MailProvider {
   async send(payload: MailDispatchPayload): Promise<MailDispatchResult> {
     const transporter = this.getTransporter();
     const info = await transporter.sendMail({
-      from: formatAddress(payload.fromAddress, payload.fromName),
-      to: formatAddress(payload.toEmail, payload.toName),
+      from: toMailboxAddress(payload.fromAddress, payload.fromName),
+      to: toMailboxAddress(payload.toEmail, payload.toName),
       ...(payload.replyTo ? { replyTo: payload.replyTo } : {}),
       subject: payload.subject,
       html: payload.htmlBody,
