@@ -19,7 +19,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 8px 14px;
   min-height: 36px;
 }
 
@@ -50,9 +51,13 @@
 
 .headerActions {
   flex-shrink: 0;
+  margin-left: auto;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
+  max-width: 100%;
 }
 
 .gridSpecBadge {

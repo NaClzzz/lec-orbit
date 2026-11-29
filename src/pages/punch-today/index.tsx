@@ -167,9 +167,12 @@ export function PunchTodayPage(): JSX.Element {
   );
   const [editMode, setEditMode] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // 进入编辑态时拍摄快照：编辑期间仅修改内存草稿不落盘，点击「取消」或切走页面时无损回滚原布局，点击「完成布局」才正式持久化
+  const editSnapshotRef = useRef<HomeLayoutDocument | null>(null);
 
   // 切换账号时同步读取对应账号的专属布局，并重置编辑态、拖拽态与详情浮层避免跨号状态残留
   useEffect(() => {
+    editSnapshotRef.current = null;
     setStoredLayout(readStoredLayout(storageKey));
     setEditMode(false);
     setDrawerOpen(false);
@@ -199,10 +202,55 @@ export function PunchTodayPage(): JSX.Element {
         items: sanitized,
       };
       setStoredLayout(doc);
-      saveStoredLayout(storageKey, doc);
+      // 编辑态下暂不写盘，等待用户点击「完成布局」确认后再持久化，防止误点重置或拖乱后无法撤销
+      if (!editModeRef.current) {
+        saveStoredLayout(storageKey, doc);
+      }
     },
     [storageKey, gridMetrics.cols, gridMetrics.rows],
   );
+
+  const handleEnterEditMode = () => {
+    editSnapshotRef.current = {
+      ...storedLayout,
+      items: storedLayout.items.map((item) => ({ ...item })),
+    };
+    setSelectedMember(null);
+    setPopoverPos(null);
+    setEditMode(true);
+  };
+
+  const handleCancelEditMode = () => {
+    const snapshot = editSnapshotRef.current;
+    editSnapshotRef.current = null;
+    if (snapshot) {
+      const changed = JSON.stringify(snapshot) !== JSON.stringify(storedLayout);
+      setStoredLayout(snapshot);
+      if (changed) {
+        notifyToast({
+          tone: 'info',
+          title: '已取消本次布局修改',
+          description: '看板已恢复为编辑前的排版。',
+        });
+      }
+    }
+    dragStateRef.current = null;
+    setDragState(null);
+    setDrawerOpen(false);
+    setEditMode(false);
+  };
+
+  const handleFinishEditMode = () => {
+    const snapshot = editSnapshotRef.current;
+    if (!snapshot || JSON.stringify(snapshot) !== JSON.stringify(storedLayout)) {
+      saveStoredLayout(storageKey, storedLayout);
+    }
+    editSnapshotRef.current = null;
+    dragStateRef.current = null;
+    setDragState(null);
+    setDrawerOpen(false);
+    setEditMode(false);
+  };
 
   // 首次打开首页时按需预加载课表与日程快照，保证小组件开屏即有真实数据
   useEffect(() => {
@@ -742,8 +790,8 @@ export function PunchTodayPage(): JSX.Element {
     );
     notifyToast({
       tone: 'success',
-      title: `已切换「${preset.name}」排版`,
-      description: preset.description,
+      title: `已预览「${preset.name}」排版`,
+      description: `${preset.description} · 点击「完成布局」保存，误操作可点「取消」还原。`,
     });
   };
 
@@ -752,7 +800,8 @@ export function PunchTodayPage(): JSX.Element {
     commitLayout(defDoc.items, defDoc.baseCols, defDoc.baseRows);
     notifyToast({
       tone: 'success',
-      title: '已恢复默认排版',
+      title: '已预览默认排版',
+      description: '点击「完成布局」保存，误操作可点「取消」还原。',
     });
   };
 
@@ -872,13 +921,18 @@ export function PunchTodayPage(): JSX.Element {
                 重置
               </Button>
               <Button
+                variant="glass"
+                size="small"
+                icon={<X size={13} />}
+                onClick={handleCancelEditMode}
+              >
+                取消
+              </Button>
+              <Button
                 variant="filled"
                 size="small"
                 icon={<Check size={13} />}
-                onClick={() => {
-                  setEditMode(false);
-                  setDrawerOpen(false);
-                }}
+                onClick={handleFinishEditMode}
               >
                 完成布局
               </Button>
@@ -923,11 +977,7 @@ export function PunchTodayPage(): JSX.Element {
                 variant="glass"
                 size="small"
                 icon={<SlidersHorizontal size={13} />}
-                onClick={() => {
-                  setSelectedMember(null);
-                  setPopoverPos(null);
-                  setEditMode(true);
-                }}
+                onClick={handleEnterEditMode}
               >
                 自定义看板
               </Button>
