@@ -185,9 +185,13 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
     return app;
   }
 
+  private canManageApp(user: AuthUser, app: MiniAppEntity): boolean {
+    return app.ownerId === user.userId || (user.isCaptain && !user.isTestAccount);
+  }
+
   async getVersionFunctionsSource(user: AuthUser, appId: string, versionId: string) {
     const app = await this.requireAvailableApp(appId);
-    if (!user.isCaptain && app.ownerId !== user.userId) {
+    if (!this.canManageApp(user, app)) {
       throw new ForbiddenException('仅作品作者或队长可查看云函数源码');
     }
 
@@ -262,6 +266,11 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('无效的云函数名称');
     }
 
+    const app = await this.requireAvailableApp(appId);
+    if (user.isTestAccount && app.ownerId !== user.userId) {
+      throw new ForbiddenException('受控测试账号仅可调用本人应用的云函数');
+    }
+
     // 1. 限流校验（应用级 60/min + 单用户 20/min）
     const appLimit = this.rateLimiter.consume(`fn:app:${appId}`, 60, 60_000);
     if (!appLimit.allowed) {
@@ -279,12 +288,9 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
     }
 
     // 2. 校验应用与目标版本（普通成员仅能调用已上架的 activeVersion；作者/队长可测试指定 previewVersionId）
-    const app = await this.requireAvailableApp(appId);
-
-    const isOwnerOrCaptain = user.isCaptain || app.ownerId === user.userId;
     let targetVersionId = app.activeVersionId;
     if (opts?.previewVersionId) {
-      if (!isOwnerOrCaptain) {
+      if (!this.canManageApp(user, app)) {
         throw new ForbiddenException('仅作者或队长可调试未上架的预览版本云函数');
       }
       targetVersionId = opts.previewVersionId;
@@ -321,6 +327,8 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
 
     // 3. 签发单次短期上下文 JWT 并转发至内网 edge-runtime
     const requestId = randomUUID();
+    const isTestAccount = Boolean(user.isTestAccount);
+    const isCaptain = user.isCaptain && !isTestAccount;
     const ttlSec = bundle.allowStreaming ? 70 : 20;
     const ctxToken = signFnContextToken(
       this.getSigningSecret(),
@@ -332,7 +340,8 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
         userId: user.userId,
         username: user.username,
         displayName: user.displayName,
-        isCaptain: user.isCaptain,
+        isCaptain,
+        isTestAccount,
         scopes,
         allowedDomains,
       },
@@ -350,7 +359,8 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
           userId: user.userId,
           username: user.username,
           displayName: user.displayName,
-          isCaptain: user.isCaptain,
+          isCaptain,
+          isTestAccount,
         },
       }),
       'utf8',
@@ -519,6 +529,9 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
 
   async joinRealtimeRoom(user: AuthUser, appId: string, roomId: string) {
     if (!ROOM_ID_RE.test(roomId)) throw new BadRequestException('无效的 roomId');
+    if (user.isTestAccount && (await this.requireAvailableApp(appId)).ownerId !== user.userId) {
+      throw new ForbiddenException('受控测试账号仅可加入本人应用的实时房间');
+    }
     const key = `orbit:ws:room:${appId}:${roomId}`;
     if (this.redis) {
       await this.redis.sadd(key, user.userId);
@@ -548,6 +561,9 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
   ) {
     const target = input.targetUserId.trim();
     if (!target || !input.event.trim()) throw new BadRequestException('缺少目标用户或事件名');
+    if (claims.isTestAccount && target !== claims.userId) {
+      throw new ForbiddenException('受控测试账号仅可向自己发送应用事件');
+    }
     await this.hub.pushToUser(target, {
       type: 'miniapp.realtime',
       payload: {
@@ -583,8 +599,9 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
         ts: Date.now(),
       },
     };
-    await Promise.all(members.map((uid) => this.hub.pushToUser(uid, evt)));
-    return { ok: true, delivered: members.length };
+    const recipients = claims.isTestAccount ? members.filter((uid) => uid === claims.userId) : members;
+    await Promise.all(recipients.map((uid) => this.hub.pushToUser(uid, evt)));
+    return { ok: true, delivered: recipients.length };
   }
 
   // 3.3 ctx.kv（应用级持久化全局 KV）
@@ -638,6 +655,7 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
   // 3.4 ctx.economy（仅限本应用订单，免 App Secret！）
 
   async bridgeEconomyGetWager(claims: FnContextClaims, orderId: string) {
+    if (claims.isTestAccount) throw new ForbiddenException('受控测试账号不可通过云函数访问托管赌约');
     const order = await this.economyGateway.getWagerInternal(orderId);
     if (order.appId !== claims.appId) {
       throw new ForbiddenException('云函数禁止访问其他应用的托管赌约单');
@@ -650,6 +668,7 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
     orderId: string,
     input: InternalSettleWagerInput,
   ) {
+    if (claims.isTestAccount) throw new ForbiddenException('受控测试账号不可通过云函数结算托管赌约');
     const hasScope =
       claims.scopes.includes('economy.wager.coin') ||
       claims.scopes.includes('economy.wager.punch');
@@ -674,7 +693,7 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
 
   async listSecrets(user: AuthUser, appId: string) {
     const app = await this.requireAvailableApp(appId);
-    if (!user.isCaptain && app.ownerId !== user.userId) {
+    if (!this.canManageApp(user, app)) {
       throw new ForbiddenException('仅作品作者或队长可管理环境变量');
     }
     const rows = await this.secretRepo.find({
@@ -692,7 +711,7 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
 
   async upsertSecret(user: AuthUser, appId: string, name: string, value: string) {
     const app = await this.requireAvailableApp(appId);
-    if (app.ownerId !== user.userId && (!user.isCaptain || user.isTestAccount)) {
+    if (!this.canManageApp(user, app)) {
       throw new ForbiddenException('仅作品作者或正式队长可配置环境变量');
     }
     const cleanName = name.trim().toUpperCase();
@@ -723,7 +742,7 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
 
   async deleteSecret(user: AuthUser, appId: string, name: string) {
     const app = await this.requireAvailableApp(appId);
-    if (app.ownerId !== user.userId && (!user.isCaptain || user.isTestAccount)) {
+    if (!this.canManageApp(user, app)) {
       throw new ForbiddenException('仅作品作者或正式队长可删除环境变量');
     }
     await this.secretRepo.delete({ appId, name: name.trim().toUpperCase() });
@@ -738,7 +757,7 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
     limit = 50,
   ): Promise<{ items: FnInvocationLogEntry[] }> {
     const app = await this.requireAvailableApp(appId);
-    if (!user.isCaptain && app.ownerId !== user.userId) {
+    if (!this.canManageApp(user, app)) {
       throw new ForbiddenException('仅作品作者或队长可查看云函数运行日志');
     }
     return { items: this.ringLogger.list(appId, limit) };

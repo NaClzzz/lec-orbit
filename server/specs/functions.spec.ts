@@ -13,6 +13,7 @@ import { loadAppConfig } from '../src/config/env.config.js';
 import type { AuthUser } from '../src/modules/auth/auth.types.js';
 
 function createMockFunctionsService(appStatus = 'published') {
+  const versionId = '00000000-0000-4000-8000-000000000001';
   const sentEvents: Array<{ userId: string; event: unknown }> = [];
   const hubMock = {
     pushToUser: async (userId: string, event: unknown) => {
@@ -42,15 +43,15 @@ function createMockFunctionsService(appStatus = 'published') {
   const service = new FunctionsService(
     {} as never,
     cfg,
-    { findOne: async () => ({ id: 'test-app', ownerId: 'test-author', status: appStatus }) } as never,
+    { findOne: async () => ({ id: 'test-app', ownerId: 'test-author', status: appStatus, activeVersionId: versionId }) } as never,
+    { findOne: async () => ({ id: versionId, status: 'approved', manifestJson: { permissions: { scopes: ['cloud.functions'] } } }) } as never,
+    { findOne: async () => ({ routesJson: ['test'], timeoutMs: 1000, allowStreaming: false }) } as never,
     {} as never,
-    {} as never,
-    {} as never,
-    {} as never,
+    { find: async () => [] } as never,
     economyMock as never,
     hubMock as never,
   );
-  return { service, sentEvents, cfg };
+  return { service, sentEvents, cfg, versionId };
 }
 
 describe('Orbit FaaS（方案 E）核心安全与平台底座能力', () => {
@@ -73,6 +74,43 @@ describe('Orbit FaaS（方案 E）核心安全与平台底座能力', () => {
     for (const result of results) {
       expect(result.status).toBe('rejected');
       if (result.status === 'rejected') expect(result.reason).toMatchObject({ status: 404 });
+    }
+  });
+
+  it('测试队长不可访问他人的云函数，调用本人应用时只得到普通权限', async () => {
+    const { service, cfg, versionId } = createMockFunctionsService();
+    const tester = { userId: 'tester', isCaptain: true, isTestAccount: true, displayName: '测试' } as AuthUser;
+    const appId = 'test-app';
+    const denied = await Promise.allSettled([
+      service.invokeFunction(tester, appId, 'test', null),
+      service.invokeFunction(tester, appId, 'test', null, { previewVersionId: versionId }),
+      service.getVersionFunctionsSource(tester, appId, versionId),
+      service.listSecrets(tester, appId),
+      service.getInvocationLogs(tester, appId),
+      service.joinRealtimeRoom(tester, appId, 'room'),
+    ]);
+    for (const result of denied) {
+      expect(result).toMatchObject({ status: 'rejected', reason: { status: 403 } });
+    }
+
+    const originalFetch = globalThis.fetch;
+    let requestHeaders: Headers | undefined;
+    globalThis.fetch = (async (_url, init) => {
+      requestHeaders = new Headers(init?.headers);
+      return Response.json({ ok: true });
+    }) as typeof fetch;
+    try {
+      const author = { ...tester, userId: 'test-author' };
+      expect((await service.invokeFunction(author, appId, 'test', null, { previewVersionId: versionId })).status).toBe(200);
+      const claims = verifyFnContextToken(cfg.internalServiceToken, requestHeaders?.get('X-Orbit-Fn-Context-Token') ?? '');
+      expect(claims).toMatchObject({ isCaptain: false, isTestAccount: true, userId: author.userId });
+      const meta = JSON.parse(Buffer.from(requestHeaders?.get('X-Orbit-Fn-Meta') ?? '', 'base64').toString());
+      expect(meta.user).toMatchObject({ isCaptain: false, isTestAccount: true });
+      await expect(service.bridgeEconomyGetWager(claims!, 'order')).rejects.toMatchObject({ status: 403 });
+      await expect(service.bridgeRealtimeSendToUser(claims!, { targetUserId: 'other', event: 'test' }))
+        .rejects.toMatchObject({ status: 403 });
+    } finally {
+      globalThis.fetch = originalFetch;
     }
   });
 
