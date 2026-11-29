@@ -169,7 +169,10 @@ export function MailTemplatesView({
     const trimmedSignature = (draft.signature || '').trim() || '乐程软件工作室';
     const targetCode = creatingNew
       ? (draft.code?.trim().toLowerCase() ?? '')
-      : activeEditingTemplate!.code;
+      : (activeEditingTemplate?.code ?? '');
+    if (!creatingNew && !targetCode) {
+      return;
+    }
 
     if (!trimmedName || trimmedName.length > 80) {
       notifyToast({ tone: 'error', title: '模板名称须在 1~80 字符之间' });

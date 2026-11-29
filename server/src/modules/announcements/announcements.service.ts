@@ -166,15 +166,14 @@ export class AnnouncementsService {
     });
     await this.annRepo.save(record);
 
-    if (!user.isTestAccount) {
-      await this.receiptRepo
-        .createQueryBuilder()
-        .insert()
-        .into(AnnouncementReceiptEntity)
-        .values({ announcementId: id, userId: user.userId, readAt: now })
-        .orIgnore()
-        .execute();
-    }
+    // 无论测试号还是正式号均写入作者自身回执（readCount 已按 orbit_members.is_active=TRUE 统计，绝不污染正式计数，同时保证测试号刷新后仍显示已读）
+    await this.receiptRepo
+      .createQueryBuilder()
+      .insert()
+      .into(AnnouncementReceiptEntity)
+      .values({ announcementId: id, userId: user.userId, readAt: now })
+      .orIgnore()
+      .execute();
 
     const total = await this.roster.countActive();
     const dto: AnnouncementDTO = {

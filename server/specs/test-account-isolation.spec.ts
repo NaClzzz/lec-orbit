@@ -1,5 +1,7 @@
 import 'reflect-metadata';
 import { describe, expect, it } from 'bun:test';
+import { ForbiddenException, type ExecutionContext } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { DataSource, type QueryRunner } from 'typeorm';
 import { loadAppConfig } from '../src/config/env.config.js';
 import { ALL_ENTITIES } from '../src/database/data-source.js';
@@ -8,7 +10,8 @@ import {
   isTestAccountIdentity,
 } from '../src/modules/auth/auth.service.js';
 import { PunchAttendanceSessionEntity } from '../src/modules/punch/entities/punch-attendance.entities.js';
-import { PunchUserEntity } from '../src/modules/punch/entities/punch-core.entities.js';
+import { PunchTeamEntity, PunchUserEntity } from '../src/modules/punch/entities/punch-core.entities.js';
+import { PunchAuthGuard } from '../src/modules/punch/punch-auth.guard.js';
 import { OrbitMemberEntity } from '../src/modules/roster/entities/orbit-member.entity.js';
 import { RosterService } from '../src/modules/roster/roster.service.js';
 
@@ -156,5 +159,93 @@ describe('受控测试账号隔离（Logto customData.isTestAccount + ORBIT_TEST
     expect(invalidateCall!.params).toContain('punch-user-1');
     expect(invalidateCall!.params).toContain('invalidated');
     expect(invalidateCall!.params).toContain('active');
+  });
+
+  it('PunchAuthGuard 默认拒绝测试队长执行任何 @PunchAdminOnly 写操作（POST/PUT/PATCH/DELETE），放行只读 GET，且降级时作废残留活跃会话', async () => {
+    const savedUsers: PunchUserEntity[] = [];
+    const { ds, calls } = await createRecordingDataSource((sql) => {
+      if (sql.includes('FROM "orbit_members"')) {
+        return [{ OrbitMemberEntity_enroll_year: 2024, OrbitMemberEntity_is_test_account: true }];
+      }
+      if (sql.includes('FROM "punch_users"')) {
+        return [
+          {
+            PunchUserEntity_id: 'pu-qa-cap',
+            PunchUserEntity_team_id: 'team-1',
+            PunchUserEntity_logto_user_id: 'sub-qa-cap',
+            PunchUserEntity_username: 'qa.cap',
+            PunchUserEntity_display_name: '测试队长',
+            PunchUserEntity_role: 'admin',
+            PunchUserEntity_status: 'active',
+            PunchUserEntity_enroll_year: 2024,
+            PunchUserEntity_avatar_url: '',
+          },
+        ];
+      }
+      return [];
+    });
+
+    const userRepo = ds.getRepository(PunchUserEntity);
+    userRepo.save = (async (entity: PunchUserEntity) => {
+      savedUsers.push({ ...entity });
+      return entity;
+    }) as typeof userRepo.save;
+
+    const reflector = {
+      getAllAndOverride: () => true,
+    } as unknown as Reflector;
+    const authService = {
+      verifyToken: async () => ({
+        userId: 'sub-qa-cap',
+        username: 'qa.cap',
+        displayName: '测试队长',
+        avatar: '',
+        organizations: ['lec-studio'],
+        roles: ['lec-studio:captain'],
+        isStudio: true,
+        isCaptain: true,
+        isTestAccount: true,
+      }),
+    };
+    const economyLedger = {
+      mergeLegacyAccountIfNeeded: async () => undefined,
+    };
+
+    const guard = new PunchAuthGuard(
+      authService as never,
+      reflector,
+      userRepo,
+      ds.getRepository(PunchTeamEntity),
+      economyLedger as never,
+      ds.getRepository(OrbitMemberEntity),
+      ds.getRepository(PunchAttendanceSessionEntity),
+    );
+
+    const makeCtx = (method: string): ExecutionContext =>
+      ({
+        getHandler: () => () => undefined,
+        getClass: () => class Dummy {},
+        switchToHttp: () => ({
+          getRequest: () => ({
+            method,
+            headers: { authorization: 'Bearer qa-cap-token' },
+          }),
+        }),
+      }) as unknown as ExecutionContext;
+
+    // 1. 只读 GET 管理接口放行，且降级 active -> test 时同步作废残留活跃打卡会话
+    await expect(guard.canActivate(makeCtx('GET'))).resolves.toBe(true);
+    expect(savedUsers[0]?.status).toBe('test');
+    const invalidateSessionCall = calls.find((c) =>
+      c.sql.includes('UPDATE "punch_attendance_sessions"'),
+    );
+    expect(invalidateSessionCall).toBeDefined();
+    expect(invalidateSessionCall!.sql).toContain('"check_out_at"');
+    expect(invalidateSessionCall!.params).toContain('pu-qa-cap');
+
+    // 2. 所有管理写方法（POST / PUT / PATCH / DELETE）一律 403 拦截
+    for (const writeMethod of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      await expect(guard.canActivate(makeCtx(writeMethod))).rejects.toThrow(ForbiddenException);
+    }
   });
 });

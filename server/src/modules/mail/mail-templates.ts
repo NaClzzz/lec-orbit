@@ -993,14 +993,15 @@ export function renderDynamicMailTemplate(
     }
   }
 
-  // 同时保留用户传入但未在变量表声明的额外键值（只转字符串），便于灵活扩展
+  // 同时保留用户传入但未在变量表声明的额外键值（只转字符串并过滤原型链保留字与 NUL 字节，防止 jsonb 写入异常）
   for (const [k, v] of Object.entries(inputVars)) {
-    if (k in values) continue;
+    if (FORBIDDEN_VAR_KEYS.has(k)) continue;
+    if (Object.prototype.hasOwnProperty.call(values, k)) continue;
     if (v === null || v === undefined) continue;
     const strVal = normalizeStringValue(v);
     if (strVal) {
       values[k] = strVal;
-      normalizedVars[k] = v;
+      normalizedVars[k] = strVal;
     }
   }
 

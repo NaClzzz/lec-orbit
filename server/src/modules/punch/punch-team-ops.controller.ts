@@ -690,12 +690,23 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
   ) {
     const page = Math.max(1, Number.parseInt(rawPage ?? '1', 10) || 1);
     const pageSize = Math.min(100, Math.max(1, Number.parseInt(rawSize ?? '20', 10) || 20));
-    const [items, total] = await this.reportRepo.findAndCount({
-      where: { teamId: user.teamId },
-      order: { createdAt: 'DESC' },
-      skip: (page - 1) * pageSize,
-      take: pageSize,
-    });
+    const qb = this.reportRepo
+      .createQueryBuilder('r')
+      .where('r.team_id = :teamId', { teamId: user.teamId });
+    // 正式管理员反馈列表严格隐藏测试账号提交的举报/反馈，保持单向隔离
+    if (!user.isTestAccount) {
+      qb.andWhere(
+        `NOT EXISTS (
+          SELECT 1 FROM punch_users pu
+          WHERE pu.id = r.reporter_id AND pu.status = 'test'
+        )`,
+      );
+    }
+    const [items, total] = await qb
+      .orderBy('r.created_at', 'DESC')
+      .skip((page - 1) * pageSize)
+      .take(pageSize)
+      .getManyAndCount();
     return { items, total, page, pageSize };
   }
 

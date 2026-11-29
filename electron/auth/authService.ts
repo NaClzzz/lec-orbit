@@ -210,10 +210,13 @@ export class AuthService {
   }
 
   private async silentRefreshSession(): Promise<void> {
+    const epoch = this.authEpoch;
     const token = await this.getApiToken('orbit', { forceRefresh: true });
-    if (token) {
-      await this.refreshUserProfile(token).catch(() => undefined);
-      this.emit(this.getState());
+    if (token && this.authEpoch === epoch) {
+      await this.refreshUserProfile(token, epoch).catch(() => undefined);
+      if (this.authEpoch === epoch) {
+        this.emit(this.getState());
+      }
     }
   }
 
@@ -368,6 +371,7 @@ export class AuthService {
       headers,
       body,
       redirect: 'manual',
+      signal: AbortSignal.timeout(12_000),
     });
     for (const c of parseSetCookieHeaders(response.headers)) {
       if (c.value && (c.expirationDate === undefined || c.expirationDate > Math.floor(Date.now() / 1000))) {
@@ -789,6 +793,7 @@ export class AuthService {
     redirectUri: string,
     verifier: string,
   ): Promise<void> {
+    const epochAtStart = this.authEpoch;
     const cfg = getOrbitEndpoints();
     const discovery = await this.getDiscovery();
     // 1. authorization_code 阶段换取 OIDC 基础令牌（opaque access_token + id_token + refresh_token）
@@ -800,6 +805,15 @@ export class AuthService {
       redirect_uri: redirectUri,
       code_verifier: verifier,
     });
+
+    // 若换票期间发生登出或新的登录切号，直接丢弃旧回调结果，绝不覆盖新账号状态
+    if (this.authEpoch !== epochAtStart) {
+      return;
+    }
+
+    // 正式落盘新会话前推进会话代际号，确保旧会话任何在途 refresh_token / userinfo 请求均无法再回写或误踢新账号
+    const nextEpoch = ++this.authEpoch;
+    this.tokenCache.clear();
 
     if (tokens.refresh_token) {
       this.secrets.setRefreshToken(REFRESH_SECRET_KEY, tokens.refresh_token);
@@ -825,7 +839,10 @@ export class AuthService {
         : [],
     };
     this.persistProfile(this.profile);
-    await this.refreshUserProfile(tokens.access_token).catch(() => undefined);
+    await this.refreshUserProfile(tokens.access_token, nextEpoch).catch(() => undefined);
+    if (this.authEpoch !== nextEpoch) {
+      return;
+    }
     // 2. 预热 LecPunch 组织级 API JWT（resource + organization_id）
     const punchToken = await this.getApiToken('punch').catch((err) => {
       console.error('[orbit:auth] prefetch punch token failed:', err);
@@ -836,14 +853,17 @@ export class AuthService {
     );
   }
 
-  private async refreshUserProfile(accessToken: string): Promise<void> {
+  private async refreshUserProfile(accessToken: string, expectedEpoch?: number): Promise<void> {
+    const epoch = expectedEpoch ?? this.authEpoch;
     const discovery = await this.getDiscovery();
     if (!discovery.userinfo_endpoint) return;
     const res = await fetch(discovery.userinfo_endpoint, {
       headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(12_000),
     });
-    if (!res.ok) return;
+    if (!res.ok || this.authEpoch !== epoch) return;
     const data = (await res.json()) as Record<string, unknown>;
+    if (this.authEpoch !== epoch) return;
     const cfg = getOrbitEndpoints();
     this.profile = {
       issuer: this.profile?.issuer ?? discovery.issuer,
@@ -942,8 +962,9 @@ export class AuthService {
       } catch (err) {
         const typed = err as { isInvalidGrant?: boolean };
         console.error(`[orbit:auth] getApiToken(${target}) failed:`, err);
-        // 仅在 LecSSO 明确返回 invalid_grant（令牌确实过期/被撤销）时才清理登录态；网络抖动或断网绝不清除 refresh_token
-        if (typed.isInvalidGrant) {
+        // 仅在 LecSSO 明确返回 invalid_grant 且未发生登出/切号（authEpoch 未变）时才清理登录态；
+        // 避免旧账号在途 refresh 返回 invalid_grant 误踢新登录账号，且网络抖动绝不清除 refresh_token
+        if (typed.isInvalidGrant && this.authEpoch === epochAtStart) {
           this.secrets.deleteRefreshToken(REFRESH_SECRET_KEY);
           this.tokenCache.clear();
           this.profile = null;
@@ -970,7 +991,10 @@ export class AuthService {
     const cfg = getOrbitEndpoints();
     const res = await fetch(
       `${cfg.ssoEndpoint}/api/lec/orbit-auth/challenges/${encodeURIComponent(challengeId)}`,
-      { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } },
+      {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+        signal: AbortSignal.timeout(12_000),
+      },
     );
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
@@ -998,6 +1022,7 @@ export class AuthService {
           Accept: 'application/json',
         },
         body: JSON.stringify({ action }),
+        signal: AbortSignal.timeout(12_000),
       },
     );
     if (!res.ok) {

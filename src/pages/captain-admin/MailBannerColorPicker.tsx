@@ -80,9 +80,10 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
   }, [value]);
 
   const commitStops = (nextAngle: number, nextStops: string[]) => {
+    const sanitized = nextStops.map((s) => normalizeHexDraft(s, true) ?? '#3556D4');
     setAngle(nextAngle);
-    setStops(nextStops);
-    const expr = buildLinearGradientExpr(nextAngle, nextStops);
+    setStops(sanitized);
+    const expr = buildLinearGradientExpr(nextAngle, sanitized);
     setExprText(expr);
     setExprError(null);
     emitChange(expr);
@@ -253,6 +254,12 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
                   maxLength={7}
                   value={stopHex.toUpperCase()}
                   onChange={(e) => handleUpdateStop(idx, e.target.value)}
+                  onBlur={() => {
+                    const normalized = normalizeHexDraft(stopHex, true) ?? validHex.toUpperCase();
+                    const next = [...stops];
+                    next[idx] = normalized;
+                    commitStops(angle, next);
+                  }}
                 />
                 {stops.length > 2 && (
                   <button

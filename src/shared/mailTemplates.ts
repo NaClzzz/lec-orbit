@@ -1076,8 +1076,24 @@ export function bodyTemplateToEditorHtml(
         ? '<p></p>'
         : paragraphs
             .map((p) => {
+              const trimmedP = p.trim();
+              // 特化识别带兜底文案的条件行动链接段落（如 studio-notice），转为原生可编辑 mailButton 块，
+              // 既避免画板裸露 {{actionLabel}} 源码，又保留「查看详情」中文默认文案与 actionUrl 为空自动隐藏能力
+              const conditionalActionBtn = trimmedP.match(
+                /^\{\{#if\s+([a-zA-Z0-9_]+)\}\}[^{]*?\[\{\{#if\s+[a-zA-Z0-9_]+\}\}\{\{[a-zA-Z0-9_]+\}\}\{\{\/if\}\}\{\{#unless\s+[a-zA-Z0-9_]+\}\}([^[\]{}]+)\{\{\/unless\}\}\]\(\{\{\s*([a-zA-Z0-9_]+)\s*\}\}\)[^[]*\{\{\/if\}\}$/,
+              );
+              if (conditionalActionBtn && conditionalActionBtn[1] === conditionalActionBtn[3]) {
+                const urlVar = conditionalActionBtn[1];
+                const fallbackLabel = conditionalActionBtn[2].trim() || '查看详情';
+                return `<div data-mail-block="button" data-label="${escapeHtml(fallbackLabel)}" data-url-var="${escapeHtml(urlVar)}" data-href="" data-align="left"></div>`;
+              }
+
+              // 对其余内联的「{{#if k}}{{k}}{{/if}}{{#unless k}}默认文案{{/unless}}」先保留默认文案，避免裸露模板语法
+              let unwrapped = trimmedP.replace(
+                /\{\{#if\s+([a-zA-Z0-9_]+)\}\}\s*\{\{\s*\1\s*\}\}\s*\{\{\/if\}\}\s*\{\{#unless\s+\1\}\}([\s\S]*?)\{\{\/unless\}\}/g,
+                '$2',
+              );
               // 剥离内联 {{#if ...}}...{{/if}} / {{#unless ...}}...{{/unless}} 包装，防止画板编辑器露出原始条件语法
-              let unwrapped = p;
               for (let pass = 0; pass < 4; pass += 1) {
                 const next = unwrapped
                   .replace(/\{\{#if\s+[a-zA-Z0-9_]+\}\}((?:(?!\{\{#(?:if|unless)\b)[\s\S])*?)\{\{\/if\}\}/g, '$1')

@@ -34,9 +34,20 @@ export class InternalTokenGuard implements CanActivate {
       return (Array.isArray(v) ? v[0] : v ?? '').trim();
     };
 
-    const pathname = (req.url ?? '').split('?')[0];
-    // 邮件内部接口严禁通过 URL query ?token= 传递密钥（忽略大小写防绕过），避免进入反向代理与访问日志
-    const allowQueryToken = !pathname.toLowerCase().includes('/internal/v1/mail');
+    const rawPathname = (req.url ?? '').split('?')[0];
+    let decodedPathname: string;
+    try {
+      decodedPathname = decodeURIComponent(rawPathname);
+    } catch {
+      throw new UnauthorizedException('无效的内部服务请求路径');
+    }
+    const normalizedPath =
+      decodedPathname.replace(/\/+/g, '/').replace(/\/$/, '').toLowerCase() || '/';
+
+    // 邮件内部接口严禁通过 URL query ?token= 传递密钥（经 URI 解码与路径归一化防 percent-encoding/大小写绕过）
+    const allowQueryToken = !(
+      normalizedPath === '/internal/v1/mail' || normalizedPath.startsWith('/internal/v1/mail/')
+    );
 
     let got = readHeader('x-orbit-service-token') || readHeader('x-orbit-internal-token');
     if (!got && allowQueryToken) {
@@ -59,7 +70,7 @@ export class InternalTokenGuard implements CanActivate {
     if (
       !matched &&
       this.cfg.lecDocInternalToken &&
-      pathname.endsWith('/doc-requests') &&
+      normalizedPath === '/internal/v1/doc-requests' &&
       constantTimeEqualString(got, this.cfg.lecDocInternalToken)
     ) {
       matched = true;

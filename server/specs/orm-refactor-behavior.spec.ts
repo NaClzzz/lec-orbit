@@ -314,18 +314,25 @@ async function createInMemoryTypeOrmHarness() {
       (low.includes('invalidated') || params.includes('invalidated'))
     ) {
       const arrayParam = params.find((p) => Array.isArray(p)) as string[] | undefined;
-      const targetUserIds = new Set(
-        arrayParam ??
-          params
-            .filter(
-              (p) =>
-                typeof p === 'string' &&
-                p !== 'invalidated' &&
-                p !== 'active' &&
-                p !== 'account_downgraded_to_test',
-            )
-            .map((p) => String(p)),
-      );
+      const byTestSubquery = low.includes('from punch_users') && low.includes("'test'");
+      const targetUserIds = byTestSubquery
+        ? new Set(
+            [...state.punchUsers.values()]
+              .filter((u) => u.status === 'test')
+              .map((u) => u.id),
+          )
+        : new Set(
+            arrayParam ??
+              params
+                .filter(
+                  (p) =>
+                    typeof p === 'string' &&
+                    p !== 'invalidated' &&
+                    p !== 'active' &&
+                    p !== 'account_downgraded_to_test',
+                )
+                .map((p) => String(p)),
+          );
       let affected = 0;
       for (const s of state.punchSessions.values()) {
         if (targetUserIds.has(s.user_id) && s.status === 'active') {
@@ -473,8 +480,9 @@ async function createInMemoryTypeOrmHarness() {
       const app = state.miniApps.get(appId);
       if (!app || app.status === 'deleted') return low.includes('returning') ? [] : [[], 0];
       app.play_count += 1;
+      // 严格只返回真实 PostgreSQL 物理列名 { play_count, owner_id }，杜绝驼峰兜底掩盖列映射错误
       return low.includes('returning') || low.includes('with updated')
-        ? [{ playCount: app.play_count, ownerId: app.owner_id, play_count: app.play_count, owner_id: app.owner_id }]
+        ? [{ play_count: app.play_count, owner_id: app.owner_id }]
         : [[], 1];
     }
 
@@ -813,6 +821,25 @@ describe('TypeORM 强类型化重构前后严格行为回归测试套件', () =>
       updated_at: now,
     });
 
+    // 已有 status='test' 成员遗留的活跃会话也必须在 reconcile 时一并作废
+    state.punchUsers.set('pu-already-test', {
+      id: 'pu-already-test',
+      logto_user_id: 'sub-already-test',
+      username: 'already.qa',
+      status: 'test',
+      enroll_year: 2024,
+      updated_at: now,
+    });
+    state.punchSessions.set('sess-stray-test', {
+      id: 'sess-stray-test',
+      user_id: 'pu-already-test',
+      status: 'active',
+      invalid_reason: null,
+      duration_seconds: null,
+      check_out_at: null,
+      updated_at: now,
+    });
+
     const cfg = loadAppConfig({ ORBIT_TEST_ACCOUNT_SUBS: 'lec.qa' });
     const roster = new RosterService(ds.getRepository(OrbitMemberEntity), cfg);
 
@@ -824,9 +851,10 @@ describe('TypeORM 强类型化重构前后严格行为回归测试套件', () =>
     expect(state.punchUsers.get('pu-db-test')!.status).toBe('test');
     // disabled 账号绝不被误改成 test
     expect(state.punchUsers.get('pu-disabled')!.status).toBe('disabled');
-    // 仅作废 active 会话，历史 completed 会话原封不动
+    // 仅作废 active 会话（含既有 test 账号遗留的活跃会话），历史 completed 会话原封不动
     expect(state.punchSessions.get('sess-active')!.status).toBe('invalidated');
     expect(state.punchSessions.get('sess-active')!.check_out_at).not.toBeNull();
+    expect(state.punchSessions.get('sess-stray-test')!.status).toBe('invalidated');
     expect(state.punchSessions.get('sess-done')!.status).toBe('completed');
 
     // isUserTestAccount 正确识别并缓存
@@ -924,11 +952,14 @@ describe('TypeORM 强类型化重构前后严格行为回归测试套件', () =>
     expect(realAnn.readCount).toBe(1);
     expect(testAnn.readCount).toBe(0);
 
-    // 单向可见：正式成员只看到正式公告；测试号看到两者
+    // 单向可见：正式成员只看到正式公告；测试号看到两者，且自己刚发的测试公告刷新后仍显示已读、正式 readCount 仍为 0
     const realList = await service.list(realMem);
     const testList = await service.list(testCap);
     expect(realList.map((a) => a.title)).toEqual(['正式公告']);
     expect(testList.map((a) => a.title).sort()).toEqual(['正式公告', '测试公告']);
+    const testAnnFromList = testList.find((a) => a.id === testAnn.id)!;
+    expect(testAnnFromList.isReadByMe).toBe(true);
+    expect(testAnnFromList.readCount).toBe(0);
 
     // 测试号已读正式公告不增加正式 readCount、不向全员广播回执
     const receipt = await service.markRead(testCap, realAnn.id);
@@ -1065,5 +1096,20 @@ describe('TypeORM 强类型化重构前后严格行为回归测试套件', () =>
     await expect(
       engagement.sendRoomInvites(testUser, 'game-1', { toUserIds: ['real-1'], roomId: 'room-1' }),
     ).rejects.toThrow();
+
+    // 正式成员按 ID 直访测试账号作品详情时返回 404
+    state.miniApps.set('test-game-1', {
+      id: 'test-game-1',
+      name: '测试号作品',
+      type: 'minigame',
+      engine: 'web',
+      icon_url: '',
+      description: '',
+      owner_id: 'test-1',
+      owner_name: '测试同学',
+      status: 'published',
+      play_count: 0,
+    });
+    await expect(miniApps.getDetail(realUser, 'test-game-1')).rejects.toThrow('工坊应用不存在');
   });
 });

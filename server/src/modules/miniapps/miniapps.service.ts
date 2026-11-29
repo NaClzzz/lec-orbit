@@ -378,6 +378,13 @@ export class MiniAppsService {
   async getDetail(user: AuthUser, appId: string) {
     const app = await this.appRepo.findOne({ where: { id: appId } });
     if (!app || app.status === 'deleted') throw new NotFoundException('工坊应用不存在');
+    // 单向可见：正式成员按 ID 直访测试账号作品时返回 404，防止绕过目录过滤
+    if (!user.isTestAccount && app.ownerId !== user.userId) {
+      const ownerIsTest = await this.roster.isUserTestAccount(app.ownerId).catch(() => false);
+      if (ownerIsTest) {
+        throw new NotFoundException('工坊应用不存在');
+      }
+    }
     if (app.status !== 'published' && !user.isCaptain && app.ownerId !== user.userId) {
       throw new ForbiddenException('无权查看尚未上架的应用');
     }

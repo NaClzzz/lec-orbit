@@ -92,6 +92,9 @@ interface RunningMiniAppInstance {
   presenceTimer?: ReturnType<typeof setInterval>;
   /** 通过组队邀请直达房间时的上下文（用于冷启动拉取及热进房推送）。 */
   launchRoom?: MiniAppLaunchRoomContext;
+  /** JS 侧缓存的上次应用到主窗的 bounds 与圆角，避免 Windows 125%/150% DPI 下 getBounds() 舍入差异导致重复 setBounds。 */
+  lastAppliedBounds?: MiniAppBounds | null;
+  lastBorderRadius?: number | null;
 }
 
 export interface ContainerManagerDeps {
@@ -1620,12 +1623,14 @@ export class MiniAppContainerManager {
     }
 
     win.contentView.addChildView(inst.view);
-    // 独立窗口为直角铺满，重置圆角为 0 防止沿用嵌入态残留圆角
+    // 迁往独立窗口时清空主窗缓存并重置圆角为 0，确保先设圆角/尺寸再显示
+    inst.lastAppliedBounds = null;
+    inst.lastBorderRadius = null;
     if (typeof inst.view.setBorderRadius === 'function') {
       inst.view.setBorderRadius(0);
     }
-    inst.view.setVisible(true);
     syncStandaloneViewBounds();
+    inst.view.setVisible(true);
 
     win.once('ready-to-show', syncStandaloneViewBounds);
     win.on('resize', syncStandaloneViewBounds);
@@ -1670,28 +1675,34 @@ export class MiniAppContainerManager {
       if (shouldShow) {
         if (!alreadyAttached) {
           mainWin.contentView.addChildView(inst.view);
+          inst.lastAppliedBounds = null;
+          inst.lastBorderRadius = null;
         }
-        // 工坊主区与右侧伴随栏顶部均紧贴直边顶栏，若加四角统一圆角会在顶栏下方出现 13px 三角露缝，故保持直角 0
-        if (typeof inst.view.setBorderRadius === 'function') {
+        // 工坊主区与右侧伴随栏顶部均紧贴直边顶栏，保持直角 0 避免出现 13px 三角露缝
+        // 严格按 addChildView → setBorderRadius → setBounds → setVisible(true) 顺序执行，并用 JS 侧缓存去重（免疫 Windows 125%/150% DPI 舍入抖动）
+        if (typeof inst.view.setBorderRadius === 'function' && inst.lastBorderRadius !== 0) {
           inst.view.setBorderRadius(0);
+          inst.lastBorderRadius = 0;
         }
-        inst.view.setVisible(true);
-        const curBounds =
-          typeof inst.view.getBounds === 'function' ? inst.view.getBounds() : null;
+        const prevBounds = inst.lastAppliedBounds;
         if (
-          !curBounds ||
-          curBounds.x !== targetBounds.x ||
-          curBounds.y !== targetBounds.y ||
-          curBounds.width !== targetBounds.width ||
-          curBounds.height !== targetBounds.height
+          !prevBounds ||
+          prevBounds.x !== targetBounds.x ||
+          prevBounds.y !== targetBounds.y ||
+          prevBounds.width !== targetBounds.width ||
+          prevBounds.height !== targetBounds.height
         ) {
           inst.view.setBounds(targetBounds);
+          inst.lastAppliedBounds = { ...targetBounds };
         }
+        inst.view.setVisible(true);
       } else {
         inst.view.setVisible(false);
         if (alreadyAttached) {
           mainWin.contentView.removeChildView(inst.view);
         }
+        inst.lastAppliedBounds = null;
+        inst.lastBorderRadius = null;
       }
     }
   }

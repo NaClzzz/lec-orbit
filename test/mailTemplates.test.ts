@@ -208,4 +208,32 @@ describe('mailTemplates 同构声明式模板引擎与零延迟预览', () => {
     );
     expect(maliciousPreview.htmlBody).not.toContain('javascript:');
   });
+
+  it('studio-notice 进画板编辑器转为原生动作按钮块，保留「查看详情」且不裸露 {{actionLabel}} 源码', () => {
+    const noticeTpl = SYSTEM_MAIL_TEMPLATES.find((t) => t.code === 'studio-notice')!;
+    const editorHtml = bodyTemplateToEditorHtml(noticeTpl.bodyTemplate, noticeTpl.infoRows);
+    expect(editorHtml).not.toContain('{{#if');
+    expect(editorHtml).not.toContain('{{#unless');
+    expect(editorHtml).not.toContain('{{actionLabel}}');
+    expect(editorHtml).toContain('data-mail-block="button"');
+    expect(editorHtml).toContain('data-label="查看详情"');
+    expect(editorHtml).toContain('data-url-var="actionUrl"');
+
+    // 保存编辑态 HTML 后，有 actionUrl 时渲染「查看详情」按钮，为空时自动隐藏
+    const editedTpl = { ...noticeTpl, bodyTemplate: editorHtml };
+    const withUrl = renderTemplatePreview(editedTpl, {
+      title: '测试通知',
+      body: '正文内容',
+      actionUrl: 'https://lecspace.top/docs',
+    });
+    expect(withUrl.htmlBody).toContain('查看详情');
+    expect(withUrl.htmlBody).toContain('https://lecspace.top/docs');
+
+    const withoutUrl = renderTemplatePreview(editedTpl, {
+      title: '测试通知',
+      body: '正文内容',
+      actionUrl: '',
+    });
+    expect(withoutUrl.htmlBody).not.toContain('查看详情');
+  });
 });

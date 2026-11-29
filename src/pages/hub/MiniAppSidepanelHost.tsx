@@ -45,6 +45,7 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
     clampSidepanelWidth(app.sidepanelWidth || 400),
   );
   const [dragging, setDragging] = useState(false);
+  const draggingRef = useRef(false);
   const viewportRef = useRef<HTMLDivElement>(null);
   const widthRef = useRef(width);
   widthRef.current = width;
@@ -55,16 +56,20 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
     setWidth(clampSidepanelWidth(app.sidepanelWidth || 400));
   }, [app.appId, app.sidepanelWidth]);
 
-  // 窗口缩放到 960px 或侧栏变化时自动夹紧伴随栏宽度，确保主区始终 >= 360px
+  // 窗口缩放到 960px 或侧栏展开/变宽时自动夹紧伴随栏宽度，确保主区始终 >= 360px
   useEffect(() => {
-    const onWinResize = () => {
+    const syncClamp = () => {
       setWidth((prev) => {
         const clamped = clampSidepanelWidth(prev);
         return clamped === prev ? prev : clamped;
       });
     };
-    window.addEventListener('resize', onWinResize);
-    return () => window.removeEventListener('resize', onWinResize);
+    window.addEventListener('resize', syncClamp);
+    window.addEventListener('orbit:sidebar-width-change', syncClamp);
+    return () => {
+      window.removeEventListener('resize', syncClamp);
+      window.removeEventListener('orbit:sidebar-width-change', syncClamp);
+    };
   }, []);
 
   useLayoutEffect(() => {
@@ -102,9 +107,14 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
     };
 
     syncBounds();
-    const observer = new ResizeObserver(() => syncBounds());
+    // 拖拽缩放伴随栏期间原生视图已隐藏，跳过 ResizeObserver 的逐帧冗余 IPC，松手 finish(true) 再同步最终尺寸
+    const observer = new ResizeObserver(() => {
+      if (!draggingRef.current) syncBounds();
+    });
     if (viewportRef.current) observer.observe(viewportRef.current);
-    const onResize = () => syncBounds();
+    const onResize = () => {
+      if (!draggingRef.current) syncBounds();
+    };
     window.addEventListener('resize', onResize);
 
     return () => {
@@ -136,6 +146,7 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
     const startX = e.clientX;
     const startW = widthRef.current;
     handleEl.setPointerCapture?.(pointerId);
+    draggingRef.current = true;
     setDragging(true);
     // 拖拽期间临时隐藏原生 WebContentsView，避免鼠标进入子视图上方松手后丢失事件锁死拖拽态
     pushOverlay();
@@ -154,6 +165,7 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
       } catch {
         // 忽略已卸载元素异常
       }
+      draggingRef.current = false;
       setDragging(false);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';

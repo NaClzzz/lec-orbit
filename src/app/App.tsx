@@ -622,7 +622,22 @@ export function App(): JSX.Element {
 
   const toggleSidebarCollapsed = () => {
     setSidebarPrefs((prev) => {
-      const next = { ...prev, collapsed: !prev.collapsed };
+      const nextCollapsed = !prev.collapsed;
+      let nextExpandedWidth = prev.expandedWidth;
+      if (!nextCollapsed) {
+        // 展开侧栏时结合当前伴随栏占位动态夹紧，防止 960px 窄窗下折叠→开伴随栏→展开侧栏压扁主区
+        const sidepanelOffset = parseInt(
+          getComputedStyle(document.documentElement).getPropertyValue('--orbit-sidepanel-offset') || '0',
+          10,
+        );
+        const safeSidepanel = Number.isFinite(sidepanelOffset) ? sidepanelOffset : 0;
+        const maxDynamic = Math.max(
+          SIDEBAR_MIN_EXPANDED_WIDTH,
+          Math.min(SIDEBAR_MAX_EXPANDED_WIDTH, window.innerWidth - safeSidepanel - 360 - 24),
+        );
+        nextExpandedWidth = Math.min(nextExpandedWidth, maxDynamic);
+      }
+      const next = { ...prev, collapsed: nextCollapsed, expandedWidth: nextExpandedWidth };
       saveSidebarPrefs(next);
       return next;
     });
@@ -635,9 +650,10 @@ export function App(): JSX.Element {
    */
   const activeSidebarDragCleanupRef = useRef<(() => void) | null>(null);
 
-  // 同步当前侧栏宽度到 :root，供右侧伴随栏计算 960px 最小窗动态夹紧预算；并在缩放窗口时联动夹紧侧栏
+  // 同步当前侧栏宽度到 :root，并广播自定义事件通知右侧伴随栏立即联动夹紧（保证 960px 窄窗主区 >= 360px）
   useLayoutEffect(() => {
     document.documentElement.style.setProperty('--orbit-sidebar-width', `${sidebarWidth}px`);
+    window.dispatchEvent(new CustomEvent('orbit:sidebar-width-change', { detail: sidebarWidth }));
   }, [sidebarWidth]);
 
   useEffect(() => {

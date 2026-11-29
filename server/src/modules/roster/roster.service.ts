@@ -170,6 +170,16 @@ export class RosterService implements OnModuleInit {
   /** 30 秒 TTL 的测试账号判定内存缓存，供 SsoAuthGuard 高频鉴权合并 DB 标记。 */
   private readonly testAccountCache = new Map<string, { value: boolean; expiresAt: number }>();
 
+  /** 仅读取内存缓存中的测试账号状态，用于 SsoAuthGuard 判断是否需要同步等待首次测试号落库。 */
+  isUserTestAccountCached(userId: string): boolean | undefined {
+    if (!userId) return undefined;
+    const cached = this.testAccountCache.get(userId);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+    return undefined;
+  }
+
   async isUserTestAccount(userId: string): Promise<boolean> {
     if (!userId) return false;
     const now = Date.now();
@@ -272,6 +282,26 @@ export class RosterService implements OnModuleInit {
       .map((r) => r.id)
       .filter((id): id is string => Boolean(id));
     await this.invalidateActivePunchSessions(downgradedIds, now);
+
+    // 额外清扫库内所有已处于 status = 'test' 的成员名下残留活跃会话（防御历史直接改库或中断遗留）
+    await this.getPunchSessionRepository()
+      .createQueryBuilder()
+      .update(PunchAttendanceSessionEntity)
+      .set({
+        status: 'invalidated',
+        invalidReason: () => "COALESCE(invalid_reason, 'account_downgraded_to_test')",
+        durationSeconds: () => 'COALESCE(duration_seconds, 0)',
+        checkOutAt: now,
+        updatedAt: now,
+      })
+      .where(
+        "status = :activeStatus AND user_id IN (SELECT id FROM punch_users WHERE status = 'test')",
+        { activeStatus: 'active' },
+      )
+      .execute();
+
+    // 对账后清空内存缓存，确保新降级/同步的测试标记立即对 SsoAuthGuard 生效
+    this.testAccountCache.clear();
   }
 
   @Cron('*/10 * * * *')
@@ -351,7 +381,7 @@ export class RosterService implements OnModuleInit {
             OR (m.username <> '' AND lower(pu.username) = lower(m.username))
             OR (m.display_name <> '' AND pu.real_name = m.display_name)
           )
-        ORDER BY (pu.logto_user_id = m.user_id) DESC
+        ORDER BY (pu.logto_user_id = m.user_id) DESC NULLS LAST
         LIMIT 1
       ) p ON TRUE
       WHERE m.is_active = TRUE
@@ -507,6 +537,7 @@ export class RosterService implements OnModuleInit {
         await this.downgradePunchUserToTest(u.id, now);
         continue;
       }
+      this.testAccountCache.set(u.id, { value: false, expiresAt: Date.now() + 30_000 });
       if (enrollYear !== null) {
         await this.getPunchUserRepository()
           .createQueryBuilder()

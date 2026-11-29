@@ -375,6 +375,29 @@ async function createInMemoryMailHarness(options?: {
   };
 
   const noopBroadcaster = new Proxy({}, { get: () => () => undefined });
+  /**
+   * 严格还原 TypeORM PostgresQueryRunner.js:214-224 的驱动行为：
+   * 对顶层命令为 UPDATE / DELETE 且 useStructuredResult=false 的原生 query()，
+   * PostgreSQL 驱动固定返回二元组 [rows, rowCount] 而非平铺数组。
+   * 只有顶层为 SELECT（含 WITH ... UPDATE ... RETURNING ... SELECT * FROM claimed）或 INSERT 才返回平铺 rows。
+   */
+  const isTopLevelUpdateOrDelete = (sql: string): boolean => {
+    const clean = sql.replace(/\s+/g, ' ').trim();
+    if (/^(UPDATE|DELETE)\b/i.test(clean)) return true;
+    if (/^WITH\b/i.test(clean)) {
+      // 简单剥离 CTE 括号体后检查顶层主语句关键字
+      let depth = 0;
+      let topLevel = '';
+      for (let i = 0; i < clean.length; i += 1) {
+        const ch = clean[i];
+        if (ch === '(') depth += 1;
+        else if (ch === ')') depth = Math.max(0, depth - 1);
+        else if (depth === 0) topLevel += ch;
+      }
+      return /\b(UPDATE|DELETE)\b/i.test(topLevel) && !/\bSELECT\b/i.test(topLevel.replace(/^WITH\b/i, ''));
+    }
+    return false;
+  };
   let txActive = false;
   const fakeRunner = {
     connection: ds,
@@ -401,14 +424,22 @@ async function createInMemoryMailHarness(options?: {
       if (useStructuredResult) {
         return { records: res, affected: res.length, raw: res };
       }
+      if (isTopLevelUpdateOrDelete(sql)) {
+        return [res, res.length];
+      }
       return res;
     },
   } as unknown as QueryRunner;
 
   Object.defineProperty(ds, 'isInitialized', { value: true, configurable: true });
   ds.createQueryRunner = () => fakeRunner;
-  ds.query = async <T = unknown>(sql: string, params?: unknown[]) =>
-    (await executeQuery(sql, params ?? [])) as T;
+  ds.query = async <T = unknown>(sql: string, params?: unknown[]) => {
+    const res = await executeQuery(sql, params ?? []);
+    if (isTopLevelUpdateOrDelete(sql)) {
+      return [res, res.length] as T;
+    }
+    return res as T;
+  };
   ds.transaction = (async (...args: unknown[]) => {
     const run = (typeof args[0] === 'function' ? args[0] : args[1]) as (
       mgr: typeof ds.manager,
@@ -934,5 +965,56 @@ describe('MailController 与 InternalMailController 权限与 HTTP 校验', () =
     expect(delResp.status).toBe(200);
     const delJson = (await delResp.json()) as { action: string };
     expect(delJson.action).toBe('deleted');
+  });
+
+  it('安全与驱动回归：空队列认领不崩、禁止 percent-encoding 绕过 query token、拦截保留变量键与 NUL 字节', async () => {
+    // 1. 空队列执行 processQueueBatch 不抛出 TypeError（验证顶层 SELECT CTE 与 PG 元组防御）
+    const { service: emptySvc } = await createInMemoryMailHarness();
+    const emptyReport = await emptySvc.processQueueBatch();
+    expect(emptyReport).toEqual({
+      recoveredStale: 0,
+      claimed: 0,
+      sent: 0,
+      failed: 0,
+      dead: 0,
+    });
+
+    // 2. percent-encoding 路径试图通过 ?token= 绕过邮件内部接口禁 query token 必须返回 401
+    const encodedResp = await fetch(
+      `${baseUrl}/internal/v1/%6dail/send?token=secret-internal-bus-token`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          idempotencyKey: 'encoded-bypass-test',
+          templateId: 'recruit-offer',
+          toEmail: 'bypass@qq.com',
+          vars: { candidateName: '绕过测试' },
+        }),
+      },
+    );
+    expect(encodedResp.status).toBe(401);
+
+    // 3. MailVarsSchema 拒绝 constructor/prototype 保留键
+    const protoResp = await fetch(`${baseUrl}/api/v1/mail/preview`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer captain-token',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        templateId: 'recruit-offer',
+        vars: { candidateName: '测试', constructor: 'evil' },
+      }),
+    });
+    expect(protoResp.status).toBe(400);
+
+    // 4. 额外变量中的 NUL 字节会被剥离后再落库 normalizedVars，不致 PG jsonb 报错
+    const offerDesc = MAIL_TEMPLATE_DESCRIPTORS.find((d) => d.id === 'recruit-offer')!;
+    const rendered = renderMailTemplate('recruit-offer', {
+      ...offerDesc.sampleVars,
+      extraNote: 'hello\u0000world',
+    });
+    expect(rendered.normalizedVars.extraNote).toBe('helloworld');
   });
 });

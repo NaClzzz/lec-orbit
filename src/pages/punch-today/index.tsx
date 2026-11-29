@@ -72,6 +72,7 @@ interface DragInteraction {
   mode: 'move' | 'resize';
   id: HomeWidgetId;
   pointerId: number;
+  captureEl: HTMLElement | null;
   startClientX: number;
   startClientY: number;
   startScrollTop: number;
@@ -495,13 +496,16 @@ export function PunchTodayPage(): JSX.Element {
           nextY,
           gridMetrics.cols,
         );
-        setDragState({
+        const nextState: DragInteraction = {
           ...cur,
           deltaX,
           deltaY,
           preview: { ...cur.origin, x: nextX, y: nextY },
           valid: result.ok,
-        });
+        };
+        // 同步更新 dragStateRef，确保松手瞬间立即冲刷 rAF 后 onPointerUp 能读到最新目标格位
+        dragStateRef.current = nextState;
+        setDragState(nextState);
       } else {
         const def = HOME_WIDGET_CATALOG[cur.id];
         const dw = Math.round(deltaX / stepX);
@@ -521,17 +525,33 @@ export function PunchTodayPage(): JSX.Element {
           targetH,
           gridMetrics.cols,
         );
-        setDragState({
+        const nextState: DragInteraction = {
           ...cur,
           deltaX,
           deltaY,
           preview: { ...cur.origin, w: targetW, h: targetH },
           valid: result.ok,
-        });
+        };
+        dragStateRef.current = nextState;
+        setDragState(nextState);
+      }
+    };
+
+    const releaseCapture = () => {
+      const active = dragStateRef.current;
+      if (!active?.captureEl) return;
+      try {
+        if (active.captureEl.hasPointerCapture?.(active.pointerId)) {
+          active.captureEl.releasePointerCapture(active.pointerId);
+        }
+      } catch {
+        // 忽略已卸载或已释放元素的异常
       }
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      const cur = dragStateRef.current;
+      if (!cur || e.pointerId !== cur.pointerId) return;
       latestEvent = e;
       if (rafId === null) {
         rafId = window.requestAnimationFrame(flushPointerMove);
@@ -539,14 +559,18 @@ export function PunchTodayPage(): JSX.Element {
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      const initial = dragStateRef.current;
+      if (!initial || e.pointerId !== initial.pointerId) return;
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
         rafId = null;
-        latestEvent = e;
-        flushPointerMove();
       }
+      latestEvent = e;
+      flushPointerMove();
+
       const cur = dragStateRef.current;
-      if (!cur || e.pointerId !== cur.pointerId) return;
+      releaseCapture();
+      if (!cur) return;
 
       if (cur.mode === 'move') {
         const res = moveHomeWidget(
@@ -577,28 +601,39 @@ export function PunchTodayPage(): JSX.Element {
           });
         }
       }
+      dragStateRef.current = null;
       setDragState(null);
     };
 
     const cancelDrag = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      releaseCapture();
+      dragStateRef.current = null;
       setDragState(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') cancelDrag();
     };
 
+    const captureEl = dragStateRef.current?.captureEl ?? null;
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', cancelDrag);
     window.addEventListener('blur', cancelDrag);
     window.addEventListener('keydown', onKeyDown);
+    captureEl?.addEventListener('lostpointercapture', cancelDrag);
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
+      releaseCapture();
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', cancelDrag);
       window.removeEventListener('blur', cancelDrag);
       window.removeEventListener('keydown', onKeyDown);
+      captureEl?.removeEventListener('lostpointercapture', cancelDrag);
     };
   }, [dragState !== null, gridMetrics, commitLayout]);
 
@@ -631,6 +666,7 @@ export function PunchTodayPage(): JSX.Element {
       mode,
       id: item.id,
       pointerId: e.pointerId,
+      captureEl: e.currentTarget,
       startClientX: e.clientX,
       startClientY: e.clientY,
       startScrollTop: boardRef.current?.scrollTop ?? 0,

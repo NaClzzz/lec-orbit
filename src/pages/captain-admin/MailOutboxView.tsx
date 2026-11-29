@@ -47,6 +47,9 @@ const OUTBOX_IFRAME_CSP_HEAD =
   `<style>a { pointer-events: none; cursor: default; }</style>`;
 
 function injectOutboxPreviewCsp(html: string): string {
+  if (/<head(?:\s[^>]*)?>/i.test(html)) {
+    return html.replace(/<head(?:\s[^>]*)?>/i, (m) => `${m}${OUTBOX_IFRAME_CSP_HEAD}`);
+  }
   if (/<\/head>/i.test(html)) {
     return html.replace(/<\/head>/i, `${OUTBOX_IFRAME_CSP_HEAD}</head>`);
   }
@@ -70,6 +73,7 @@ export function MailOutboxView({
   const [loading, setLoading] = useState(false);
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
   const reqSeqRef = useRef(0);
+  const detailReqSeqRef = useRef(0);
   const [detailDialog, setDetailDialog] = useState<{
     open: boolean;
     loading: boolean;
@@ -132,11 +136,14 @@ export function MailOutboxView({
   }, [loadMessages]);
 
   const handleOpenDetail = async (id: string) => {
+    const seq = ++detailReqSeqRef.current;
     setDetailDialog({ open: true, loading: true, detail: null });
     try {
       const detail = await orbitServerApi.getMailMessage(id);
+      if (seq !== detailReqSeqRef.current) return;
       setDetailDialog({ open: true, loading: false, detail });
     } catch (err) {
+      if (seq !== detailReqSeqRef.current) return;
       setDetailDialog({ open: false, loading: false, detail: null });
       notifyToast({
         tone: 'error',
@@ -330,7 +337,10 @@ export function MailOutboxView({
 
       <Dialog
         open={detailDialog.open}
-        onOpenChange={(open) => setDetailDialog((prev) => ({ ...prev, open }))}
+        onOpenChange={(open) => {
+          if (!open) detailReqSeqRef.current += 1;
+          setDetailDialog((prev) => ({ ...prev, open }));
+        }}
         title={detailDialog.detail?.subject || '邮件投递详情'}
       >
         <div className={styles.dialogBody}>

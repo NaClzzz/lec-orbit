@@ -92,6 +92,13 @@ const SaveTemplateSchema = z.object({
 
 export const MailVarsSchema = z
   .record(z.string().max(64, '变量键名最长 64 字符'), z.unknown())
+  .refine(
+    (obj) =>
+      Object.keys(obj).every(
+        (k) => k !== '__proto__' && k !== 'constructor' && k !== 'prototype',
+      ),
+    '模板变量键名包含不允许的保留字',
+  )
   .refine((obj) => Object.keys(obj).length <= 60, '单封邮件最多允许 60 个模板变量')
   .refine(
     (obj) =>

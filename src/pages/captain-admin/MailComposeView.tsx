@@ -643,6 +643,11 @@ export function MailComposeView({
                         {parsedBatch.invalidCount > 0 && (
                           <Tag tone="danger">异常 {parsedBatch.invalidCount}</Tag>
                         )}
+                        {parsedBatch.validRows.length > 1000 && (
+                          <Tag tone="danger">
+                            超出单批上限（{parsedBatch.validRows.length}/1000），请分批发送
+                          </Tag>
+                        )}
                         <span className={styles.fieldHint}>点击任意有效行即可在右侧切换预览</span>
                       </div>
 
@@ -869,7 +874,9 @@ export function MailComposeView({
       {/* 发前二次确认弹窗 */}
       <Dialog
         open={confirmOpen}
-        onOpenChange={setConfirmOpen}
+        onOpenChange={(open) => {
+          if (!sending) setConfirmOpen(open);
+        }}
         title={recipientMode === 'single' ? '确认发送官方邮件' : '确认批量入队发送'}
       >
         <div className={styles.dialogBody}>
@@ -893,6 +900,7 @@ export function MailComposeView({
               variant="filled"
               icon={<Send size={14} />}
               loading={sending}
+              disabled={sending}
               onClick={() => void handleConfirmSend()}
             >
               确认入队发送

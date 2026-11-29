@@ -5,7 +5,7 @@
  * - 「发件箱记录」：MailOutboxView —— 投递审计、失败重投与取消。
  */
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react';
-import { Button, Message, SegmentedControl, Tag } from '@lec-space/liquidglass';
+import { Button, Dialog, Message, SegmentedControl, Tag } from '@lec-space/liquidglass';
 import { RefreshCw } from '@lec-space/icons';
 import { Mail } from 'lucide-react';
 import { getOrbitEndpoints } from '@shared/env';
@@ -128,21 +128,21 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
     setLoadingInit(false);
   }, [draftScope]);
 
-  const handleMigrateLocalDrafts = async () => {
+  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
+  const popOverlay = useOrbitStore((s) => s.popOverlay);
+  const [overwriteConfirmDrafts, setOverwriteConfirmDrafts] = useState<MailTemplateDefinition[] | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (!overwriteConfirmDrafts) return;
+    pushOverlay();
+    return () => popOverlay();
+  }, [overwriteConfirmDrafts, pushOverlay, popOverlay]);
+
+  const executeMigrateLocalDrafts = async () => {
     if (pendingLocalDrafts.length === 0 || migratingDrafts) return;
     const remoteCodes = new Set(templates.map((t) => t.code));
-    const conflicting = pendingLocalDrafts.filter((d) => remoteCodes.has(d.code));
-    if (conflicting.length > 0) {
-      const names = conflicting.map((d) => `「${d.name}」(${d.code})`).join('、');
-      if (
-        !window.confirm(
-          `以下本地草稿在云端已存在同名模板：${names}。\n继续同步将会覆盖云端版本，确定要继续吗？`,
-        )
-      ) {
-        return;
-      }
-    }
-
     setMigratingDrafts(true);
     let synced = 0;
     const remaining: MailTemplateDefinition[] = [];
@@ -194,6 +194,17 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
     } finally {
       setMigratingDrafts(false);
     }
+  };
+
+  const handleMigrateLocalDrafts = async () => {
+    if (pendingLocalDrafts.length === 0 || migratingDrafts) return;
+    const remoteCodes = new Set(templates.map((t) => t.code));
+    const conflicting = pendingLocalDrafts.filter((d) => remoteCodes.has(d.code));
+    if (conflicting.length > 0) {
+      setOverwriteConfirmDrafts(conflicting);
+      return;
+    }
+    await executeMigrateLocalDrafts();
   };
 
   useEffect(() => {
@@ -291,7 +302,11 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
               <Tag
                 tone={
                   !status
-                    ? 'neutral'
+                    ? loadingInit
+                      ? 'neutral'
+                      : isLocalTemplateFallback
+                        ? 'neutral'
+                        : 'danger'
                     : status.provider === 'dry-run'
                       ? 'warning'
                       : status.configured
@@ -304,7 +319,9 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
                   ? (PROVIDER_LABEL[status.provider] ?? status.provider)
                   : loadingInit
                     ? '连接中…'
-                    : '本地预览模式'}
+                    : isLocalTemplateFallback
+                      ? '本地预览模式'
+                      : '服务不可用'}
               </Tag>
 
               {status && (
@@ -388,6 +405,44 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
       {topView === 'outbox' && (
         <MailOutboxView isLocalFallback={isLocalTemplateFallback} onCountsUpdated={setCounts} />
       )}
+
+      <Dialog
+        open={Boolean(overwriteConfirmDrafts)}
+        onOpenChange={(open) => {
+          if (!open && !migratingDrafts) {
+            setOverwriteConfirmDrafts(null);
+          }
+        }}
+        title="确认覆盖云端同名模板"
+      >
+        <div className={styles.dialogBody}>
+          <Message tone="error">
+            以下本地草稿在云端已存在同名模板：
+            {(overwriteConfirmDrafts ?? []).map((d) => `「${d.name}」(${d.code})`).join('、')}
+            。继续同步将会覆盖云端版本，是否继续？
+          </Message>
+          <div className={styles.dialogFooter}>
+            <Button
+              variant="glass"
+              disabled={migratingDrafts}
+              onClick={() => setOverwriteConfirmDrafts(null)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="filled"
+              loading={migratingDrafts}
+              disabled={migratingDrafts}
+              onClick={() => {
+                setOverwriteConfirmDrafts(null);
+                void executeMigrateLocalDrafts();
+              }}
+            >
+              确认覆盖并同步
+            </Button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

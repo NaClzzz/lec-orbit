@@ -44,6 +44,42 @@ export function SettingsPage(): JSX.Element {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [changelogDialogOpen, setChangelogDialogOpen] = useState(false);
 
+  const safeUpdateConfig = async (patch: Parameters<typeof updateConfig>[0]) => {
+    try {
+      await updateConfig(patch);
+    } catch (err) {
+      notifyToast({
+        tone: 'error',
+        title: '保存偏好设置失败',
+        description: err instanceof Error ? err.message : '请稍后重试',
+      });
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    try {
+      await getOrbitClient().system.installUpdate();
+    } catch (err) {
+      notifyToast({
+        tone: 'error',
+        title: '启动更新安装失败',
+        description: err instanceof Error ? err.message : '请稍后重试',
+      });
+    }
+  };
+
+  const handleDownloadUpdate = async () => {
+    try {
+      await getOrbitClient().system.downloadUpdate();
+    } catch (err) {
+      notifyToast({
+        tone: 'error',
+        title: '下载更新包失败',
+        description: err instanceof Error ? err.message : '请检查网络后重试',
+      });
+    }
+  };
+
   // 更换头像弹窗状态
   const [avatarDialogOpen, setAvatarDialogOpen] = useState(false);
   const [avatarUrlInput, setAvatarUrlInput] = useState('');
@@ -370,7 +406,7 @@ export function SettingsPage(): JSX.Element {
               </div>
               <SegmentedControl
                 value={config.theme}
-                onValueChange={(v) => void updateConfig({ theme: v as ThemePreference })}
+                onValueChange={(v) => void safeUpdateConfig({ theme: v as ThemePreference })}
                 items={[
                   { value: 'system', label: '跟随' },
                   { value: 'light', label: '浅色' },
@@ -390,7 +426,7 @@ export function SettingsPage(): JSX.Element {
                 aria-label="狂热打卡符文火焰"
                 checked={config.frenzyFlamesEnabled}
                 onCheckedChange={(checked) =>
-                  void updateConfig({ frenzyFlamesEnabled: checked })
+                  void safeUpdateConfig({ frenzyFlamesEnabled: checked })
                 }
               />
             </div>
@@ -403,7 +439,7 @@ export function SettingsPage(): JSX.Element {
               <Switch
                 checked={config.floatingBallEnabled}
                 onCheckedChange={(checked) =>
-                  void updateConfig({ floatingBallEnabled: checked })
+                  void safeUpdateConfig({ floatingBallEnabled: checked })
                 }
               />
             </div>
@@ -415,7 +451,7 @@ export function SettingsPage(): JSX.Element {
               </div>
               <Switch
                 checked={config.remindersEnabled}
-                onCheckedChange={(checked) => void updateConfig({ remindersEnabled: checked })}
+                onCheckedChange={(checked) => void safeUpdateConfig({ remindersEnabled: checked })}
               />
             </div>
 
@@ -426,7 +462,7 @@ export function SettingsPage(): JSX.Element {
               </div>
               <Switch
                 checked={config.closeToTray}
-                onCheckedChange={(checked) => void updateConfig({ closeToTray: checked })}
+                onCheckedChange={(checked) => void safeUpdateConfig({ closeToTray: checked })}
               />
             </div>
 
@@ -437,7 +473,7 @@ export function SettingsPage(): JSX.Element {
               </div>
               <Switch
                 checked={config.autoLaunch}
-                onCheckedChange={(checked) => void updateConfig({ autoLaunch: checked })}
+                onCheckedChange={(checked) => void safeUpdateConfig({ autoLaunch: checked })}
               />
             </div>
           </div>
@@ -475,7 +511,7 @@ export function SettingsPage(): JSX.Element {
                 <Button
                   variant="filled"
                   size="small"
-                  onClick={() => void getOrbitClient().system.installUpdate()}
+                  onClick={() => void handleInstallUpdate()}
                 >
                   {updateInfo.canAutoInstall ? '重启以更新' : '打开安装包更新'}
                 </Button>
@@ -485,7 +521,7 @@ export function SettingsPage(): JSX.Element {
                   size="small"
                   icon={<Download size={14} />}
                   loading={updateInfo.stage === 'downloading'}
-                  onClick={() => void getOrbitClient().system.downloadUpdate()}
+                  onClick={() => void handleDownloadUpdate()}
                 >
                   {updateInfo.stage === 'downloading'
                     ? (updateInfo.progressPercent ?? 0) >= 95 && updateInfo.canAutoInstall

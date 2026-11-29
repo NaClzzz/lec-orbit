@@ -741,6 +741,16 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
   async getAppStats(user: AuthUser, appId: string): Promise<MiniAppStatsDTO> {
     const app = await this.appRepo.findOne({ where: { id: appId } });
     if (!app || app.status === 'deleted') throw new NotFoundException('工坊作品不存在');
+    // 单向可见：正式成员按 ID 直访测试账号作品统计时返回 404
+    if (!user.isTestAccount && app.ownerId !== user.userId) {
+      const ownerMember = await this.memberRepo.findOne({
+        where: { userId: app.ownerId },
+        select: { isTestAccount: true },
+      });
+      if (ownerMember?.isTestAccount) {
+        throw new NotFoundException('工坊作品不存在');
+      }
+    }
 
     const isOwner = app.ownerId === user.userId;
     const canViewPlayers = true;

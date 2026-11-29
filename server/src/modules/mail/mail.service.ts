@@ -962,6 +962,9 @@ export class MailService {
         dead: 0,
       };
 
+      let claimed: MailMessageEntity[] = [];
+      let nextIndex = 0;
+
       try {
         report.recoveredStale = await this.recoverStaleLocks();
         if (this.stopping) return report;
@@ -980,18 +983,14 @@ export class MailService {
         const leaseSafeCap = Math.max(1, Math.floor(this.cfg.mail.staleLockSeconds / 25));
         const claimLimit = Math.min(remainingBudget, smoothBatchCap, leaseSafeCap, 20);
 
-        const claimed = await this.claimDueMessages(claimLimit);
+        claimed = await this.claimDueMessages(claimLimit);
         report.claimed = claimed.length;
 
         for (let i = 0; i < claimed.length; i += 1) {
           if (this.stopping) {
-            // 停机信号触发：将尚未开始发送的已认领项释放回队列，避免白白等待 staleLockSeconds
-            const remainingIds = claimed.slice(i).map((item) => item.id);
-            if (remainingIds.length > 0) {
-              await this.releaseClaimedMessages(remainingIds);
-            }
             break;
           }
+          nextIndex = i + 1;
           const outcome = await this.dispatchClaimedMessage(claimed[i]);
           if (outcome === 'sent') report.sent += 1;
           else if (outcome === 'dead') report.dead += 1;
@@ -1000,6 +999,17 @@ export class MailService {
 
         return report;
       } finally {
+        // 无论是停机中断还是中途异常，统一将尚未开始外发的剩余已认领邮件归还队列，避免等待 staleLockSeconds
+        if (nextIndex < claimed.length) {
+          const remainingIds = claimed.slice(nextIndex).map((item) => item.id);
+          try {
+            await this.releaseClaimedMessages(remainingIds);
+          } catch (releaseErr) {
+            this.logger.warn(
+              `归还未投递邮件锁失败 count=${remainingIds.length} err=${releaseErr instanceof Error ? releaseErr.message : String(releaseErr)}`,
+            );
+          }
+        }
         this.draining = false;
         this.activeDrainPromise = null;
       }
@@ -1069,8 +1079,22 @@ export class MailService {
     return Math.max(0, this.cfg.mail.rateLimitPerMinute - used);
   }
 
+  /** 防御性解包 TypeORM PostgresQueryRunner 对原生 UPDATE/DELETE 返回的 [rows, rowCount] 元组。 */
+  private unwrapQueryRows<T>(raw: unknown): T[] {
+    if (!Array.isArray(raw)) return [];
+    if (
+      raw.length === 2 &&
+      Array.isArray(raw[0]) &&
+      (typeof raw[1] === 'number' || raw[1] === null)
+    ) {
+      return raw[0] as T[];
+    }
+    return raw as T[];
+  }
+
   private async claimDueMessages(limit: number): Promise<MailMessageEntity[]> {
     if (limit <= 0) return [];
+    // 使用顶层 SELECT 的写 CTE：PostgreSQL 返回 command='SELECT'，确保 TypeORM PostgresQueryRunner 恒返回平铺 RawMailRow[] 而非 [rows, rowCount] 元组
     const claimSql = `
       WITH candidate AS (
         SELECT id
@@ -1080,21 +1104,24 @@ export class MailService {
         ORDER BY next_retry_at ASC, created_at ASC
         LIMIT $1
         FOR UPDATE SKIP LOCKED
+      ),
+      claimed AS (
+        UPDATE mail_messages m
+        SET status = 'sending',
+            locked_at = NOW(),
+            locked_by = $2,
+            attempts = m.attempts + 1,
+            updated_at = NOW()
+        FROM candidate
+        WHERE m.id = candidate.id
+        RETURNING m.*
       )
-      UPDATE mail_messages m
-      SET status = 'sending',
-          locked_at = NOW(),
-          locked_by = $2,
-          attempts = m.attempts + 1,
-          updated_at = NOW()
-      FROM candidate
-      WHERE m.id = candidate.id
-      RETURNING m.*
+      SELECT * FROM claimed
     `;
 
     // 多副本部署时使用 PostgreSQL 事务级咨询锁串行化“限速计算 + 认领”，防止多副本并发击穿每分钟发信预算
     if (typeof this.dataSource.transaction === 'function') {
-      const rows = await this.dataSource.transaction(async (manager) => {
+      const raw = await this.dataSource.transaction(async (manager) => {
         const lockRes = await manager.query<Array<{ locked: boolean }>>(
           `SELECT pg_try_advisory_xact_lock(73910421) AS locked`,
         );
@@ -1112,11 +1139,11 @@ export class MailService {
         if (safeLimit <= 0) return [];
         return manager.query<RawMailRow[]>(claimSql, [safeLimit, this.workerId]);
       });
-      return rows.map(mapRawRowToEntity);
+      return this.unwrapQueryRows<RawMailRow>(raw).map(mapRawRowToEntity);
     }
 
-    const rows = await this.dataSource.query<RawMailRow[]>(claimSql, [limit, this.workerId]);
-    return rows.map(mapRawRowToEntity);
+    const raw = await this.dataSource.query<RawMailRow[]>(claimSql, [limit, this.workerId]);
+    return this.unwrapQueryRows<RawMailRow>(raw).map(mapRawRowToEntity);
   }
 
   private async dispatchClaimedMessage(
@@ -1146,68 +1173,86 @@ export class MailService {
       );
       const nextRetryAt = new Date(Date.now() + delaySec * 1000);
 
-      const failRes = await this.mailRepo
-        .createQueryBuilder()
-        .update(MailMessageEntity)
-        .set({
-          status: isDead ? 'dead' : 'failed',
-          provider: this.provider.kind,
-          lastError: errorMessage,
-          nextRetryAt,
-          lockedAt: null,
-          lockedBy: '',
-          updatedAt: () => 'NOW()',
-        })
-        .where('id = :id AND status = :sending AND locked_by = :workerId', {
-          id: message.id,
-          sending: 'sending',
-          workerId: this.workerId,
-        })
-        .returning('id')
-        .execute();
-      const updated = (failRes.raw as Array<{ id: string }>) ?? [];
+      try {
+        const failRes = await this.mailRepo
+          .createQueryBuilder()
+          .update(MailMessageEntity)
+          .set({
+            status: isDead ? 'dead' : 'failed',
+            provider: this.provider.kind,
+            lastError: errorMessage,
+            nextRetryAt,
+            lockedAt: null,
+            lockedBy: '',
+            updatedAt: () => 'NOW()',
+          })
+          .where('id = :id AND status = :sending AND locked_by = :workerId', {
+            id: message.id,
+            sending: 'sending',
+            workerId: this.workerId,
+          })
+          .returning('id')
+          .execute();
+        const updated = (failRes.raw as Array<{ id: string }>) ?? [];
 
-      if (updated.length === 0) {
-        this.logger.warn(
-          `邮件写回失败态时租约已失效 id=${message.id} to=${maskedTo} err=${errorMessage}`,
-        );
-      } else {
-        this.logger.warn(
-          `邮件投递失败 id=${message.id} to=${maskedTo} attempt=${message.attempts}/${message.maxAttempts} status=${isDead ? 'dead' : 'failed'} err=${errorMessage}`,
+        if (updated.length === 0) {
+          this.logger.warn(
+            `邮件写回失败态时租约已失效 id=${message.id} to=${maskedTo} err=${errorMessage}`,
+          );
+        } else {
+          this.logger.warn(
+            `邮件投递失败 id=${message.id} to=${maskedTo} attempt=${message.attempts}/${message.maxAttempts} status=${isDead ? 'dead' : 'failed'} err=${errorMessage}`,
+          );
+        }
+      } catch (dbErr) {
+        this.logger.error(
+          `邮件投递失败后写回状态异常（等待僵死锁回收机制兜底）id=${message.id} to=${maskedTo} sendErr=${errorMessage} dbErr=${dbErr instanceof Error ? dbErr.message : String(dbErr)}`,
         );
       }
       return isDead ? 'dead' : 'failed';
     }
 
-    // 外发成功后单独写回 sent：即便数据库瞬时故障也绝不再回退为 failed 触发重复发信
-    try {
-      const sentRes = await this.mailRepo
-        .createQueryBuilder()
-        .update(MailMessageEntity)
-        .set({
-          status: 'sent',
-          provider: sendResult.provider,
-          providerMessageId: sendResult.providerMessageId,
-          lastError: '',
-          lockedAt: null,
-          lockedBy: '',
-          sentAt: () => 'NOW()',
-          updatedAt: () => 'NOW()',
-        })
-        .where('id = :id AND status = :sending AND locked_by = :workerId', {
-          id: message.id,
-          sending: 'sending',
-          workerId: this.workerId,
-        })
-        .returning('id')
-        .execute();
-      const updated = (sentRes.raw as Array<{ id: string }>) ?? [];
-      if (updated.length === 0) {
-        this.logger.warn(`邮件写回 sent 时租约已失效（可能已被其他副本接管）id=${message.id}`);
+    // 外发成功后单独写回 sent：遇 DB 瞬断自动短退避重试最多 2 次，即便仍失败也绝不回退为 failed 触发重复发信
+    const sentRetryDelaysMs = [0, 150, 400];
+    let lastSentDbErr: unknown = null;
+    for (let attempt = 0; attempt < sentRetryDelaysMs.length; attempt += 1) {
+      if (sentRetryDelaysMs[attempt] > 0) {
+        await new Promise((resolve) => setTimeout(resolve, sentRetryDelaysMs[attempt]));
       }
-    } catch (dbErr) {
+      try {
+        const sentRes = await this.mailRepo
+          .createQueryBuilder()
+          .update(MailMessageEntity)
+          .set({
+            status: 'sent',
+            provider: sendResult.provider,
+            providerMessageId: sendResult.providerMessageId,
+            lastError: '',
+            lockedAt: null,
+            lockedBy: '',
+            sentAt: () => 'NOW()',
+            updatedAt: () => 'NOW()',
+          })
+          .where('id = :id AND status = :sending AND locked_by = :workerId', {
+            id: message.id,
+            sending: 'sending',
+            workerId: this.workerId,
+          })
+          .returning('id')
+          .execute();
+        const updated = (sentRes.raw as Array<{ id: string }>) ?? [];
+        if (updated.length === 0) {
+          this.logger.warn(`邮件写回 sent 时租约已失效（可能已被其他副本接管）id=${message.id}`);
+        }
+        lastSentDbErr = null;
+        break;
+      } catch (dbErr) {
+        lastSentDbErr = dbErr;
+      }
+    }
+    if (lastSentDbErr) {
       this.logger.error(
-        `邮件已成功投递但写回 sent 失败（严禁自动回退 failed 以免重发）id=${message.id} to=${maskedTo} providerMsgId=${sendResult.providerMessageId} err=${dbErr instanceof Error ? dbErr.message : String(dbErr)}`,
+        `邮件已成功投递但写回 sent 重试后仍失败（严禁自动回退 failed 以免重发）id=${message.id} to=${maskedTo} providerMsgId=${sendResult.providerMessageId} err=${lastSentDbErr instanceof Error ? lastSentDbErr.message : String(lastSentDbErr)}`,
       );
     }
     return 'sent';
