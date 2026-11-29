@@ -123,6 +123,14 @@ function sanitizeHeaderText(value: string | undefined): string {
   return (value ?? '').replace(/[\r\n]+/g, ' ').trim();
 }
 
+function sanitizeMailTag(value: string): string {
+  const tag = value.trim();
+  if (tag && !/^[A-Za-z0-9_-]{1,64}$/.test(tag)) {
+    throw new BadRequestException('邮件标签仅支持字母、数字、下划线及短横线，最多 64 字符');
+  }
+  return tag;
+}
+
 /**
  * 基于模板编码与 batchKey 派生确定性 UUID v5 作为批次编号：
  * 相同模板与批次幂等前缀在重复提交、追加收件人或并发重试时恒定映射到同一 batchId，
@@ -387,6 +395,14 @@ export class MailService {
   }
 
   private sanitizeTemplatePayload(input: SaveMailTemplateInput) {
+    if (Object.values(input).some((value) => typeof value === 'string' && value.includes('\0')) ||
+        input.variables?.some((variable) => Object.values(variable).some((value) =>
+          typeof value === 'string' ? value.includes('\0') :
+            Array.isArray(value) && value.some((option) => option.includes('\0'))
+        )) ||
+        input.infoRows?.some((row) => row.label.includes('\0') || row.value.includes('\0'))) {
+      throw new BadRequestException('邮件模板不能包含空字节');
+    }
     const seenKeys = new Set<string>();
     const variables = (input.variables ?? [])
       .map((v) => ({
@@ -419,7 +435,7 @@ export class MailService {
     return {
       name: input.name.trim(),
       description: (input.description ?? '').trim(),
-      defaultTag: (input.defaultTag ?? '').trim() || 'lec-orbit-recruit',
+      defaultTag: sanitizeMailTag(input.defaultTag ?? '') || 'lec-orbit-recruit',
       bannerTheme: input.bannerTheme,
       bannerSubtitle: input.bannerSubtitle.trim() || 'LEC STUDIO',
       bannerSlogan: input.bannerSlogan.trim() || input.name.trim(),
@@ -516,7 +532,16 @@ export class MailService {
     entity.updatedByName = actor.displayName.slice(0, 64);
     entity.updatedAt = now;
 
-    await this.templateRepo.save(entity);
+    try {
+      await this.templateRepo.save(entity);
+    } catch (err) {
+      const pgCode = (err as { code?: string; driverError?: { code?: string } })?.code ??
+        (err as { driverError?: { code?: string } })?.driverError?.code;
+      if (!existing && pgCode === '23505') {
+        throw new ConflictException('模板已被其他请求创建，请刷新后再编辑');
+      }
+      throw err;
+    }
     return this.mapTemplateEntityToDescriptor(entity);
   }
 
@@ -621,7 +646,14 @@ export class MailService {
     input: EnqueueMailInput,
     actor: MailActor,
   ): Promise<{ deduplicated: boolean; message: MailMessageSummaryDto }> {
-    const result = await this.insertOutboxRow(this.mailRepo.manager, input, actor);
+    const template = await this.resolveTemplate(input.templateId);
+    const entry = this.prepareOutboxRow(input, actor, template);
+    const [inserted] = await this.insertOutboxRows(this.mailRepo.manager, [entry]);
+    const existing = inserted
+      ? mapRawRowToEntity(inserted)
+      : await this.mailRepo.findOne({ where: { idempotencyKey: entry.idempotencyKey } });
+    if (!existing) throw new Error('幂等键冲突后未查询到原邮件记录');
+    const result = { deduplicated: !inserted, message: toSummaryDto(existing) };
     if (!result.deduplicated && this.cfg.mail.workerEnabled) {
       this.scheduleImmediateWake();
     }
@@ -646,193 +678,166 @@ export class MailService {
     }
 
     const batchKey = input.batchKey.trim();
+    if (!batchKey || batchKey.includes('\0')) throw new BadRequestException('批次幂等前缀无效');
 
-    // 先在事务外完成全部模板校验与渲染（结果直接复用入库，避免二次渲染），只要有一条参数错误就整体 400 拒绝
-    const resolvedTemplate = await this.resolveTemplate(input.templateId);
-    const batchId = deriveStableBatchId(resolvedTemplate.code, batchKey);
-    const prepared = input.recipients.map((recipient, idx) => {
+    // 在事务外完成模板校验与渲染，任何无效收件人都会整批拒绝。
+    const template = await this.resolveTemplate(input.templateId);
+    const stableBatchId = deriveStableBatchId(template.code, batchKey);
+    const keyPrefix = `${template.code}:${batchKey}:`;
+    const prepared = input.recipients.map((recipient, index) => {
       const toEmail = recipient.toEmail.trim().toLowerCase();
-      // 幂等键纳入 templateId，防止同日切换模板群发给同一批候选人时被静默去重漏发
-      const idempotencyKey =
-        recipient.idempotencyKey?.trim() || `${resolvedTemplate.code}:${batchKey}:${toEmail}`;
-      if (!idempotencyKey) {
-        throw new BadRequestException(`第 ${idx + 1} 位收件人缺少幂等键`);
-      }
-      const subjectOverride = sanitizeHeaderText(recipient.subjectOverride) || undefined;
-      let preRendered: RenderedMailTemplate;
       try {
-        preRendered = renderDynamicMailTemplate(resolvedTemplate, recipient.vars, subjectOverride);
+        return this.prepareOutboxRow({
+          ...recipient,
+          idempotencyKey: recipient.idempotencyKey?.trim() || keyPrefix + toEmail,
+          templateId: template.code,
+          replyTo: input.replyTo,
+          tagName: input.tagName,
+        }, actor, template);
       } catch (err) {
-        const reason = err instanceof Error ? err.message : String(err);
-        throw new BadRequestException(
-          `第 ${idx + 1} 位收件人（${toEmail}）模板参数校验失败: ${reason}`,
-        );
+        if (!(err instanceof BadRequestException)) throw err;
+        throw new BadRequestException(`第 ${index + 1} 位收件人参数校验失败：${err.message}`);
       }
-      return {
-        idempotencyKey,
-        templateId: resolvedTemplate.code,
-        toEmail,
-        toName: sanitizeHeaderText(recipient.toName),
-        subjectOverride,
-        replyTo: input.replyTo,
-        tagName: input.tagName,
-        vars: recipient.vars,
-        batchId,
-        preRendered,
-      };
     });
 
-    const items = await this.dataSource.transaction(async (manager) => {
-      const results: Array<{ deduplicated: boolean; message: MailMessageSummaryDto }> = [];
-      for (const entry of prepared) {
-        const res = await this.insertOutboxRow(
-          manager,
-          entry,
-          actor,
-          resolvedTemplate,
-          entry.preRendered,
-        );
-        results.push(res);
+    const unique = new Map<string, (typeof prepared)[number]>();
+    for (const entry of prepared) {
+      const existing = unique.get(entry.idempotencyKey);
+      if (existing && existing.toEmail !== entry.toEmail) {
+        throw new ConflictException('同一个幂等键不能用于不同收件人');
       }
-      return results;
+      if (!existing) unique.set(entry.idempotencyKey, entry);
+    }
+    const keys = [...unique.keys()].sort();
+
+    const { batchId, items } = await this.dataSource.transaction(async (manager) => {
+      // 批次合并涵盖共享自定义幂等键和历史批次，串行决定归属，单封发信仍可独立入队。
+      await manager.query('SELECT pg_advisory_xact_lock(73910422)');
+      const batchRows = await manager.query<Array<{ batch_id: string }>>(
+        `SELECT DISTINCT batch_id FROM mail_messages
+         WHERE batch_id IS NOT NULL AND (
+           batch_id = $1 OR idempotency_key = ANY($2::text[])
+           OR (template_id = $3 AND idempotency_key = $4 || to_email)
+         )`,
+        [stableBatchId, keys, template.code, keyPrefix],
+      );
+      if (batchRows.length > 1) {
+        throw new ConflictException('这些邮件已分属不同批次，请分别提交');
+      }
+      const batchId = batchRows[0]?.batch_id ?? stableBatchId;
+      const newRows = new Map<string, RawMailRow>();
+      for (let i = 0; i < keys.length; i += 200) {
+        const chunk = keys.slice(i, i + 200).map((key) => ({ ...unique.get(key)!, batchId }));
+        const inserted = await this.insertOutboxRows(manager, chunk);
+        for (const row of inserted) newRows.set(row.idempotency_key, row);
+      }
+
+      const deduplicatedKeys = keys.filter((key) => !newRows.has(key));
+      const oldRows = deduplicatedKeys.length === 0 ? [] : await manager.query<RawMailRow[]>(
+        'SELECT * FROM mail_messages WHERE idempotency_key = ANY($1::text[])',
+        [deduplicatedKeys],
+      );
+      const rows = new Map(newRows);
+      const adoptIds: string[] = [];
+      for (const row of oldRows) {
+        if (
+          row.template_id !== template.code ||
+          row.to_email !== unique.get(row.idempotency_key)?.toEmail ||
+          (row.batch_id !== null && row.batch_id !== batchId)
+        ) {
+          throw new ConflictException('幂等键已被其他模板、收件人或批次使用');
+        }
+        if (row.batch_id === null) {
+          adoptIds.push(row.id);
+          row.batch_id = batchId;
+        }
+        rows.set(row.idempotency_key, row);
+      }
+      if (adoptIds.length > 0) {
+        await manager.query('UPDATE mail_messages SET batch_id = $1 WHERE batch_id IS NULL AND id = ANY($2::uuid[])',
+          [batchId, adoptIds]);
+      }
+      const items = prepared.map(({ idempotencyKey }) => {
+        const row = rows.get(idempotencyKey);
+        if (!row) throw new Error('幂等键冲突后未查询到原邮件记录');
+        return {
+          deduplicated: !newRows.delete(idempotencyKey),
+          message: toSummaryDto(mapRawRowToEntity(row)),
+        };
+      });
+      return { batchId, items };
     });
 
     const queued = items.filter((item) => !item.deduplicated).length;
-    const deduplicated = items.length - queued;
-    // 若本次提交全部命中去重（含自定义 idempotencyKey 命中其他历史批次），优先返回已有邮件所属的真实批次编号
-    const resolvedBatchId =
-      queued === 0
-        ? (items.find((item) => item.message.batchId)?.message.batchId ?? batchId)
-        : batchId;
+    if (queued > 0) this.scheduleImmediateWake();
+    return { batchId, total: items.length, queued, deduplicated: items.length - queued, items };
+  }
 
-    if (queued > 0) {
-      this.scheduleImmediateWake();
+  private prepareOutboxRow(input: EnqueueMailInput, actor: MailActor, template: MailTemplateDescriptor) {
+    const idempotencyKey = input.idempotencyKey.trim();
+    if (!idempotencyKey || idempotencyKey.includes('\0')) {
+      throw new BadRequestException('必须提供有效的 idempotencyKey 以防止重复发信');
     }
+    const toEmail = input.toEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail) || /[\r\n\0]/.test(toEmail)) {
+      throw new BadRequestException('收件人邮箱格式不合法');
+    }
+    const replyTo = (input.replyTo ?? this.cfg.mail.replyTo ?? '').trim().toLowerCase();
+    if (replyTo && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(replyTo) || /[\r\n\0]/.test(replyTo))) {
+      throw new BadRequestException('回复邮箱（replyTo）格式不合法');
+    }
+    if ([input.toName, input.subjectOverride, actor.userId, actor.displayName, actor.source, ...Object.keys(input.vars)]
+      .some((value) => value?.includes('\0'))) {
+      throw new BadRequestException('邮件字段不能包含空字节');
+    }
+    const rendered = renderDynamicMailTemplate(
+      template, input.vars, sanitizeHeaderText(input.subjectOverride) || undefined,
+    );
+    const subject = sanitizeHeaderText(rendered.subject).slice(0, 240);
+    if (!subject) throw new BadRequestException('渲染后的邮件主题不能为空');
 
+    const tagName = sanitizeMailTag(
+      input.tagName || this.cfg.mail.aliyunTagName || template.defaultTag || getDefaultTagForTemplate(input.templateId),
+    );
+    const now = new Date();
     return {
-      batchId: resolvedBatchId,
-      total: items.length,
-      queued,
-      deduplicated,
-      items,
+      id: randomUUID(), idempotencyKey, batchId: input.batchId ?? null, source: actor.source,
+      templateId: rendered.templateId, tagName, fromAddress: this.cfg.mail.fromAddress,
+      fromName: sanitizeHeaderText(this.cfg.mail.fromName), replyTo, toEmail,
+      toName: sanitizeHeaderText(input.toName).slice(0, 120), subject, htmlBody: rendered.htmlBody,
+      textBody: rendered.textBody, vars: JSON.stringify(rendered.normalizedVars),
+      maxAttempts: this.cfg.mail.maxAttempts, now, actor,
     };
   }
 
-  /**
-   * 幂等写入发件箱表（Transactional Outbox）：
-   * 借助 PostgreSQL UNIQUE(idempotency_key) + ON CONFLICT DO NOTHING 实现并发安全的去重；
-   * 若幂等键已存在则直接返回原记录，确保重试或重复点击“发送 Offer”绝不重复外发。
-   */
-  private async insertOutboxRow(
+  private insertOutboxRows(
     manager: EntityManager,
-    input: EnqueueMailInput,
-    actor: MailActor,
-    preloadedTemplate?: MailTemplateDescriptor,
-    preRendered?: RenderedMailTemplate,
-  ): Promise<{ deduplicated: boolean; message: MailMessageSummaryDto }> {
-    const idempotencyKey = input.idempotencyKey.trim();
-    if (!idempotencyKey) {
-      throw new BadRequestException('必须提供 idempotencyKey 以防止重复发信');
-    }
-
-    const toEmail = input.toEmail.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail) || /[\r\n]/.test(toEmail)) {
-      throw new BadRequestException(`收件人邮箱格式不合法: ${toEmail.slice(0, 64)}`);
-    }
-
-    const replyTo = (input.replyTo ?? this.cfg.mail.replyTo ?? '').trim().toLowerCase();
-    if (replyTo && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(replyTo) || /[\r\n]/.test(replyTo))) {
-      throw new BadRequestException('回复邮箱（replyTo）格式不合法');
-    }
-
-    const template = preloadedTemplate ?? (await this.resolveTemplate(input.templateId));
-    const rendered =
-      preRendered ??
-      renderDynamicMailTemplate(
-        template,
-        input.vars,
-        sanitizeHeaderText(input.subjectOverride) || undefined,
-      );
-
-    const safeSubject = sanitizeHeaderText(rendered.subject).slice(0, 240);
-    if (!safeSubject) {
-      throw new BadRequestException('渲染后的邮件主题不能为空');
-    }
-
-    const now = new Date();
-    const id = randomUUID();
-    const toName = sanitizeHeaderText(input.toName).slice(0, 120);
-    const tagName = sanitizeHeaderText(
-      input.tagName ||
-        this.cfg.mail.aliyunTagName ||
-        template.defaultTag ||
-        getDefaultTagForTemplate(input.templateId),
-    ).slice(0, 64);
-
-    const inserted = await manager.query<RawMailRow[]>(
-      `
-      INSERT INTO mail_messages (
+    entries: Array<ReturnType<MailService['prepareOutboxRow']>>,
+  ): Promise<RawMailRow[]> {
+    const params: unknown[] = [];
+    const tuples = entries.map((m) => {
+      const fields = [
+        m.id, m.idempotencyKey, m.batchId, m.source, m.templateId, m.tagName, m.fromAddress,
+        m.fromName, m.replyTo, m.toEmail, m.toName, m.subject, m.htmlBody, m.textBody, m.vars,
+        m.maxAttempts, m.now, m.actor.userId, m.actor.displayName, m.now, m.now,
+      ];
+      const p = fields.map((_, i) => `$${params.length + i + 1}`);
+      params.push(...fields);
+      return `(${p.slice(0, 14).join(', ')}, ${p[14]}::jsonb,
+        'pending', '', '', 0, ${p[15]}, '', ${p[16]}, NULL, '', NULL,
+        ${p.slice(17).join(', ')})`;
+    });
+    return manager.query<RawMailRow[]>(
+      `INSERT INTO mail_messages (
         id, idempotency_key, batch_id, source, template_id, tag_name,
         from_address, from_name, reply_to, to_email, to_name,
-        subject, html_body, text_body, template_vars,
-        status, provider, provider_message_id,
-        attempts, max_attempts, last_error, next_retry_at,
-        locked_at, locked_by, sent_at,
+        subject, html_body, text_body, template_vars, status, provider, provider_message_id,
+        attempts, max_attempts, last_error, next_retry_at, locked_at, locked_by, sent_at,
         created_by, created_by_name, created_at, updated_at
-      ) VALUES (
-        $1, $2, $3, $4, $5, $6,
-        $7, $8, $9, $10, $11,
-        $12, $13, $14, $15::jsonb,
-        'pending', '', '',
-        0, $16, '', $17,
-        NULL, '', NULL,
-        $18, $19, $20, $21
-      )
-      ON CONFLICT (idempotency_key) DO NOTHING
-      RETURNING *
-      `,
-      [
-        id,
-        idempotencyKey,
-        input.batchId ?? null,
-        actor.source,
-        rendered.templateId,
-        tagName,
-        this.cfg.mail.fromAddress,
-        sanitizeHeaderText(this.cfg.mail.fromName),
-        replyTo,
-        toEmail,
-        toName,
-        safeSubject,
-        rendered.htmlBody,
-        rendered.textBody,
-        JSON.stringify(rendered.normalizedVars),
-        this.cfg.mail.maxAttempts,
-        now,
-        actor.userId,
-        actor.displayName,
-        now,
-        now,
-      ],
+      ) VALUES ${tuples.join(', ')}
+      ON CONFLICT (idempotency_key) DO NOTHING RETURNING *`,
+      params,
     );
-
-    if (inserted.length > 0) {
-      return {
-        deduplicated: false,
-        message: toSummaryDto(mapRawRowToEntity(inserted[0])),
-      };
-    }
-
-    const existing = await manager.findOne(MailMessageEntity, {
-      where: { idempotencyKey },
-    });
-    if (!existing) {
-      throw new Error(`幂等键 ${idempotencyKey} 冲突但未查询到既有记录`);
-    }
-    return {
-      deduplicated: true,
-      message: toSummaryDto(existing),
-    };
   }
 
   async listMessages(query: ListMailMessagesQuery): Promise<{
@@ -853,7 +858,8 @@ export class MailService {
       qb.andWhere('m.template_id = :templateId', { templateId: query.templateId });
     }
     if (query.toEmail) {
-      qb.andWhere('m.to_email ILIKE :toEmail', { toEmail: `%${query.toEmail.trim()}%` });
+      const literal = query.toEmail.trim().replace(/[\\%_]/g, '\\$&');
+      qb.andWhere('m.to_email ILIKE :toEmail', { toEmail: `%${literal}%` });
     }
 
     qb.orderBy('m.created_at', 'DESC').take(limit).skip(offset);

@@ -13,7 +13,7 @@ export class DryRunMailProvider implements MailProvider {
   async send(payload: MailDispatchPayload): Promise<MailDispatchResult> {
     const providerMessageId = `dry-run-${randomUUID()}`;
     this.logger.log(
-      `[dry-run] 模拟发送成功 messageId=${payload.messageId} to=${payload.toEmail} subject="${payload.subject}" ref=${providerMessageId}`,
+      `[dry-run] 模拟发送成功 messageId=${payload.messageId} ref=${providerMessageId}`,
     );
     return {
       provider: this.kind,

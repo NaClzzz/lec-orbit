@@ -129,44 +129,66 @@ async function createInMemoryMailHarness(options?: {
     const low = normalized.toLowerCase();
 
     if (normalized.startsWith('INSERT INTO mail_messages')) {
-      const idempotencyKey = String(params[1]);
-      if (byIdempotency.has(idempotencyKey)) {
-        return [];
+      return Array.from({ length: params.length / 21 }, (_, i) => params.slice(i * 21, i * 21 + 21))
+        .flatMap((params) => {
+          const idempotencyKey = String(params[1]);
+          if (byIdempotency.has(idempotencyKey)) return [];
+          const row: StoredMailRow = {
+            id: String(params[0]),
+            idempotency_key: idempotencyKey,
+            batch_id: (params[2] as string | null) ?? null,
+            source: String(params[3]),
+            template_id: String(params[4]),
+            tag_name: String(params[5]),
+            from_address: String(params[6]),
+            from_name: String(params[7]),
+            reply_to: String(params[8]),
+            to_email: String(params[9]),
+            to_name: String(params[10]),
+            subject: String(params[11]),
+            html_body: String(params[12]),
+            text_body: String(params[13]),
+            template_vars: JSON.parse(String(params[14])) as Record<string, unknown>,
+            status: 'pending',
+            provider: '',
+            provider_message_id: '',
+            attempts: 0,
+            max_attempts: Number(params[15]),
+            last_error: '',
+            next_retry_at: params[16] as Date,
+            locked_at: null,
+            locked_by: '',
+            sent_at: null,
+            created_by: String(params[17]),
+            created_by_name: String(params[18]),
+            created_at: params[19] as Date,
+            updated_at: params[20] as Date,
+          };
+          rows.set(row.id, row);
+          byIdempotency.set(idempotencyKey, row.id);
+          return [row];
+        });
+    }
+    if (low.startsWith('select pg_advisory_xact_lock(73910422)')) return [];
+    if (low.startsWith('select distinct batch_id from mail_messages')) {
+      const [stableId, keys, template, prefix] = params as [string, string[], string, string];
+      const batchIds = [...rows.values()].filter((row) => row.batch_id && (
+        row.batch_id === stableId || keys.includes(row.idempotency_key) ||
+        (row.template_id === template && row.idempotency_key === prefix + row.to_email)
+      )).map((row) => row.batch_id);
+      return [...new Set(batchIds)].map((batch_id) => ({ batch_id }));
+    }
+    if (low.startsWith('select * from mail_messages where idempotency_key = any(')) {
+      const keys = params[0] as string[];
+      return [...rows.values()].filter((row) => keys.includes(row.idempotency_key)).map((row) => ({ ...row }));
+    }
+    if (low.startsWith('update mail_messages set batch_id =')) {
+      const [batchId, ids] = params as [string, string[]];
+      for (const id of ids) {
+        const row = rows.get(id);
+        if (row?.batch_id === null) row.batch_id = batchId;
       }
-      const row: StoredMailRow = {
-        id: String(params[0]),
-        idempotency_key: idempotencyKey,
-        batch_id: (params[2] as string | null) ?? null,
-        source: String(params[3]),
-        template_id: String(params[4]),
-        tag_name: String(params[5]),
-        from_address: String(params[6]),
-        from_name: String(params[7]),
-        reply_to: String(params[8]),
-        to_email: String(params[9]),
-        to_name: String(params[10]),
-        subject: String(params[11]),
-        html_body: String(params[12]),
-        text_body: String(params[13]),
-        template_vars: JSON.parse(String(params[14])) as Record<string, unknown>,
-        status: 'pending',
-        provider: '',
-        provider_message_id: '',
-        attempts: 0,
-        max_attempts: Number(params[15]),
-        last_error: '',
-        next_retry_at: params[16] as Date,
-        locked_at: null,
-        locked_by: '',
-        sent_at: null,
-        created_by: String(params[17]),
-        created_by_name: String(params[18]),
-        created_at: params[19] as Date,
-        updated_at: params[20] as Date,
-      };
-      rows.set(row.id, row);
-      byIdempotency.set(idempotencyKey, row.id);
-      return [row];
+      return [];
     }
 
     // TypeORM findOne / find on mail_messages (by idempotency_key, id, or batch_id)
@@ -722,6 +744,33 @@ describe('MailService Outbox 幂等、批量校验、限速、退避与死信重
     expect(summary.batchId).toBe(ok.batchId);
     expect(summary.counts.total).toBe(2);
     expect(summary.items).toHaveLength(2);
+  });
+
+  it('批量去重复用原单发记录及升级前的批次编号', async () => {
+    const { service, rows } = await createInMemoryMailHarness();
+    const vars = MAIL_TEMPLATE_DESCRIPTORS[0].sampleVars;
+    const templateId = 'recruit-offer';
+    const email = 'existing@example.com';
+    const original = await service.enqueue({ templateId, toEmail: email, vars, idempotencyKey: 'old-single' }, captainActor);
+    const replay = await service.enqueueBatch({
+      batchKey: 'adopted', templateId,
+      recipients: [{ toEmail: email, vars, idempotencyKey: 'old-single' }],
+    }, captainActor);
+    expect(replay.queued).toBe(0);
+    expect(replay.items[0].message.id).toBe(original.message.id);
+    expect((await service.getBatchSummary(replay.batchId)).counts.total).toBe(1);
+
+    const legacyId = '12a7b188-7884-49c7-b6ed-44468ec7ad48';
+    await service.enqueue({
+      templateId, toEmail: email, vars, batchId: legacyId,
+      idempotencyKey: `${templateId}:old-batch:${email}`,
+    }, captainActor);
+    const appended = await service.enqueueBatch({
+      batchKey: 'old-batch', templateId, recipients: [{ toEmail: 'new@example.com', vars }],
+    }, captainActor);
+    expect(appended.batchId).toBe(legacyId);
+    expect((await service.getBatchSummary(legacyId)).counts.total).toBe(2);
+    expect(rows.size).toBe(3);
   });
 
   it('外发成功后写回 sent 遇数据库瞬断绝不重复投递，恢复后自动补写为 sent，超时僵死锁收敛为 dead 待人工核对', async () => {

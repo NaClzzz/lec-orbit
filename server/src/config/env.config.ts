@@ -13,6 +13,15 @@ const envStr = (fallback = '') =>
       return trimmed !== '' ? trimmed : fallback;
     });
 
+const envMailAddress = (name: string, fallback = '') => z.string().optional().transform((raw, ctx) => {
+  const value = raw?.trim() || fallback;
+  if (/[\r\n\0]/.test(raw ?? '') || (value && !z.email().safeParse(value).success)) {
+    ctx.addIssue({ code: 'custom', message: `${name} 必须为有效邮箱地址` });
+    return z.NEVER;
+  }
+  return value;
+});
+
 const envInt = (fallback: number, min = 0, max = 100_000) =>
   z
     .string()
@@ -126,9 +135,9 @@ const RawEnvSchema = z.object({
         `非法的 MAIL_PROVIDER 配置 "${v}"，仅支持 dry-run / smtp / aliyun-dm`,
       );
     }),
-  MAIL_FROM_ADDRESS: envStr('offer@mail.lecspace.top'),
-  MAIL_FROM_NAME: envStr('LEC 乐程软件工作室'),
-  MAIL_REPLY_TO: envStr(''),
+  MAIL_FROM_ADDRESS: envMailAddress('MAIL_FROM_ADDRESS', 'offer@mail.lecspace.top'),
+  MAIL_FROM_NAME: envStr('LEC 乐程软件工作室').refine((v) => !v.includes('\0')),
+  MAIL_REPLY_TO: envMailAddress('MAIL_REPLY_TO'),
   MAIL_SMTP_HOST: envStr('smtpdm.aliyun.com'),
   MAIL_SMTP_PORT: envInt(465, 1, 65535),
   MAIL_SMTP_SECURE: envBool(true),
@@ -139,7 +148,7 @@ const RawEnvSchema = z.object({
   MAIL_ALIYUN_REGION: envStr('cn-hangzhou'),
   MAIL_ALIYUN_ENDPOINT: envStr(''),
   // 留空时自动沿用模板自身的 defaultTag，仅显式配置环境变量时才全局覆写
-  MAIL_ALIYUN_TAG_NAME: envStr(''),
+  MAIL_ALIYUN_TAG_NAME: envStr('').refine((v) => /^[A-Za-z0-9_-]{0,64}$/.test(v)),
   MAIL_WORKER_ENABLED: envBool(true),
   MAIL_WORKER_INTERVAL_MS: envInt(2000, 500, 60000),
   MAIL_RATE_LIMIT_PER_MINUTE: envInt(60, 1, 600),

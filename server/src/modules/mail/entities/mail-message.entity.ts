@@ -17,6 +17,7 @@ export type MailMessageStatus =
 @Index('idx_mail_messages_batch', ['batchId', 'createdAt'])
 @Index('idx_mail_messages_created', ['createdAt'])
 @Index('idx_mail_messages_to_email', ['toEmail', 'createdAt'])
+@Index('idx_mail_messages_sent_recent', ['sentAt'], { where: "status = 'sent'" })
 export class MailMessageEntity {
   @PrimaryColumn({ name: 'id', type: 'uuid' })
   id: string;
@@ -82,7 +83,7 @@ export class MailMessageEntity {
   @Column({ name: 'last_error', type: 'text', default: '' })
   lastError: string;
 
-  @Column({ name: 'next_retry_at', type: 'timestamptz' })
+  @Column({ name: 'next_retry_at', type: 'timestamptz', default: () => 'NOW()' })
   nextRetryAt: Date;
 
   @Column({ name: 'locked_at', type: 'timestamptz', nullable: true })
@@ -100,9 +101,9 @@ export class MailMessageEntity {
   @Column({ name: 'created_by_name', type: 'text', default: '' })
   createdByName: string;
 
-  @Column({ name: 'created_at', type: 'timestamptz' })
+  @Column({ name: 'created_at', type: 'timestamptz', default: () => 'NOW()' })
   createdAt: Date;
 
-  @Column({ name: 'updated_at', type: 'timestamptz' })
+  @Column({ name: 'updated_at', type: 'timestamptz', default: () => 'NOW()' })
   updatedAt: Date;
 }
