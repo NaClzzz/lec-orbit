@@ -360,4 +360,34 @@ describe('mailTemplates 同构声明式模板引擎与零延迟预览', () => {
     });
     expect(withoutUrl.htmlBody).not.toContain('查看详情');
   });
+
+  it('富文本模板中多行 textarea 变量保留换行符，且不误把模板 HTML 自身缩进换行转为 <br />', () => {
+    const noticeTpl = SYSTEM_MAIL_TEMPLATES.find((t) => t.code === 'studio-notice')!;
+    const richMultilineTpl = {
+      ...noticeTpl,
+      bodyTemplate: [
+        '<p>\n  芯片形式：<span data-mail-var="body">{{body}}</span>\n</p>',
+        '<p>\n  插值形式：{{body}}\n</p>',
+      ].join('\n'),
+    };
+    const rendered = renderTemplatePreview(
+      richMultilineTpl,
+      {
+        title: '例会通知',
+        body: '<b>第一段</b>\n\n第二段\r\n第三行',
+      },
+      { useSampleFallback: false },
+    );
+
+    expect(rendered.htmlBody).toContain(
+      '<p style="margin:0 0 14px;">\n  芯片形式：&lt;b&gt;第一段&lt;/b&gt;<br /><br />第二段<br />第三行\n</p>',
+    );
+    expect(rendered.htmlBody).toContain(
+      '<p style="margin:0 0 14px;">\n  插值形式：&lt;b&gt;第一段&lt;/b&gt;<br /><br />第二段<br />第三行\n</p>',
+    );
+    // 模板标签间的排版换行不能被误转换为 <br />
+    expect(rendered.htmlBody).not.toContain('</p><br /><p');
+    expect(rendered.htmlBody).not.toContain('<p style="margin:0 0 14px;"><br />');
+    expect(rendered.textBody).toContain('<b>第一段</b>\n\n第二段\n第三行');
+  });
 });

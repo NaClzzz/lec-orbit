@@ -5,6 +5,7 @@ export const RICH_HTML_BODY_RE = /^\s*<(p|ul|ol|hr|div|blockquote|h[1-3])\b/i;
 const OMIT_CONTENT = new Set(['script', 'style', 'iframe', 'object', 'embed', 'form', 'template']);
 const INLINE_TAGS = new Set(['strong', 'b', 'em', 'i', 'u', 's', 'del']);
 const VARIABLE_KEY = /^[a-zA-Z0-9_]+$/;
+const MUSTACHE_VAR_RE = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g;
 
 export function escapeHtml(input: string): string {
   return input
@@ -13,6 +14,35 @@ export function escapeHtml(input: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+/** 将变量值转义为安全 HTML，并保留多行 textarea 变量中的换行符为 <br />。 */
+function escapeVariableHtml(value: string): string {
+  return escapeHtml(value).replace(/\r?\n/g, '<br />');
+}
+
+/**
+ * 渲染富文本节点中的 `{{varKey}}` 插值：
+ * - 模板静态文本仅做 HTML 转义，不把 HTML 源码自身缩进/排版换行误转为 `<br />`；
+ * - 仅对变量替换产出的值执行换行转 `<br />`，保持与纯文本模式一致的多行段落表现。
+ */
+function renderTextWithVariables(text: string, interpolate: Interpolation): string {
+  if (!text) return '';
+  let result = '';
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  MUSTACHE_VAR_RE.lastIndex = 0;
+  while ((match = MUSTACHE_VAR_RE.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      result += escapeHtml(text.slice(lastIndex, match.index));
+    }
+    result += escapeVariableHtml(interpolate.readVariable(match[1]!));
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    result += escapeHtml(text.slice(lastIndex));
+  }
+  return result;
 }
 
 export function trySafeHttpUrl(url: string): string {
@@ -39,20 +69,19 @@ interface ElementFrame {
   hidden: boolean;
 }
 
-// The parser may emit neighboring text chunks when it decodes an entity. Interpolate
-// the complete text before escaping, while keeping already rendered children separate.
+// htmlparser2 解码 HTML 实体时可能把相邻文本拆成多个片段，需先合并完整文本再执行插值与转义。
 function renderContent(content: ElementFrame['content'], interpolate: Interpolation): string {
   let result = '';
   let text = '';
   for (const item of content) {
     if (typeof item === 'string') {
-      result += escapeHtml(interpolate.interpolateVariables(text)) + item;
+      result += renderTextWithVariables(text, interpolate) + item;
       text = '';
     } else {
       text += item.text;
     }
   }
-  return result + escapeHtml(interpolate.interpolateVariables(text));
+  return result + renderTextWithVariables(text, interpolate);
 }
 
 function renderElement(frame: ElementFrame, closed: boolean, interpolate: Interpolation): string {
@@ -63,7 +92,7 @@ function renderElement(frame: ElementFrame, closed: boolean, interpolate: Interp
   const textAlign = aligned ? `text-align:${aligned[1].toLowerCase()};` : '';
 
   if (name === 'span' && VARIABLE_KEY.test(attr('data-mail-var'))) {
-    return escapeHtml(interpolate.readVariable(attr('data-mail-var')));
+    return escapeVariableHtml(interpolate.readVariable(attr('data-mail-var')));
   }
   if (name === 'div' && attr('data-mail-block') === 'info-row') {
     const label = attr('data-label');

@@ -19,9 +19,13 @@ import { createMailProvider } from '../src/modules/mail/mail.module.js';
 import { computeRetryDelaySeconds, MailService } from '../src/modules/mail/mail.service.js';
 import {
   MAIL_TEMPLATE_DESCRIPTORS,
+  renderDynamicMailTemplate,
   renderMailTemplate,
 } from '../src/modules/mail/mail-templates.js';
-import { AliyunDmMailProvider } from '../src/modules/mail/providers/aliyun-dm-mail.provider.js';
+import {
+  AliyunDmMailProvider,
+  isConnectionSetupError,
+} from '../src/modules/mail/providers/aliyun-dm-mail.provider.js';
 import { DryRunMailProvider } from '../src/modules/mail/providers/dry-run-mail.provider.js';
 import { MailDeliveryUncertainError, type MailProvider } from '../src/modules/mail/providers/mail-provider.interface.js';
 import { SmtpMailProvider } from '../src/modules/mail/providers/smtp-mail.provider.js';
@@ -556,6 +560,31 @@ describe('MailModule 模板渲染与安全转义', () => {
       }),
     ).toThrow();
   });
+
+  it('富文本模板中多行 textarea 变量在芯片与插值节点均转为 <br />，且保留模板自身排版换行不被污染', () => {
+    const noticeTpl = MAIL_TEMPLATE_DESCRIPTORS.find((t) => t.code === 'studio-notice')!;
+    const richMultilineTpl = {
+      ...noticeTpl,
+      bodyTemplate: [
+        '<p>\n  芯片形式：<span data-mail-var="body">{{body}}</span>\n</p>',
+        '<p>\n  插值形式：{{body}}\n</p>',
+      ].join('\n'),
+    };
+    const rendered = renderDynamicMailTemplate(richMultilineTpl, {
+      title: '例会通知',
+      body: '<b>第一段</b>\n\n第二段\r\n第三行',
+    });
+
+    expect(rendered.htmlBody).toContain(
+      '<p style="margin:0 0 14px;">\n  芯片形式：&lt;b&gt;第一段&lt;/b&gt;<br /><br />第二段<br />第三行\n</p>',
+    );
+    expect(rendered.htmlBody).toContain(
+      '<p style="margin:0 0 14px;">\n  插值形式：&lt;b&gt;第一段&lt;/b&gt;<br /><br />第二段<br />第三行\n</p>',
+    );
+    expect(rendered.htmlBody).not.toContain('</p><br /><p');
+    expect(rendered.htmlBody).not.toContain('<p style="margin:0 0 14px;"><br />');
+    expect(rendered.textBody).toContain('<b>第一段</b>\n\n第二段\n第三行');
+  });
 });
 
 describe('MailModule Provider 选择与阿里云 DirectMail 签名请求', () => {
@@ -635,6 +664,32 @@ describe('MailModule Provider 选择与阿里云 DirectMail 签名请求', () =>
     }, { userId: 'captain-1', displayName: '队长', source: 'test' });
     expect(await service.processQueueBatch()).toMatchObject({ failed: 1, dead: 0 });
     expect(await service.getMessage(message.id)).toMatchObject({ status: 'failed', retryable: true });
+  });
+
+  it('DirectMail 建连失败识别兼容 ENETUNREACH / EHOSTUNREACH 与 Node.js 双栈 AggregateError', () => {
+    const mkSysErr = (code: string, syscall?: string) =>
+      Object.assign(new Error(code), { code, ...(syscall ? { syscall } : {}) });
+
+    expect(isConnectionSetupError(mkSysErr('ENETUNREACH'))).toBe(true);
+    expect(isConnectionSetupError(mkSysErr('EHOSTUNREACH'))).toBe(true);
+
+    // 双栈建连全部属于建连前错误（直接或置于 fetch TypeError.cause 中）→ 可安全重试
+    const allSetupAgg = new AggregateError([
+      mkSysErr('ECONNREFUSED', 'connect'),
+      mkSysErr('ENETUNREACH'),
+    ]);
+    expect(isConnectionSetupError(allSetupAgg)).toBe(true);
+    expect(isConnectionSetupError(new TypeError('fetch failed', { cause: allSetupAgg }))).toBe(true);
+
+    // 混入连接建立后断连错误或空 AggregateError → 判定为投递状态不确定，禁止盲目重试
+    const mixedAgg = new AggregateError([
+      mkSysErr('ECONNREFUSED', 'connect'),
+      mkSysErr('ECONNRESET', 'read'),
+    ]);
+    expect(isConnectionSetupError(mixedAgg)).toBe(false);
+    expect(isConnectionSetupError(new TypeError('fetch failed', { cause: mixedAgg }))).toBe(false);
+    expect(isConnectionSetupError(new AggregateError([]))).toBe(false);
+    expect(isConnectionSetupError(new TypeError('fetch failed', { cause: new AggregateError([]) }))).toBe(false);
   });
 
   it('SMTP 在 DATA 后掉线时保留待核对状态，明确拒绝建连仍可重试', async () => {

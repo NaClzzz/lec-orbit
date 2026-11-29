@@ -13,18 +13,36 @@ const CONNECTION_SETUP_ERROR_CODES = new Set([
   'ENOTFOUND',
   'EAI_AGAIN',
   'ECONNREFUSED',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
   'UND_ERR_CONNECT_TIMEOUT',
 ]);
 
-function isConnectionSetupError(error: unknown): boolean {
-  // Bun 通常直接返回 code，Node fetch 会将底层错误放入 cause。
+/**
+ * 判断单个底层错误（或 Node.js 双栈连接失败产生的 AggregateError）是否确认发生在建连之前：
+ * - AggregateError 必须非空且所有子错误均为建连前失败，才允许重试，避免混入建连后断连错误。
+ */
+function isSingleConnectionSetupFailure(failure: unknown, depth = 0): boolean {
+  if (!failure || typeof failure !== 'object' || depth > 4) return false;
+  if (failure instanceof AggregateError) {
+    return (
+      Array.isArray(failure.errors) &&
+      failure.errors.length > 0 &&
+      failure.errors.every((inner) => isSingleConnectionSetupFailure(inner, depth + 1))
+    );
+  }
+  const { code, syscall } = failure as { code?: string; syscall?: string };
+  return (
+    syscall === 'connect' ||
+    syscall === 'getaddrinfo' ||
+    CONNECTION_SETUP_ERROR_CODES.has(code ?? '')
+  );
+}
+
+export function isConnectionSetupError(error: unknown): boolean {
+  // Bun 通常直接返回 code，Node fetch 会将底层错误（含双栈 AggregateError）放入 cause。
   const cause = error instanceof Error ? error.cause : undefined;
-  return [error, cause].some((failure) => {
-    if (!failure || typeof failure !== 'object') return false;
-    const { code, syscall } = failure as { code?: string; syscall?: string };
-    return syscall === 'connect' || syscall === 'getaddrinfo' ||
-      CONNECTION_SETUP_ERROR_CODES.has(code ?? '');
-  });
+  return [error, cause].some((failure) => isSingleConnectionSetupFailure(failure));
 }
 
 /**
