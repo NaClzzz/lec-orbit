@@ -1,0 +1,3796 @@
+/* 队长管理中枢：一级平铺卡片总览 + 二级导航工作区 + 招新发信面板样式 */
+
+.page {
+  height: 100%;
+  overflow-y: auto;
+  padding: 26px 30px 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.headingRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.heading {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--orbit-text);
+}
+
+.subheading {
+  margin: 5px 0 0;
+  font-size: 13.5px;
+  color: var(--orbit-text-muted);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 0 2px;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--orbit-text);
+}
+
+.sectionCaption {
+  font-size: 12px;
+  color: var(--orbit-text-muted);
+}
+
+/* ── 一级视图：平铺管理入口卡片 ── */
+
+.hubGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 14px;
+}
+
+.hubCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 18px 16px;
+  border-radius: 18px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms ease,
+    background-color 160ms ease,
+    box-shadow 180ms ease;
+}
+
+.hubCard:hover {
+  transform: translateY(-2px);
+  background: var(--orbit-surface-strong);
+  border-color: color-mix(in srgb, var(--card-accent, #0a84ff) 42%, var(--orbit-border));
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
+}
+
+.hubCardTop {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.iconTile {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--card-accent, #0a84ff);
+  background: color-mix(in srgb, var(--card-accent, #0a84ff) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--card-accent, #0a84ff) 20%, transparent);
+}
+
+.hubCardTitleWrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.hubCardTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hubCardTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--orbit-text);
+}
+
+.hubCardSub {
+  font-size: 12px;
+  color: var(--orbit-text-muted);
+}
+
+.hubCardDesc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--orbit-text-muted);
+}
+
+.hubCardMeta {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--orbit-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--orbit-text-muted);
+}
+
+.hubArrow {
+  color: var(--orbit-text-muted);
+  flex: none;
+}
+
+.shortcutGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.shortcutCard {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+  color: var(--orbit-text);
+  cursor: pointer;
+  text-align: left;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.shortcutCard:hover {
+  background: var(--orbit-surface-strong);
+  border-color: rgba(10, 132, 255, 0.32);
+}
+
+.shortcutIcon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--orbit-accent);
+}
+
+.shortcutInfo {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.shortcutTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.shortcutDesc {
+  font-size: 11.5px;
+  color: var(--orbit-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── 二级导航工作区：左侧纵向二级侧栏 + 右侧独立滚动内容区 ── */
+
+.splitShell {
+  display: grid;
+  grid-template-columns: 204px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.splitShellImmersive {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.subSidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 10px 18px;
+  border-right: 1px solid var(--orbit-border);
+  background: color-mix(in srgb, var(--orbit-sidebar-bg) 72%, transparent);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  user-select: none;
+}
+
+.subBackBtn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+  color: var(--orbit-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.subBackBtn:hover {
+  background: var(--orbit-surface-strong);
+  border-color: rgba(10, 132, 255, 0.35);
+}
+
+.subGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.subGroupTitle {
+  padding: 4px 10px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--orbit-text-muted);
+}
+
+.subNavItem {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--orbit-text);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.subNavItem:hover {
+  background: rgba(148, 163, 184, 0.14);
+}
+
+.subNavItemActive {
+  background: rgba(10, 132, 255, 0.14);
+  color: var(--orbit-accent);
+  font-weight: 650;
+}
+
+.subNavItemIcon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.subNavItemLabel {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.subNavDividerLine {
+  height: 1px;
+  margin: 2px 6px;
+  background: var(--orbit-border);
+}
+
+.subContent {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 28px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.subContentHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.subContentTitle {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--orbit-text);
+}
+
+.subContentDesc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--orbit-text-muted);
+}
+
+/* ── 招新发信面板（MailAdminPanel） ── */
+
+.mailWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.statusBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+}
+
+.statusGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.statusMeta {
+  font-size: 12.5px;
+  color: var(--orbit-text-muted);
+}
+
+.mailToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.composeGrid {
+  display: grid;
+  grid-template-columns: minmax(340px, 1.05fr) minmax(340px, 0.95fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 1040px) {
+  .composeGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.formStack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fieldRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 720px) {
+  .fieldRow {
+    grid-template-columns: 1fr;
+  }
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.fieldLabel {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--orbit-text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.fieldHint {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--orbit-text-muted);
+}
+
+.requiredMark {
+  color: #ef4444;
+  margin-left: 2px;
+}
+
+.templatePills {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.templatePill {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+  color: var(--orbit-text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.templatePill:hover {
+  background: var(--orbit-surface-strong);
+}
+
+.templatePillActive {
+  border-color: var(--orbit-accent);
+  background: rgba(10, 132, 255, 0.1);
+}
+
+.templatePillName {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.templatePillDesc {
+  font-size: 11.5px;
+  color: var(--orbit-text-muted);
+  line-height: 1.4;
+}
+
+.actionRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.previewFrameWrap {
+  border-radius: 12px;
+  border: 1px solid var(--orbit-border);
+  overflow: hidden;
+  background: #ffffff;
+  width: 100%;
+}
+
+.previewStage {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+
+.previewStageMobile {
+  padding: 10px 0 4px;
+  background: rgba(148, 163, 184, 0.08);
+  border-radius: 14px;
+}
+
+.previewPhoneFrame {
+  max-width: 390px;
+  border-radius: 22px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+}
+
+.previewIframe {
+  width: 100%;
+  height: 580px;
+  border: none;
+  display: block;
+  background: #ffffff;
+}
+
+.stickyPreview {
+  position: sticky;
+  top: 0;
+}
+
+.mailEnvelope {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.1);
+}
+
+.envelopeSubject {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--orbit-text);
+}
+
+.envelopeMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--orbit-text-muted);
+}
+
+.placeholderNotice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--orbit-accent);
+}
+
+.collapseToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px;
+  border: none;
+  background: transparent;
+  color: var(--orbit-text-muted);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.collapseToggle:hover {
+  color: var(--orbit-text);
+}
+
+.advancedBox {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px dashed var(--orbit-border);
+  background: rgba(148, 163, 184, 0.05);
+}
+
+.rowClickable {
+  cursor: pointer;
+}
+
+.rowClickable:hover {
+  background: rgba(10, 132, 255, 0.06);
+}
+
+.rowSelected {
+  cursor: pointer;
+  background: rgba(10, 132, 255, 0.12);
+}
+
+.previewTextBox {
+  margin: 0;
+  padding: 14px 16px;
+  min-height: 260px;
+  max-height: 520px;
+  overflow: auto;
+  border-radius: 12px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+  color: var(--orbit-text);
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.previewSubject {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.12);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--orbit-text);
+  margin-bottom: 10px;
+}
+
+/* ── 批量解析表与发件箱列表 ── */
+
+.parseSummaryRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tableScroll {
+  max-height: 300px;
+  overflow: auto;
+  border-radius: 12px;
+  border: 1px solid var(--orbit-border);
+}
+
+.dataTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.dataTable th,
+.dataTable td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--orbit-border);
+  vertical-align: middle;
+}
+
+.dataTable th {
+  position: sticky;
+  top: 0;
+  background: var(--orbit-surface-strong);
+  color: var(--orbit-text-muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.rowError {
+  background: rgba(239, 68, 68, 0.06);
+}
+
+.rowDuplicate {
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.messageList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.messageItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+  flex-wrap: wrap;
+}
+
+.messageMain {
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.messageTop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.messageSubject {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--orbit-text);
+}
+
+.messageMeta {
+  font-size: 12px;
+  color: var(--orbit-text-muted);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.messageError {
+  font-size: 12px;
+  color: #dc2626;
+  word-break: break-word;
+}
+
+.dialogBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dialogFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.filterRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.filterChip {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+  color: var(--orbit-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.filterChipActive {
+  border-color: var(--orbit-accent);
+  background: rgba(10, 132, 255, 0.14);
+  color: var(--orbit-accent);
+  font-weight: 600;
+}
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+}
+
+
+/* ── 发信页顶部极简模板选择栏 & 动态变量网格 ── */
+
+.composeTemplateBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+}
+
+.composeTemplateLeft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.templateSwatchDot {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.14);
+}
+
+.templateSelectWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.templateSelectLabel {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--orbit-text-muted);
+  white-space: nowrap;
+}
+
+.templateSelect {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface-strong);
+  color: var(--orbit-text);
+  font-size: 13px;
+  font-weight: 600;
+  outline: none;
+  cursor: pointer;
+}
+
+.templateSelect:focus {
+  border-color: var(--orbit-accent);
+}
+
+.composeTemplateDesc {
+  font-size: 12px;
+  color: var(--orbit-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dynamicFieldGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.dynamicFieldFull {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 720px) {
+  .dynamicFieldGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ── 独立「模板管理」工作台：模板库卡片与可视化编辑器 ── */
+
+.templateLibHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.templateGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 14px;
+}
+
+.templateCard {
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.templateCard:hover {
+  transform: translateY(-2px);
+  border-color: rgba(10, 132, 255, 0.35);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14);
+}
+
+.templateCardBanner {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #ffffff;
+}
+
+.templateCardBannerSub {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 1px;
+  opacity: 0.88;
+}
+
+.templateCardBannerSlogan {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.templateCardBody {
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
+
+.templateCardTitleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.templateCardTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--orbit-text);
+}
+
+.templateCardDesc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--orbit-text-muted);
+}
+
+.templateCardSubject {
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(148, 163, 184, 0.08);
+  font-size: 12px;
+  color: var(--orbit-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.templateCardVars {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.templateVarTag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--orbit-text-muted);
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.templateCardFooter {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--orbit-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.editorTopBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+}
+
+.editorHeading {
+  font-size: 14.5px;
+  color: var(--orbit-text);
+}
+
+.themeSwatchRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.themeSwatchBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+  color: var(--orbit-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.themeSwatchBtnActive {
+  border-color: var(--orbit-accent);
+  background: rgba(10, 132, 255, 0.12);
+  color: var(--orbit-text);
+  font-weight: 600;
+}
+
+.fieldLabelRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.varChipBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.varInsertChip {
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--orbit-border);
+  background: rgba(10, 132, 255, 0.08);
+  color: var(--orbit-accent);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.varInsertChip:hover {
+  background: rgba(10, 132, 255, 0.18);
+}
+
+.editorRowList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.editorInlineRow {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.8fr) minmax(0, 1.4fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.varDefRow {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--orbit-border);
+  background: rgba(148, 163, 184, 0.04);
+}
+
+.varDefInputs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.varDefMeta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.inlineCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--orbit-text-muted);
+}
+
+.miniSelect {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface-strong);
+  color: var(--orbit-text);
+  font-size: 12px;
+}
+
+.iconActionBtn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--orbit-border);
+  background: transparent;
+  color: var(--orbit-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-left: auto;
+}
+
+.iconActionBtn:hover {
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.08);
+}
+
+
+/* ── 模板管理 Master-Detail：左纯列表描述 + 右实时成稿预览 ── */
+
+.templateMasterDetail {
+  display: grid;
+  grid-template-columns: minmax(300px, 0.85fr) minmax(380px, 1.15fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 980px) {
+  .templateMasterDetail {
+    grid-template-columns: 1fr;
+  }
+}
+
+.templateListCol {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.templateListStack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.templateListItem {
+  display: flex;
+  align-items: stretch;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.14s ease;
+}
+
+.templateListItem:hover {
+  border-color: rgba(10, 132, 255, 0.36);
+  background: rgba(10, 132, 255, 0.04);
+}
+
+.templateListItemActive {
+  border-color: var(--orbit-accent);
+  background: rgba(10, 132, 255, 0.09);
+  box-shadow: 0 0 0 1px rgba(10, 132, 255, 0.2);
+}
+
+.templateListAccent {
+  width: 5px;
+  flex-shrink: 0;
+}
+
+.templateListBody {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.templateDetailCol {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.templatePreviewActionBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+}
+
+.templatePreviewTitleGroup {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+
+/* ── 一体化邮件客户端实时预览窗（MailPreviewPane） ── */
+
+.previewShell {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+  overflow: hidden;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16);
+}
+
+.previewHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--orbit-border);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.previewHeaderLeft {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.previewTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.previewTitle {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--orbit-text);
+  white-space: nowrap;
+}
+
+.previewSamplePill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--orbit-accent);
+  background: rgba(10, 132, 255, 0.14);
+  white-space: nowrap;
+}
+
+.previewSubtitle {
+  font-size: 11.5px;
+  color: var(--orbit-text-muted);
+}
+
+.previewControls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.previewModeGroup {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--orbit-border);
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.previewModeBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--orbit-text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.previewModeBtn:hover {
+  color: var(--orbit-text);
+}
+
+.previewModeBtnActive {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--orbit-text);
+  font-weight: 600;
+}
+
+.schemeToggleBtn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--orbit-border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--orbit-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.14s ease, background 0.14s ease;
+}
+
+.schemeToggleBtn:hover {
+  color: var(--orbit-text);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.previewEnvelope {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--orbit-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.previewEnvelopeSubject {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--orbit-text);
+}
+
+.previewEnvelopeSender {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.senderAvatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #1677ff, #18c8c5);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 750;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.senderInfo {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.senderLine {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.senderName {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--orbit-text);
+}
+
+.senderAddr {
+  font-size: 11.5px;
+  color: var(--orbit-text-muted);
+}
+
+.recipientLine {
+  font-size: 11.5px;
+  color: var(--orbit-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.previewBodyStage {
+  width: 100%;
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.previewBodyStageMobile {
+  display: flex;
+  justify-content: center;
+  padding: 16px 12px;
+}
+
+.previewCanvasFrame {
+  width: 100%;
+  overflow: hidden;
+}
+
+.previewCanvasMobile {
+  width: 100%;
+  max-width: 380px;
+  border-radius: 18px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.34);
+}
+
+.previewCanvasDark {
+  background: #14171f;
+}
+
+.previewCanvasLight {
+  background: #ffffff;
+}
+
+.previewCanvasIframe {
+  width: 100%;
+  height: 560px;
+  border: none;
+  display: block;
+}
+
+.previewPlainText {
+  margin: 0;
+  padding: 16px 18px;
+  min-height: 460px;
+  max-height: 580px;
+  overflow: auto;
+  color: var(--orbit-text);
+  font-size: 13px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+
+.templateHighlightBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: rgba(14, 165, 233, 0.14);
+  color: #e0f2fe;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.templateHighlightBadge:hover {
+  background: rgba(14, 165, 233, 0.24);
+  border-color: rgba(56, 189, 248, 0.72);
+  transform: translateY(-0.5px);
+}
+
+.templateHighlightArrow {
+  opacity: 0.8;
+}
+
+
+.inlineIconGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.iconActionBtn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.varDefInputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.formSelect {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface-strong);
+  color: var(--orbit-text);
+  font-size: 13.5px;
+  outline: none;
+  cursor: pointer;
+}
+
+.formSelect:focus {
+  border-color: var(--orbit-accent);
+}
+
+
+/* ── 紧凑单行顶栏 & 沉浸式所见即所得邮件画板编辑器（MailCanvasEditor） ── */
+
+.mailCompactTitle {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--orbit-text);
+  margin-right: 4px;
+  white-space: nowrap;
+}
+
+.subContentImmersive {
+  padding: 12px 16px 16px !important;
+}
+
+.canvasStudio {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: calc(100vh - 70px);
+}
+
+.canvasTopBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+}
+
+.canvasTopLeft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.canvasTopRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.canvasTitleInput {
+  min-width: 140px;
+  max-width: 280px;
+  flex: 1;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--orbit-text);
+  font-size: 15px;
+  font-weight: 700;
+  outline: none;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.canvasTitleInput:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.canvasTitleInput:focus {
+  border-color: var(--orbit-accent);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.canvasPreviewStage {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 24px;
+}
+
+.canvasPreviewInner {
+  width: 100%;
+  max-width: 760px;
+}
+
+.canvasBodyGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 304px;
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .canvasBodyGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.canvasScrollStage {
+  display: flex;
+  justify-content: center;
+  padding: 12px 8px 32px;
+  border-radius: 16px;
+  border: 1px solid var(--orbit-border);
+  background: rgba(0, 0, 0, 0.14);
+}
+
+.canvasPaper {
+  width: 100%;
+  max-width: 620px;
+  border-radius: 16px;
+  /* 允许内部 `/` 变量浮层、超链接气泡与头封调色气泡向下或向外自然伸展，不被容器裁切 */
+  overflow: visible;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.28);
+  transition: background 0.18s ease, color 0.18s ease;
+}
+
+.canvasPaperDark {
+  background: #14171f;
+  color: #e2e8f0;
+  --paper-text: #e2e8f0;
+  --paper-muted: #8b95a5;
+  --paper-border: rgba(148, 163, 184, 0.18);
+  --paper-hover: rgba(148, 163, 184, 0.08);
+  --paper-focus: rgba(56, 189, 248, 0.08);
+}
+
+.canvasPaperLight {
+  background: #ffffff;
+  color: #1f2329;
+  --paper-text: #1f2329;
+  --paper-muted: #64748b;
+  --paper-border: #e5e7eb;
+  --paper-hover: rgba(15, 23, 42, 0.04);
+  --paper-focus: rgba(37, 99, 235, 0.06);
+}
+
+.canvasEnvelope {
+  padding: 16px 24px 14px;
+  border-bottom: 1px solid var(--paper-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.canvasSubjectRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.canvasSubjectLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--paper-muted);
+  white-space: nowrap;
+}
+
+.canvasSubjectInput {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  border-radius: 8px;
+  padding: 4px 8px;
+  background: transparent;
+  color: var(--paper-text);
+  font-size: 16px;
+  font-weight: 700;
+  outline: none;
+}
+
+.canvasSubjectInput:hover,
+.canvasSubjectInput:focus {
+  background: var(--paper-hover);
+}
+
+.canvasSenderRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.canvasSenderMeta {
+  font-size: 11.5px;
+  color: var(--paper-muted);
+}
+
+.canvasSenderMeta code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--paper-hover);
+  color: var(--orbit-accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.canvasBanner {
+  position: relative;
+  z-index: 30;
+  margin: 18px 24px 6px;
+  padding: 24px 20px 22px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.canvasBannerSwatches {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.canvasBannerDot {
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.canvasBannerDot:hover {
+  transform: scale(1.15);
+}
+
+.canvasBannerDotActive {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.45);
+  transform: scale(1.15);
+}
+
+.canvasBannerSubInput {
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 1.2px;
+  outline: none;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.canvasBannerSloganInput {
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: center;
+  color: #ffffff;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  outline: none;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.canvasBannerSubInput:focus,
+.canvasBannerSloganInput:focus {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.canvasBlocksWrap {
+  padding: 16px 20px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.canvasBlock {
+  position: relative;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  padding: 6px 8px;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.canvasBlock:hover {
+  background: var(--paper-hover);
+}
+
+.canvasBlockActive {
+  background: var(--paper-focus);
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
+.canvasBlockToolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--paper-border);
+}
+
+.canvasMiniBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  background: rgba(14, 165, 233, 0.14);
+  color: #38bdf8;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.canvasMiniBtn:hover {
+  background: rgba(14, 165, 233, 0.24);
+}
+
+.canvasCondSelectWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 7px;
+  border: 1px solid var(--paper-border);
+  color: var(--paper-muted);
+  font-size: 11px;
+}
+
+.canvasCondSelect {
+  border: none;
+  background: transparent;
+  color: var(--paper-text);
+  font-size: 11.5px;
+  outline: none;
+  cursor: pointer;
+}
+
+.canvasMiniIconBtn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--paper-border);
+  background: transparent;
+  color: var(--paper-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.canvasMiniIconBtn:hover:not(:disabled) {
+  color: var(--paper-text);
+  background: var(--paper-hover);
+}
+
+.canvasMiniIconBtn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.canvasCondBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.canvasBlockRead {
+  font-size: 14.5px;
+  line-height: 1.85;
+  color: var(--paper-text);
+  cursor: text;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.canvasPlaceholder {
+  color: var(--paper-muted);
+  font-size: 13.5px;
+}
+
+.canvasVarChip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  margin: 0 2px;
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  color: #38bdf8;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.55;
+  vertical-align: baseline;
+}
+
+.canvasPaperLight .canvasVarChip {
+  background: rgba(22, 119, 255, 0.1);
+  border-color: rgba(22, 119, 255, 0.32);
+  color: #1677ff;
+}
+
+.canvasLinkChip {
+  color: #60a5fa;
+  text-decoration: underline;
+  font-weight: 500;
+}
+
+.canvasPaperLight .canvasLinkChip {
+  color: #1677ff;
+}
+
+.canvasBlockEditorBox {
+  position: relative;
+}
+
+.canvasBlockTextarea {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--paper-text);
+  font-size: 14.5px;
+  line-height: 1.8;
+  font-family: inherit;
+  resize: vertical;
+  outline: none;
+}
+
+.slashPopover {
+  margin-top: 6px;
+  padding: 8px;
+  border-radius: 11px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface-strong);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.36);
+}
+
+.slashPopoverTitle {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--orbit-text-muted);
+  margin-bottom: 6px;
+  padding: 0 4px;
+}
+
+.slashPopoverList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.slashPopoverItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--orbit-border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--orbit-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.slashPopoverItem:hover {
+  border-color: var(--orbit-accent);
+  background: rgba(10, 132, 255, 0.14);
+}
+
+.slashPopoverItem code {
+  font-size: 11px;
+  color: var(--orbit-text-muted);
+}
+
+.canvasAddLineBtn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--paper-border);
+  background: transparent;
+  color: var(--paper-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.canvasAddLineBtn:hover {
+  color: var(--paper-text);
+  border-color: var(--orbit-accent);
+  background: var(--paper-hover);
+}
+
+.canvasInfoSection {
+  padding: 12px 24px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.canvasInfoRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  transition: background 0.14s ease;
+}
+
+.canvasInfoRow:hover,
+.canvasInfoRow:focus-within {
+  background: var(--paper-hover);
+}
+
+.canvasInfoBracket {
+  font-weight: 700;
+  color: var(--paper-text);
+  font-size: 14px;
+}
+
+.canvasInfoLabelInput {
+  width: 86px;
+  border: none;
+  background: transparent;
+  color: var(--paper-text);
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+  outline: none;
+}
+
+.canvasInfoValInput {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--paper-text);
+  font-size: 14px;
+  outline: none;
+  padding: 2px 6px;
+}
+
+.canvasInfoRowActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  opacity: 0.45;
+  transition: opacity 0.14s ease;
+}
+
+.canvasInfoRow:hover .canvasInfoRowActions,
+.canvasInfoRow:focus-within .canvasInfoRowActions {
+  opacity: 1;
+}
+
+.canvasFooterSection {
+  padding: 16px 24px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.canvasSignatureInput {
+  border: none;
+  background: transparent;
+  color: var(--paper-text);
+  font-size: 14.5px;
+  font-weight: 650;
+  padding: 4px 6px;
+  border-radius: 7px;
+  outline: none;
+}
+
+.canvasSignatureInput:hover,
+.canvasSignatureInput:focus {
+  background: var(--paper-hover);
+}
+
+.canvasDisclaimerBox {
+  padding-top: 14px;
+  border-top: 1px solid var(--paper-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.canvasDisclaimerInput {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--paper-muted);
+  font-size: 11.5px;
+  line-height: 1.65;
+  font-family: inherit;
+  resize: none;
+  outline: none;
+}
+
+.canvasBrandFoot {
+  font-size: 11.5px;
+  color: var(--paper-muted);
+}
+
+/* ── 右侧 304px 极简变量与设置检查器（Inspector） ── */
+
+.canvasInspector {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 110px);
+  border-radius: 16px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+  overflow: hidden;
+}
+
+.inspectorTabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid var(--orbit-border);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.inspectorTabBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  border: none;
+  background: transparent;
+  color: var(--orbit-text-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.inspectorTabBtnActive {
+  color: var(--orbit-text);
+  border-bottom-color: var(--orbit-accent);
+  background: rgba(10, 132, 255, 0.06);
+}
+
+.inspectorScroll {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.syncVarsBanner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(14, 165, 233, 0.14);
+  color: #7dd3fc;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.syncVarsBanner:hover {
+  background: rgba(14, 165, 233, 0.24);
+}
+
+.inspectorHint {
+  font-size: 11.5px;
+  color: var(--orbit-text-muted);
+  line-height: 1.5;
+}
+
+.inspectorHint code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.16);
+}
+
+.accordionList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.accordionItem {
+  border-radius: 10px;
+  border: 1px solid var(--orbit-border);
+  background: rgba(255, 255, 255, 0.02);
+  overflow: hidden;
+}
+
+.accordionItemOpen {
+  border-color: rgba(56, 189, 248, 0.42);
+  background: rgba(14, 165, 233, 0.05);
+}
+
+.accordionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.accordionToggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: var(--orbit-text);
+  text-align: left;
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.accordionTitleWrap {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.accordionLabel {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--orbit-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.accordionKey {
+  font-size: 11px;
+  color: var(--orbit-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.insertQuickBtn {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid var(--orbit-border);
+  background: rgba(10, 132, 255, 0.1);
+  color: var(--orbit-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.insertQuickBtn:hover {
+  background: rgba(10, 132, 255, 0.22);
+}
+
+.accordionBody {
+  padding: 10px;
+  border-top: 1px solid var(--orbit-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.varSwitchPair {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 2px 0;
+}
+
+.accordionFooterActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--orbit-border);
+}
+
+.accordionFooterActions .iconActionBtn {
+  margin-left: 0;
+}
+
+
+/* ── TipTap 连续 WYSIWYG 邮件编辑器、原子变量芯片与极简变量目录 ── */
+
+.canvasBodyGrid {
+  grid-template-columns: minmax(0, 1fr) 276px;
+}
+
+.ttSubjectBox {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.ttSubjectProse {
+  outline: none;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--paper-text);
+  padding: 4px 8px;
+  border-radius: 8px;
+  transition: background 0.14s ease;
+}
+
+.ttSubjectProse:hover,
+.ttSubjectProse:focus {
+  background: var(--paper-hover);
+}
+
+.ttSubjectProse p {
+  margin: 0;
+}
+
+.ttBodyWrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.ttToolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 10px 24px 0;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--paper-border);
+  background: var(--paper-hover);
+}
+
+.ttToolGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ttToolDivider {
+  width: 1px;
+  height: 16px;
+  background: var(--paper-border);
+  margin: 0 2px;
+}
+
+.ttToolBtn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--paper-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.ttToolBtn:hover {
+  background: var(--paper-hover);
+  color: var(--paper-text);
+}
+
+.ttToolBtnActive {
+  background: rgba(56, 189, 248, 0.2);
+  color: #38bdf8;
+}
+
+.canvasPaperLight .ttToolBtnActive {
+  background: rgba(22, 119, 255, 0.14);
+  color: #1677ff;
+}
+
+.ttInsertVarBtn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  background: rgba(14, 165, 233, 0.14);
+  color: #38bdf8;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.canvasPaperLight .ttInsertVarBtn {
+  border-color: rgba(22, 119, 255, 0.35);
+  background: rgba(22, 119, 255, 0.1);
+  color: #1677ff;
+}
+
+.ttInsertVarBtn:hover {
+  background: rgba(14, 165, 233, 0.24);
+}
+
+.ttLinkBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 8px 24px 0;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(14, 165, 233, 0.08);
+}
+
+.ttLinkInput {
+  flex: 1;
+  min-width: 160px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--paper-border);
+  background: transparent;
+  color: var(--paper-text);
+  font-size: 12px;
+  outline: none;
+}
+
+.ttLinkVarBtn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--paper-border);
+  background: var(--paper-hover);
+  color: var(--paper-text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ttLinkConfirmBtn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: none;
+  background: #1677ff;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ttBodyProse {
+  outline: none;
+  padding: 16px 26px 8px;
+  min-height: 220px;
+  font-size: 14.5px;
+  line-height: 1.85;
+  color: var(--paper-text);
+}
+
+.ttBodyProse p {
+  margin: 0 0 14px;
+}
+
+.ttBodyProse p:last-child {
+  margin-bottom: 0;
+}
+
+.ttBodyProse ul,
+.ttBodyProse ol {
+  margin: 0 0 14px;
+  padding-left: 22px;
+}
+
+.ttBodyProse li {
+  margin: 0 0 5px;
+}
+
+.ttBodyProse li p {
+  margin: 0;
+}
+
+.ttBodyProse blockquote {
+  margin: 12px 0;
+  padding: 6px 14px;
+  border-left: 3px solid #38bdf8;
+  color: var(--paper-muted);
+}
+
+.ttBodyProse hr {
+  border: none;
+  border-top: 1px solid var(--paper-border);
+  margin: 16px 0;
+}
+
+.ttBodyProse a {
+  color: #60a5fa;
+  text-decoration: underline;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.canvasPaperLight .ttBodyProse a {
+  color: #1677ff;
+}
+
+.ttBodyProse p.is-editor-empty:first-child::before,
+.ttSubjectProse p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--paper-muted);
+  pointer-events: none;
+  height: 0;
+  font-weight: 400;
+}
+
+/* 原子行内变量芯片（编辑态始终不可拆碎） */
+
+.ttVarWrap {
+  display: inline-block;
+  margin: 0 2px;
+  vertical-align: baseline;
+}
+
+.ttVarChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px 0 6px;
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  color: #7dd3fc;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.65;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.ttVarChip:hover {
+  background: rgba(56, 189, 248, 0.26);
+  border-color: rgba(56, 189, 248, 0.75);
+}
+
+.ttVarChipSelected {
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.55);
+}
+
+.canvasPaperLight .ttVarChip {
+  background: rgba(22, 119, 255, 0.1);
+  border-color: rgba(22, 119, 255, 0.34);
+  color: #1677ff;
+}
+
+.ttVarDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #38bdf8;
+  flex-shrink: 0;
+}
+
+.canvasPaperLight .ttVarDot {
+  background: #1677ff;
+}
+
+/* 光标处变量快选浮层（敲 { 或 / 触发） */
+
+.ttSlashMenu {
+  position: absolute;
+  z-index: 40;
+  width: 248px;
+  border-radius: 12px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface-strong);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+  backdrop-filter: blur(18px);
+}
+
+.ttSlashHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--orbit-border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--orbit-text-muted);
+}
+
+.ttSlashKbd {
+  font-size: 10px;
+  opacity: 0.78;
+}
+
+.ttSlashList {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ttSlashItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--orbit-text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ttSlashItem:hover,
+.ttSlashItemActive {
+  background: rgba(14, 165, 233, 0.16);
+}
+
+.ttSlashItemMain {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 550;
+  min-width: 0;
+}
+
+.ttSlashItemSample {
+  font-size: 11px;
+  color: var(--orbit-text-muted);
+  max-width: 96px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ttSlashEmpty {
+  padding: 12px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--orbit-text-muted);
+}
+
+.ttSlashCreateBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  padding: 8px;
+  border: none;
+  border-top: 1px solid var(--orbit-border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--orbit-accent);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ttSlashCreateBtn:hover {
+  background: rgba(10, 132, 255, 0.12);
+}
+
+/* 右侧 276px 极简变量目录行 */
+
+.varCatalogList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.varCatalogRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--orbit-border);
+  background: rgba(255, 255, 255, 0.02);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.varCatalogRow:hover {
+  border-color: rgba(56, 189, 248, 0.4);
+  background: rgba(14, 165, 233, 0.06);
+}
+
+.varCatalogMain {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.varCatalogTop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.varCatalogLabel {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--orbit-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.varKindMicro {
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  color: var(--orbit-text-muted);
+  background: rgba(148, 163, 184, 0.14);
+  flex-shrink: 0;
+}
+
+.varCatalogSample {
+  font-size: 11px;
+  color: var(--orbit-text-muted);
+  padding-left: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.varCatalogActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.varMicroIconBtn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--orbit-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.varMicroIconBtn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--orbit-text);
+}
+
+.varMicroIconBtn:disabled {
+  opacity: 0.25;
+  cursor: not-allowed;
+}
+
+
+/* ── TipTap 通用块级组件（信息行 mailInfoRow & 行动按钮 mailButton） ── */
+
+.ttInsertActions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ttInsertBlockBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--paper-border);
+  background: transparent;
+  color: var(--paper-text);
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.ttInsertBlockBtn:hover {
+  background: var(--paper-hover);
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.ttInsertActions .ttInsertVarBtn {
+  margin-left: 0;
+}
+
+.ttBlockCard {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: var(--paper-hover);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.ttBlockCard:hover {
+  border-color: var(--paper-border);
+}
+
+.ttBlockCardSelected {
+  border-color: rgba(56, 189, 248, 0.55) !important;
+  background: var(--paper-focus);
+}
+
+.ttDragHandle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 24px;
+  color: var(--paper-muted);
+  cursor: grab;
+  opacity: 0.5;
+  flex-shrink: 0;
+}
+
+.ttBlockCard:hover .ttDragHandle,
+.ttButtonBlock:hover .ttDragHandle {
+  opacity: 1;
+}
+
+.ttInfoBracket {
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--paper-text);
+  user-select: none;
+}
+
+.ttInfoLabelInput {
+  width: 82px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--paper-text);
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+  outline: none;
+  padding: 2px 4px;
+}
+
+.ttInfoLabelInput:focus {
+  background: var(--paper-hover);
+}
+
+.ttInfoValueSlot {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  margin-left: 4px;
+}
+
+.ttInfoChipGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ttInfoSamplePreview {
+  font-size: 12px;
+  color: var(--paper-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ttInfoStaticGroup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ttInfoStaticInput {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--paper-text);
+  font-size: 13.5px;
+  padding: 2px 6px;
+  outline: none;
+}
+
+.ttInfoStaticInput:focus {
+  background: var(--paper-hover);
+}
+
+.ttBindVarTrigger {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px dashed rgba(56, 189, 248, 0.45);
+  background: transparent;
+  color: #38bdf8;
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ttBlockPopover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 45;
+  width: 248px;
+  border-radius: 12px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface-strong);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.44);
+  overflow: hidden;
+}
+
+.ttBlockMicroBtn,
+.ttBlockDeleteBtn {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--paper-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0.55;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.ttBlockCard:hover .ttBlockMicroBtn,
+.ttBlockCard:hover .ttBlockDeleteBtn,
+.ttButtonBlock:hover .ttBlockMicroBtn,
+.ttButtonBlock:hover .ttBlockDeleteBtn {
+  opacity: 1;
+}
+
+.ttBlockMicroBtn:hover {
+  background: var(--paper-hover);
+  color: var(--paper-text);
+}
+
+.ttBlockDeleteBtn:hover {
+  background: rgba(239, 68, 68, 0.14);
+  color: #ef4444;
+}
+
+.ttButtonBlock {
+  margin: 10px 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--paper-hover);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ttButtonBlockMain {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ttButtonPreviewStage {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.ttCtaButton {
+  padding: 8px 18px;
+  border: none;
+  border-radius: 8px;
+  background: #1677ff;
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(22, 119, 255, 0.35);
+}
+
+.ttCtaButton:hover {
+  background: #2563eb;
+}
+
+.ttButtonBlockMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ttButtonConfigBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px dashed var(--paper-border);
+}
+
+
+/* ── 变量选择浮层层级与高对比度实心底色修正（避免透出下层文字） ── */
+
+.ttBlockCardPopoverOpen {
+  z-index: 80;
+}
+
+.ttSlashMenu,
+.ttBlockPopover {
+  background: #1c2230;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #f1f5f9;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.56);
+  backdrop-filter: none;
+}
+
+.ttSlashMenu .ttSlashHeader,
+.ttBlockPopover .ttSlashHeader {
+  color: #94a3b8;
+  border-bottom-color: rgba(148, 163, 184, 0.18);
+  background: #161b26;
+}
+
+.ttSlashMenu .ttSlashItem,
+.ttBlockPopover .ttSlashItem {
+  color: #e2e8f0;
+}
+
+.ttSlashMenu .ttSlashItemSample,
+.ttBlockPopover .ttSlashItemSample {
+  color: #94a3b8;
+}
+
+.ttSlashMenu .ttSlashCreateBtn,
+.ttBlockPopover .ttSlashCreateBtn {
+  background: #161b26;
+  border-top-color: rgba(148, 163, 184, 0.18);
+  color: #38bdf8;
+}
+
+.canvasPaperLight .ttSlashMenu,
+.canvasPaperLight .ttBlockPopover {
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  color: #111827;
+  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.18);
+}
+
+.canvasPaperLight .ttSlashMenu .ttSlashHeader,
+.canvasPaperLight .ttBlockPopover .ttSlashHeader {
+  background: #f8fafc;
+  color: #64748b;
+  border-bottom-color: #e5e7eb;
+}
+
+.canvasPaperLight .ttSlashMenu .ttSlashItem,
+.canvasPaperLight .ttBlockPopover .ttSlashItem {
+  color: #1f2937;
+}
+
+.canvasPaperLight .ttSlashMenu .ttSlashCreateBtn,
+.canvasPaperLight .ttBlockPopover .ttSlashCreateBtn {
+  background: #f8fafc;
+  border-top-color: #e5e7eb;
+  color: #1677ff;
+}
+
+
+/* ── 浅色 / 暗色软件主题自适应修正（画板舞台、分段切换器与按钮） ── */
+
+.canvasScrollStage,
+.previewBodyStage {
+  background: color-mix(in srgb, var(--orbit-text) 4%, transparent);
+}
+
+.previewModeGroup {
+  background: color-mix(in srgb, var(--orbit-text) 7%, transparent);
+  border: 1px solid var(--orbit-border);
+}
+
+.previewModeBtnActive {
+  background: var(--orbit-surface-strong);
+  color: var(--orbit-text);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.schemeToggleBtn {
+  background: var(--orbit-surface);
+  border: 1px solid var(--orbit-border);
+  color: var(--orbit-text-muted);
+}
+
+.schemeToggleBtn:hover {
+  background: var(--orbit-surface-strong);
+  color: var(--orbit-text);
+}
+
+.canvasPaperLight {
+  border-color: rgba(15, 23, 42, 0.08);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+}
+
+.templateHighlightBadge {
+  border: 1px solid color-mix(in srgb, var(--orbit-accent) 42%, transparent);
+  background: color-mix(in srgb, var(--orbit-accent) 12%, transparent);
+  color: var(--orbit-accent);
+}
+
+.templateHighlightBadge:hover {
+  background: color-mix(in srgb, var(--orbit-accent) 20%, transparent);
+  border-color: color-mix(in srgb, var(--orbit-accent) 68%, transparent);
+}
+
+
+/* ── 独立顶置富文本排版工具栏（置于信纸画板外部上方，绝不割裂头封与正文） ── */
+
+.canvasMainCol {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ttDockToolbar {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.ttDockToolbar .ttToolBtn {
+  color: var(--orbit-text-muted);
+}
+
+.ttDockToolbar .ttToolBtn:hover {
+  background: color-mix(in srgb, var(--orbit-text) 8%, transparent);
+  color: var(--orbit-text);
+}
+
+.ttDockToolbar .ttToolBtnActive {
+  background: color-mix(in srgb, var(--orbit-accent) 16%, transparent);
+  color: var(--orbit-accent);
+}
+
+.ttDockToolbar .ttToolDivider {
+  background: var(--orbit-border);
+}
+
+.ttDockToolbar .ttInsertBlockBtn {
+  border-color: var(--orbit-border);
+  color: var(--orbit-text);
+}
+
+.ttDockToolbar .ttInsertBlockBtn:hover {
+  background: color-mix(in srgb, var(--orbit-text) 6%, transparent);
+  border-color: color-mix(in srgb, var(--orbit-accent) 45%, transparent);
+}
+
+.ttDockToolbar .ttInsertVarBtn {
+  border-color: color-mix(in srgb, var(--orbit-accent) 42%, transparent);
+  background: color-mix(in srgb, var(--orbit-accent) 12%, transparent);
+  color: var(--orbit-accent);
+}
+
+.ttDockToolbar .ttInsertVarBtn:hover {
+  background: color-mix(in srgb, var(--orbit-accent) 22%, transparent);
+}
+
+
+/* ── 光标/链接正下方悬浮超链接编辑气泡（飞书文档 / Notion 风格） ── */
+
+.ttLinkPopover {
+  position: absolute;
+  z-index: 90;
+  width: 312px;
+  border-radius: 12px;
+  background: #1c2230;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #f1f5f9;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.54);
+  overflow: hidden;
+}
+
+.canvasPaperLight .ttLinkPopover {
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  color: #111827;
+  box-shadow: 0 16px 38px rgba(15, 23, 42, 0.18);
+}
+
+.ttLinkPopover .ttSlashHeader {
+  background: #161b26;
+  color: #94a3b8;
+  border-bottom-color: rgba(148, 163, 184, 0.18);
+}
+
+.canvasPaperLight .ttLinkPopover .ttSlashHeader {
+  background: #f8fafc;
+  color: #64748b;
+  border-bottom-color: #e5e7eb;
+}
+
+.ttPopoverCloseBtn {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ttPopoverCloseBtn:hover {
+  background: rgba(148, 163, 184, 0.18);
+}
+
+.ttLinkPopoverBody {
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ttLinkField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.canvasPaperLight .ttLinkField {
+  color: #64748b;
+}
+
+.ttLinkPopoverInput {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(0, 0, 0, 0.22);
+  color: #f8fafc;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.ttLinkPopoverInput:focus {
+  border-color: #38bdf8;
+}
+
+.canvasPaperLight .ttLinkPopoverInput {
+  border-color: #d1d5db;
+  background: #f8fafc;
+  color: #111827;
+}
+
+.canvasPaperLight .ttLinkPopoverInput:focus {
+  border-color: #1677ff;
+  background: #ffffff;
+}
+
+.ttLinkVarRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ttLinkVarChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(14, 165, 233, 0.12);
+  color: #7dd3fc;
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.canvasPaperLight .ttLinkVarChip {
+  border-color: rgba(22, 119, 255, 0.3);
+  background: rgba(22, 119, 255, 0.08);
+  color: #1677ff;
+}
+
+.ttLinkVarChipActive {
+  border-color: #38bdf8;
+  background: rgba(14, 165, 233, 0.24);
+}
+
+.ttLinkPopoverFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.ttUnlinkBtn {
+  margin-right: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.1);
+  color: #ef4444;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.ttUnlinkBtn:hover {
+  background: rgba(239, 68, 68, 0.2);
+}
+
+
+/* ── 头封自由取色器与手写 HEX 色彩面板（MailBannerColorPicker） ── */
+
+.canvasBannerCustomBtn {
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.72);
+  background: conic-gradient(#ef4444, #f59e0b, #10b981, #3b82f6, #8b5cf6, #ef4444);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s ease;
+}
+
+.canvasBannerCustomBtn:hover {
+  transform: scale(1.12);
+}
+
+.bannerColorPopover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 95;
+  width: 268px;
+  border-radius: 13px;
+  background: #1c2230;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #f1f5f9;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+  padding: 10px 12px;
+}
+
+.canvasPaperLight .bannerColorPopover {
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  color: #111827;
+  box-shadow: 0 16px 38px rgba(15, 23, 42, 0.18);
+}
+
+.colorPickerPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.colorPickerHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.colorModeTabs {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--orbit-border);
+  background: color-mix(in srgb, var(--orbit-text) 6%, transparent);
+}
+
+.colorModeBtn {
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--orbit-text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.colorModeBtnActive {
+  background: var(--orbit-surface-strong);
+  color: var(--orbit-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.bannerColorPopover .colorModeTabs {
+  border-color: rgba(148, 163, 184, 0.25);
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.canvasPaperLight .bannerColorPopover .colorModeTabs {
+  border-color: #e5e7eb;
+  background: #f1f5f9;
+}
+
+.bannerColorPopover .colorModeBtn {
+  color: #94a3b8;
+}
+
+.bannerColorPopover .colorModeBtnActive {
+  background: #334155;
+  color: #ffffff;
+}
+
+.canvasPaperLight .bannerColorPopover .colorModeBtnActive {
+  background: #ffffff;
+  color: #111827;
+}
+
+.colorInputStack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.colorInputRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.colorInputLabel {
+  width: 42px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--orbit-text-muted);
+  flex-shrink: 0;
+}
+
+.bannerColorPopover .colorInputLabel {
+  color: #94a3b8;
+}
+
+.canvasPaperLight .bannerColorPopover .colorInputLabel {
+  color: #64748b;
+}
+
+.nativeColorInput {
+  width: 30px;
+  height: 28px;
+  padding: 1px;
+  border-radius: 7px;
+  border: 1px solid var(--orbit-border);
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.hexTextInput {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface-strong);
+  color: var(--orbit-text);
+  font-size: 12.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-transform: uppercase;
+  outline: none;
+}
+
+.hexTextInput:focus {
+  border-color: var(--orbit-accent);
+}
+
+.bannerColorPopover .hexTextInput {
+  border-color: rgba(148, 163, 184, 0.28);
+  background: rgba(0, 0, 0, 0.25);
+  color: #f8fafc;
+}
+
+.canvasPaperLight .bannerColorPopover .hexTextInput {
+  border-color: #d1d5db;
+  background: #f8fafc;
+  color: #111827;
+}
+
+.colorPresetRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.colorPresetChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--orbit-border);
+  background: transparent;
+  color: var(--orbit-text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.bannerColorPopover .colorPresetChip {
+  border-color: rgba(148, 163, 184, 0.24);
+  color: #cbd5e1;
+}
+
+.canvasPaperLight .bannerColorPopover .colorPresetChip {
+  border-color: #e5e7eb;
+  color: #475569;
+}
+
+.colorPresetChipActive,
+.bannerColorPopover .colorPresetChipActive,
+.canvasPaperLight .bannerColorPopover .colorPresetChipActive {
+  border-color: var(--orbit-accent);
+  color: var(--orbit-accent);
+  background: color-mix(in srgb, var(--orbit-accent) 14%, transparent);
+  font-weight: 600;
+}
+
+.colorFallbackTip {
+  font-size: 11px;
+  color: var(--orbit-text-muted);
+}
+
+.colorFallbackTip code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+
+/* ── 多色渐变表达式与多色标控件样式 ── */
+
+.bannerColorPopover {
+  width: 304px;
+}
+
+.colorExprField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.colorExprLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--orbit-text-muted);
+}
+
+.bannerColorPopover .colorExprLabel {
+  color: #94a3b8;
+}
+
+.canvasPaperLight .bannerColorPopover .colorExprLabel {
+  color: #64748b;
+}
+
+.colorExprTextarea {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface-strong);
+  color: var(--orbit-text);
+  font-size: 11.5px;
+  line-height: 1.45;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  resize: vertical;
+  outline: none;
+}
+
+.colorExprTextarea:focus {
+  border-color: var(--orbit-accent);
+}
+
+.bannerColorPopover .colorExprTextarea {
+  border-color: rgba(148, 163, 184, 0.28);
+  background: rgba(0, 0, 0, 0.25);
+  color: #f8fafc;
+}
+
+.canvasPaperLight .bannerColorPopover .colorExprTextarea {
+  border-color: #d1d5db;
+  background: #f8fafc;
+  color: #111827;
+}
+
+.colorExprError {
+  font-size: 11px;
+  color: #ef4444;
+}
+
+.colorAngleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.colorAngleGroup {
+  display: inline-flex;
+  gap: 4px;
+  flex: 1;
+}
+
+.colorAngleBtn {
+  flex: 1;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--orbit-border);
+  background: transparent;
+  color: var(--orbit-text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.bannerColorPopover .colorAngleBtn {
+  border-color: rgba(148, 163, 184, 0.25);
+  color: #cbd5e1;
+}
+
+.canvasPaperLight .bannerColorPopover .colorAngleBtn {
+  border-color: #d1d5db;
+  color: #475569;
+}
+
+.colorAngleBtnActive,
+.bannerColorPopover .colorAngleBtnActive,
+.canvasPaperLight .bannerColorPopover .colorAngleBtnActive {
+  border-color: var(--orbit-accent);
+  background: color-mix(in srgb, var(--orbit-accent) 16%, transparent);
+  color: var(--orbit-accent);
+  font-weight: 600;
+}
+
+.colorAddStopBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px dashed var(--orbit-border);
+  background: transparent;
+  color: var(--orbit-accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.colorAddStopBtn:hover {
+  background: color-mix(in srgb, var(--orbit-accent) 10%, transparent);
+}

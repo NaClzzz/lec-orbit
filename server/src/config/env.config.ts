@@ -52,6 +52,8 @@ const RawEnvSchema = z.object({
   LEC_SSO_M2M_CLIENT_SECRET: envStr(''),
   LEC_SSO_M2M_RESOURCE: envStr('https://default.logto.app/api'),
   LEC_ORBIT_API_RESOURCE: envStr(''),
+  /** 可选逗号分隔的线上测试号 sub 或 username，用于兜底识别并隔离测试账号。 */
+  ORBIT_TEST_ACCOUNT_SUBS: envStr(''),
 
   ORBIT_INTERNAL_TOKEN: envStr(''),
   LEC_DOC_INTERNAL_URL: envStr('http://lec-doc.lec-doc-production.svc.cluster.local:3000'),
@@ -109,6 +111,41 @@ const RawEnvSchema = z.object({
   ECONOMY_MAX_ACTIVE_ORDERS_PER_USER: envInt(3, 1, 20),
   ECONOMY_DEFAULT_ACCEPT_TTL_SECONDS: envInt(1800, 60, 7200),
   ECONOMY_DEFAULT_SETTLE_TTL_SECONDS: envInt(14400, 300, 43200),
+
+  // Mail（招新 Offer / 面试通知 / 工作室邮件发件箱配置）
+  MAIL_PROVIDER: z
+    .string()
+    .optional()
+    .transform((v): 'dry-run' | 'smtp' | 'aliyun-dm' => {
+      const normalized = (v ?? '').trim().toLowerCase();
+      if (!normalized) return 'dry-run';
+      if (normalized === 'smtp' || normalized === 'aliyun-dm' || normalized === 'dry-run') {
+        return normalized;
+      }
+      throw new Error(
+        `非法的 MAIL_PROVIDER 配置 "${v}"，仅支持 dry-run / smtp / aliyun-dm`,
+      );
+    }),
+  MAIL_FROM_ADDRESS: envStr('offer@mail.lecspace.top'),
+  MAIL_FROM_NAME: envStr('LEC 乐程软件工作室'),
+  MAIL_REPLY_TO: envStr(''),
+  MAIL_SMTP_HOST: envStr('smtpdm.aliyun.com'),
+  MAIL_SMTP_PORT: envInt(465, 1, 65535),
+  MAIL_SMTP_SECURE: envBool(true),
+  MAIL_SMTP_USER: envStr(''),
+  MAIL_SMTP_PASS: envStr(''),
+  MAIL_ALIYUN_ACCESS_KEY_ID: envStr(''),
+  MAIL_ALIYUN_ACCESS_KEY_SECRET: envStr(''),
+  MAIL_ALIYUN_REGION: envStr('cn-hangzhou'),
+  MAIL_ALIYUN_ENDPOINT: envStr(''),
+  // 留空时自动沿用模板自身的 defaultTag，仅显式配置环境变量时才全局覆写
+  MAIL_ALIYUN_TAG_NAME: envStr(''),
+  MAIL_WORKER_ENABLED: envBool(true),
+  MAIL_WORKER_INTERVAL_MS: envInt(2000, 500, 60000),
+  MAIL_RATE_LIMIT_PER_MINUTE: envInt(60, 1, 600),
+  MAIL_MAX_ATTEMPTS: envInt(5, 1, 20),
+  MAIL_RETRY_BASE_DELAY_SECONDS: envInt(30, 5, 3600),
+  MAIL_STALE_LOCK_SECONDS: envInt(180, 30, 3600),
 });
 
 export interface AppConfig {
@@ -126,6 +163,7 @@ export interface AppConfig {
   ssoM2mClientSecret: string;
   ssoM2mResource: string;
   orbitApiResource: string;
+  testAccountIdentifiers: string[];
 
   internalServiceToken: string;
   lecDocInternalUrl: string;
@@ -185,6 +223,29 @@ export interface AppConfig {
     defaultAcceptTtlSeconds: number;
     defaultSettleTtlSeconds: number;
   };
+
+  mail: {
+    provider: 'dry-run' | 'smtp' | 'aliyun-dm';
+    fromAddress: string;
+    fromName: string;
+    replyTo: string;
+    smtpHost: string;
+    smtpPort: number;
+    smtpSecure: boolean;
+    smtpUser: string;
+    smtpPass: string;
+    aliyunAccessKeyId: string;
+    aliyunAccessKeySecret: string;
+    aliyunRegion: string;
+    aliyunEndpoint: string;
+    aliyunTagName: string;
+    workerEnabled: boolean;
+    workerIntervalMs: number;
+    rateLimitPerMinute: number;
+    maxAttempts: number;
+    retryBaseDelaySeconds: number;
+    staleLockSeconds: number;
+  };
 }
 
 export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -207,6 +268,9 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ssoM2mClientSecret: parsed.LEC_SSO_M2M_CLIENT_SECRET,
     ssoM2mResource: parsed.LEC_SSO_M2M_RESOURCE,
     orbitApiResource: parsed.LEC_ORBIT_API_RESOURCE,
+    testAccountIdentifiers: parsed.ORBIT_TEST_ACCOUNT_SUBS.split(/[,，\s]+/)
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean),
 
     internalServiceToken: parsed.ORBIT_INTERNAL_TOKEN,
     lecDocInternalUrl: parsed.LEC_DOC_INTERNAL_URL.replace(/\/+$/, ''),
@@ -265,6 +329,29 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       maxActiveOrdersPerUser: parsed.ECONOMY_MAX_ACTIVE_ORDERS_PER_USER,
       defaultAcceptTtlSeconds: parsed.ECONOMY_DEFAULT_ACCEPT_TTL_SECONDS,
       defaultSettleTtlSeconds: parsed.ECONOMY_DEFAULT_SETTLE_TTL_SECONDS,
+    },
+
+    mail: {
+      provider: parsed.MAIL_PROVIDER,
+      fromAddress: parsed.MAIL_FROM_ADDRESS,
+      fromName: parsed.MAIL_FROM_NAME,
+      replyTo: parsed.MAIL_REPLY_TO,
+      smtpHost: parsed.MAIL_SMTP_HOST,
+      smtpPort: parsed.MAIL_SMTP_PORT,
+      smtpSecure: parsed.MAIL_SMTP_SECURE,
+      smtpUser: parsed.MAIL_SMTP_USER || parsed.MAIL_FROM_ADDRESS,
+      smtpPass: parsed.MAIL_SMTP_PASS,
+      aliyunAccessKeyId: parsed.MAIL_ALIYUN_ACCESS_KEY_ID,
+      aliyunAccessKeySecret: parsed.MAIL_ALIYUN_ACCESS_KEY_SECRET,
+      aliyunRegion: parsed.MAIL_ALIYUN_REGION,
+      aliyunEndpoint: parsed.MAIL_ALIYUN_ENDPOINT,
+      aliyunTagName: parsed.MAIL_ALIYUN_TAG_NAME,
+      workerEnabled: parsed.MAIL_WORKER_ENABLED,
+      workerIntervalMs: parsed.MAIL_WORKER_INTERVAL_MS,
+      rateLimitPerMinute: parsed.MAIL_RATE_LIMIT_PER_MINUTE,
+      maxAttempts: parsed.MAIL_MAX_ATTEMPTS,
+      retryBaseDelaySeconds: parsed.MAIL_RETRY_BASE_DELAY_SECONDS,
+      staleLockSeconds: parsed.MAIL_STALE_LOCK_SECONDS,
     },
   };
 }

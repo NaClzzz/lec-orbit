@@ -4,7 +4,14 @@
  * - 不打断主窗口当前页面（可一边看打卡/周报/LecDoc，一边在右侧运行小程序）
  * - 支持一键无损切换至「主区全幅」或「独立窗口」（底层复用同一 WebContentsView，零刷新）
  */
-import { useEffect, useLayoutEffect, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type JSX,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   Bug,
   ExternalLink,
@@ -24,17 +31,46 @@ interface Props {
 
 export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
   const setActiveTab = useOrbitStore((s) => s.setActiveTab);
+  const clampSidepanelWidth = (raw: number) => {
+    const sidebarRaw = parseInt(
+      getComputedStyle(document.documentElement).getPropertyValue('--orbit-sidebar-width') || '214',
+      10,
+    );
+    const sidebarW = Number.isFinite(sidebarRaw) ? sidebarRaw : 214;
+    const maxAllowed = Math.max(320, Math.min(640, window.innerWidth - sidebarW - 360 - 24));
+    return Math.min(maxAllowed, Math.max(320, raw));
+  };
+
   const [width, setWidth] = useState<number>(() =>
-    Math.min(640, Math.max(320, app.sidepanelWidth || 400)),
+    clampSidepanelWidth(app.sidepanelWidth || 400),
   );
   const [dragging, setDragging] = useState(false);
+  const draggingRef = useRef(false);
   const viewportRef = useRef<HTMLDivElement>(null);
   const widthRef = useRef(width);
   widthRef.current = width;
+  const lastBoundsRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    setWidth(Math.min(640, Math.max(320, app.sidepanelWidth || 400)));
+    setWidth(clampSidepanelWidth(app.sidepanelWidth || 400));
   }, [app.appId, app.sidepanelWidth]);
+
+  // 窗口缩放到 960px 或侧栏展开/变宽时自动夹紧伴随栏宽度，确保主区始终 >= 360px
+  useEffect(() => {
+    const syncClamp = () => {
+      setWidth((prev) => {
+        const clamped = clampSidepanelWidth(prev);
+        return clamped === prev ? prev : clamped;
+      });
+    };
+    window.addEventListener('resize', syncClamp);
+    window.addEventListener('orbit:sidebar-width-change', syncClamp);
+    return () => {
+      window.removeEventListener('resize', syncClamp);
+      window.removeEventListener('orbit:sidebar-width-change', syncClamp);
+    };
+  }, []);
 
   useLayoutEffect(() => {
     document.documentElement.style.setProperty('--orbit-sidepanel-offset', `${width}px`);
@@ -49,60 +85,133 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
       const el = viewportRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      void orbit.hub.setSidepanelBounds(
-        {
-          x: Math.round(rect.left),
-          y: Math.round(rect.top),
-          width: Math.max(0, Math.round(rect.width)),
-          height: Math.max(0, Math.round(rect.height)),
-        },
-        persistWidth,
-      );
+      const next = {
+        x: Math.round(rect.left),
+        y: Math.round(rect.top),
+        width: Math.max(0, Math.round(rect.width)),
+        height: Math.max(0, Math.round(rect.height)),
+      };
+      const prev = lastBoundsRef.current;
+      if (
+        persistWidth === undefined &&
+        prev &&
+        prev.x === next.x &&
+        prev.y === next.y &&
+        prev.width === next.width &&
+        prev.height === next.height
+      ) {
+        return;
+      }
+      lastBoundsRef.current = next;
+      void orbit.hub.setSidepanelBounds(next, persistWidth);
     };
 
     syncBounds();
-    const observer = new ResizeObserver(() => syncBounds());
+    // 拖拽缩放伴随栏期间原生视图已隐藏，跳过 ResizeObserver 的逐帧冗余 IPC，松手 finish(true) 再同步最终尺寸
+    const observer = new ResizeObserver(() => {
+      if (!draggingRef.current) syncBounds();
+    });
     if (viewportRef.current) observer.observe(viewportRef.current);
-    const onResize = () => syncBounds();
+    const onResize = () => {
+      if (!draggingRef.current) syncBounds();
+    };
     window.addEventListener('resize', onResize);
 
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', onResize);
+      lastBoundsRef.current = null;
       void orbit.hub.setSidepanelBounds({ x: 0, y: 0, width: 0, height: 0 });
     };
   }, [app.appId]);
 
-  const handleResizeStart = (e: ReactMouseEvent) => {
+  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
+  const popOverlay = useOrbitStore((s) => s.popOverlay);
+
+  // 组件卸载时兜底收口正在进行的拖拽，绝不泄漏 activeOverlayCount / cursor / userSelect
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+      activeDragCleanupRef.current = null;
+    };
+  }, []);
+
+  const handleResizeStart = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
     e.preventDefault();
+    activeDragCleanupRef.current?.();
+
+    const handleEl = e.currentTarget;
+    const pointerId = e.pointerId;
     const startX = e.clientX;
     const startW = widthRef.current;
+    handleEl.setPointerCapture?.(pointerId);
+    draggingRef.current = true;
     setDragging(true);
+    // 拖拽期间临时隐藏原生 WebContentsView，避免鼠标进入子视图上方松手后丢失事件锁死拖拽态
+    pushOverlay();
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
 
-    const onMove = (ev: MouseEvent) => {
-      const next = Math.min(640, Math.max(320, startW + (startX - ev.clientX)));
-      setWidth(next);
-    };
-    const onUp = () => {
+    let finished = false;
+    const finish = ({ persist, unmounting }: { persist: boolean; unmounting: boolean }) => {
+      if (finished) return;
+      finished = true;
+      activeDragCleanupRef.current = null;
+      try {
+        if (handleEl.hasPointerCapture?.(pointerId)) {
+          handleEl.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // 忽略已卸载元素异常
+      }
+      draggingRef.current = false;
       setDragging(false);
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      const el = viewportRef.current;
-      if (el) {
-        const rect = el.getBoundingClientRect();
-        void getOrbitClient().hub.setSidepanelBounds(
-          {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
+      handleEl.removeEventListener('lostpointercapture', onCancel);
+      // 除组件卸载外（含 onUp 与 blur/pointercancel/lostpointercapture），均先同步最新 bounds 再 popOverlay 恢复原生视图，彻底杜绝外壳与 WebContentsView 错位
+      if (!unmounting) {
+        const el = viewportRef.current;
+        if (el) {
+          const rect = el.getBoundingClientRect();
+          const next = {
             x: Math.round(rect.left),
             y: Math.round(rect.top),
             width: Math.max(0, Math.round(rect.width)),
             height: Math.max(0, Math.round(rect.height)),
-          },
-          Math.round(widthRef.current),
-        );
+          };
+          lastBoundsRef.current = next;
+          void getOrbitClient().hub.setSidepanelBounds(
+            next,
+            persist ? Math.round(widthRef.current) : undefined,
+          );
+        }
       }
+      popOverlay();
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const next = clampSidepanelWidth(startW + (startX - ev.clientX));
+      setWidth(next);
+    };
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      finish({ persist: true, unmounting: false });
+    };
+    const onCancel = () => finish({ persist: false, unmounting: false });
+
+    activeDragCleanupRef.current = () => finish({ persist: false, unmounting: true });
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onCancel);
+    handleEl.addEventListener('lostpointercapture', onCancel);
   };
 
   const canWorkspace = app.supportedModes.includes('workspace');
@@ -116,7 +225,7 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
     >
       <div
         className={styles.resizeHandle}
-        onMouseDown={handleResizeStart}
+        onPointerDown={handleResizeStart}
         title="拖拽调整右侧栏宽度"
       />
 

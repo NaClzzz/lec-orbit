@@ -7,7 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 import { APP_CONFIG, type AppConfig } from '../../config/env.config.js';
 import { PunchUserEntity } from './entities/punch-core.entities.js';
 import {
@@ -61,7 +61,7 @@ export class PunchUsersService {
 
   listTeamMembers(teamId: string) {
     return this.userRepo.find({
-      where: { teamId },
+      where: { teamId, status: Not('test') },
       order: { enrollYear: 'DESC', displayName: 'ASC' },
     });
   }
@@ -152,7 +152,12 @@ export class PunchUsersService {
       user.enrollYear = input.enrollYear;
     }
     if (input.role !== undefined) user.role = input.role;
-    if (input.status !== undefined) user.status = input.status;
+    if (input.status !== undefined) {
+      if (user.status === 'test') {
+        throw new ForbiddenException('受控测试账号的隔离状态不可通过后台手动更改');
+      }
+      user.status = input.status;
+    }
 
     user.updatedAt = new Date();
     await this.userRepo.save(user);

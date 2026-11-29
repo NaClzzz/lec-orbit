@@ -64,14 +64,19 @@ export type OrbitNavTab =
   | 'blogs'
   | 'hub'
   | 'inbox'
+  | 'captain-admin'
   | 'products'
   | 'settings';
+
+export type CaptainAdminSection = 'mail' | 'wifi' | 'duty';
 
 export type GrowthSegment = 'calendar' | 'titles' | 'assessment' | 'report';
 
 interface OrbitStoreState {
   ready: boolean;
   activeTab: OrbitNavTab;
+  /** 队长管理二级子页：为 null 时展示一级平铺入口卡片，选中后切换为顶部二级导航工作区。 */
+  captainAdminSection: CaptainAdminSection | null;
   growthSegment: GrowthSegment;
   config: OrbitConfig;
   auth: AuthState;
@@ -135,6 +140,7 @@ interface OrbitStoreState {
 
   bootstrap: () => Promise<void>;
   setActiveTab: (tab: OrbitNavTab) => void;
+  setCaptainAdminSection: (section: CaptainAdminSection | null) => void;
   setGrowthSegment: (segment: GrowthSegment) => void;
   openTitleCabinet: () => void;
   setAuthState: (auth: AuthState) => void;
@@ -219,6 +225,7 @@ function syncOverlayWithMain(state: {
 export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   ready: false,
   activeTab: 'punch-today',
+  captainAdminSection: null,
   growthSegment: 'calendar',
   config: OrbitConfigSchema.parse({}),
   auth: initialAuth,
@@ -371,6 +378,8 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   },
 
   setGrowthSegment: (growthSegment) => set({ growthSegment }),
+
+  setCaptainAdminSection: (captainAdminSection) => set({ captainAdminSection }),
 
   openTitleCabinet: () => {
     set({ growthSegment: 'titles' });

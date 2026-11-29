@@ -46,6 +46,10 @@ export class OrbitMemberEntity {
   @Column({ name: 'is_active', type: 'boolean', default: true })
   isActive: boolean;
 
+  /** 是否为受控测试账号：为 true 时强制 is_active=false，不计入正式花名册与公告统计。 */
+  @Column({ name: 'is_test_account', type: 'boolean', default: false })
+  isTestAccount: boolean;
+
   @Column({ name: 'updated_at', type: 'timestamptz' })
   updatedAt: Date;
 }
