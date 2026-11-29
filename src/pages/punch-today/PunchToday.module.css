@@ -994,13 +994,28 @@
 
 .myRankFooter {
   flex-shrink: 0;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-top: 8px;
+  padding: 8px 6px 2px;
+  border: none;
   border-top: 1px solid var(--orbit-border);
+  border-radius: 0 0 8px 8px;
+  background: transparent;
   font-size: 12px;
   color: var(--orbit-text-muted);
+  cursor: pointer;
+  transition: color 120ms ease, background 120ms ease;
+}
+
+.myRankFooter:hover:not(:disabled) {
+  color: var(--orbit-accent);
+  background: rgba(10, 132, 255, 0.06);
+}
+
+.myRankFooter:disabled {
+  cursor: default;
 }
 
 /* ───────────────────────────────────────────────────────────────────────────

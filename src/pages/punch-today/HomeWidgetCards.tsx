@@ -3,7 +3,7 @@
  * 每个小组件均感知自身当前在网格中的占位 `(w, h)`，自动在紧凑 / 标准 / 宽大密度间切换排版，
  * 列表类小组件内部采用局部滚动，确保外层首页画布零离屏滚动。
  */
-import { lazy, Suspense, useMemo, type JSX, type MouseEvent as ReactMouseEvent } from 'react';
+import { lazy, Suspense, useMemo, useRef, type JSX, type MouseEvent as ReactMouseEvent } from 'react';
 import { Avatar, Button, Switch, Tag } from '@lec-space/liquidglass';
 import { Clock3, Flame, Trophy, Users } from '@lec-space/icons';
 import {
@@ -625,23 +625,34 @@ function TodayAgendaWidget({ ctx }: WidgetProps): JSX.Element {
 }
 
 function WeeklyRankingWidget({ ctx }: WidgetProps): JSX.Element {
-  const topList = ctx.teamRanking.slice(0, 6);
+  // 不做固定条数截断：根据卡片高度自然铺满，超出区域支持内部平滑滚动查看完整榜单
+  const rankingList = ctx.teamRanking;
+  const myRowRef = useRef<HTMLDivElement | null>(null);
+
   const myEntry = useMemo(() => {
     if (!ctx.currentSubject && !ctx.currentUsername) return null;
-    const idx = ctx.teamRanking.findIndex(
+    const idx = rankingList.findIndex(
       (item) =>
         (ctx.currentSubject && item.userId === ctx.currentSubject) ||
         (ctx.currentUsername && item.username === ctx.currentUsername),
     );
     if (idx < 0) return null;
-    return { item: ctx.teamRanking[idx]!, rank: ctx.teamRanking[idx]!.rank ?? idx + 1 };
-  }, [ctx.teamRanking, ctx.currentSubject, ctx.currentUsername]);
+    return { item: rankingList[idx]!, rank: rankingList[idx]!.rank ?? idx + 1 };
+  }, [rankingList, ctx.currentSubject, ctx.currentUsername]);
+
+  const handleLocateMe = () => {
+    if (ctx.editMode) return;
+    myRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
 
   return (
     <div className={styles.widgetFill}>
       <div className={styles.widgetHeaderRow}>
         <span className={styles.widgetTitle}>
           <Crown size={15} className={styles.accentIcon} /> 本周专注排行
+          {rankingList.length > 0 && (
+            <span className={styles.countPill}>{rankingList.length}</span>
+          )}
         </span>
         <button
           type="button"
@@ -654,7 +665,7 @@ function WeeklyRankingWidget({ ctx }: WidgetProps): JSX.Element {
       </div>
 
       <div className={styles.widgetScrollArea}>
-        {topList.length === 0 ? (
+        {rankingList.length === 0 ? (
           <div className={styles.compactEmpty}>
             <Crown size={20} className={styles.compactEmptyIcon} />
             <div>
@@ -666,7 +677,7 @@ function WeeklyRankingWidget({ ctx }: WidgetProps): JSX.Element {
           </div>
         ) : (
           <div className={styles.listStack}>
-            {topList.map((member, index) => {
+            {rankingList.map((member, index) => {
               const rank = member.rank ?? index + 1;
               const isMe =
                 (ctx.currentSubject && member.userId === ctx.currentSubject) ||
@@ -674,6 +685,7 @@ function WeeklyRankingWidget({ ctx }: WidgetProps): JSX.Element {
               return (
                 <div
                   key={member.userId}
+                  ref={isMe ? myRowRef : undefined}
                   className={`${styles.rankRow} ${isMe ? styles.rankRowMe : ''}`}
                 >
                   <span
@@ -705,11 +717,17 @@ function WeeklyRankingWidget({ ctx }: WidgetProps): JSX.Element {
         )}
       </div>
 
-      {myEntry && myEntry.rank > 6 && (
-        <div className={styles.myRankFooter}>
+      {myEntry && (
+        <button
+          type="button"
+          className={styles.myRankFooter}
+          disabled={ctx.editMode}
+          title="点击定位到我的排名"
+          onClick={handleLocateMe}
+        >
           <span>我的排名：第 {myEntry.rank} 名</span>
           <strong>{formatReadableDuration(myEntry.item.totalDurationSeconds)}</strong>
-        </div>
+        </button>
       )}
     </div>
   );
