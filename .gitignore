@@ -9,3 +9,6 @@ server/*.exe
 *.log
 .DS_Store
 .tokpulse/
+.codegraph/
+.cortexkit/
+.slim/
