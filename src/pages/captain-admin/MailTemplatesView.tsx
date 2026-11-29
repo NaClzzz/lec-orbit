@@ -63,15 +63,22 @@ export function MailTemplatesView({
   onDeleteOrResetTemplate,
 }: MailTemplatesViewProps): JSX.Element {
   const [creatingNew, setCreatingNew] = useState(false);
-  const [draft, setDraft] = useState<SaveMailTemplatePayload>(() => createBlankTemplateDraft());
+  // 首帧挂载即按外部传入的 editingCode 同步初始化草稿，避免 TipTap 以空白草稿初始化后覆写原模板
+  const [draft, setDraft] = useState<SaveMailTemplatePayload>(() => {
+    const initial = editingCode ? templates.find((t) => t.code === editingCode) : undefined;
+    return initial ? toDraftFromTemplate(initial) : createBlankTemplateDraft();
+  });
+  const [draftSyncVersion, setDraftSyncVersion] = useState(0);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<MailTemplateDefinition | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [selectedListCode, setSelectedListCode] = useState<string>(
-    () => templates[0]?.code ?? 'recruit-offer',
+    () => editingCode || templates[0]?.code || 'recruit-offer',
   );
 
-  const lastEditingKeyRef = useRef<string | null>(null);
+  const lastEditingKeyRef = useRef<string | null>(
+    editingCode && templates.some((t) => t.code === editingCode) ? editingCode : null,
+  );
 
   const selectedListTemplate = useMemo(
     () => templates.find((t) => t.code === selectedListCode) ?? templates[0] ?? null,
@@ -97,6 +104,7 @@ export function MailTemplatesView({
       lastEditingKeyRef.current = editingCode;
       setCreatingNew(false);
       setDraft(toDraftFromTemplate(activeEditingTemplate));
+      setDraftSyncVersion((v) => v + 1);
     } else if (!editingCode && !creatingNew && lastEditingKeyRef.current !== null) {
       lastEditingKeyRef.current = null;
     }
@@ -249,9 +257,12 @@ export function MailTemplatesView({
   };
 
   // ── 视图 B：沉浸式所见即所得邮件画板编辑器 ──
-  if (isEditorOpen) {
+  const draftReadyForEditing =
+    creatingNew || (Boolean(activeEditingTemplate) && lastEditingKeyRef.current === editingCode);
+  if (isEditorOpen && draftReadyForEditing) {
     return (
       <MailCanvasEditor
+        key={`${creatingNew ? 'new' : activeEditingTemplate?.code ?? 'empty'}:${draftSyncVersion}`}
         creatingNew={creatingNew}
         editingTemplate={activeEditingTemplate}
         draft={draft}

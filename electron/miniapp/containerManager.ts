@@ -1620,6 +1620,10 @@ export class MiniAppContainerManager {
     }
 
     win.contentView.addChildView(inst.view);
+    // 独立窗口为直角铺满，重置圆角为 0 防止沿用嵌入态残留圆角
+    if (typeof inst.view.setBorderRadius === 'function') {
+      inst.view.setBorderRadius(0);
+    }
     inst.view.setVisible(true);
     syncStandaloneViewBounds();
 
@@ -1667,11 +1671,22 @@ export class MiniAppContainerManager {
         if (!alreadyAttached) {
           mainWin.contentView.addChildView(inst.view);
         }
+        // 工坊主区与右侧伴随栏顶部均紧贴直边顶栏，若加四角统一圆角会在顶栏下方出现 13px 三角露缝，故保持直角 0
         if (typeof inst.view.setBorderRadius === 'function') {
-          inst.view.setBorderRadius(13);
+          inst.view.setBorderRadius(0);
         }
         inst.view.setVisible(true);
-        inst.view.setBounds(targetBounds);
+        const curBounds =
+          typeof inst.view.getBounds === 'function' ? inst.view.getBounds() : null;
+        if (
+          !curBounds ||
+          curBounds.x !== targetBounds.x ||
+          curBounds.y !== targetBounds.y ||
+          curBounds.width !== targetBounds.width ||
+          curBounds.height !== targetBounds.height
+        ) {
+          inst.view.setBounds(targetBounds);
+        }
       } else {
         inst.view.setVisible(false);
         if (alreadyAttached) {

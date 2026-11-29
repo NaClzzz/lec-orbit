@@ -62,6 +62,8 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
 
   useEffect(() => {
     if (lastEmittedRef.current !== null && value === lastEmittedRef.current) {
+      // 命中一次受控回流即重置，防止后续外部改回同值时误跳过同步
+      lastEmittedRef.current = null;
       return;
     }
     const p = resolveMailBannerPaint(value);
@@ -124,6 +126,11 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
     }
     if (isValidBannerThemeValue(trimmed)) {
       setExprError(null);
+      const parsed = resolveMailBannerPaint(trimmed);
+      if (parsed.stops.length >= 2) {
+        setStops(parsed.stops);
+      }
+      setAngle(parsed.angle);
       emitChange(trimmed);
     } else {
       setExprError('支持 linear-gradient(...)、radial-gradient(...) 或多个 #HEX 逗号分隔');

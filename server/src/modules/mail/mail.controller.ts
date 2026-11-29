@@ -90,15 +90,19 @@ const SaveTemplateSchema = z.object({
   variables: z.array(VariableDefSchema).max(30).default([]),
 });
 
-const MailVarsSchema = z
+export const MailVarsSchema = z
   .record(z.string().max(64, '变量键名最长 64 字符'), z.unknown())
   .refine((obj) => Object.keys(obj).length <= 60, '单封邮件最多允许 60 个模板变量')
   .refine(
     (obj) =>
       Object.values(obj).every((v) => {
         if (v === null || v === undefined) return true;
-        const text = typeof v === 'string' ? v : String(v);
-        return text.length <= 4000;
+        try {
+          const text = typeof v === 'string' ? v : JSON.stringify(v);
+          return typeof text === 'string' && text.length <= 4000;
+        } catch {
+          return false;
+        }
       }),
     '单个模板变量值长度不能超过 4000 字符',
   )

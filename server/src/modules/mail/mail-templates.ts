@@ -89,7 +89,7 @@ function extractColorsFromExpression(expr: string): string[] {
 export function isValidBannerThemeValue(theme: string): boolean {
   const trimmed = (theme ?? '').trim();
   if (!trimmed || trimmed.length > 256) return false;
-  if (trimmed in MAIL_BANNER_THEMES) return true;
+  if (Object.prototype.hasOwnProperty.call(MAIL_BANNER_THEMES, trimmed)) return true;
   if (HEX_COLOR_RE.test(trimmed)) return true;
 
   // 多色 HEX 简写：如 #18c8c5,#1677ff,#3556d4（2~8 色）
@@ -120,7 +120,7 @@ export function resolveMailBannerPaint(theme: string): {
   gradientCss?: string;
 } {
   const trimmed = (theme ?? '').trim();
-  if (trimmed in MAIL_BANNER_THEMES) {
+  if (Object.prototype.hasOwnProperty.call(MAIL_BANNER_THEMES, trimmed)) {
     const preset = MAIL_BANNER_THEMES[trimmed as MailPresetBannerTheme];
     return { fallbackColor: preset.fallbackColor, gradientCss: preset.css };
   }
@@ -198,16 +198,18 @@ function trySafeHttpUrl(url: string): string {
   }
 }
 
+const FORBIDDEN_VAR_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function normalizeStringValue(raw: unknown): string {
   if (raw === null || raw === undefined) return '';
   if (Array.isArray(raw)) {
     return raw
-      .map((item) => String(item ?? '').trim())
+      .map((item) => String(item ?? '').replace(/\u0000/g, '').trim())
       .filter(Boolean)
       .join('\n\n');
   }
   if (typeof raw === 'boolean') return raw ? 'true' : 'false';
-  return String(raw).trim();
+  return String(raw).replace(/\u0000/g, '').trim();
 }
 
 /** 构造完整的模板描述符，自动派生 requiredFields / optionalFields / sampleVars 供前后端兼容复用。 */
@@ -599,7 +601,10 @@ export function getDefaultTagForTemplate(templateId: string): string {
  * 从最内层循环展开，支持简单单层嵌套（如 confirmUrl 内嵌套 deadline）。
  */
 function readVar(values: Record<string, string>, key: string): string {
-  return Object.prototype.hasOwnProperty.call(values, key) ? (values[key] ?? '') : '';
+  if (FORBIDDEN_VAR_KEYS.has(key)) return '';
+  return Object.prototype.hasOwnProperty.call(values, key)
+    ? (values[key] ?? '').replace(/\u0000/g, '')
+    : '';
 }
 
 function resolveConditionalBlocks(
@@ -607,8 +612,9 @@ function resolveConditionalBlocks(
   values: Record<string, string>,
 ): string {
   let output = template;
-  const ifRegex = /\{\{#if\s+([a-zA-Z0-9_]+)\}\}([\s\S]*?)\{\{\/if\}\}/g;
-  const unlessRegex = /\{\{#unless\s+([a-zA-Z0-9_]+)\}\}([\s\S]*?)\{\{\/unless\}\}/g;
+  // 使用负向前瞻从最内层向最外层展开，防止嵌套 {{#if}} 跨块错配
+  const ifRegex = /\{\{#if\s+([a-zA-Z0-9_]+)\}\}((?:(?!\{\{#(?:if|unless)\b)[\s\S])*?)\{\{\/if\}\}/g;
+  const unlessRegex = /\{\{#unless\s+([a-zA-Z0-9_]+)\}\}((?:(?!\{\{#(?:if|unless)\b)[\s\S])*?)\{\{\/unless\}\}/g;
 
   for (let pass = 0; pass < 4; pass += 1) {
     let changed = false;
@@ -766,7 +772,8 @@ function readAttr(attrs: string, name: string): string {
  * 仅放行邮件安全白名单标签与对齐样式，支持 info-row 与 button 通用块组件，剥离脚本与事件属性。
  */
 function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>): string {
-  // 先剔除输入自带的 NUL 字符，阻断伪造 \u0000MAILBLK_*\u0000 内部占位符注入
+  // 先剔除输入自带的 NUL 字符，并用本次调用专属随机令牌前缀生成占位符，单遍还原彻底阻断占位符伪造注入
+  const nonce = Math.random().toString(36).slice(2, 10);
   let html = resolveConditionalBlocks(rawHtml.replace(/\u0000/g, ''), values);
   html = html.replace(/<(script|style|iframe|object|embed|form)\b[\s\S]*?<\/\1>/gi, '');
 
@@ -803,7 +810,7 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
         }
       }
 
-      const token = `\u0000MAILBLK_${blockPlaceholders.length}\u0000`;
+      const token = `\u0000MAILBLK_${nonce}_${blockPlaceholders.length}\u0000`;
       blockPlaceholders.push(rendered);
       return token;
     },
@@ -813,7 +820,7 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
   html = html.replace(
     /<span\b[^>]*data-mail-var=["']([a-zA-Z0-9_]+)["'][^>]*>[\s\S]*?<\/span>/gi,
     (_m, key: string) => {
-      const token = `\u0000MAILVAR_${varPlaceholders.length}\u0000`;
+      const token = `\u0000MAILVAR_${nonce}_${varPlaceholders.length}\u0000`;
       varPlaceholders.push(escapeHtml(readVar(values, key)));
       return token;
     },
@@ -861,7 +868,7 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
       const rawHref = decodeBasicHtmlEntities(hrefMatch?.[1] ?? hrefMatch?.[2] ?? '');
       const resolvedHref = rawHref.replace(
         /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g,
-        (_m, key: string) => values[key] ?? '',
+        (_m, key: string) => readVar(values, key),
       );
       const safeHref = trySafeHttpUrl(resolvedHref);
       if (safeHref) {
@@ -913,10 +920,12 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
     }
   }
 
-  return out
-    .join('')
-    .replace(/\u0000MAILVAR_(\d+)\u0000/g, (_m, idxStr: string) => varPlaceholders[Number(idxStr)] ?? '')
-    .replace(/\u0000MAILBLK_(\d+)\u0000/g, (_m, idxStr: string) => blockPlaceholders[Number(idxStr)] ?? '');
+  // 单遍还原变量与块占位符，避免第一遍插值产物伪造第二遍的占位令牌
+  const restoreRegex = new RegExp(`\\u0000MAIL(VAR|BLK)_${nonce}_(\\d+)\\u0000`, 'g');
+  return out.join('').replace(restoreRegex, (_m, kind: string, idxStr: string) => {
+    const idx = Number(idxStr);
+    return kind === 'VAR' ? (varPlaceholders[idx] ?? '') : (blockPlaceholders[idx] ?? '');
+  });
 }
 
 function richHtmlToPlainText(renderedHtml: string): string {
@@ -949,12 +958,13 @@ export function renderDynamicMailTemplate(
     inputVars.body = normalizeStringValue(inputVars.paragraphs);
   }
 
-  // 使用无原型对象存储变量值，杜绝 {{constructor}} / {{#if toString}} 访问 Object.prototype
+  // 使用无原型对象存储变量值，杜绝 {{constructor}} / {{#if toString}} / __proto__ 污染
   const values: Record<string, string> = Object.create(null) as Record<string, string>;
-  const normalizedVars: Record<string, unknown> = {};
+  const normalizedVars: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
 
   for (const def of template.variables) {
-    const raw = inputVars[def.key];
+    if (FORBIDDEN_VAR_KEYS.has(def.key)) continue;
+    const raw = Object.prototype.hasOwnProperty.call(inputVars, def.key) ? inputVars[def.key] : undefined;
     if (def.kind === 'boolean') {
       const boolVal =
         typeof raw === 'boolean'

@@ -174,8 +174,13 @@ export function PunchTodayPage(): JSX.Element {
     setDrawerOpen(false);
     setDragState(null);
     setSelectedMember(null);
+    setProfileSeed(null);
     setPopoverPos(null);
   }, [storageKey]);
+
+  const handleCloseDrawer = useCallback(() => {
+    setDrawerOpen(false);
+  }, []);
 
   // 监听主画布真实尺寸，随软件窗口大小动态计算网格规格 (cols × rows)
   const boardRef = useRef<HTMLDivElement | null>(null);
@@ -534,6 +539,12 @@ export function PunchTodayPage(): JSX.Element {
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+        latestEvent = e;
+        flushPointerMove();
+      }
       const cur = dragStateRef.current;
       if (!cur || e.pointerId !== cur.pointerId) return;
 
@@ -960,25 +971,28 @@ export function PunchTodayPage(): JSX.Element {
                     </div>
 
                     <div className={styles.widgetEditRight} data-widget-control="true">
-                      <div className={styles.sizePresetGroup}>
-                        {def.sizePresets
-                          .filter((p) => p.w <= gridMetrics.cols)
-                          .map((preset) => {
-                            const active = item.w === preset.w && item.h === preset.h;
-                            return (
-                              <button
-                                key={`${preset.w}x${preset.h}`}
-                                type="button"
-                                className={`${styles.sizePresetBtn} ${
-                                  active ? styles.sizePresetBtnActive : ''
-                                }`}
-                                onClick={() => handleQuickResize(item.id, preset.w, preset.h)}
-                              >
-                                {preset.w}×{preset.h}
-                              </button>
-                            );
-                          })}
-                      </div>
+                      {/* 1×1 窄卡片隐藏多档位尺寸按钮，保留标题与删除键，防止窄编辑顶栏拥挤裁切 */}
+                      {item.w > 1 && (
+                        <div className={styles.sizePresetGroup}>
+                          {def.sizePresets
+                            .filter((p) => p.w <= gridMetrics.cols)
+                            .map((preset) => {
+                              const active = item.w === preset.w && item.h === preset.h;
+                              return (
+                                <button
+                                  key={`${preset.w}x${preset.h}`}
+                                  type="button"
+                                  className={`${styles.sizePresetBtn} ${
+                                    active ? styles.sizePresetBtnActive : ''
+                                  }`}
+                                  onClick={() => handleQuickResize(item.id, preset.w, preset.h)}
+                                >
+                                  {preset.w}×{preset.h}
+                                </button>
+                              );
+                            })}
+                        </div>
+                      )}
 
                       {!def.required && (
                         <button
@@ -1019,7 +1033,7 @@ export function PunchTodayPage(): JSX.Element {
         activeWidgetIds={activeWidgetIds}
         cols={gridMetrics.cols}
         rows={resolvedLayout.effectiveRows}
-        onClose={() => setDrawerOpen(false)}
+        onClose={handleCloseDrawer}
         onAddWidget={handleAddWidget}
         onApplyPreset={handleApplyPreset}
       />

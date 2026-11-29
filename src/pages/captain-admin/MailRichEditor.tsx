@@ -244,6 +244,16 @@ export const MailSubjectChipEditor = forwardRef<MailEditorHandle, MailSubjectChi
 
     const listenersRef = useRef<Set<() => void>>(new Set());
     const versionRef = useRef(0);
+    const blurTimerRef = useRef<number | null>(null);
+
+    useEffect(() => {
+      return () => {
+        if (blurTimerRef.current !== null) {
+          window.clearTimeout(blurTimerRef.current);
+          blurTimerRef.current = null;
+        }
+      };
+    }, []);
 
     const varExt = useMemo(
       () =>
@@ -293,7 +303,11 @@ export const MailSubjectChipEditor = forwardRef<MailEditorHandle, MailSubjectChi
           if (curSlash.open) {
             const q = curSlash.query.trim().toLowerCase();
             const list = variablesRef.current.filter(
-              (v) => !q || v.label.toLowerCase().includes(q) || v.key.toLowerCase().includes(q),
+              (v) =>
+                !q ||
+                v.label.toLowerCase().includes(q) ||
+                v.key.toLowerCase().includes(q) ||
+                v.sample.toLowerCase().includes(q),
             );
             if (event.key === 'ArrowDown') {
               event.preventDefault();
@@ -340,7 +354,11 @@ export const MailSubjectChipEditor = forwardRef<MailEditorHandle, MailSubjectChi
         onFocusEditor();
       },
       onBlur: () => {
-        setTimeout(() => setSlash(CLOSED_SLASH), 120);
+        if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
+        blurTimerRef.current = window.setTimeout(() => {
+          blurTimerRef.current = null;
+          setSlash(CLOSED_SLASH);
+        }, 120);
       },
       onUpdate: ({ editor: ed }) => {
         onChange(editorHtmlToSubjectTemplate(ed.getHTML()));
@@ -503,6 +521,16 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
 
     const bodyListenersRef = useRef<Set<() => void>>(new Set());
     const bodyVersionRef = useRef(0);
+    const bodyBlurTimerRef = useRef<number | null>(null);
+
+    useEffect(() => {
+      return () => {
+        if (bodyBlurTimerRef.current !== null) {
+          window.clearTimeout(bodyBlurTimerRef.current);
+          bodyBlurTimerRef.current = null;
+        }
+      };
+    }, []);
 
     const { varExt, infoRowExt, buttonExt } = useMemo(() => {
       const bridge = {
@@ -656,7 +684,11 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
         onEditorStateTick?.();
       },
       onBlur: () => {
-        setTimeout(() => setSlash(CLOSED_SLASH), 140);
+        if (bodyBlurTimerRef.current !== null) window.clearTimeout(bodyBlurTimerRef.current);
+        bodyBlurTimerRef.current = window.setTimeout(() => {
+          bodyBlurTimerRef.current = null;
+          setSlash(CLOSED_SLASH);
+        }, 140);
       },
       onUpdate: ({ editor: ed }) => {
         onChange(ed.getHTML());

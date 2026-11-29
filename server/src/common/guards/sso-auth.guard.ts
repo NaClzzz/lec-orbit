@@ -35,6 +35,14 @@ export class SsoAuthGuard implements CanActivate {
       throw new ForbiddenException('仅限工作室正式成员访问');
     }
 
+    // 合并数据库中的 is_test_account 标记（带 30s 缓存），防止旧 JWT 或未带 custom_data 的令牌绕过单向隔离
+    if (!user.isTestAccount && this.rosterService) {
+      const dbIsTest = await this.rosterService.isUserTestAccount(user.userId).catch(() => false);
+      if (dbIsTest) {
+        user.isTestAccount = true;
+      }
+    }
+
     req[ORBIT_AUTH_USER_KEY] = user;
     if (this.rosterService) {
       void this.rosterService.upsertFromAuth(user).catch(() => undefined);

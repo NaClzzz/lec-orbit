@@ -14,6 +14,7 @@ import {
   deleteOrResetLocalTemplateFallback,
   listLocalDraftTemplates,
   loadLocalTemplatesFallback,
+  removeLocalDraftTemplate,
   saveLocalTemplateFallback,
   SYSTEM_MAIL_TEMPLATES,
   type MailTemplateDefinition,
@@ -129,8 +130,23 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
 
   const handleMigrateLocalDrafts = async () => {
     if (pendingLocalDrafts.length === 0 || migratingDrafts) return;
+    const remoteCodes = new Set(templates.map((t) => t.code));
+    const conflicting = pendingLocalDrafts.filter((d) => remoteCodes.has(d.code));
+    if (conflicting.length > 0) {
+      const names = conflicting.map((d) => `「${d.name}」(${d.code})`).join('、');
+      if (
+        !window.confirm(
+          `以下本地草稿在云端已存在同名模板：${names}。\n继续同步将会覆盖云端版本，确定要继续吗？`,
+        )
+      ) {
+        return;
+      }
+    }
+
     setMigratingDrafts(true);
     let synced = 0;
+    const remaining: MailTemplateDefinition[] = [];
+    let lastError: unknown = null;
     try {
       for (const draft of pendingLocalDrafts) {
         const payload: SaveMailTemplatePayload = {
@@ -148,24 +164,33 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
           disclaimer: draft.disclaimer,
           variables: draft.variables,
         };
-        const existsRemote = templates.some((t) => t.code === draft.code);
-        if (existsRemote) {
-          await orbitServerApi.updateMailTemplate(draft.code, payload);
-        } else {
-          await orbitServerApi.createMailTemplate(payload);
+        try {
+          if (remoteCodes.has(draft.code)) {
+            await orbitServerApi.updateMailTemplate(draft.code, payload);
+          } else {
+            await orbitServerApi.createMailTemplate(payload);
+            remoteCodes.add(draft.code);
+          }
+          // 每成功一条立即从本地暂存剔除，防止部分失败重试时对已成功项报 409 冲突
+          removeLocalDraftTemplate(draft.code, draftScope);
+          synced += 1;
+        } catch (itemErr) {
+          remaining.push(draft);
+          lastError = itemErr;
         }
-        synced += 1;
       }
-      clearLocalDraftTemplates(draftScope);
-      setPendingLocalDrafts([]);
-      notifyToast({ tone: 'success', title: `已将 ${synced} 份本地模板草稿同步至云端` });
+      setPendingLocalDrafts(remaining);
+      if (remaining.length === 0) {
+        clearLocalDraftTemplates(draftScope);
+        notifyToast({ tone: 'success', title: `已将 ${synced} 份本地模板草稿同步至云端` });
+      } else {
+        notifyToast({
+          tone: 'error',
+          title: `已同步 ${synced} 份，仍有 ${remaining.length} 份失败`,
+          description: lastError instanceof Error ? lastError.message : '请稍后重试剩余草稿',
+        });
+      }
       await loadAll();
-    } catch (err) {
-      notifyToast({
-        tone: 'error',
-        title: '同步本地草稿失败',
-        description: err instanceof Error ? err.message : '请稍后重试',
-      });
     } finally {
       setMigratingDrafts(false);
     }
@@ -294,6 +319,7 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
               size="small"
               icon={<RefreshCw size={13} />}
               loading={loadingInit}
+              disabled={migratingDrafts}
               onClick={() => void loadAll()}
             >
               刷新
@@ -316,7 +342,9 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
                 type="button"
                 className={styles.linkBtn}
                 style={{ marginLeft: 4 }}
+                disabled={migratingDrafts}
                 onClick={() => {
+                  if (migratingDrafts) return;
                   clearLocalDraftTemplates(draftScope);
                   setPendingLocalDrafts([]);
                   notifyToast({ tone: 'info', title: '已忽略并清理本地暂存草稿' });
@@ -357,7 +385,9 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
         />
       )}
 
-      {topView === 'outbox' && <MailOutboxView onCountsUpdated={setCounts} />}
+      {topView === 'outbox' && (
+        <MailOutboxView isLocalFallback={isLocalTemplateFallback} onCountsUpdated={setCounts} />
+      )}
     </div>
   );
 }

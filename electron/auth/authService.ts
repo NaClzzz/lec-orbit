@@ -148,6 +148,8 @@ export class AuthService {
   private pendingFlow: PendingExperienceFlow | null = null;
   /** 串行化 refresh_token 轮换，防止并发请求触发 Logto 刷新令牌重放保护导致 401。 */
   private refreshChain: Promise<unknown> = Promise.resolve();
+  /** 会话代际号：登出时递增，防止在途 refresh_token 请求回写已登出会话导致幽灵复活。 */
+  private authEpoch = 0;
   private keepAliveTimer: NodeJS.Timeout | null = null;
   private resumeHandler: (() => void) | null = null;
   private readonly listeners = new Set<(state: AuthState) => void>();
@@ -265,7 +267,9 @@ export class AuthService {
   private async getDiscovery(): Promise<OidcDiscovery> {
     if (!this.discoveryPromise) {
       const cfg = getOrbitEndpoints();
-      this.discoveryPromise = fetch(`${cfg.ssoEndpoint}/oidc/.well-known/openid-configuration`)
+      this.discoveryPromise = fetch(`${cfg.ssoEndpoint}/oidc/.well-known/openid-configuration`, {
+        signal: AbortSignal.timeout(12_000),
+      })
         .then(async (res) => {
           if (!res.ok) throw new Error(`读取 LecSSO 元数据失败（HTTP ${res.status}）`);
           return (await res.json()) as OidcDiscovery;
@@ -866,6 +870,7 @@ export class AuthService {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
+      signal: AbortSignal.timeout(12_000),
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
@@ -897,6 +902,7 @@ export class AuthService {
 
       const refreshToken = this.secrets.getRefreshToken(REFRESH_SECRET_KEY);
       if (!refreshToken) return null;
+      const epochAtStart = this.authEpoch;
 
       try {
         const cfg = getOrbitEndpoints();
@@ -911,6 +917,10 @@ export class AuthService {
           params.organization_id = cfg.ssoOrganizationId;
         }
         const tokens = await this.requestToken(discovery.token_endpoint, params);
+        // 若刷新期间用户已点击登出，丢弃本次结果绝不回写缓存与 refresh_token
+        if (this.authEpoch !== epochAtStart) {
+          return null;
+        }
         if (tokens.refresh_token) {
           this.secrets.setRefreshToken(REFRESH_SECRET_KEY, tokens.refresh_token);
         }
@@ -1420,6 +1430,7 @@ export class AuthService {
   }
 
   async signOut(): Promise<AuthState> {
+    this.authEpoch += 1;
     this.cleanupPendingFlow();
     const refreshToken = this.secrets.getRefreshToken(REFRESH_SECRET_KEY);
     this.secrets.deleteRefreshToken(REFRESH_SECRET_KEY);
@@ -1438,6 +1449,7 @@ export class AuthService {
               client_id: cfg.ssoClientId,
               token: refreshToken,
             }).toString(),
+            signal: AbortSignal.timeout(8_000),
           });
         }
       } catch {

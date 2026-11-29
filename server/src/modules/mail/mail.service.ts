@@ -223,11 +223,19 @@ export class MailService {
   private activeDrainPromise: Promise<DispatchBatchReport> | null = null;
   private lastImmediateWakeAt = 0;
 
-  /** 优雅停机：阻止认领新任务并等待当前正在处理的发信落库，防止进程关闭前已外发邮件未写回 sent。 */
+  /** 优雅停机：阻止认领新任务并等待当前正在处理的发信落库（20s 超时兜底防止卡死关机流程）。 */
   async beginShutdown(): Promise<void> {
     this.stopping = true;
     if (this.activeDrainPromise) {
-      await this.activeDrainPromise.catch(() => undefined);
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      await Promise.race([
+        this.activeDrainPromise.catch(() => undefined),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 20_000);
+          timer.unref?.();
+        }),
+      ]);
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -521,11 +529,13 @@ export class MailService {
     counts: MailStatusCounts;
     sentLast24Hours: number;
   }> {
-    const [counts, sent24hRows] = await Promise.all([
+    const [counts, sentLast24Hours] = await Promise.all([
       this.countByStatus(),
-      this.dataSource.query<Array<{ cnt: string }>>(
-        `SELECT COUNT(*)::text AS cnt FROM mail_messages WHERE status = 'sent' AND sent_at >= NOW() - INTERVAL '24 hours'`,
-      ),
+      this.mailRepo
+        .createQueryBuilder('m')
+        .where('m.status = :status', { status: 'sent' })
+        .andWhere("m.sent_at >= NOW() - INTERVAL '24 hours'")
+        .getCount(),
     ]);
 
     const configured = this.isProviderConfigured();
@@ -540,7 +550,7 @@ export class MailService {
       rateLimitPerMinute: this.cfg.mail.rateLimitPerMinute,
       maxAttempts: this.cfg.mail.maxAttempts,
       counts,
-      sentLast24Hours: Number(sent24hRows[0]?.cnt ?? 0),
+      sentLast24Hours,
     };
   }
 
@@ -567,11 +577,7 @@ export class MailService {
   ): Promise<{ deduplicated: boolean; message: MailMessageSummaryDto }> {
     const result = await this.insertOutboxRow(this.mailRepo.manager, input, actor);
     if (!result.deduplicated && this.cfg.mail.workerEnabled) {
-      void this.processQueueBatch().catch((err) => {
-        this.logger.warn(
-          `触发即时发信失败（将由后台轮询兜底）: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      });
+      this.scheduleImmediateWake();
     }
     return result;
   }
@@ -705,11 +711,12 @@ export class MailService {
     const now = new Date();
     const id = randomUUID();
     const toName = sanitizeHeaderText(input.toName).slice(0, 120);
-    const tagName =
-      sanitizeHeaderText(input.tagName) ||
-      this.cfg.mail.aliyunTagName ||
-      template.defaultTag ||
-      getDefaultTagForTemplate(input.templateId);
+    const tagName = sanitizeHeaderText(
+      input.tagName ||
+        this.cfg.mail.aliyunTagName ||
+        template.defaultTag ||
+        getDefaultTagForTemplate(input.templateId),
+    ).slice(0, 64);
 
     const inserted = await manager.query<RawMailRow[]>(
       `
@@ -846,22 +853,22 @@ export class MailService {
 
   /** 原子条件重试：仅当记录仍处于 failed / dead 时才重置为 pending，消除与并发 Worker 写回 sent 之间的 TOCTOU 竞态。 */
   async retryMessage(id: string): Promise<MailMessageSummaryDto> {
-    const updated = await this.dataSource.query<RawMailRow[]>(
-      `
-      UPDATE mail_messages
-      SET status = 'pending',
-          attempts = 0,
-          last_error = '',
-          next_retry_at = NOW(),
-          locked_at = NULL,
-          locked_by = '',
-          updated_at = NOW()
-      WHERE id = $1
-        AND status IN ('failed', 'dead')
-      RETURNING *
-      `,
-      [id],
-    );
+    const res = await this.mailRepo
+      .createQueryBuilder()
+      .update(MailMessageEntity)
+      .set({
+        status: 'pending',
+        attempts: 0,
+        lastError: '',
+        nextRetryAt: () => 'NOW()',
+        lockedAt: null,
+        lockedBy: '',
+        updatedAt: () => 'NOW()',
+      })
+      .where('id = :id AND status IN (:...allowed)', { id, allowed: ['failed', 'dead'] })
+      .returning('*')
+      .execute();
+    const updated = (res.raw as RawMailRow[]) ?? [];
 
     if (updated.length === 0) {
       const existing = await this.mailRepo.findOne({ where: { id } });
@@ -876,22 +883,25 @@ export class MailService {
   }
 
   async retryBatchFailed(batchId: string): Promise<{ batchId: string; retriedCount: number }> {
-    const updated = await this.dataSource.query<Array<{ id: string }>>(
-      `
-      UPDATE mail_messages
-      SET status = 'pending',
-          attempts = 0,
-          last_error = '',
-          next_retry_at = NOW(),
-          locked_at = NULL,
-          locked_by = '',
-          updated_at = NOW()
-      WHERE batch_id = $1
-        AND status IN ('failed', 'dead')
-      RETURNING id
-      `,
-      [batchId],
-    );
+    const res = await this.mailRepo
+      .createQueryBuilder()
+      .update(MailMessageEntity)
+      .set({
+        status: 'pending',
+        attempts: 0,
+        lastError: '',
+        nextRetryAt: () => 'NOW()',
+        lockedAt: null,
+        lockedBy: '',
+        updatedAt: () => 'NOW()',
+      })
+      .where('batch_id = :batchId AND status IN (:...allowed)', {
+        batchId,
+        allowed: ['failed', 'dead'],
+      })
+      .returning('id')
+      .execute();
+    const updated = (res.raw as Array<{ id: string }>) ?? [];
 
     if (updated.length > 0) {
       this.scheduleImmediateWake();
@@ -905,19 +915,19 @@ export class MailService {
 
   /** 原子条件取消：仅当记录仍处于 pending / failed 时允许取消，防止覆盖已进入 sending / sent 的邮件。 */
   async cancelMessage(id: string): Promise<MailMessageSummaryDto> {
-    const updated = await this.dataSource.query<RawMailRow[]>(
-      `
-      UPDATE mail_messages
-      SET status = 'cancelled',
-          locked_at = NULL,
-          locked_by = '',
-          updated_at = NOW()
-      WHERE id = $1
-        AND status IN ('pending', 'failed')
-      RETURNING *
-      `,
-      [id],
-    );
+    const res = await this.mailRepo
+      .createQueryBuilder()
+      .update(MailMessageEntity)
+      .set({
+        status: 'cancelled',
+        lockedAt: null,
+        lockedBy: '',
+        updatedAt: () => 'NOW()',
+      })
+      .where('id = :id AND status IN (:...allowed)', { id, allowed: ['pending', 'failed'] })
+      .returning('*')
+      .execute();
+    const updated = (res.raw as RawMailRow[]) ?? [];
 
     if (updated.length === 0) {
       const existing = await this.mailRepo.findOne({ where: { id } });
@@ -1001,20 +1011,22 @@ export class MailService {
 
   private async releaseClaimedMessages(ids: string[]): Promise<void> {
     if (ids.length === 0) return;
-    await this.dataSource.query(
-      `
-      UPDATE mail_messages
-      SET status = 'pending',
-          attempts = GREATEST(0, attempts - 1),
-          locked_at = NULL,
-          locked_by = '',
-          updated_at = NOW()
-      WHERE id = ANY($1)
-        AND status = 'sending'
-        AND locked_by = $2
-      `,
-      [ids, this.workerId],
-    );
+    await this.mailRepo
+      .createQueryBuilder()
+      .update(MailMessageEntity)
+      .set({
+        status: 'pending',
+        attempts: () => 'GREATEST(0, attempts - 1)',
+        lockedAt: null,
+        lockedBy: '',
+        updatedAt: () => 'NOW()',
+      })
+      .where('id IN (:...ids) AND status = :sending AND locked_by = :workerId', {
+        ids,
+        sending: 'sending',
+        workerId: this.workerId,
+      })
+      .execute();
   }
 
   /**
@@ -1022,25 +1034,25 @@ export class MailService {
    * 若某副本在 status='sending' 期间崩溃重启，超过 staleLockSeconds 后自动将其释放回队列（或达到重试上限转 dead）。
    */
   private async recoverStaleLocks(): Promise<number> {
-    const rows = await this.dataSource.query<Array<{ id: string }>>(
-      `
-      UPDATE mail_messages
-      SET status = CASE WHEN attempts >= max_attempts THEN 'dead' ELSE 'failed' END,
-          last_error = CASE
-            WHEN attempts >= max_attempts THEN '投递任务超时中断且已达最大重试次数'
-            ELSE '投递任务超时中断，已自动重新入队'
-          END,
-          next_retry_at = NOW(),
-          locked_at = NULL,
-          locked_by = '',
-          updated_at = NOW()
-      WHERE status = 'sending'
-        AND locked_at IS NOT NULL
-        AND locked_at < NOW() - ($1 * INTERVAL '1 second')
-      RETURNING id
-      `,
-      [this.cfg.mail.staleLockSeconds],
-    );
+    const res = await this.mailRepo
+      .createQueryBuilder()
+      .update(MailMessageEntity)
+      .set({
+        status: () => "CASE WHEN attempts >= max_attempts THEN 'dead' ELSE 'failed' END",
+        lastError: () =>
+          "CASE WHEN attempts >= max_attempts THEN '投递任务超时中断且已达最大重试次数' ELSE '投递任务超时中断，已自动重新入队' END",
+        nextRetryAt: () => 'NOW()',
+        lockedAt: null,
+        lockedBy: '',
+        updatedAt: () => 'NOW()',
+      })
+      .where(
+        "status = :sending AND locked_at IS NOT NULL AND locked_at < NOW() - (:staleSeconds * INTERVAL '1 second')",
+        { sending: 'sending', staleSeconds: this.cfg.mail.staleLockSeconds },
+      )
+      .returning('id')
+      .execute();
+    const rows = (res.raw as Array<{ id: string }>) ?? [];
     if (rows.length > 0) {
       this.logger.warn(`回收 ${rows.length} 条超时未释放的邮件投递锁`);
     }
@@ -1048,16 +1060,12 @@ export class MailService {
   }
 
   private async getRemainingMinuteBudget(): Promise<number> {
-    const rows = await this.dataSource.query<Array<{ cnt: string }>>(
-      `
-      SELECT COUNT(*)::text AS cnt
-      FROM mail_messages
-      WHERE (status = 'sent' AND sent_at >= NOW() - INTERVAL '1 minute')
-         OR status = 'sending'
-         OR (status IN ('failed', 'dead') AND updated_at >= NOW() - INTERVAL '1 minute')
-      `,
-    );
-    const used = Number(rows[0]?.cnt ?? 0);
+    const used = await this.mailRepo
+      .createQueryBuilder('m')
+      .where(
+        "(m.status = 'sent' AND m.sent_at >= NOW() - INTERVAL '1 minute') OR m.status = 'sending' OR (m.status IN ('failed', 'dead') AND m.updated_at >= NOW() - INTERVAL '1 minute')",
+      )
+      .getCount();
     return Math.max(0, this.cfg.mail.rateLimitPerMinute - used);
   }
 
@@ -1093,16 +1101,13 @@ export class MailService {
         if (!lockRes[0]?.locked) {
           return [];
         }
-        const budgetRows = await manager.query<Array<{ cnt: string }>>(
-          `
-          SELECT COUNT(*)::text AS cnt
-          FROM mail_messages
-          WHERE (status = 'sent' AND sent_at >= NOW() - INTERVAL '1 minute')
-             OR status = 'sending'
-             OR (status IN ('failed', 'dead') AND updated_at >= NOW() - INTERVAL '1 minute')
-          `,
-        );
-        const used = Number(budgetRows[0]?.cnt ?? 0);
+        const used = await manager
+          .getRepository(MailMessageEntity)
+          .createQueryBuilder('m')
+          .where(
+            "(m.status = 'sent' AND m.sent_at >= NOW() - INTERVAL '1 minute') OR m.status = 'sending' OR (m.status IN ('failed', 'dead') AND m.updated_at >= NOW() - INTERVAL '1 minute')",
+          )
+          .getCount();
         const safeLimit = Math.min(limit, Math.max(0, this.cfg.mail.rateLimitPerMinute - used));
         if (safeLimit <= 0) return [];
         return manager.query<RawMailRow[]>(claimSql, [safeLimit, this.workerId]);
@@ -1117,8 +1122,10 @@ export class MailService {
   private async dispatchClaimedMessage(
     message: MailMessageEntity,
   ): Promise<'sent' | 'failed' | 'dead'> {
+    const maskedTo = message.toEmail.replace(/(^[^@]{2})[^@]*(@)/, '$1***$2');
+    let sendResult: { provider: string; providerMessageId: string };
     try {
-      const result = await this.provider.send({
+      sendResult = await this.provider.send({
         messageId: message.id,
         fromAddress: message.fromAddress,
         fromName: message.fromName,
@@ -1130,30 +1137,6 @@ export class MailService {
         textBody: message.textBody,
         tagName: message.tagName || undefined,
       });
-
-      // 携带租约围栏条件（status='sending' AND locked_by=$workerId），防止锁超时被其他副本回收后旧副本覆盖状态
-      const updated = await this.dataSource.query<Array<{ id: string }>>(
-        `
-        UPDATE mail_messages
-        SET status = 'sent',
-            provider = $2,
-            provider_message_id = $3,
-            last_error = '',
-            locked_at = NULL,
-            locked_by = '',
-            sent_at = NOW(),
-            updated_at = NOW()
-        WHERE id = $1
-          AND status = 'sending'
-          AND locked_by = $4
-        RETURNING id
-        `,
-        [message.id, result.provider, result.providerMessageId, this.workerId],
-      );
-      if (updated.length === 0) {
-        this.logger.warn(`邮件写回 sent 时租约已失效（可能已被其他副本接管）id=${message.id}`);
-      }
-      return 'sent';
     } catch (err) {
       const errorMessage = (err instanceof Error ? err.message : String(err)).slice(0, 1000);
       const isDead = message.attempts >= message.maxAttempts;
@@ -1163,32 +1146,27 @@ export class MailService {
       );
       const nextRetryAt = new Date(Date.now() + delaySec * 1000);
 
-      const updated = await this.dataSource.query<Array<{ id: string }>>(
-        `
-        UPDATE mail_messages
-        SET status = $2,
-            provider = $3,
-            last_error = $4,
-            next_retry_at = $5,
-            locked_at = NULL,
-            locked_by = '',
-            updated_at = NOW()
-        WHERE id = $1
-          AND status = 'sending'
-          AND locked_by = $6
-        RETURNING id
-        `,
-        [
-          message.id,
-          isDead ? 'dead' : 'failed',
-          this.provider.kind,
-          errorMessage,
+      const failRes = await this.mailRepo
+        .createQueryBuilder()
+        .update(MailMessageEntity)
+        .set({
+          status: isDead ? 'dead' : 'failed',
+          provider: this.provider.kind,
+          lastError: errorMessage,
           nextRetryAt,
-          this.workerId,
-        ],
-      );
+          lockedAt: null,
+          lockedBy: '',
+          updatedAt: () => 'NOW()',
+        })
+        .where('id = :id AND status = :sending AND locked_by = :workerId', {
+          id: message.id,
+          sending: 'sending',
+          workerId: this.workerId,
+        })
+        .returning('id')
+        .execute();
+      const updated = (failRes.raw as Array<{ id: string }>) ?? [];
 
-      const maskedTo = message.toEmail.replace(/(^[^@]{2})[^@]*(@)/, '$1***$2');
       if (updated.length === 0) {
         this.logger.warn(
           `邮件写回失败态时租约已失效 id=${message.id} to=${maskedTo} err=${errorMessage}`,
@@ -1200,18 +1178,52 @@ export class MailService {
       }
       return isDead ? 'dead' : 'failed';
     }
+
+    // 外发成功后单独写回 sent：即便数据库瞬时故障也绝不再回退为 failed 触发重复发信
+    try {
+      const sentRes = await this.mailRepo
+        .createQueryBuilder()
+        .update(MailMessageEntity)
+        .set({
+          status: 'sent',
+          provider: sendResult.provider,
+          providerMessageId: sendResult.providerMessageId,
+          lastError: '',
+          lockedAt: null,
+          lockedBy: '',
+          sentAt: () => 'NOW()',
+          updatedAt: () => 'NOW()',
+        })
+        .where('id = :id AND status = :sending AND locked_by = :workerId', {
+          id: message.id,
+          sending: 'sending',
+          workerId: this.workerId,
+        })
+        .returning('id')
+        .execute();
+      const updated = (sentRes.raw as Array<{ id: string }>) ?? [];
+      if (updated.length === 0) {
+        this.logger.warn(`邮件写回 sent 时租约已失效（可能已被其他副本接管）id=${message.id}`);
+      }
+    } catch (dbErr) {
+      this.logger.error(
+        `邮件已成功投递但写回 sent 失败（严禁自动回退 failed 以免重发）id=${message.id} to=${maskedTo} providerMsgId=${sendResult.providerMessageId} err=${dbErr instanceof Error ? dbErr.message : String(dbErr)}`,
+      );
+    }
+    return 'sent';
   }
 
   private async countByStatus(batchId?: string): Promise<MailStatusCounts> {
     const counts = emptyCounts();
-    const rows = batchId
-      ? await this.dataSource.query<Array<{ status: MailMessageStatus; cnt: string }>>(
-          `SELECT status, COUNT(*)::text AS cnt FROM mail_messages WHERE batch_id = $1 GROUP BY status`,
-          [batchId],
-        )
-      : await this.dataSource.query<Array<{ status: MailMessageStatus; cnt: string }>>(
-          `SELECT status, COUNT(*)::text AS cnt FROM mail_messages GROUP BY status`,
-        );
+    const qb = this.mailRepo
+      .createQueryBuilder('m')
+      .select('m.status', 'status')
+      .addSelect('COUNT(*)::text', 'cnt')
+      .groupBy('m.status');
+    if (batchId) {
+      qb.where('m.batch_id = :batchId', { batchId });
+    }
+    const rows = await qb.getRawMany<{ status: MailMessageStatus; cnt: string }>();
 
     for (const row of rows) {
       const n = Number(row.cnt ?? 0);

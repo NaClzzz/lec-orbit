@@ -19,6 +19,13 @@
 
 ## 本地开发与校验
 
+### NestJS + TypeORM 数据访问约定（对齐 <https://docs.nestjs.com/data/typeorm>）
+
+- **Repository Pattern**：模块内统一通过 `TypeOrmModule.forFeature([...])` 注册实体，Service/Guard 通过 `@InjectRepository(Entity)` 注入强类型 `Repository<Entity>`；
+- **强类型 API 优先**：常规 CRUD、统计与更新一律使用 `repo.*`（`find` / `findOne` / `count` / `existsBy` / `upsert` / `softDelete`）或 `createQueryBuilder`，让 TypeScript 与 Entity 元数据在编译期捕获列名错误；
+- **标准事务**：多步原子操作注入 `DataSource` 并使用 `dataSource.transaction(async (manager) => ...)`，事务体内仅使用回调 `manager`；
+- **原始 SQL 仅限 PG 专有高并发原语**：仅 `FOR UPDATE SKIP LOCKED`、`pg_try_advisory_xact_lock`、`LEFT JOIN LATERAL` 与带不可逆状态保留的 `ON CONFLICT` 允许使用 `.query()`，并由 `specs/schema-sql-integrity.spec.ts` 与 `specs/orm-refactor-behavior.spec.ts` 强制守护。
+
 ```bash
 # 1. 启动本地 PostgreSQL 16 + Redis 7
 docker compose -f docker-compose.dev.yml up -d

@@ -535,7 +535,9 @@ export function sanitizeHomeLayout(rawItems: unknown): HomeWidgetPlacement[] {
   const cleaned: HomeWidgetPlacement[] = [];
 
   if (Array.isArray(rawItems)) {
-    for (const entry of rawItems) {
+    // 限制单次最多扫描 64 项，避免恶意超大 localStorage 数组阻塞渲染线程
+    const bounded = rawItems.length > 64 ? rawItems.slice(0, 64) : rawItems;
+    for (const entry of bounded) {
       if (!entry || typeof entry !== 'object') continue;
       const candidate = entry as Record<string, unknown>;
       if (!isHomeWidgetId(candidate.id) || seen.has(candidate.id)) continue;

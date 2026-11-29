@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { z } from 'zod';
 import { InternalTokenGuard } from '../../common/guards/internal-token.guard.js';
+import { MailVarsSchema } from './mail.controller.js';
 import { MailService } from './mail.service.js';
 
 const UuidSchema = z.string().uuid('无效的邮件 ID');
@@ -45,7 +46,7 @@ const InternalSendMailSchema = z.object({
   subjectOverride: z.string().trim().max(200).optional(),
   replyTo: OptionalEmailSchema,
   tagName: z.string().trim().max(64).optional(),
-  vars: z.record(z.string(), z.unknown()),
+  vars: MailVarsSchema,
 });
 
 /**

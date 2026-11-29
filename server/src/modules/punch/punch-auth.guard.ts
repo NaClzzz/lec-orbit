@@ -10,6 +10,7 @@ import {
   ExecutionContext,
   ForbiddenException,
   Injectable,
+  Optional,
   SetMetadata,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -17,6 +18,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuthService } from '../auth/auth.service.js';
 import { EconomyLedgerService } from '../economy/economy-ledger.service.js';
+import { OrbitMemberEntity } from '../roster/entities/orbit-member.entity.js';
 import { PunchTeamEntity, PunchUserEntity } from './entities/punch-core.entities.js';
 import { newObjectIdHex } from './punch-shared.util.js';
 
@@ -32,6 +34,8 @@ export interface PunchAuthUser {
   role: 'member' | 'admin';
   enrollYear: number;
   avatarUrl?: string;
+  /** 是否为受控测试账号（绝不允许对正式成员数据产生写影响或广播）。 */
+  isTestAccount?: boolean;
 }
 
 export const PunchCurrentUser = createParamDecorator(
@@ -53,6 +57,9 @@ export class PunchAuthGuard implements CanActivate {
     @InjectRepository(PunchTeamEntity)
     private readonly teamRepo: Repository<PunchTeamEntity>,
     private readonly economyLedger: EconomyLedgerService,
+    @Optional()
+    @InjectRepository(OrbitMemberEntity)
+    private readonly memberRepo?: Repository<OrbitMemberEntity>,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -105,6 +112,7 @@ export class PunchAuthGuard implements CanActivate {
       role: effectiveRole,
       enrollYear: member.enrollYear,
       avatarUrl: member.avatarUrl ?? (ssoUser.avatar || undefined),
+      isTestAccount: Boolean(ssoUser.isTestAccount || member.status === 'test'),
     };
 
     const adminOnly = this.reflector.getAllAndOverride<boolean>(PUNCH_ADMIN_ONLY_KEY, [
@@ -127,12 +135,14 @@ export class PunchAuthGuard implements CanActivate {
     isCaptain: boolean;
     isTestAccount?: boolean;
   }): Promise<PunchUserEntity> {
-    // 优先读取花名册中的真实入学年与测试账号标记，保证测试号建档或登录时状态为 test 而非 active
-    const rosterRows = (await this.userRepo.query(
-      `SELECT enroll_year, is_test_account FROM orbit_members WHERE user_id = $1 LIMIT 1`,
-      [ssoUser.userId],
-    )) as Array<{ enroll_year: number | null; is_test_account?: boolean }>;
-    const isTestAccount = Boolean(ssoUser.isTestAccount || rosterRows[0]?.is_test_account);
+    // 通过 TypeORM Repository 强类型读取花名册中的真实入学年与测试账号标记，保证测试号建档或登录时状态为 test 而非 active
+    const memberRepository =
+      this.memberRepo ?? this.userRepo.manager.getRepository(OrbitMemberEntity);
+    const rosterMember = await memberRepository.findOne({
+      where: { userId: ssoUser.userId },
+      select: { enrollYear: true, isTestAccount: true },
+    });
+    const isTestAccount = Boolean(ssoUser.isTestAccount || rosterMember?.isTestAccount);
 
     let user = await this.userRepo.findOne({ where: { logtoUserId: ssoUser.userId } });
     if (user) {
@@ -186,8 +196,8 @@ export class PunchAuthGuard implements CanActivate {
 
     // 测试账号无入学届别时落 0（非当年 UTC 年份），防止任何路径误把测试号计入最新在读届别
     const resolvedEnrollYear =
-      typeof rosterRows[0]?.enroll_year === 'number' && rosterRows[0].enroll_year >= 2015
-        ? rosterRows[0].enroll_year
+      typeof rosterMember?.enrollYear === 'number' && rosterMember.enrollYear >= 2015
+        ? rosterMember.enrollYear
         : isTestAccount
           ? 0
           : new Date().getUTCFullYear();

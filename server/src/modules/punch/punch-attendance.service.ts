@@ -413,6 +413,9 @@ export class PunchAttendanceService {
       requestKey?: string;
     },
   ) {
+    if (admin.isTestAccount) {
+      throw new ForbiddenException('受控测试账号不可调整正式成员考勤时长');
+    }
     const target = await this.userRepo.findOne({ where: { id: input.userId } });
     if (!target) throw new NotFoundException('目标成员不存在');
     if (target.status === 'test') {

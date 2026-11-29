@@ -3,13 +3,15 @@
  * - 登录活跃自动 Upsert；
  * - 若配置了 LecSSO M2M 凭证，启动时及每 10 分钟定时同步全量 lec-studio 组织成员。
  */
-import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { APP_CONFIG, type AppConfig } from '../../config/env.config.js';
 import { isCaptainRole, isTestAccountIdentity } from '../auth/auth.service.js';
 import type { AuthUser } from '../auth/auth.types.js';
+import { PunchAttendanceSessionEntity } from '../punch/entities/punch-attendance.entities.js';
+import { PunchUserEntity } from '../punch/entities/punch-core.entities.js';
 import {
   OrbitMemberEntity,
   type OrbitMemberSocialSnapshot,
@@ -129,7 +131,23 @@ export class RosterService implements OnModuleInit {
     @InjectRepository(OrbitMemberEntity)
     private readonly memberRepo: Repository<OrbitMemberEntity>,
     @Inject(APP_CONFIG) private readonly cfg: AppConfig,
+    @Optional()
+    @InjectRepository(PunchUserEntity)
+    private readonly punchUserRepo?: Repository<PunchUserEntity>,
+    @Optional()
+    @InjectRepository(PunchAttendanceSessionEntity)
+    private readonly punchSessionRepo?: Repository<PunchAttendanceSessionEntity>,
   ) {}
+
+  private getPunchUserRepository(): Repository<PunchUserEntity> {
+    return this.punchUserRepo ?? this.memberRepo.manager.getRepository(PunchUserEntity);
+  }
+
+  private getPunchSessionRepository(): Repository<PunchAttendanceSessionEntity> {
+    return (
+      this.punchSessionRepo ?? this.memberRepo.manager.getRepository(PunchAttendanceSessionEntity)
+    );
+  }
 
   onModuleInit(): void {
     // 无论是否配置 M2M 凭据，启动时均对已配置的测试账号标识执行一次本地花名册与考勤表对账
@@ -149,42 +167,111 @@ export class RosterService implements OnModuleInit {
     });
   }
 
-  /** 启动时将 ORBIT_TEST_ACCOUNT_SUBS 命中的既有账号统一归入隔离态，避免无 M2M 时的窗口期污染。 */
+  /** 30 秒 TTL 的测试账号判定内存缓存，供 SsoAuthGuard 高频鉴权合并 DB 标记。 */
+  private readonly testAccountCache = new Map<string, { value: boolean; expiresAt: number }>();
+
+  async isUserTestAccount(userId: string): Promise<boolean> {
+    if (!userId) return false;
+    const now = Date.now();
+    const cached = this.testAccountCache.get(userId);
+    if (cached && cached.expiresAt > now) {
+      return cached.value;
+    }
+    const row = await this.memberRepo.findOne({
+      where: { userId },
+      select: { isTestAccount: true },
+    });
+    const value = Boolean(row?.isTestAccount);
+    if (this.testAccountCache.size > 2000) {
+      this.testAccountCache.clear();
+    }
+    this.testAccountCache.set(userId, { value, expiresAt: now + 30_000 });
+    return value;
+  }
+
+  /** 使用 TypeORM 强类型 Repository QueryBuilder 作废指定成员的活跃打卡会话（静态校验 checkOutAt/invalidReason 等真实列名）。 */
+  private async invalidateActivePunchSessions(
+    punchUserIds: string[],
+    now: Date,
+  ): Promise<void> {
+    if (punchUserIds.length === 0) return;
+    await this.getPunchSessionRepository()
+      .createQueryBuilder()
+      .update(PunchAttendanceSessionEntity)
+      .set({
+        status: 'invalidated',
+        invalidReason: () => "COALESCE(invalid_reason, 'account_downgraded_to_test')",
+        durationSeconds: () => 'COALESCE(duration_seconds, 0)',
+        checkOutAt: now,
+        updatedAt: now,
+      })
+      .where('user_id IN (:...userIds) AND status = :activeStatus', {
+        userIds: punchUserIds,
+        activeStatus: 'active',
+      })
+      .execute();
+  }
+
+  /** 将指定 LecSSO sub 对应的活跃 punch_users 降级为 test，并同步作废其残留活跃打卡会话。 */
+  private async downgradePunchUserToTest(logtoUserId: string, now: Date): Promise<void> {
+    const res = await this.getPunchUserRepository()
+      .createQueryBuilder()
+      .update(PunchUserEntity)
+      .set({ status: 'test', updatedAt: now })
+      .where('logto_user_id = :logtoUserId AND status = :activeStatus', {
+        logtoUserId,
+        activeStatus: 'active',
+      })
+      .returning('id')
+      .execute();
+    const downgradedIds = ((res.raw as Array<{ id?: string }>) ?? [])
+      .map((r) => r.id)
+      .filter((id): id is string => Boolean(id));
+    await this.invalidateActivePunchSessions(downgradedIds, now);
+  }
+
+  /** 启动时将 ORBIT_TEST_ACCOUNT_SUBS 及库内已标记测试账号统一归入隔离态，避免窗口期污染。 */
   async reconcileConfiguredTestAccounts(): Promise<void> {
     const ids = this.cfg.testAccountIdentifiers
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
-    if (ids.length === 0) return;
+    const now = new Date();
 
-    await this.memberRepo.query(
-      `UPDATE orbit_members
-       SET is_test_account = TRUE, is_active = FALSE, updated_at = NOW()
-       WHERE (lower(user_id) = ANY($1) OR lower(username) = ANY($1))
-         AND (is_test_account = FALSE OR is_active = TRUE)`,
-      [ids],
-    );
+    if (ids.length > 0) {
+      await this.memberRepo
+        .createQueryBuilder()
+        .update(OrbitMemberEntity)
+        .set({ isTestAccount: true, isActive: false, updatedAt: now })
+        .where('(lower(user_id) IN (:...ids) OR lower(username) IN (:...ids))', { ids })
+        .andWhere('(is_test_account = FALSE OR is_active = TRUE)')
+        .execute();
+    }
 
-    const downgraded = (await this.memberRepo.query(
-      `UPDATE punch_users
-       SET status = 'test', updated_at = NOW()
-       WHERE status <> 'test'
-         AND (
-           lower(COALESCE(logto_user_id, '')) = ANY($1)
-           OR lower(username) = ANY($1)
-           OR logto_user_id IN (SELECT user_id FROM orbit_members WHERE is_test_account = TRUE)
-         )
-       RETURNING id`,
-      [ids],
-    )) as Array<{ id: string }>;
+    // 无论环境变量是否为空，均基于 orbit_members.is_test_account = TRUE 对账 punch_users（仅降级 active，不误改 disabled）
+    const punchQb = this.getPunchUserRepository()
+      .createQueryBuilder()
+      .update(PunchUserEntity)
+      .set({ status: 'test', updatedAt: now })
+      .where('status = :activeStatus', { activeStatus: 'active' });
 
-    if (Array.isArray(downgraded) && downgraded.length > 0) {
-      await this.memberRepo.query(
-        `UPDATE punch_attendance_sessions
-         SET status = 'invalidated', ended_at = NOW(), updated_at = NOW()
-         WHERE user_id = ANY($1) AND ended_at IS NULL`,
-        [downgraded.map((r) => r.id)],
+    if (ids.length > 0) {
+      punchQb.andWhere(
+        `(lower(COALESCE(logto_user_id, '')) IN (:...ids)
+          OR lower(username) IN (:...ids)
+          OR logto_user_id IN (SELECT user_id FROM orbit_members WHERE is_test_account = TRUE))`,
+        { ids },
+      );
+    } else {
+      punchQb.andWhere(
+        `logto_user_id IN (SELECT user_id FROM orbit_members WHERE is_test_account = TRUE)`,
       );
     }
+
+    const res = await punchQb.returning('id').execute();
+    const downgradedIds = ((res.raw as Array<{ id?: string }>) ?? [])
+      .map((r) => r.id)
+      .filter((id): id is string => Boolean(id));
+    await this.invalidateActivePunchSessions(downgradedIds, now);
   }
 
   @Cron('*/10 * * * *')
@@ -216,7 +303,7 @@ export class RosterService implements OnModuleInit {
         }),
     );
     const now = new Date();
-    await this.memberRepo.query(
+    const upserted = (await this.memberRepo.query(
       `INSERT INTO orbit_members (user_id, username, display_name, avatar, is_captain, is_active, is_test_account, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        ON CONFLICT (user_id) DO UPDATE SET
@@ -226,27 +313,20 @@ export class RosterService implements OnModuleInit {
          is_captain = EXCLUDED.is_captain,
          is_test_account = orbit_members.is_test_account OR EXCLUDED.is_test_account,
          is_active = CASE WHEN (orbit_members.is_test_account OR EXCLUDED.is_test_account) THEN FALSE ELSE TRUE END,
-         updated_at = EXCLUDED.updated_at`,
+         updated_at = EXCLUDED.updated_at
+       RETURNING is_test_account`,
       [user.userId, user.username, display, user.avatar, user.isCaptain, !isTest, isTest, now],
-    );
+    )) as Array<{ is_test_account?: boolean }> | undefined;
 
-    // 若命中测试账号，同步将 punch_users 标记为 'test'，并作废其降级前残留的活跃打卡会话
-    if (isTest) {
-      const downgraded = (await this.memberRepo.query(
-        `UPDATE punch_users
-         SET status = 'test', updated_at = $2
-         WHERE logto_user_id = $1 AND status = 'active'
-         RETURNING id`,
-        [user.userId, now],
-      )) as Array<{ id: string }>;
-      if (Array.isArray(downgraded) && downgraded.length > 0) {
-        await this.memberRepo.query(
-          `UPDATE punch_attendance_sessions
-           SET status = 'invalidated', ended_at = $2, updated_at = $2
-           WHERE user_id = ANY($1) AND ended_at IS NULL`,
-          [downgraded.map((r) => r.id), now],
-        );
-      }
+    const effectiveIsTest = Boolean(isTest || upserted?.[0]?.is_test_account);
+    this.testAccountCache.set(user.userId, {
+      value: effectiveIsTest,
+      expiresAt: Date.now() + 30_000,
+    });
+
+    // 若命中测试账号（含数据库历史已标测试号），通过 TypeORM 强类型 QueryBuilder 联动降级并作废活跃会话
+    if (effectiveIsTest) {
+      await this.downgradePunchUserToTest(user.userId, now);
     }
   }
 
@@ -265,9 +345,12 @@ export class RosterService implements OnModuleInit {
       LEFT JOIN LATERAL (
         SELECT pu.enroll_year
         FROM punch_users pu
-        WHERE pu.logto_user_id = m.user_id
-           OR (m.username <> '' AND lower(pu.username) = lower(m.username))
-           OR (m.display_name <> '' AND pu.real_name = m.display_name)
+        WHERE pu.status <> 'test'
+          AND (
+            pu.logto_user_id = m.user_id
+            OR (m.username <> '' AND lower(pu.username) = lower(m.username))
+            OR (m.display_name <> '' AND pu.real_name = m.display_name)
+          )
         ORDER BY (pu.logto_user_id = m.user_id) DESC
         LIMIT 1
       ) p ON TRUE
@@ -420,43 +503,40 @@ export class RosterService implements OnModuleInit {
         ],
       );
       if (isTestAccount) {
-        // 将已建档的测试号在考勤表中同步标记为 test，并作废降级瞬间残留的未结束会话
-        const downgraded = (await this.memberRepo.query(
-          `UPDATE punch_users SET status = 'test', updated_at = $1
-           WHERE logto_user_id = $2 AND status = 'active'
-           RETURNING id`,
-          [now, u.id],
-        )) as Array<{ id: string }>;
-        if (Array.isArray(downgraded) && downgraded.length > 0) {
-          await this.memberRepo.query(
-            `UPDATE punch_attendance_sessions
-             SET status = 'invalidated', ended_at = $2, updated_at = $2
-             WHERE user_id = ANY($1) AND ended_at IS NULL`,
-            [downgraded.map((r) => r.id), now],
-          );
-        }
+        this.testAccountCache.set(u.id, { value: true, expiresAt: Date.now() + 30_000 });
+        await this.downgradePunchUserToTest(u.id, now);
         continue;
       }
       if (enrollYear !== null) {
-        await this.memberRepo.query(
-          `UPDATE punch_users SET enroll_year = $1, updated_at = $2
-           WHERE logto_user_id = $3 AND enroll_year <> $1`,
-          [enrollYear, now, u.id],
-        );
+        await this.getPunchUserRepository()
+          .createQueryBuilder()
+          .update(PunchUserEntity)
+          .set({ enrollYear, updatedAt: now })
+          .where('logto_user_id = :logtoUserId AND enroll_year <> :enrollYear', {
+            logtoUserId: u.id,
+            enrollYear,
+          })
+          .execute();
       }
-      await this.memberRepo.query(
-        `UPDATE punch_users SET status = 'active', updated_at = $1
-         WHERE logto_user_id = $2 AND status = 'test'`,
-        [now, u.id],
-      );
+      await this.getPunchUserRepository()
+        .createQueryBuilder()
+        .update(PunchUserEntity)
+        .set({ status: 'active', updatedAt: now })
+        .where('logto_user_id = :logtoUserId AND status = :testStatus', {
+          logtoUserId: u.id,
+          testStatus: 'test',
+        })
+        .execute();
       activeIds.push(u.id);
     }
 
     if (activeIds.length > 0) {
-      await this.memberRepo.query(
-        `UPDATE orbit_members SET is_active = FALSE WHERE NOT (user_id = ANY($1))`,
-        [activeIds],
-      );
+      await this.memberRepo
+        .createQueryBuilder()
+        .update(OrbitMemberEntity)
+        .set({ isActive: false })
+        .where('user_id NOT IN (:...activeIds)', { activeIds })
+        .execute();
     }
     this.logger.log(`已从 LecSSO 同步 ${activeIds.length} 名在岗成员`);
     return activeIds.length;

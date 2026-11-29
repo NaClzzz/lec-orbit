@@ -270,8 +270,8 @@ export class MiniAppsController {
 
   @Post(':id/play')
   @HttpCode(HttpStatus.OK)
-  recordPlay(@Param('id') appId: string) {
-    return this.service.recordPlay(appId.trim());
+  recordPlay(@CurrentUser() user: AuthUser, @Param('id') appId: string) {
+    return this.service.recordPlay(appId.trim(), user);
   }
 
   // ── 云存档 KV ──

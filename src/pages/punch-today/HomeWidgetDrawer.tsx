@@ -42,18 +42,23 @@ export function HomeWidgetDrawer({
   const pushOverlay = useOrbitStore((s) => s.pushOverlay);
   const popOverlay = useOrbitStore((s) => s.popOverlay);
 
+  // 将 overlay 避让与 Esc 监听拆分为独立 Effect，防止父组件每秒计时传入新 onClose 导致伴随栏反复闪动与 IPC 风暴
   useEffect(() => {
     if (!open) return;
     pushOverlay();
+    return () => popOverlay();
+  }, [open, pushOverlay, popOverlay]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      popOverlay();
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, onClose, pushOverlay, popOverlay]);
+  }, [open, onClose]);
 
   if (!open) return null;
 

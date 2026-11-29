@@ -2,7 +2,7 @@ import {
   Inject,
   Injectable,
   Logger,
-  type OnApplicationShutdown,
+  type BeforeApplicationShutdown,
   type OnModuleInit,
 } from '@nestjs/common';
 import { APP_CONFIG, type AppConfig } from '../../config/env.config.js';
@@ -13,7 +13,7 @@ import { MailService } from './mail.service.js';
  * 按 MAIL_WORKER_INTERVAL_MS 定期扫描并限速投递 mail_messages 队列，支持优雅停机。
  */
 @Injectable()
-export class MailWorkerService implements OnModuleInit, OnApplicationShutdown {
+export class MailWorkerService implements OnModuleInit, BeforeApplicationShutdown {
   private readonly logger = new Logger(MailWorkerService.name);
   private timer: ReturnType<typeof setInterval> | null = null;
 
@@ -39,12 +39,12 @@ export class MailWorkerService implements OnModuleInit, OnApplicationShutdown {
     );
   }
 
-  async onApplicationShutdown(): Promise<void> {
+  /** 使用 BeforeApplicationShutdown 确保先于 TypeORM 连接池销毁前完成在途发信写库。 */
+  async beforeApplicationShutdown(): Promise<void> {
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
     }
-    // 优雅停机：通知队列停止认领新任务并等待当前在途发信完成写库，防止滚动重启时重复发信
     await this.mailService.beginShutdown();
   }
 

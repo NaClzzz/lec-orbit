@@ -604,7 +604,17 @@ export class WindowManager {
         this.docView.setBorderRadius(13);
       }
       this.docView.setVisible(true);
-      this.docView.setBounds(this.docBounds);
+      const curBounds =
+        typeof this.docView.getBounds === 'function' ? this.docView.getBounds() : null;
+      if (
+        !curBounds ||
+        curBounds.x !== this.docBounds.x ||
+        curBounds.y !== this.docBounds.y ||
+        curBounds.width !== this.docBounds.width ||
+        curBounds.height !== this.docBounds.height
+      ) {
+        this.docView.setBounds(this.docBounds);
+      }
     } else {
       this.docView.setVisible(false);
       if (alreadyAttached) {

@@ -448,19 +448,32 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
     const result = await this.dataSource.transaction(
       async (manager) => {
         // 受控测试账号游玩绝不递增公开总游玩次数 mini_apps.play_count，避免污染正式作品热度
-        const [appRow] = (await manager.query(
-          isTest
-            ? `SELECT play_count::int AS "playCount", owner_id AS "ownerId"
-               FROM mini_apps
-               WHERE id = $1 AND status <> 'deleted'`
-            : `WITH updated AS (
-                 UPDATE mini_apps SET play_count = play_count + 1
-                 WHERE id = $1 AND status <> 'deleted'
-                 RETURNING play_count::int AS "playCount", owner_id AS "ownerId"
-               )
-               SELECT "playCount", "ownerId" FROM updated`,
-          [appId],
-        )) as Array<{ playCount: number; ownerId: string }>;
+        let appRow: { playCount: number; ownerId: string } | null = null;
+        if (isTest) {
+          const found = await manager.findOne(MiniAppEntity, {
+            where: { id: appId },
+            select: { id: true, status: true, playCount: true, ownerId: true },
+          });
+          if (found && found.status !== 'deleted') {
+            appRow = { playCount: Number(found.playCount ?? 0), ownerId: found.ownerId };
+          }
+        } else {
+          const upd = await manager
+            .createQueryBuilder()
+            .update(MiniAppEntity)
+            .set({ playCount: () => 'play_count + 1' })
+            .where('id = :appId AND status <> :deleted', { appId, deleted: 'deleted' })
+            // TypeORM .returning(string[]) 按实体属性名映射为物理列 ("play_count", "owner_id")
+            .returning(['playCount', 'ownerId'])
+            .execute();
+          const rawRow = (upd.raw as Array<{ play_count?: number; playCount?: number; owner_id?: string; ownerId?: string }> | undefined)?.[0];
+          if (rawRow) {
+            appRow = {
+              playCount: Number(rawRow.play_count ?? rawRow.playCount ?? 0),
+              ownerId: String(rawRow.owner_id ?? rawRow.ownerId ?? ''),
+            };
+          }
+        }
         if (!appRow) return null;
 
         const [playRow] = (await manager.query(
@@ -527,12 +540,11 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
   }
 
   private async getUserDailyRatingCount(userId: string, dayKey: string): Promise<number> {
-    const [row] = (await this.ratingRepo.query(
-      `SELECT COALESCE(SUM(today_rated_count), 0)::int AS total
-       FROM mini_app_ratings
-       WHERE user_id = $1 AND last_rated_day = $2`,
-      [userId, dayKey],
-    )) as Array<{ total: number }>;
+    const row = await this.ratingRepo
+      .createQueryBuilder('r')
+      .select('COALESCE(SUM(r.todayRatedCount), 0)', 'total')
+      .where('r.userId = :userId AND r.lastRatedDay = :dayKey', { userId, dayKey })
+      .getRawOne<{ total: string | number }>();
     return Number(row?.total ?? 0);
   }
 
@@ -577,12 +589,11 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
         throw new BadRequestException('请先启动并完成一局游玩后再评分（每局最多获得 1 次机会，不叠加）');
       }
 
-      const [globalRow] = (await manager.query(
-        `SELECT COALESCE(SUM(today_rated_count), 0)::int AS total
-         FROM mini_app_ratings
-         WHERE user_id = $1 AND last_rated_day = $2`,
-        [user.userId, today],
-      )) as Array<{ total: number }>;
+      const globalRow = await manager
+        .createQueryBuilder(MiniAppRatingEntity, 'r')
+        .select('COALESCE(SUM(r.todayRatedCount), 0)', 'total')
+        .where('r.userId = :userId AND r.lastRatedDay = :today', { userId: user.userId, today })
+        .getRawOne<{ total: string | number }>();
       const globalUsed = Number(globalRow?.total ?? 0);
       if (globalUsed >= DAILY_MAX_RATINGS_GLOBAL) {
         throw new BadRequestException(
@@ -607,16 +618,18 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
       existing.updatedAt = now;
       await manager.save(MiniAppRatingEntity, existing);
 
-      const [agg] = (await manager.query(
-        `SELECT COUNT(*)::int AS cnt, ROUND(AVG(r.score)::numeric, 2)::float AS avg
-         FROM mini_app_ratings r
-         WHERE r.app_id = $1 AND r.score IS NOT NULL
-           AND NOT EXISTS (
+      const agg = await manager
+        .createQueryBuilder(MiniAppRatingEntity, 'r')
+        .select('COUNT(*)::int', 'cnt')
+        .addSelect('ROUND(AVG(r.score)::numeric, 2)::float', 'avg')
+        .where('r.appId = :appId AND r.score IS NOT NULL', { appId })
+        .andWhere(
+          `NOT EXISTS (
              SELECT 1 FROM orbit_members om
              WHERE om.user_id = r.user_id AND om.is_test_account = TRUE
            )`,
-        [appId],
-      )) as Array<{ cnt: number; avg: number | null }>;
+        )
+        .getRawOne<{ cnt: string | number; avg: string | number | null }>();
 
       return {
         avgRating: agg?.avg !== null && agg?.avg !== undefined ? Number(agg.avg) : null,
@@ -646,30 +659,33 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
     if (appIds.length === 0) return result;
 
     const [playAggs, ratingAggs, myRatings, activePresence] = await Promise.all([
-      this.playRepo.query(
-        `SELECT p.app_id AS "appId", COUNT(*)::int AS "uniquePlayers"
-         FROM mini_app_play_records p
-         WHERE p.app_id = ANY($1::text[])
-           AND NOT EXISTS (
+      this.playRepo
+        .createQueryBuilder('p')
+        .select('p.appId', 'appId')
+        .addSelect('COUNT(*)::int', 'uniquePlayers')
+        .where('p.appId IN (:...appIds)', { appIds })
+        .andWhere(
+          `NOT EXISTS (
              SELECT 1 FROM orbit_members om
              WHERE om.user_id = p.user_id AND om.is_test_account = TRUE
-           )
-         GROUP BY p.app_id`,
-        [appIds],
-      ) as Promise<Array<{ appId: string; uniquePlayers: number }>>,
-      this.ratingRepo.query(
-        `SELECT r.app_id AS "appId",
-                COUNT(*)::int AS "ratingCount",
-                ROUND(AVG(r.score)::numeric, 2)::float AS "avgRating"
-         FROM mini_app_ratings r
-         WHERE r.app_id = ANY($1::text[]) AND r.score IS NOT NULL
-           AND NOT EXISTS (
+           )`,
+        )
+        .groupBy('p.appId')
+        .getRawMany<{ appId: string; uniquePlayers: number }>(),
+      this.ratingRepo
+        .createQueryBuilder('r')
+        .select('r.appId', 'appId')
+        .addSelect('COUNT(*)::int', 'ratingCount')
+        .addSelect('ROUND(AVG(r.score)::numeric, 2)::float', 'avgRating')
+        .where('r.appId IN (:...appIds) AND r.score IS NOT NULL', { appIds })
+        .andWhere(
+          `NOT EXISTS (
              SELECT 1 FROM orbit_members om
              WHERE om.user_id = r.user_id AND om.is_test_account = TRUE
-           )
-         GROUP BY r.app_id`,
-        [appIds],
-      ) as Promise<Array<{ appId: string; ratingCount: number; avgRating: number | null }>>,
+           )`,
+        )
+        .groupBy('r.appId')
+        .getRawMany<{ appId: string; ratingCount: number; avgRating: number | null }>(),
       this.ratingRepo.find({
         where: { userId, appId: In(appIds) },
         select: { appId: true, ratingChances: true, score: true },
@@ -744,20 +760,21 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
       }),
       this.listActivePresence(user),
       this.getUserDailyRatingCount(user.userId, today),
-      this.playDailyRepo.query(
-        `SELECT d.day_key AS "day",
-                COALESCE(SUM(d.play_count), 0)::int AS "plays",
-                COUNT(DISTINCT d.user_id)::int AS "uniquePlayers"
-         FROM mini_app_play_daily d
-         WHERE d.app_id = $1 AND d.day_key >= $2
-           AND NOT EXISTS (
+      this.playDailyRepo
+        .createQueryBuilder('d')
+        .select('d.dayKey', 'day')
+        .addSelect('COALESCE(SUM(d.playCount), 0)::int', 'plays')
+        .addSelect('COUNT(DISTINCT d.userId)::int', 'uniquePlayers')
+        .where('d.appId = :appId AND d.dayKey >= :startDay', { appId, startDay })
+        .andWhere(
+          `NOT EXISTS (
              SELECT 1 FROM orbit_members om
              WHERE om.user_id = d.user_id AND om.is_test_account = TRUE
-           )
-         GROUP BY d.day_key
-         ORDER BY d.day_key ASC`,
-        [appId, startDay],
-      ) as Promise<Array<{ day: string; plays: number; uniquePlayers: number }>>,
+           )`,
+        )
+        .groupBy('d.dayKey')
+        .orderBy('d.dayKey', 'ASC')
+        .getRawMany<{ day: string; plays: number; uniquePlayers: number }>(),
     ]);
 
     const dailyMap = new Map(

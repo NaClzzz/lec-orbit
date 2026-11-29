@@ -9,7 +9,7 @@ import {
   ReactNodeViewRenderer,
   type NodeViewProps,
 } from '@tiptap/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   AlignCenter,
   AlignLeft,
@@ -24,6 +24,9 @@ import styles from './CaptainAdmin.module.css';
 
 // ── 1. 通用「关键信息行」块级组件（mailInfoRow） ──
 
+const NOOP_SUBSCRIBE = () => () => {};
+const NOOP_VERSION = () => 0;
+
 function createInfoRowNodeView(bridge: MailVariableBridge) {
   return function MailInfoRowBlockView({
     node,
@@ -31,6 +34,10 @@ function createInfoRowNodeView(bridge: MailVariableBridge) {
     deleteNode,
     selected,
   }: NodeViewProps) {
+    useSyncExternalStore(
+      bridge.subscribe ?? NOOP_SUBSCRIBE,
+      bridge.getVersion ?? NOOP_VERSION,
+    );
     const label = String(node.attrs.label ?? '');
     const varKey = String(node.attrs.varKey ?? '');
     const staticText = String(node.attrs.staticText ?? '');
@@ -254,6 +261,10 @@ function createButtonNodeView(bridge: MailVariableBridge) {
     deleteNode,
     selected,
   }: NodeViewProps) {
+    useSyncExternalStore(
+      bridge.subscribe ?? NOOP_SUBSCRIBE,
+      bridge.getVersion ?? NOOP_VERSION,
+    );
     const label = String(node.attrs.label ?? '点击查看');
     const urlVar = String(node.attrs.urlVar ?? '');
     const href = String(node.attrs.href ?? '');

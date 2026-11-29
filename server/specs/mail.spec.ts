@@ -4,7 +4,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { Module, type INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NodeAdapter } from '@nestjs/platform-node';
+import { DataSource, type QueryRunner } from 'typeorm';
 import { APP_CONFIG, loadAppConfig, type AppConfig } from '../src/config/env.config.js';
+import { ALL_ENTITIES } from '../src/database/data-source.js';
 import { OrbitHttpExceptionFilter } from '../src/common/filters/http-exception.filter.js';
 import { AuthService } from '../src/modules/auth/auth.service.js';
 import type { AuthUser } from '../src/modules/auth/auth.types.js';
@@ -55,48 +57,26 @@ interface StoredMailRow {
   updated_at: Date;
 }
 
-function toEntity(row: StoredMailRow): MailMessageEntity {
-  const e = new MailMessageEntity();
-  e.id = row.id;
-  e.idempotencyKey = row.idempotency_key;
-  e.batchId = row.batch_id;
-  e.source = row.source;
-  e.templateId = row.template_id;
-  e.tagName = row.tag_name;
-  e.fromAddress = row.from_address;
-  e.fromName = row.from_name;
-  e.replyTo = row.reply_to;
-  e.toEmail = row.to_email;
-  e.toName = row.to_name;
-  e.subject = row.subject;
-  e.htmlBody = row.html_body;
-  e.textBody = row.text_body;
-  e.templateVars = row.template_vars;
-  e.status = row.status;
-  e.provider = row.provider;
-  e.providerMessageId = row.provider_message_id;
-  e.attempts = row.attempts;
-  e.maxAttempts = row.max_attempts;
-  e.lastError = row.last_error;
-  e.nextRetryAt = row.next_retry_at;
-  e.lockedAt = row.locked_at;
-  e.lockedBy = row.locked_by;
-  e.sentAt = row.sent_at;
-  e.createdBy = row.created_by;
-  e.createdByName = row.created_by_name;
-  e.createdAt = row.created_at;
-  e.updatedAt = row.updated_at;
-  return e;
-}
-
-/** 内存模拟 PostgreSQL Outbox 查询行为，验证幂等、限速、重试、死信与锁回收。 */
-function createInMemoryMailHarness(options?: {
+/** 绑定真实 TypeORM DataSource（ALL_ENTITIES）的内存模拟 PostgreSQL Outbox 查询行为，验证幂等、限速、重试、死信与锁回收。 */
+async function createInMemoryMailHarness(options?: {
   rateLimitPerMinute?: number;
   maxAttempts?: number;
   provider?: MailProvider;
 }) {
   const rows = new Map<string, StoredMailRow>();
   const byIdempotency = new Map<string, string>();
+  const templateRows = new Map<string, MailTemplateEntity>();
+
+  class MetadataDataSource extends DataSource {
+    async loadMetadatas(): Promise<void> {
+      await this.buildMetadatas();
+    }
+  }
+  const ds = new MetadataDataSource({
+    type: 'postgres',
+    entities: [...ALL_ENTITIES],
+  });
+  await ds.loadMetadatas();
 
   const cfg: AppConfig = loadAppConfig({
     MAIL_PROVIDER: 'dry-run',
@@ -110,8 +90,41 @@ function createInMemoryMailHarness(options?: {
     MAIL_STALE_LOCK_SECONDS: '180',
   });
 
+  const toTypeOrmMailRecord = (r: StoredMailRow) => ({
+    MailMessageEntity_id: r.id,
+    MailMessageEntity_idempotency_key: r.idempotency_key,
+    MailMessageEntity_batch_id: r.batch_id,
+    MailMessageEntity_source: r.source,
+    MailMessageEntity_template_id: r.template_id,
+    MailMessageEntity_tag_name: r.tag_name,
+    MailMessageEntity_from_address: r.from_address,
+    MailMessageEntity_from_name: r.from_name,
+    MailMessageEntity_reply_to: r.reply_to,
+    MailMessageEntity_to_email: r.to_email,
+    MailMessageEntity_to_name: r.to_name,
+    MailMessageEntity_subject: r.subject,
+    MailMessageEntity_html_body: r.html_body,
+    MailMessageEntity_text_body: r.text_body,
+    MailMessageEntity_template_vars: r.template_vars,
+    MailMessageEntity_status: r.status,
+    MailMessageEntity_provider: r.provider,
+    MailMessageEntity_provider_message_id: r.provider_message_id,
+    MailMessageEntity_attempts: r.attempts,
+    MailMessageEntity_max_attempts: r.max_attempts,
+    MailMessageEntity_last_error: r.last_error,
+    MailMessageEntity_next_retry_at: r.next_retry_at,
+    MailMessageEntity_locked_at: r.locked_at,
+    MailMessageEntity_locked_by: r.locked_by,
+    MailMessageEntity_sent_at: r.sent_at,
+    MailMessageEntity_created_by: r.created_by,
+    MailMessageEntity_created_by_name: r.created_by_name,
+    MailMessageEntity_created_at: r.created_at,
+    MailMessageEntity_updated_at: r.updated_at,
+  });
+
   const executeQuery = async (sql: string, params: unknown[] = []): Promise<unknown[]> => {
     const normalized = sql.replace(/\s+/g, ' ').trim();
+    const low = normalized.toLowerCase();
 
     if (normalized.startsWith('INSERT INTO mail_messages')) {
       const idempotencyKey = String(params[1]);
@@ -154,8 +167,22 @@ function createInMemoryMailHarness(options?: {
       return [row];
     }
 
-    if (normalized.includes("WHERE status = 'sending' AND locked_at IS NOT NULL")) {
-      const staleSeconds = Number(params[0]);
+    // TypeORM findOne on mail_messages (by idempotency_key or id)
+    if (low.startsWith('select') && low.includes('from "mail_messages"') && !low.includes('count(') && !low.includes('group by')) {
+      if (low.includes('"idempotency_key" = $1')) {
+        const id = byIdempotency.get(String(params[0]));
+        const r = id ? rows.get(id) : undefined;
+        return r ? [toTypeOrmMailRecord(r)] : [];
+      }
+      if (low.includes('"id" = $1')) {
+        const r = rows.get(String(params[0]));
+        return r ? [toTypeOrmMailRecord(r)] : [];
+      }
+    }
+
+    // recoverStaleLocks (TypeORM UpdateQueryBuilder)
+    if (low.startsWith('update "mail_messages"') && low.includes('"locked_at" is not null')) {
+      const staleSeconds = Number(params.find((p) => typeof p === 'number') ?? 180);
       const cutoff = Date.now() - staleSeconds * 1000;
       const recovered: Array<{ id: string }> = [];
       for (const row of rows.values()) {
@@ -185,7 +212,7 @@ function createInMemoryMailHarness(options?: {
           count += 1;
         }
       }
-      return [{ cnt: String(count) }];
+      return [{ cnt: String(count), count: String(count) }];
     }
 
     if (normalized.includes('FOR UPDATE SKIP LOCKED')) {
@@ -211,16 +238,27 @@ function createInMemoryMailHarness(options?: {
       return due;
     }
 
-    if (normalized.startsWith("UPDATE mail_messages SET status = 'sent'")) {
-      const row = rows.get(String(params[0]));
-      const expectedLock = params[3] ? String(params[3]) : null;
-      if (row && row.status === 'sending' && (!expectedLock || row.locked_by === expectedLock)) {
-        row.status = 'sent';
-        row.provider = String(params[1]);
-        row.provider_message_id = String(params[2]);
-        row.last_error = '';
-        row.locked_at = null;
-        row.locked_by = '';
+    // dispatchClaimedMessage: 写回 sent (TypeORM UpdateQueryBuilder)
+    if (low.startsWith('update "mail_messages"') && low.includes('"sent_at" = now()')) {
+      const [status, provider, providerMessageId, lastError, lockedAt, lockedBy, id, expectedStatus, expectedLock] = params as [
+        MailMessageEntity['status'],
+        string,
+        string,
+        string,
+        Date | null,
+        string,
+        string,
+        string,
+        string,
+      ];
+      const row = rows.get(String(id));
+      if (row && row.status === expectedStatus && (!expectedLock || row.locked_by === expectedLock)) {
+        row.status = status;
+        row.provider = String(provider);
+        row.provider_message_id = String(providerMessageId);
+        row.last_error = String(lastError);
+        row.locked_at = lockedAt;
+        row.locked_by = String(lockedBy);
         row.sent_at = new Date();
         row.updated_at = new Date();
         return [{ id: row.id }];
@@ -228,39 +266,78 @@ function createInMemoryMailHarness(options?: {
       return [];
     }
 
-    if (normalized.startsWith('UPDATE mail_messages SET status = $2')) {
-      const row = rows.get(String(params[0]));
-      const expectedLock = params[5] ? String(params[5]) : null;
-      if (row && row.status === 'sending' && (!expectedLock || row.locked_by === expectedLock)) {
-        row.status = params[1] as MailMessageEntity['status'];
-        row.provider = String(params[2]);
-        row.last_error = String(params[3]);
-        row.next_retry_at = params[4] as Date;
-        row.locked_at = null;
-        row.locked_by = '';
+    // dispatchClaimedMessage: 写回 failed / dead (TypeORM UpdateQueryBuilder)
+    if (low.startsWith('update "mail_messages"') && low.includes('"last_error" = $') && low.includes('"next_retry_at" = $')) {
+      const [status, provider, lastError, nextRetryAt, lockedAt, lockedBy, id, expectedStatus, expectedLock] = params as [
+        MailMessageEntity['status'],
+        string,
+        string,
+        Date,
+        Date | null,
+        string,
+        string,
+        string,
+        string,
+      ];
+      const row = rows.get(String(id));
+      if (row && row.status === expectedStatus && (!expectedLock || row.locked_by === expectedLock)) {
+        row.status = status;
+        row.provider = String(provider);
+        row.last_error = String(lastError);
+        row.next_retry_at = nextRetryAt;
+        row.locked_at = lockedAt;
+        row.locked_by = String(lockedBy);
         row.updated_at = new Date();
         return [{ id: row.id }];
       }
       return [];
     }
 
-    if (normalized.startsWith("UPDATE mail_messages SET status = 'pending'") && normalized.includes('WHERE id = $1')) {
-      const row = rows.get(String(params[0]));
-      if (row && (row.status === 'failed' || row.status === 'dead')) {
-        row.status = 'pending';
-        row.attempts = 0;
-        row.last_error = '';
-        row.next_retry_at = new Date();
-        row.locked_at = null;
-        row.locked_by = '';
-        row.updated_at = new Date();
-        return [row];
-      }
+    // releaseClaimedMessages
+    if (low.startsWith('update "mail_messages"') && low.includes('greatest(0, attempts - 1)')) {
       return [];
     }
 
-    if (normalized.startsWith("UPDATE mail_messages SET status = 'cancelled'") && normalized.includes('WHERE id = $1')) {
-      const row = rows.get(String(params[0]));
+    // retryMessage / retryBatchFailed (TypeORM UpdateQueryBuilder)
+    if (low.startsWith('update "mail_messages"') && low.includes('"attempts" = $') && low.includes('"next_retry_at" = now()')) {
+      if (low.includes('where "id" = $') || low.includes('where id = $')) {
+        const id = String(params[5]);
+        const row = rows.get(id);
+        if (row && (row.status === 'failed' || row.status === 'dead')) {
+          row.status = 'pending';
+          row.attempts = 0;
+          row.last_error = '';
+          row.next_retry_at = new Date();
+          row.locked_at = null;
+          row.locked_by = '';
+          row.updated_at = new Date();
+          return [row];
+        }
+        return [];
+      }
+      if (low.includes('where "batch_id" = $') || low.includes('where batch_id = $')) {
+        const batchId = String(params[5]);
+        const retried: Array<{ id: string }> = [];
+        for (const row of rows.values()) {
+          if (row.batch_id === batchId && (row.status === 'failed' || row.status === 'dead')) {
+            row.status = 'pending';
+            row.attempts = 0;
+            row.last_error = '';
+            row.next_retry_at = new Date();
+            row.locked_at = null;
+            row.locked_by = '';
+            row.updated_at = new Date();
+            retried.push({ id: row.id });
+          }
+        }
+        return retried;
+      }
+    }
+
+    // cancelMessage (TypeORM UpdateQueryBuilder)
+    if (low.startsWith('update "mail_messages"') && params[0] === 'cancelled') {
+      const id = String(params[3]);
+      const row = rows.get(id);
       if (row && (row.status === 'pending' || row.status === 'failed')) {
         row.status = 'cancelled';
         row.locked_at = null;
@@ -271,7 +348,8 @@ function createInMemoryMailHarness(options?: {
       return [];
     }
 
-    if (normalized.includes('GROUP BY status')) {
+    // countByStatus (TypeORM SelectQueryBuilder)
+    if (low.includes('group by') && low.includes('mail_messages')) {
       const batchFilter = params[0] ? String(params[0]) : undefined;
       const counts = new Map<string, number>();
       for (const row of rows.values()) {
@@ -281,6 +359,7 @@ function createInMemoryMailHarness(options?: {
       return [...counts.entries()].map(([status, cnt]) => ({ status, cnt: String(cnt) }));
     }
 
+    // sentLast24Hours (TypeORM SelectQueryBuilder.getCount())
     if (normalized.includes("INTERVAL '24 hours'")) {
       const cutoff = Date.now() - 86_400_000;
       let count = 0;
@@ -289,49 +368,54 @@ function createInMemoryMailHarness(options?: {
           count += 1;
         }
       }
-      return [{ cnt: String(count) }];
+      return [{ cnt: String(count), count: String(count) }];
     }
 
-    throw new Error(`未模拟的 SQL: ${normalized}`);
+    throw new Error(`未模拟的 SQL: ${normalized} | params=${JSON.stringify(params)}`);
   };
 
-  const manager = {
-    query: executeQuery,
-    findOne: async (_entity: unknown, opts: { where: { idempotencyKey?: string; id?: string } }) => {
-      if (opts.where.idempotencyKey) {
-        const id = byIdempotency.get(opts.where.idempotencyKey);
-        return id ? toEntity(rows.get(id)!) : null;
-      }
-      if (opts.where.id) {
-        const row = rows.get(opts.where.id);
-        return row ? toEntity(row) : null;
-      }
-      return null;
+  const noopBroadcaster = new Proxy({}, { get: () => () => undefined });
+  let txActive = false;
+  const fakeRunner = {
+    connection: ds,
+    dataSource: ds,
+    manager: ds.manager,
+    broadcaster: noopBroadcaster,
+    isReleased: false,
+    get isTransactionActive() {
+      return txActive;
     },
-  };
+    connect: async () => undefined,
+    release: async () => undefined,
+    startTransaction: async () => {
+      txActive = true;
+    },
+    commitTransaction: async () => {
+      txActive = false;
+    },
+    rollbackTransaction: async () => {
+      txActive = false;
+    },
+    query: async (sql: string, params?: unknown[], useStructuredResult?: boolean) => {
+      const res = await executeQuery(sql, params ?? []);
+      if (useStructuredResult) {
+        return { records: res, affected: res.length, raw: res };
+      }
+      return res;
+    },
+  } as unknown as QueryRunner;
 
-  const repo = {
-    manager,
-    findOne: async (opts: { where: { id?: string } }) => {
-      const row = opts.where.id ? rows.get(opts.where.id) : undefined;
-      return row ? toEntity(row) : null;
-    },
-    save: async (entity: MailMessageEntity) => {
-      const row = rows.get(entity.id);
-      if (row) {
-        row.status = entity.status;
-        row.attempts = entity.attempts;
-        row.last_error = entity.lastError;
-        row.next_retry_at = entity.nextRetryAt;
-        row.locked_at = entity.lockedAt;
-        row.locked_by = entity.lockedBy;
-        row.updated_at = entity.updatedAt;
-      }
-      return entity;
-    },
-  };
+  Object.defineProperty(ds, 'isInitialized', { value: true, configurable: true });
+  ds.createQueryRunner = () => fakeRunner;
+  ds.query = async <T = unknown>(sql: string, params?: unknown[]) =>
+    (await executeQuery(sql, params ?? [])) as T;
+  ds.transaction = (async (...args: unknown[]) => {
+    const run = (typeof args[0] === 'function' ? args[0] : args[1]) as (
+      mgr: typeof ds.manager,
+    ) => Promise<unknown>;
+    return run(ds.manager);
+  }) as typeof ds.transaction;
 
-  const templateRows = new Map<string, MailTemplateEntity>();
   const templateRepo = {
     find: async () =>
       [...templateRows.values()].sort(
@@ -349,18 +433,13 @@ function createInMemoryMailHarness(options?: {
     },
   };
 
-  const dataSource = {
-    query: executeQuery,
-    transaction: async <T>(fn: (mgr: typeof manager) => Promise<T>): Promise<T> => fn(manager),
-  };
-
   const provider = options?.provider ?? new DryRunMailProvider();
   const service = new MailService(
     cfg,
     provider,
-    repo as never,
+    ds.getRepository(MailMessageEntity),
     templateRepo as never,
-    dataSource as never,
+    ds,
   );
 
   return { service, rows, templateRows, cfg };
@@ -500,7 +579,7 @@ describe('MailService Outbox 幂等、批量校验、限速、退避与死信重
   };
 
   it('相同 idempotencyKey 重复入队只保留 1 条记录且不重复发送', async () => {
-    const { service, rows } = createInMemoryMailHarness();
+    const { service, rows } = await createInMemoryMailHarness();
     const vars = MAIL_TEMPLATE_DESCRIPTORS[0].sampleVars;
 
     const first = await service.enqueue(
@@ -532,7 +611,7 @@ describe('MailService Outbox 幂等、批量校验、限速、退避与死信重
   });
 
   it('批量入队若任一收件人参数缺失则整批拒绝零写入；合法批次自动去重', async () => {
-    const { service, rows } = createInMemoryMailHarness();
+    const { service, rows } = await createInMemoryMailHarness();
     const goodVars = MAIL_TEMPLATE_DESCRIPTORS[0].sampleVars;
 
     await expect(
@@ -583,7 +662,7 @@ describe('MailService Outbox 幂等、批量校验、限速、退避与死信重
       },
     };
 
-    const { service, rows } = createInMemoryMailHarness({
+    const { service, rows } = await createInMemoryMailHarness({
       maxAttempts: 2,
       provider: flakyProvider,
     });
@@ -626,7 +705,7 @@ describe('MailService Outbox 幂等、批量校验、限速、退避与死信重
   });
 
   it('达到每分钟限速预算时暂停认领，避免触发上游并发风控', async () => {
-    const { service } = createInMemoryMailHarness({ rateLimitPerMinute: 1 });
+    const { service } = await createInMemoryMailHarness({ rateLimitPerMinute: 1 });
     const vars = MAIL_TEMPLATE_DESCRIPTORS[3].sampleVars;
 
     await service.enqueue(
@@ -673,29 +752,30 @@ describe('MailController 与 InternalMailController 权限与 HTTP 校验', () =
     isCaptain: false,
   };
 
-  const harness = createInMemoryMailHarness();
   const testCfg = loadAppConfig({ ORBIT_INTERNAL_TOKEN: 'secret-internal-bus-token' });
 
-  @Module({
-    controllers: [MailController, InternalMailController],
-    providers: [
-      { provide: APP_CONFIG, useValue: testCfg },
-      { provide: MailService, useValue: harness.service },
-      {
-        provide: AuthService,
-        useValue: {
-          verifyToken: async (token: string) => {
-            if (token === 'captain-token') return captainUser;
-            if (token === 'member-token') return memberUser;
-            throw new Error('invalid');
+  beforeAll(async () => {
+    const harness = await createInMemoryMailHarness();
+
+    @Module({
+      controllers: [MailController, InternalMailController],
+      providers: [
+        { provide: APP_CONFIG, useValue: testCfg },
+        { provide: MailService, useValue: harness.service },
+        {
+          provide: AuthService,
+          useValue: {
+            verifyToken: async (token: string) => {
+              if (token === 'captain-token') return captainUser;
+              if (token === 'member-token') return memberUser;
+              throw new Error('invalid');
+            },
           },
         },
-      },
-    ],
-  })
-  class MailHttpTestModule {}
+      ],
+    })
+    class MailHttpTestModule {}
 
-  beforeAll(async () => {
     app = await NestFactory.create(MailHttpTestModule, new NodeAdapter(), {
       logger: ['error'],
     });

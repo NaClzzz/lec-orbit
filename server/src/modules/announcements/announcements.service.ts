@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -13,6 +14,7 @@ import { sanitizeAnnouncementHtml } from '../../common/utils/html-sanitizer.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { RealtimeHub } from '../realtime/realtime.hub.js';
+import { OrbitMemberEntity } from '../roster/entities/orbit-member.entity.js';
 import { RosterService } from '../roster/roster.service.js';
 import { S3StorageService } from '../storage/s3-storage.service.js';
 import { AnnouncementEntity } from './entities/announcement.entity.js';
@@ -70,7 +72,14 @@ export class AnnouncementsService {
     private readonly notifications: NotificationsService,
     private readonly hub: RealtimeHub,
     private readonly s3: S3StorageService,
+    @Optional()
+    @InjectRepository(OrbitMemberEntity)
+    private readonly memberRepo?: Repository<OrbitMemberEntity>,
   ) {}
+
+  private getMemberRepository(): Repository<OrbitMemberEntity> {
+    return this.memberRepo ?? this.annRepo.manager.getRepository(OrbitMemberEntity);
+  }
 
   async list(user: AuthUser): Promise<AnnouncementDTO[]> {
     const total = await this.roster.countActive();
@@ -158,11 +167,13 @@ export class AnnouncementsService {
     await this.annRepo.save(record);
 
     if (!user.isTestAccount) {
-      await this.receiptRepo.query(
-        `INSERT INTO announcement_receipts (announcement_id, user_id, read_at)
-         VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-        [id, user.userId, now],
-      );
+      await this.receiptRepo
+        .createQueryBuilder()
+        .insert()
+        .into(AnnouncementReceiptEntity)
+        .values({ announcementId: id, userId: user.userId, readAt: now })
+        .orIgnore()
+        .execute();
     }
 
     const total = await this.roster.countActive();
@@ -259,20 +270,19 @@ export class AnnouncementsService {
 
   async markRead(user: AuthUser, id: string) {
     const now = new Date();
-    await this.receiptRepo.query(
-      `INSERT INTO announcement_receipts (announcement_id, user_id, read_at)
-       VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-      [id, user.userId, now],
-    );
+    await this.receiptRepo
+      .createQueryBuilder()
+      .insert()
+      .into(AnnouncementReceiptEntity)
+      .values({ announcementId: id, userId: user.userId, readAt: now })
+      .orIgnore()
+      .execute();
 
-    const [row] = (await this.receiptRepo.query(
-      `SELECT COUNT(*)::int AS cnt
-       FROM announcement_receipts r
-       JOIN orbit_members m ON m.user_id = r.user_id AND m.is_active = TRUE
-       WHERE r.announcement_id = $1`,
-      [id],
-    )) as [{ cnt: number }];
-    const readCount = Number(row?.cnt ?? 0);
+    const readCount = await this.receiptRepo
+      .createQueryBuilder('r')
+      .innerJoin(OrbitMemberEntity, 'm', 'm.user_id = r.user_id AND m.is_active = TRUE')
+      .where('r.announcement_id = :id', { id })
+      .getCount();
     const totalCount = Math.max(await this.roster.countActive(), readCount);
 
     const payload = {
@@ -292,16 +302,25 @@ export class AnnouncementsService {
   }
 
   async getReceipts(id: string) {
-    const rows = (await this.receiptRepo.query(
-      `SELECT m.user_id AS "userId", m.username, m.display_name AS "displayName",
-              m.avatar, m.is_captain AS "isCaptain", r.read_at AS "readAt"
-       FROM orbit_members m
-       LEFT JOIN announcement_receipts r
-         ON r.user_id = m.user_id AND r.announcement_id = $1
-       WHERE m.is_active = TRUE
-       ORDER BY (r.read_at IS NULL) ASC, r.read_at ASC, m.display_name ASC`,
-      [id],
-    )) as Array<{
+    const rows = (await this.getMemberRepository()
+      .createQueryBuilder('m')
+      .leftJoin(
+        AnnouncementReceiptEntity,
+        'r',
+        'r.user_id = m.user_id AND r.announcement_id = :id',
+        { id },
+      )
+      .select('m.user_id', 'userId')
+      .addSelect('m.username', 'username')
+      .addSelect('m.display_name', 'displayName')
+      .addSelect('m.avatar', 'avatar')
+      .addSelect('m.is_captain', 'isCaptain')
+      .addSelect('r.read_at', 'readAt')
+      .where('m.is_active = TRUE')
+      .orderBy('(r.read_at IS NULL)', 'ASC')
+      .addOrderBy('r.read_at', 'ASC')
+      .addOrderBy('m.display_name', 'ASC')
+      .getRawMany()) as Array<{
       userId: string;
       username: string;
       displayName: string;
@@ -343,16 +362,18 @@ export class AnnouncementsService {
       return { ok: true, remindedCount: 0 };
     }
 
-    const unreadRows = (await this.annRepo.query(
-      `SELECT m.user_id AS "userId"
-       FROM orbit_members m
-       WHERE m.is_active = TRUE
-         AND NOT EXISTS (
+    const unreadRows = (await this.getMemberRepository()
+      .createQueryBuilder('m')
+      .select('m.user_id', 'userId')
+      .where('m.is_active = TRUE')
+      .andWhere(
+        `NOT EXISTS (
            SELECT 1 FROM announcement_receipts r
-           WHERE r.announcement_id = $1 AND r.user_id = m.user_id
+           WHERE r.announcement_id = :annId AND r.user_id = m.user_id
          )`,
-      [id],
-    )) as Array<{ userId: string }>;
+        { annId: id },
+      )
+      .getRawMany()) as Array<{ userId: string }>;
 
     let remindedCount = 0;
     for (const row of unreadRows) {

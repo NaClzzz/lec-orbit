@@ -167,6 +167,14 @@ export function MailComposeView({
     [batchRawText, activeTemplate.variables, requireRecipientName],
   );
 
+  const validIndexByLineNumber = useMemo(() => {
+    const map = new Map<number, number>();
+    parsedBatch.validRows.forEach((row, idx) => {
+      map.set(row.lineNumber, idx);
+    });
+    return map;
+  }, [parsedBatch.validRows]);
+
   const safeSelectedBatchRow: ParsedBatchRecipient | null = useMemo(() => {
     if (recipientMode !== 'batch' || parsedBatch.validRows.length === 0) return null;
     return (
@@ -252,9 +260,11 @@ export function MailComposeView({
     notifyToast({ tone: 'info', title: '已按当前模板填入示例数据' });
   };
 
+  const singleEmailTrimmed = singleEmail.trim();
+  const isSingleEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(singleEmailTrimmed);
   const canSubmitSend =
     recipientMode === 'single'
-      ? Boolean(singleEmail.trim() && (!requireRecipientName || singleName.trim()))
+      ? Boolean(isSingleEmailValid && (!requireRecipientName || singleName.trim()))
       : Boolean(
           batchKey.trim() &&
             parsedBatch.validRows.length > 0 &&
@@ -296,20 +306,13 @@ export function MailComposeView({
       });
       return;
     }
-    // 发前统一校验必填模板变量与 URL 字段格式，避免服务端入队后被拦截
-    const requiredMissing: string[] = [];
+    // 发前统一校验必填模板变量与 URL 字段格式（批量模式按每条收件人逐行校验，防止部分行空列触发后端整批 400）
+    const requiredMissing = new Set<string>();
     for (const def of activeTemplate.variables) {
       if (RECIPIENT_NAME_VAR_KEYS.has(def.key)) continue;
       if (def.kind === 'boolean') continue;
       const rawVal = currentValues[def.key];
       const strVal = typeof rawVal === 'string' ? rawVal.trim() : '';
-      const coveredByBatch =
-        recipientMode === 'batch' &&
-        (parsedBatch.matchedColumns.some((c) => c.varKey === def.key) ||
-          Boolean(def.batchColumn));
-      if (def.required && !strVal && !coveredByBatch) {
-        requiredMissing.push(def.label);
-      }
       if (def.kind === 'url' && strVal && !/^https?:\/\//i.test(strVal)) {
         notifyToast({
           tone: 'error',
@@ -318,12 +321,27 @@ export function MailComposeView({
         });
         return;
       }
+      if (!def.required) continue;
+      if (recipientMode === 'single') {
+        if (!strVal) requiredMissing.add(def.label);
+      } else if (!strVal) {
+        // 全局未填时，要求每一条有效收件人行都提供了该变量值
+        const missingRow = parsedBatch.validRows.find((row) => {
+          const rowVal =
+            row.mappedVars[def.key] ||
+            (def.batchColumn === 'extra1' ? row.extra1 : def.batchColumn === 'extra2' ? row.extra2 : '');
+          return !rowVal || !rowVal.trim();
+        });
+        if (missingRow) {
+          requiredMissing.add(`${def.label}（第 ${missingRow.lineNumber} 行缺失）`);
+        }
+      }
     }
-    if (requiredMissing.length > 0) {
+    if (requiredMissing.size > 0) {
       notifyToast({
         tone: 'error',
         title: '请先补全必填关键信息',
-        description: `缺少：${requiredMissing.join('、')}`,
+        description: `缺少：${[...requiredMissing].join('、')}`,
       });
       return;
     }
@@ -647,9 +665,7 @@ export function MailComposeView({
                             {parsedBatch.rows.map((row) => {
                               const isValid = !row.error && !row.isDuplicate;
                               const validIdx = isValid
-                                ? parsedBatch.validRows.findIndex(
-                                    (v) => v.lineNumber === row.lineNumber,
-                                  )
+                                ? (validIndexByLineNumber.get(row.lineNumber) ?? -1)
                                 : -1;
                               const selected =
                                 isValid &&

@@ -3,6 +3,7 @@ import {
   Suspense,
   lazy,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -632,11 +633,46 @@ export function App(): JSX.Element {
    * - 拖动期间直接通过 rAF 更新壳层 CSS 变量 `--orbit-sidebar-width`，不触发顶层 <App /> 逐帧 React 重渲染；
    * - 仅在跨越滞回折叠阈值（<122px 折叠 / >138px 展开）及松手时提交一次 React 状态与持久化。
    */
+  const activeSidebarDragCleanupRef = useRef<(() => void) | null>(null);
+
+  // 同步当前侧栏宽度到 :root，供右侧伴随栏计算 960px 最小窗动态夹紧预算；并在缩放窗口时联动夹紧侧栏
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty('--orbit-sidebar-width', `${sidebarWidth}px`);
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    const onWinResize = () => {
+      const cur = sidebarPrefsRef.current;
+      if (cur.collapsed) return;
+      const sidepanelOffset = parseInt(
+        getComputedStyle(document.documentElement).getPropertyValue('--orbit-sidepanel-offset') || '0',
+        10,
+      );
+      const safeSidepanel = Number.isFinite(sidepanelOffset) ? sidepanelOffset : 0;
+      const maxDynamic = Math.max(
+        SIDEBAR_MIN_EXPANDED_WIDTH,
+        Math.min(SIDEBAR_MAX_EXPANDED_WIDTH, window.innerWidth - safeSidepanel - 360 - 24),
+      );
+      if (cur.expandedWidth > maxDynamic) {
+        const next = { ...cur, expandedWidth: maxDynamic };
+        setSidebarPrefs(next);
+      }
+    };
+    window.addEventListener('resize', onWinResize);
+    return () => {
+      window.removeEventListener('resize', onWinResize);
+      activeSidebarDragCleanupRef.current?.();
+      activeSidebarDragCleanupRef.current = null;
+    };
+  }, []);
+
   const handleSidebarEdgePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
+    activeSidebarDragCleanupRef.current?.();
     const handleEl = e.currentTarget;
-    handleEl.setPointerCapture?.(e.pointerId);
+    const pointerId = e.pointerId;
+    handleEl.setPointerCapture?.(pointerId);
 
     setSidebarResizing(true);
     // 拖拽期间临时隐藏原生 WebContentsView，避免鼠标滑入内嵌文档/工坊视图上方松手丢失事件
@@ -691,6 +727,7 @@ export function App(): JSX.Element {
     };
 
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       pendingX = ev.clientX;
       if (rafId === null) {
         rafId = window.requestAnimationFrame(applyFrame);
@@ -700,12 +737,17 @@ export function App(): JSX.Element {
     const finishDrag = () => {
       if (finished) return;
       finished = true;
+      activeSidebarDragCleanupRef.current = null;
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
         applyFrame();
       }
-      if (handleEl.hasPointerCapture?.(e.pointerId)) {
-        handleEl.releasePointerCapture(e.pointerId);
+      try {
+        if (handleEl.hasPointerCapture?.(pointerId)) {
+          handleEl.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // 忽略已卸载元素异常
       }
       setSidebarResizing(false);
       popOverlay();
@@ -714,14 +756,20 @@ export function App(): JSX.Element {
       setSidebarPrefs(latestPrefs);
       saveSidebarPrefs(latestPrefs);
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', finishDrag);
       window.removeEventListener('blur', finishDrag);
       handleEl.removeEventListener('lostpointercapture', finishDrag);
     };
 
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      finishDrag();
+    };
+
+    activeSidebarDragCleanupRef.current = finishDrag;
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', finishDrag);
     window.addEventListener('blur', finishDrag);
     handleEl.addEventListener('lostpointercapture', finishDrag);
@@ -819,7 +867,11 @@ export function App(): JSX.Element {
         <div
           ref={shellRef}
           className={`${styles.shell} ${!isMac ? styles.shellWin : ''} ${
-            sidebarResizing || activeTab === 'doc' || activeTab === 'blogs' || activeTab === 'hub'
+            sidebarResizing ||
+            activeTab === 'doc' ||
+            activeTab === 'blogs' ||
+            activeTab === 'hub' ||
+            hubRuntime.apps.some((a) => a.mode === 'sidepanel')
               ? styles.shellResizing
               : ''
           }`}

@@ -38,10 +38,25 @@ const STATUS_TONE: Record<
 };
 
 interface MailOutboxViewProps {
+  isLocalFallback?: boolean;
   onCountsUpdated?: (counts: OrbitMailStatusCounts) => void;
 }
 
-export function MailOutboxView({ onCountsUpdated }: MailOutboxViewProps): JSX.Element {
+const OUTBOX_IFRAME_CSP_HEAD =
+  `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: http: data:;" />` +
+  `<style>a { pointer-events: none; cursor: default; }</style>`;
+
+function injectOutboxPreviewCsp(html: string): string {
+  if (/<\/head>/i.test(html)) {
+    return html.replace(/<\/head>/i, `${OUTBOX_IFRAME_CSP_HEAD}</head>`);
+  }
+  return `<!doctype html><html><head><meta charset="utf-8" />${OUTBOX_IFRAME_CSP_HEAD}</head><body>${html}</body></html>`;
+}
+
+export function MailOutboxView({
+  isLocalFallback = false,
+  onCountsUpdated,
+}: MailOutboxViewProps): JSX.Element {
   const pushOverlay = useOrbitStore((s) => s.pushOverlay);
   const popOverlay = useOrbitStore((s) => s.popOverlay);
 
@@ -80,6 +95,11 @@ export function MailOutboxView({ onCountsUpdated }: MailOutboxViewProps): JSX.El
   }, [detailDialog.open, pushOverlay, popOverlay]);
 
   const loadMessages = useCallback(async () => {
+    if (isLocalFallback) {
+      setMessages([]);
+      setLoading(false);
+      return;
+    }
     const seq = ++reqSeqRef.current;
     setLoading(true);
     try {
@@ -105,7 +125,7 @@ export function MailOutboxView({ onCountsUpdated }: MailOutboxViewProps): JSX.El
         setLoading(false);
       }
     }
-  }, [statusFilter, debouncedSearch, pageOffset, onCountsUpdated]);
+  }, [isLocalFallback, statusFilter, debouncedSearch, pageOffset, onCountsUpdated]);
 
   useEffect(() => {
     void loadMessages();
@@ -204,7 +224,12 @@ export function MailOutboxView({ onCountsUpdated }: MailOutboxViewProps): JSX.El
             </div>
           </div>
 
-          {messages.length === 0 ? (
+          {isLocalFallback ? (
+            <Empty
+              title="线上发信服务尚未部署"
+              description="当前为本地草稿离线模式，发件箱投递记录将在服务端部署并恢复连通后自动展示。"
+            />
+          ) : messages.length === 0 ? (
             <Empty
               title={loading ? '正在加载发件箱…' : '暂无发信记录'}
               description="发出的招新 Offer、面试通知与公告邮件都会在此留痕，并支持一键重投失败邮件。"
@@ -337,14 +362,7 @@ export function MailOutboxView({ onCountsUpdated }: MailOutboxViewProps): JSX.El
                 className={styles.previewCanvasIframe}
                 sandbox=""
                 referrerPolicy="no-referrer"
-                srcDoc={
-                  detailDialog.detail.htmlBody.includes('</head>')
-                    ? detailDialog.detail.htmlBody.replace(
-                        '</head>',
-                        `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: http: data:;" /><style>a { pointer-events: none; cursor: default; }</style></head>`,
-                      )
-                    : detailDialog.detail.htmlBody
-                }
+                srcDoc={injectOutboxPreviewCsp(detailDialog.detail.htmlBody)}
               />
             </>
           )}

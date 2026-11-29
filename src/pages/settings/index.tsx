@@ -1,5 +1,5 @@
 /** 偏好设置页：账号与身份管理（复用 Logto Account API 换头像与改密码）、外观主题、托盘与缓存更新。 */
-import { useState, type FormEvent, type JSX } from 'react';
+import { useEffect, useState, type FormEvent, type JSX } from 'react';
 import {
   Avatar,
   Button,
@@ -39,6 +39,8 @@ export function SettingsPage(): JSX.Element {
 
   const updateInfo = useOrbitStore((s) => s.updateInfo);
   const setUpdateInfo = useOrbitStore((s) => s.setUpdateInfo);
+  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
+  const popOverlay = useOrbitStore((s) => s.popOverlay);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [changelogDialogOpen, setChangelogDialogOpen] = useState(false);
 
@@ -55,6 +57,14 @@ export function SettingsPage(): JSX.Element {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
+
+  // 设置页任意弹窗打开时避让右侧伴随栏原生视图
+  const anyDialogOpen = avatarDialogOpen || passwordDialogOpen || changelogDialogOpen;
+  useEffect(() => {
+    if (!anyDialogOpen) return;
+    pushOverlay();
+    return () => popOverlay();
+  }, [anyDialogOpen, pushOverlay, popOverlay]);
 
   const openAvatarDialog = () => {
     setAvatarUrlInput(auth.profile?.avatar ?? '');
@@ -189,18 +199,34 @@ export function SettingsPage(): JSX.Element {
   };
 
   const handleSignOut = async () => {
-    const next = await getOrbitClient().auth.signOut();
-    setAuthState(next);
-    notifyToast({ tone: 'info', title: '已退出 LecSSO 登录' });
+    try {
+      const next = await getOrbitClient().auth.signOut();
+      setAuthState(next);
+      notifyToast({ tone: 'info', title: '已退出 LecSSO 登录' });
+    } catch (err) {
+      notifyToast({
+        tone: 'error',
+        title: '退出登录失败',
+        description: err instanceof Error ? err.message : '请稍后重试。',
+      });
+    }
   };
 
   const handleClearCache = async () => {
-    await getOrbitClient().storage.clearUserCache();
-    notifyToast({
-      tone: 'success',
-      title: '本地缓存已清理',
-      description: '已清空接口缓存与文档访问记录，周报草稿保持完好。',
-    });
+    try {
+      await getOrbitClient().storage.clearUserCache();
+      notifyToast({
+        tone: 'success',
+        title: '本地缓存已清理',
+        description: '已清空接口缓存与文档访问记录，周报草稿保持完好。',
+      });
+    } catch (err) {
+      notifyToast({
+        tone: 'error',
+        title: '清理本地缓存失败',
+        description: err instanceof Error ? err.message : '请稍后重试。',
+      });
+    }
   };
 
   const handleCheckUpdate = async () => {
@@ -227,6 +253,12 @@ export function SettingsPage(): JSX.Element {
           description: `当前版本 v${res.currentVersion}`,
         });
       }
+    } catch (err) {
+      notifyToast({
+        tone: 'error',
+        title: '检查更新失败',
+        description: err instanceof Error ? err.message : '无法连接更新源，请稍后重试。',
+      });
     } finally {
       setCheckingUpdate(false);
     }

@@ -35,8 +35,8 @@ export class InternalTokenGuard implements CanActivate {
     };
 
     const pathname = (req.url ?? '').split('?')[0];
-    // 邮件内部接口严禁通过 URL query ?token= 传递密钥，避免进入反向代理与访问日志
-    const allowQueryToken = !pathname.includes('/internal/v1/mail');
+    // 邮件内部接口严禁通过 URL query ?token= 传递密钥（忽略大小写防绕过），避免进入反向代理与访问日志
+    const allowQueryToken = !pathname.toLowerCase().includes('/internal/v1/mail');
 
     let got = readHeader('x-orbit-service-token') || readHeader('x-orbit-internal-token');
     if (!got && allowQueryToken) {

@@ -174,7 +174,7 @@ export function extractGradientAngle(expr: string): number {
 export function isValidBannerThemeValue(theme: string): boolean {
   const trimmed = (theme ?? '').trim();
   if (!trimmed || trimmed.length > 256) return false;
-  if (trimmed in MAIL_BANNER_THEMES) return true;
+  if (Object.prototype.hasOwnProperty.call(MAIL_BANNER_THEMES, trimmed)) return true;
   if (HEX_COLOR_RE.test(trimmed)) return true;
 
   const parts = trimmed.split(',').map((s) => s.trim()).filter(Boolean);
@@ -204,7 +204,7 @@ export function resolveMailBannerPaint(theme: string): {
   angle: number;
 } {
   const trimmed = (theme ?? '').trim();
-  if (trimmed in MAIL_BANNER_THEMES) {
+  if (Object.prototype.hasOwnProperty.call(MAIL_BANNER_THEMES, trimmed)) {
     const preset = MAIL_BANNER_THEMES[trimmed as MailPresetBannerTheme];
     const parsedStops = extractColorsFromGradient(preset.css);
     return {
@@ -588,10 +588,11 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDefinition[] = [
     bannerSlogan: '{{title}}',
     subjectTemplate: '【乐程软件工作室】{{title}}',
     bodyTemplate: [
-      '{{recipientName}}，',
+      '{{#if recipientName}}{{recipientName}}，{{/if}}',
       '{{body}}',
+      '{{#if actionUrl}}点击 [{{#if actionLabel}}{{actionLabel}}{{/if}}{{#unless actionLabel}}查看详情{{/unless}}]({{actionUrl}}) 获取完整内容。{{/if}}',
     ].join('\n\n'),
-    infoRows: [{ label: '相关链接', value: '{{actionUrl}}' }],
+    infoRows: [],
     signature: '乐程软件工作室',
     disclaimer: DEFAULT_DISCLAIMER,
     isSystem: true,
@@ -665,14 +666,20 @@ function trySafeHttpUrl(url: string): string {
   }
 }
 
+const FORBIDDEN_VAR_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function readVar(values: Record<string, string>, key: string): string {
-  return Object.prototype.hasOwnProperty.call(values, key) ? (values[key] ?? '') : '';
+  if (FORBIDDEN_VAR_KEYS.has(key)) return '';
+  return Object.prototype.hasOwnProperty.call(values, key)
+    ? (values[key] ?? '').replace(/\u0000/g, '')
+    : '';
 }
 
 function resolveConditionalBlocks(template: string, values: Record<string, string>): string {
   let output = template;
-  const ifRegex = /\{\{#if\s+([a-zA-Z0-9_]+)\}\}([\s\S]*?)\{\{\/if\}\}/g;
-  const unlessRegex = /\{\{#unless\s+([a-zA-Z0-9_]+)\}\}([\s\S]*?)\{\{\/unless\}\}/g;
+  // 负向前瞻保证嵌套 {{#if}} 始终由内向外正确展开
+  const ifRegex = /\{\{#if\s+([a-zA-Z0-9_]+)\}\}((?:(?!\{\{#(?:if|unless)\b)[\s\S])*?)\{\{\/if\}\}/g;
+  const unlessRegex = /\{\{#unless\s+([a-zA-Z0-9_]+)\}\}((?:(?!\{\{#(?:if|unless)\b)[\s\S])*?)\{\{\/unless\}\}/g;
 
   for (let pass = 0; pass < 4; pass += 1) {
     let changed = false;
@@ -841,11 +848,12 @@ function readAttr(attrs: string, name: string): string {
  * - 剥离 script/style/iframe 及全部事件属性；所有 {{varKey}} 插值均经过 escapeHtml 防 XSS。
  */
 function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>): string {
+  const nonce = Math.random().toString(36).slice(2, 10);
   let html = resolveConditionalBlocks(rawHtml.replace(/\u0000/g, ''), values);
   // 1. 彻底移除危险容器标签及其内容
   html = html.replace(/<(script|style|iframe|object|embed|form)\b[\s\S]*?<\/\1>/gi, '');
 
-  // 2. 先将自定义块级组件转为占位令牌，避免被后续白名单剥离，同时保证输出严格转义
+  // 2. 先将自定义块级组件转为随机令牌前缀占位符，避免被后续白名单剥离与占位符伪造注入
   const blockPlaceholders: string[] = [];
   const varPlaceholders: string[] = [];
   html = html.replace(
@@ -879,7 +887,7 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
         }
       }
 
-      const token = `\u0000MAILBLK_${blockPlaceholders.length}\u0000`;
+      const token = `\u0000MAILBLK_${nonce}_${blockPlaceholders.length}\u0000`;
       blockPlaceholders.push(rendered);
       return token;
     },
@@ -889,7 +897,7 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
   html = html.replace(
     /<span\b[^>]*data-mail-var=["']([a-zA-Z0-9_]+)["'][^>]*>[\s\S]*?<\/span>/gi,
     (_m, key: string) => {
-      const token = `\u0000MAILVAR_${varPlaceholders.length}\u0000`;
+      const token = `\u0000MAILVAR_${nonce}_${varPlaceholders.length}\u0000`;
       varPlaceholders.push(escapeHtml(readVar(values, key)));
       return token;
     },
@@ -942,7 +950,7 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
       const rawHref = decodeBasicHtmlEntities(hrefMatch?.[1] ?? hrefMatch?.[2] ?? '');
       const resolvedHref = rawHref.replace(
         /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g,
-        (_m, key: string) => values[key] ?? '',
+        (_m, key: string) => readVar(values, key),
       );
       const safeHref = trySafeHttpUrl(resolvedHref);
       if (safeHref) {
@@ -1010,10 +1018,11 @@ function renderSafeRichBodyHtml(rawHtml: string, values: Record<string, string>)
     }
   }
 
-  return out
-    .join('')
-    .replace(/\u0000MAILVAR_(\d+)\u0000/g, (_m, idxStr: string) => varPlaceholders[Number(idxStr)] ?? '')
-    .replace(/\u0000MAILBLK_(\d+)\u0000/g, (_m, idxStr: string) => blockPlaceholders[Number(idxStr)] ?? '');
+  const restoreRegex = new RegExp(`\\u0000MAIL(VAR|BLK)_${nonce}_(\\d+)\\u0000`, 'g');
+  return out.join('').replace(restoreRegex, (_m, kind: string, idxStr: string) => {
+    const idx = Number(idxStr);
+    return kind === 'VAR' ? (varPlaceholders[idx] ?? '') : (blockPlaceholders[idx] ?? '');
+  });
 }
 
 function richHtmlToPlainText(renderedHtml: string): string {
@@ -1067,9 +1076,16 @@ export function bodyTemplateToEditorHtml(
         ? '<p></p>'
         : paragraphs
             .map((p) => {
-              const unwrapped = p
-                .replace(/^\{\{#if\s+[a-zA-Z0-9_]+\}\}([\s\S]*)\{\{\/if\}\}$/, '$1')
-                .trim();
+              // 剥离内联 {{#if ...}}...{{/if}} / {{#unless ...}}...{{/unless}} 包装，防止画板编辑器露出原始条件语法
+              let unwrapped = p;
+              for (let pass = 0; pass < 4; pass += 1) {
+                const next = unwrapped
+                  .replace(/\{\{#if\s+[a-zA-Z0-9_]+\}\}((?:(?!\{\{#(?:if|unless)\b)[\s\S])*?)\{\{\/if\}\}/g, '$1')
+                  .replace(/\{\{#unless\s+[a-zA-Z0-9_]+\}\}((?:(?!\{\{#(?:if|unless)\b)[\s\S])*?)\{\{\/unless\}\}/g, '');
+                if (next === unwrapped) break;
+                unwrapped = next;
+              }
+              unwrapped = unwrapped.trim();
               const linkRegex = /\[([^\]]+)\]\(([^)]+)\)/g;
               let html = '';
               let lastIdx = 0;
@@ -1486,4 +1502,13 @@ export function deleteOrResetLocalTemplateFallback(code: string, scope?: string)
   }
   writeLocalStore(store, scope);
   return isSystem ? 'reset' : 'deleted';
+}
+
+/** 单条本地降级草稿成功同步至云端后立即剔除，防止部分失败重试时重复创建已成功项。 */
+export function removeLocalDraftTemplate(code: string, scope?: string): void {
+  const store = readLocalStore(scope);
+  if (code in store.saved) {
+    delete store.saved[code];
+    writeLocalStore(store, scope);
+  }
 }

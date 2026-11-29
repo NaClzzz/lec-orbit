@@ -217,10 +217,20 @@ export class BlogBrowserView {
     const { active, overlayHidden, loadError } = this.state;
     if (active && !overlayHidden && !loadError && this.bounds.width > 0 && this.bounds.height > 0) {
       if (!attached) win.contentView.addChildView(view);
+      // 博客视图位于顶栏下方，保持直角 0 避免与顶栏横线交界处产生 13px 三角露缝
       if (typeof view.setBorderRadius === 'function') {
-        view.setBorderRadius(13);
+        view.setBorderRadius(0);
       }
-      view.setBounds(this.bounds);
+      const curBounds = typeof view.getBounds === 'function' ? view.getBounds() : null;
+      if (
+        !curBounds ||
+        curBounds.x !== this.bounds.x ||
+        curBounds.y !== this.bounds.y ||
+        curBounds.width !== this.bounds.width ||
+        curBounds.height !== this.bounds.height
+      ) {
+        view.setBounds(this.bounds);
+      }
       view.setVisible(true);
     } else if (attached) {
       view.setVisible(false);
