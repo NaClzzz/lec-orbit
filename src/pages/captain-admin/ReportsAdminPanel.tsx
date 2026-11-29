@@ -1,5 +1,6 @@
+import { OrbitDialog } from '@/components/OrbitDialog';
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Dialog, Message, Select, Tag, TextArea } from '@lec-space/liquidglass';
+import { Button, Message, Select, Tag, TextArea } from '@lec-space/liquidglass';
 import type { AdminReportImage, AdminReportItem } from '@shared/punch';
 import { punchApi, PunchApiError } from '@/services/punchApi';
 import { AdminEmpty, AdminQueryState, formatAdminTime, useAdminAction, useAdminQuery } from './adminPanelShared';
@@ -48,7 +49,7 @@ function ReportDetails({ item, onClose, onSaved }: { item: AdminReportItem; onCl
   const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
   const action = useAdminAction();
   const expired = Boolean(item.imagesPurgedAt || (item.imagesExpireAt && Date.parse(item.imagesExpireAt) <= Date.now()));
-  return <Dialog open title={`反馈 · ${item.reporterDisplayName || item.reporterUsername}`} onOpenChange={(open) => { if (!open) onClose(); }}
+  return <OrbitDialog open title={`反馈 · ${item.reporterDisplayName || item.reporterUsername}`} onOpenChange={(open) => { if (!open) onClose(); }}
     dismissible={!action.busy} size="large" footer={<>
       <Button disabled={action.busy} onClick={onClose}>关闭</Button>
       <Button variant="filled" loading={action.busy} onClick={() => void action.run(async () => {
@@ -69,7 +70,7 @@ function ReportDetails({ item, onClose, onSaved }: { item: AdminReportItem; onCl
       <label>处理状态<Select options={states} value={status} onValueChange={(value) => setStatus(value === 'processed' ? 'processed' : 'open')} /></label>
       <label>处理备注<TextArea value={note} onValueChange={setNote} rows={3} /></label>
     </div>
-  </Dialog>;
+  </OrbitDialog>;
 }
 
 function ReportThumbnail({ reportId, image, onPreview }: {

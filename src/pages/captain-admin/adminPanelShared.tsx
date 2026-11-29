@@ -4,22 +4,10 @@ import { getCurrentIsoWeek, getCurrentPunchIsoWeek, isoWeekToMondayKey, formatRe
 import { notifyToast } from '@/services/orbitToast';
 import { PunchApiError } from '@/services/punchApi';
 import { OrbitHttpError } from '@/services/dutySync';
-import { useOrbitStore } from '@/stores/useOrbitStore';
-import styles from '@/components/AdminSurface.module.css';
+import { useOrbitOverlay } from '@/components/OrbitDialog';
 
-/**
- * 弹窗打开期间通知主进程隐藏右侧工坊伴随栏（原生 WebContentsView），
- * 关闭或组件卸载时成对递减覆盖层计数，防止原生视图遮挡网页弹窗并拦截点击。
- */
-export function useOrbitOverlay(open = true): void {
-  const pushOverlay = useOrbitStore((state) => state.pushOverlay);
-  const popOverlay = useOrbitStore((state) => state.popOverlay);
-  useEffect(() => {
-    if (!open) return;
-    pushOverlay();
-    return () => popOverlay();
-  }, [open, pushOverlay, popOverlay]);
-}
+export { useOrbitOverlay };
+import styles from '@/components/AdminSurface.module.css';
 
 export function notifyAdminError(title: string, error: unknown): string {
   const status = error instanceof PunchApiError || error instanceof OrbitHttpError ? error.status : undefined;

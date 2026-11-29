@@ -3,8 +3,9 @@
  * - 默认视图：左侧清爽纯列表（模板名 / 场景描述 / 变量摘要）+ 右侧一体化实时成稿预览；
  * - 编辑 / 新建态：切入沉浸式「所见即所得邮件画板编辑器（MailCanvasEditor）」，释放全部屏幕空间。
  */
+import { OrbitDialog } from '@/components/OrbitDialog';
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import { Button, Dialog, Message, Tag } from '@lec-space/liquidglass';
+import { Button, Message, Tag } from '@lec-space/liquidglass';
 import { Copy, PencilLine, Plus, RotateCcw, Send, Trash2 } from 'lucide-react';
 import {
   createBlankTemplateDraft,
@@ -14,7 +15,6 @@ import {
   type SaveMailTemplatePayload,
 } from '@shared/mailTemplates';
 import { notifyToast } from '@/services/orbitToast';
-import { useOrbitStore } from '@/stores/useOrbitStore';
 import { MailCanvasEditor } from './MailCanvasEditor';
 import { MailPreviewPane } from './MailPreviewPane';
 import styles from './CaptainAdmin.module.css';
@@ -110,13 +110,6 @@ export function MailTemplatesView({
     }
   }, [editingCode, activeEditingTemplate, creatingNew]);
 
-  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
-  const popOverlay = useOrbitStore((s) => s.popOverlay);
-  useEffect(() => {
-    if (!deleteTarget) return;
-    pushOverlay();
-    return () => popOverlay();
-  }, [deleteTarget, pushOverlay, popOverlay]);
 
   const isEditorOpen = creatingNew || Boolean(activeEditingTemplate);
 
@@ -417,7 +410,7 @@ export function MailTemplatesView({
         )}
       </div>
 
-      <Dialog
+      <OrbitDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => {
           if (!open && !deleting) setDeleteTarget(null);
@@ -444,7 +437,7 @@ export function MailTemplatesView({
             </Button>
           </div>
         </div>
-      </Dialog>
+      </OrbitDialog>
     </div>
   );
 }

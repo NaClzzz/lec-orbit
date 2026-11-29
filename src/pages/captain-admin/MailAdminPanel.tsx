@@ -4,8 +4,9 @@
  * - 「模板管理」：MailTemplatesView —— 独立维护模板库（新建 / 编辑 / 复制 / 删除 / 恢复系统默认）；
  * - 「发件箱记录」：MailOutboxView —— 投递审计、失败重投与取消。
  */
+import { OrbitDialog } from '@/components/OrbitDialog';
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import { Button, Dialog, Message, SegmentedControl, Tag } from '@lec-space/liquidglass';
+import { Button, Message, SegmentedControl, Tag } from '@lec-space/liquidglass';
 import { RefreshCw } from '@lec-space/icons';
 import { Mail } from 'lucide-react';
 import { getOrbitEndpoints } from '@shared/env';
@@ -132,17 +133,10 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
     setLoadingInit(false);
   }, [draftScope]);
 
-  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
-  const popOverlay = useOrbitStore((s) => s.popOverlay);
   const [overwriteConfirmDrafts, setOverwriteConfirmDrafts] = useState<MailTemplateDefinition[] | null>(
     null,
   );
 
-  useEffect(() => {
-    if (!overwriteConfirmDrafts) return;
-    pushOverlay();
-    return () => popOverlay();
-  }, [overwriteConfirmDrafts, pushOverlay, popOverlay]);
 
   const executeMigrateLocalDrafts = async () => {
     if (pendingLocalDrafts.length === 0 || migratingDrafts) return;
@@ -413,7 +407,7 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
         <MailOutboxView isLocalFallback={isLocalTemplateFallback} onCountsUpdated={setCounts} />
       )}
 
-      <Dialog
+      <OrbitDialog
         open={Boolean(overwriteConfirmDrafts)}
         onOpenChange={(open) => {
           if (!open && !migratingDrafts) {
@@ -449,7 +443,7 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
             </Button>
           </div>
         </div>
-      </Dialog>
+      </OrbitDialog>
     </div>
   );
 }

@@ -767,11 +767,11 @@ export function App(): JSX.Element {
         // 忽略已卸载元素异常
       }
       setSidebarResizing(false);
-      popOverlay();
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       setSidebarPrefs(latestPrefs);
       saveSidebarPrefs(latestPrefs);
+      window.requestAnimationFrame(popOverlay);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', finishDrag);

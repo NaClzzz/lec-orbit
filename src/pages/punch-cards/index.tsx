@@ -1,10 +1,10 @@
 /** 卡牌工坊：完整对接 LecPunch /cards/* 接口（单抽/十连、保底进度、卡池图鉴、背包使用与赠送、互动收件箱）。 */
+import { OrbitDialog } from '@/components/OrbitDialog';
 import { EconomyWalletDialog } from '@/components/EconomyWalletDialog';
 import { useEffect, useMemo, useState, type JSX } from 'react';
 import {
   Button,
   Card,
-  Dialog,
   Empty,
   Message,
   SegmentedControl,
@@ -611,7 +611,7 @@ export function PunchCardsPage(): JSX.Element {
       )}
 
       {/* 卡牌详情与使用/赠送弹窗 */}
-      <Dialog
+      <OrbitDialog
         open={Boolean(selectedCard)}
         onOpenChange={(open) => !open && setSelectedCard(null)}
         size="regular"
@@ -726,10 +726,10 @@ export function PunchCardsPage(): JSX.Element {
             )}
           </div>
         )}
-      </Dialog>
+      </OrbitDialog>
 
       {/* 抽卡 / 发动结果弹窗 */}
-      <Dialog
+      <OrbitDialog
         open={Boolean(actionResult)}
         onOpenChange={(open) => !open && setActionResult(null)}
         size={gainedCards.length > 1 ? 'large' : 'small'}
@@ -785,7 +785,7 @@ export function PunchCardsPage(): JSX.Element {
             </div>
           </div>
         )}
-      </Dialog>
+      </OrbitDialog>
     </div>
   );
 }

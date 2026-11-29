@@ -3,11 +3,11 @@
  * - 默认仅露出「变量名称」「预览示例值」「发信必填」3 个最核心属性，英文键自动生成，零工程门槛；
  * - 控件类型（含下拉选项）、提示语、折叠选填、批量列映射与英文键名收纳在「高级设置」折叠区。
  */
+import { OrbitDialog } from '@/components/OrbitDialog';
 import { useEffect, useState, type JSX } from 'react';
-import { Button, Dialog, Input, Switch } from '@lec-space/liquidglass';
+import { Button, Input, Switch } from '@lec-space/liquidglass';
 import { ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
 import type { MailTemplateVariableDef } from '@shared/mailTemplates';
-import { useOrbitStore } from '@/stores/useOrbitStore';
 import styles from './CaptainAdmin.module.css';
 
 interface MailVariableDialogProps {
@@ -47,8 +47,6 @@ export function MailVariableDialog({
   onSave,
   onDelete,
 }: MailVariableDialogProps): JSX.Element {
-  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
-  const popOverlay = useOrbitStore((s) => s.popOverlay);
 
   const [form, setForm] = useState<MailTemplateVariableDef>(initial);
   const [optionsRawText, setOptionsRawText] = useState<string>(() => (initial.options ?? []).join(', '));
@@ -65,11 +63,6 @@ export function MailVariableDialog({
     setError(null);
   }, [open, initial, mode]);
 
-  useEffect(() => {
-    if (!open) return;
-    pushOverlay();
-    return () => popOverlay();
-  }, [open, pushOverlay, popOverlay]);
 
   const handleLabelChange = (label: string) => {
     setForm((prev) => ({
@@ -126,7 +119,7 @@ export function MailVariableDialog({
   };
 
   return (
-    <Dialog
+    <OrbitDialog
       open={open}
       onOpenChange={(next) => {
         if (!next) onClose();
@@ -300,6 +293,6 @@ export function MailVariableDialog({
           </Button>
         </div>
       </div>
-    </Dialog>
+    </OrbitDialog>
   );
 }

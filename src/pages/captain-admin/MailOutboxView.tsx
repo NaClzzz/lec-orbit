@@ -1,8 +1,9 @@
 /**
  * 独立视图 3：发件箱记录与详情审计（状态筛选、邮箱检索、投递正文查看、失败重投与取消）。
  */
+import { OrbitDialog } from '@/components/OrbitDialog';
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
-import { Button, Card, Dialog, Empty, Input, Tag } from '@lec-space/liquidglass';
+import { Button, Card, Empty, Input, Tag } from '@lec-space/liquidglass';
 import { RefreshCw, Search } from '@lec-space/icons';
 import { Eye, RotateCcw, XCircle } from 'lucide-react';
 import {
@@ -13,7 +14,6 @@ import {
   type OrbitMailStatusCounts,
 } from '@/services/orbitServerApi';
 import { notifyToast } from '@/services/orbitToast';
-import { useOrbitStore } from '@/stores/useOrbitStore';
 import styles from './CaptainAdmin.module.css';
 
 const STATUS_LABEL: Record<OrbitMailStatus, string> = {
@@ -60,8 +60,6 @@ export function MailOutboxView({
   isLocalFallback = false,
   onCountsUpdated,
 }: MailOutboxViewProps): JSX.Element {
-  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
-  const popOverlay = useOrbitStore((s) => s.popOverlay);
 
   const PAGE_SIZE = 50;
   const [messages, setMessages] = useState<OrbitMailMessageSummary[]>([]);
@@ -92,11 +90,6 @@ export function MailOutboxView({
     setPageOffset(0);
   }, [statusFilter]);
 
-  useEffect(() => {
-    if (!detailDialog.open) return;
-    pushOverlay();
-    return () => popOverlay();
-  }, [detailDialog.open, pushOverlay, popOverlay]);
 
   const loadMessages = useCallback(async () => {
     if (isLocalFallback) {
@@ -335,7 +328,7 @@ export function MailOutboxView({
         </div>
       </Card>
 
-      <Dialog
+      <OrbitDialog
         open={detailDialog.open}
         onOpenChange={(open) => {
           if (!open) detailReqSeqRef.current += 1;
@@ -377,7 +370,7 @@ export function MailOutboxView({
             </>
           )}
         </div>
-      </Dialog>
+      </OrbitDialog>
     </>
   );
 }

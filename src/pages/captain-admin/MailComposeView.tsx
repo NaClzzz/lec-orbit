@@ -5,11 +5,11 @@
  * - 左侧仅保留「收件人（单人 / 批量一体）」与「当前模板关键信息（动态按模板变量声明渲染）」；
  * - 右侧常驻零延迟实时预览，未填字段自动以模板示例值展示，批量名单点选任意行即时切换右侧成稿。
  */
+import { OrbitDialog } from '@/components/OrbitDialog';
 import { useEffect, useMemo, useState, type JSX } from 'react';
 import {
   Button,
   Card,
-  Dialog,
   Input,
   Message,
   SegmentedControl,
@@ -45,7 +45,6 @@ import {
   type OrbitMailStatusCounts,
 } from '@/services/orbitServerApi';
 import { notifyToast } from '@/services/orbitToast';
-import { useOrbitStore } from '@/stores/useOrbitStore';
 import { MailPreviewPane } from './MailPreviewPane';
 import styles from './CaptainAdmin.module.css';
 
@@ -91,8 +90,6 @@ export function MailComposeView({
   serviceStatus,
   onSentSuccess,
 }: MailComposeViewProps): JSX.Element {
-  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
-  const popOverlay = useOrbitStore((s) => s.popOverlay);
 
   const activeTemplate = useMemo(
     () => templates.find((t) => t.code === selectedTemplateCode) ?? templates[0],
@@ -127,11 +124,6 @@ export function MailComposeView({
   const [activeBatchId, setActiveBatchId] = useState<string | null>(null);
   const [activeBatchCounts, setActiveBatchCounts] = useState<OrbitMailStatusCounts | null>(null);
 
-  useEffect(() => {
-    if (!confirmOpen) return;
-    pushOverlay();
-    return () => popOverlay();
-  }, [confirmOpen, pushOverlay, popOverlay]);
 
   const currentValues = valuesByTemplate[activeTemplate.code] ?? {};
 
@@ -872,7 +864,7 @@ export function MailComposeView({
       </div>
 
       {/* 发前二次确认弹窗 */}
-      <Dialog
+      <OrbitDialog
         open={confirmOpen}
         onOpenChange={(open) => {
           if (!sending) setConfirmOpen(open);
@@ -907,7 +899,7 @@ export function MailComposeView({
             </Button>
           </div>
         </div>
-      </Dialog>
+      </OrbitDialog>
     </>
   );
 }

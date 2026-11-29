@@ -1,5 +1,6 @@
+import { OrbitDialog } from '@/components/OrbitDialog';
 import { useState } from 'react';
-import { Avatar, Button, Dialog, Input, SegmentedControl, Select, Tag, TextArea } from '@lec-space/liquidglass';
+import { Avatar, Button, Input, SegmentedControl, Select, Tag, TextArea } from '@lec-space/liquidglass';
 import type { AdminMemberItem, AdminUpdateMemberInput, MemberEligibilityEntry } from '@shared/punch';
 import { punchApi } from '@/services/punchApi';
 import { AdminConfirm, AdminEmpty, AdminQueryState, formatAdminTime, useAdminAction, useAdminQuery } from './adminPanelShared';
@@ -137,7 +138,7 @@ function MemberEditor({ member, busy, onClose, onSave }: {
   const canSave = validDisplayName && validYear && Object.keys(patch).length > 0;
 
   return (
-    <Dialog open title={`编辑成员 · ${member.username}`} dismissible={!busy}
+    <OrbitDialog open title={`编辑成员 · ${member.username}`} dismissible={!busy}
       onOpenChange={(open) => { if (!open) onClose(); }}
       footer={<>
         <Button disabled={busy} onClick={onClose}>取消</Button>
@@ -163,7 +164,7 @@ function MemberEditor({ member, busy, onClose, onSave }: {
           {isSelf && <span className={surfaceStyles.adminHint}>不能停用当前登录账号。</span>}
         </label>
       </form>
-    </Dialog>
+    </OrbitDialog>
   );
 }
 
@@ -233,7 +234,7 @@ function EligibilityEditor({ entry, busy, onClose, onSave }: {
   const valid = Boolean(studentId.trim() && realName.trim());
 
   return (
-    <Dialog open title={entry ? '编辑准入记录' : '新增准入记录'} dismissible={!busy}
+    <OrbitDialog open title={entry ? '编辑准入记录' : '新增准入记录'} dismissible={!busy}
       onOpenChange={(open) => { if (!open) onClose(); }}
       footer={<>
         <Button disabled={busy} onClick={onClose}>取消</Button>
@@ -251,6 +252,6 @@ function EligibilityEditor({ entry, busy, onClose, onSave }: {
         <label>准入状态<Select options={eligibilityStatuses} value={status} onValueChange={(value) => setStatus(value === 'blocked' ? 'blocked' : 'allowed')} disabled={busy} /></label>
         <label>备注<TextArea rows={3} value={note} onValueChange={setNote} maxLength={200} disabled={busy} /></label>
       </form>
-    </Dialog>
+    </OrbitDialog>
   );
 }

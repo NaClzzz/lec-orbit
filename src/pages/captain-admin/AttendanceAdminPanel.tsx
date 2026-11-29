@@ -1,5 +1,6 @@
+import { OrbitDialog } from '@/components/OrbitDialog';
 import { useCallback, useRef, useState } from 'react';
-import { Button, Dialog, Input, Message, SegmentedControl, Select, Tag, TextArea } from '@lec-space/liquidglass';
+import { Button, Input, Message, SegmentedControl, Select, Tag, TextArea } from '@lec-space/liquidglass';
 import { formatMemberDisplayName, formatReadableDuration, getCurrentPunchIsoWeek, type AdminAdjustDurationInput, type AdminAttendanceRecord, type AdminMemberItem } from '@shared/punch';
 import { MemberCombobox } from '@/components/MemberCombobox';
 import { punchApi } from '@/services/punchApi';
@@ -78,7 +79,7 @@ export function AttendanceAdminPanel() {
           <Message tone="info">当前服务端尚未同步升级成员核查接口（缺少 memberKey），请先更新 Orbit 服务端后再核查成员打卡记录。</Message>
         )
       ) : !members.loading && !members.error ? <AdminEmpty title="请选择要核查的成员" /> : null}
-      <Dialog open={exportOpen} title="导出打卡记录" dismissible={!exporting.busy}
+      <OrbitDialog open={exportOpen} title="导出打卡记录" dismissible={!exporting.busy}
         onOpenChange={setExportOpen}
         footer={<>
           <Button disabled={exporting.busy} onClick={() => setExportOpen(false)}>取消</Button>
@@ -91,7 +92,7 @@ export function AttendanceAdminPanel() {
           {!exportAll && <AdminWeekPicker week={exportWeek} onChange={setExportWeek} />}
           <Message tone="info">每次最多导出最近 2,000 条符合条件的记录。</Message>
         </div>
-      </Dialog>
+      </OrbitDialog>
     </div>
   );
 }
@@ -244,7 +245,7 @@ function MemberRecords({ member }: { member: AdminMemberItem }) {
         </div>
       )}
       {confirm?.kind === 'mark' && (
-        <Dialog open title="标记异常打卡" description="首次标记会向该成员发送站内通知。" dismissible={!action.busy}
+        <OrbitDialog open title="标记异常打卡" description="首次标记会向该成员发送站内通知。" dismissible={!action.busy}
           onOpenChange={(open) => { if (!open) setConfirm(null); }}
           footer={<>
             <Button disabled={action.busy} onClick={() => setConfirm(null)}>取消</Button>
