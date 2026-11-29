@@ -223,15 +223,15 @@ export class RosterService implements OnModuleInit {
   }
 
   /** 将指定 LecSSO sub 对应的活跃 punch_users 降级为 test，并同步作废其残留活跃打卡会话。 */
-  private async downgradePunchUserToTest(logtoUserId: string, now: Date): Promise<void> {
+  private async downgradePunchUserToTest(logtoUserId: string, username: string, now: Date): Promise<void> {
     const res = await this.getPunchUserRepository()
       .createQueryBuilder()
       .update(PunchUserEntity)
       .set({ status: 'test', updatedAt: now })
-      .where('logto_user_id = :logtoUserId AND status = :activeStatus', {
-        logtoUserId,
-        activeStatus: 'active',
-      })
+      .where('status = :activeStatus', { activeStatus: 'active' })
+      .andWhere(`(logto_user_id = :logtoUserId OR (
+        NULLIF(logto_user_id, '') IS NULL AND :username <> '' AND lower(username) = lower(:username)
+      ))`, { logtoUserId, username: username.trim() })
       .returning('id')
       .execute();
     const downgradedIds = ((res.raw as Array<{ id?: string }>) ?? [])
@@ -264,17 +264,21 @@ export class RosterService implements OnModuleInit {
       .set({ status: 'test', updatedAt: now })
       .where('status = :activeStatus', { activeStatus: 'active' });
 
+    const linkedTestMember = `EXISTS (
+      SELECT 1 FROM orbit_members m WHERE m.is_test_account = TRUE AND (
+        m.user_id = punch_users.logto_user_id OR (
+          NULLIF(punch_users.logto_user_id, '') IS NULL
+          AND m.username <> '' AND lower(m.username) = lower(punch_users.username)
+        )
+      )
+    )`;
     if (ids.length > 0) {
       punchQb.andWhere(
-        `(lower(COALESCE(logto_user_id, '')) IN (:...ids)
-          OR lower(username) IN (:...ids)
-          OR logto_user_id IN (SELECT user_id FROM orbit_members WHERE is_test_account = TRUE))`,
-        { ids },
+        `(${linkedTestMember} OR lower(COALESCE(logto_user_id, '')) IN (:...ids)
+          OR (NULLIF(logto_user_id, '') IS NULL AND lower(username) IN (:...ids)))`, { ids },
       );
     } else {
-      punchQb.andWhere(
-        `logto_user_id IN (SELECT user_id FROM orbit_members WHERE is_test_account = TRUE)`,
-      );
+      punchQb.andWhere(linkedTestMember);
     }
 
     const res = await punchQb.returning('id').execute();
@@ -356,7 +360,7 @@ export class RosterService implements OnModuleInit {
 
     // 若命中测试账号（含数据库历史已标测试号），通过 TypeORM 强类型 QueryBuilder 联动降级并作废活跃会话
     if (effectiveIsTest) {
-      await this.downgradePunchUserToTest(user.userId, now);
+      await this.downgradePunchUserToTest(user.userId, user.username, now);
     }
   }
 
@@ -534,7 +538,7 @@ export class RosterService implements OnModuleInit {
       );
       if (isTestAccount) {
         this.testAccountCache.set(u.id, { value: true, expiresAt: Date.now() + 30_000 });
-        await this.downgradePunchUserToTest(u.id, now);
+        await this.downgradePunchUserToTest(u.id, u.username ?? '', now);
         continue;
       }
       this.testAccountCache.set(u.id, { value: false, expiresAt: Date.now() + 30_000 });
