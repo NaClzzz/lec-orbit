@@ -56,15 +56,15 @@ export function StudioInvitesCard() {
 
   function failedMutation(cause: unknown) {
     if (!mounted.current) return;
-    setItems(null);
-    setError(`${messageOf(cause)} 请刷新列表核对最新状态。`);
+    setError(messageOf(cause));
   }
 
   async function copy(code: string) {
     const url = new URL('/join', getOrbitEndpoints().ssoEndpoint);
     url.searchParams.set('invite', code);
     try {
-      await navigator.clipboard.writeText(url.href);
+      if (window.orbit) await getOrbitClient().system.copyText(url.href);
+      else await navigator.clipboard.writeText(url.href);
       if (mounted.current) setNotice(`已复制 ${code} 的注册链接，可发送给受邀人。`);
     } catch {
       if (mounted.current) setNotice(`请手动复制注册链接：${url.href}`);

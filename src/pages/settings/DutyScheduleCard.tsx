@@ -216,7 +216,8 @@ export function DutyScheduleCard(): JSX.Element {
     return serializeDutyGroups(groups.map((g) => g.members));
   }, [mode, draftText, groups]);
 
-  const isDirty = savedText !== null && savedText !== currentComparableText;
+  const hasPendingMember = mode === 'visual' && Object.values(memberInputs).some((value) => value.trim());
+  const isDirty = savedText !== null && (savedText !== currentComparableText || hasPendingMember);
   const isDisabled = savedText === null || busy || blocked !== null;
 
   function syncVisualGroups(next: EditableDutyGroup[]) {
