@@ -67,8 +67,8 @@ function ReportDetails({ item, onClose, onSaved }: { item: AdminReportItem; onCl
         <img className={styles.phase2LargeImage} src={preview.url} alt={preview.name} />
         <div><Button size="small" onClick={() => setPreview(null)}>收起大图</Button></div>
       </div>}
-      <label>处理状态<Select options={states} value={status} onValueChange={(value) => setStatus(value === 'processed' ? 'processed' : 'open')} /></label>
-      <label>处理备注<TextArea value={note} onValueChange={setNote} rows={3} /></label>
+      <label>处理状态<Select disabled={action.busy} options={states} value={status} onValueChange={(value) => setStatus(value === 'processed' ? 'processed' : 'open')} /></label>
+      <label>处理备注<TextArea disabled={action.busy} value={note} onValueChange={setNote} rows={3} /></label>
     </div>
   </OrbitDialog>;
 }

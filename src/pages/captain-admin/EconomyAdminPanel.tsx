@@ -97,17 +97,17 @@ function CredentialEditor({ credential, busy, onClose, onSave }: {
       {!credential && Boolean(apps.data?.length) && <label>选择工坊应用<Select
         value={apps.data?.some((item) => item.id === appId) ? appId : ''}
         options={(apps.data ?? []).map((item) => ({ value: item.id, label: item.name }))}
-        onValueChange={setAppId} placeholder="从工坊选择" /></label>}
+        onValueChange={setAppId} disabled={busy} placeholder="从工坊选择" /></label>}
       <label>应用 ID<Input value={appId} maxLength={64} onValueChange={setAppId} disabled={Boolean(credential) || busy} /></label>
       <div className={surfaceStyles.adminToolbar}>{(Object.keys(assets) as EconomyAsset[]).map((asset) =>
         <label key={asset} className={surfaceStyles.phase2Switch}>
-          <Switch checked={allowed.includes(asset)} onCheckedChange={(checked) =>
+          <Switch disabled={busy} checked={allowed.includes(asset)} onCheckedChange={(checked) =>
             setAllowed((current) => checked ? [...current, asset] : current.filter((value) => value !== asset))} />{assets[asset]}
         </label>)}</div>
       <div className={surfaceStyles.adminFields}>
-        <label>单笔乐币上限<Input type="number" min={1} max={500} value={coin} onValueChange={setCoin} /></label>
-        <label>单笔打卡分钟上限<Input type="number" min={1} max={60} value={minutes} onValueChange={setMinutes} /></label>
-        <label>每日订单上限<Input type="number" min={1} max={2000} value={daily} onValueChange={setDaily} /></label>
+        <label>单笔乐币上限<Input type="number" min={1} max={500} value={coin} onValueChange={setCoin} disabled={busy} /></label>
+        <label>单笔打卡分钟上限<Input type="number" min={1} max={60} value={minutes} onValueChange={setMinutes} disabled={busy} /></label>
+        <label>每日订单上限<Input type="number" min={1} max={2000} value={daily} onValueChange={setDaily} disabled={busy} /></label>
       </div>
     </div>
   </Dialog>;
@@ -168,11 +168,11 @@ function OrderDecision({ order, force, participantLabel, onClose, onSaved }: {
           onSaved();
         }, '更新订单失败', '订单已处理')}>{force ? '确认退款' : '确认裁决'}</Button></>}>
     <div className={surfaceStyles.adminStack}>
-      {!force && <label>裁决结果<Select options={settleOptions} value={result}
+      {!force && <label>裁决结果<Select disabled={action.busy} options={settleOptions} value={result}
         onValueChange={(value) => setResult(value === 'win' || value === 'draw' ? value : 'refund')} /></label>}
-      {!force && result === 'win' && <label>胜方<Select value={winner} onValueChange={setWinner}
+      {!force && result === 'win' && <label>胜方<Select disabled={action.busy} value={winner} onValueChange={setWinner}
         options={order.participants.map((participant) => ({ value: participant.userId, label: participantLabel(participant.userId) }))} /></label>}
-      <label>说明<TextArea rows={3} maxLength={200} value={note} onValueChange={setNote} /></label>
+      <label>说明<TextArea disabled={action.busy} rows={3} maxLength={200} value={note} onValueChange={setNote} /></label>
     </div>
   </Dialog>;
 }

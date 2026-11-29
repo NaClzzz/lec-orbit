@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Button, Dialog, SegmentedControl, Select, Tag } from '@lec-space/liquidglass';
+import { Button, Dialog, Message, SegmentedControl, Select, Tag } from '@lec-space/liquidglass';
 import type { EconomyAsset } from '@shared/economy';
 import { orbitServerApi } from '@/services/orbitServerApi';
 import { useOrbitStore } from '@/stores/useOrbitStore';
@@ -12,7 +12,7 @@ const sections = [
   { value: 'ledger', label: '钱包账单' }, { value: 'orders', label: '托管订单' }, { value: 'tip', label: '打赏成员' },
 ];
 const statusLabels: Record<string, string> = {
-  pending: '待接受', locked: '托管中', disputed: '争议中', settled: '已结算', refunded: '已退款', cancelled: '已取消',
+  pending_accept: '待接受', expired: '已过期', locked: '托管中', disputed: '争议中', settled: '已结算', refunded: '已退款', cancelled: '已取消',
 };
 
 export function EconomyWalletDialog() {
@@ -35,6 +35,7 @@ function WalletView({ onClose }: { onClose: () => void }) {
   const orders = useAdminQuery(orbitServerApi.listMyEconomyOrders, '加载托管订单失败', section === 'orders');
   const refreshCardGame = useOrbitStore((state) => state.refreshCardGame);
   const info = wallet.data;
+  const tipLimit = info ? Math.min(info.coinBalance, info.quotas.maxCoinPerOrder, info.quotas.dailyCoinRemaining) : 0;
   return <Dialog open title="乐币钱包" size="large" onOpenChange={(open) => { if (!open) onClose(); }}
     footer={<Button onClick={onClose}>关闭</Button>}>
     <div className={styles.adminStack}>
@@ -65,15 +66,16 @@ function WalletView({ onClose }: { onClose: () => void }) {
           <Tag tone="neutral">{statusLabels[order.status] ?? order.status} · {order.amount} {assets[order.asset]}</Tag>
         </li>)}
       </ul> : <AdminEmpty title="暂无托管订单" />}</AdminQueryState>}
-      {section === 'tip' && <AdminQueryState {...wallet}>{info && <EconomyTransferForm mode="tip"
-        max={Math.min(info.coinBalance, info.quotas.maxCoinPerOrder, info.quotas.dailyCoinRemaining)}
+      {section === 'tip' && <AdminQueryState {...wallet}>{info && (tipLimit === 0
+        ? <Message tone="info">当前可用打赏额度为 0 乐币。</Message>
+        : <EconomyTransferForm mode="tip" max={tipLimit}
         onSubmit={async (toUserId, amount, note, idempotencyKey) => {
           await orbitServerApi.tipEconomyCoin({ toUserId, amount, note, idempotencyKey });
           wallet.reload();
           ledger.reload();
           orders.reload();
           void refreshCardGame({ silent: true });
-        }} />}</AdminQueryState>}
+        }} />)}</AdminQueryState>}
     </div>
   </Dialog>;
 }

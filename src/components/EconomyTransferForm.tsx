@@ -40,14 +40,14 @@ export function EconomyTransferForm({ mode, max, onSubmit }: {
     : '';
 
   return <div className={styles.adminSurface}>
-    <MemberCombobox label={mode === 'grant' ? '获奖成员' : '收款成员'} value={target}
+    <MemberCombobox label={mode === 'grant' ? '获奖成员' : '收款成员'} value={target} disabled={action.busy}
       onChange={(value) => { idempotencyKey.current = undefined; setTarget(value); }} options={options} />
     {loading && <p role="status" className={styles.adminHint}>正在加载工作室成员…</p>}
     {loadError && <div className={styles.adminToolbar}><p className={styles.adminHint}>{loadError}</p>
       <Button size="small" onClick={() => void refresh(true)}>重试</Button></div>}
-    <label>乐币数额<Input type="number" min={1} max={max} step={1} value={amount}
+    <label>乐币数额<Input type="number" min={1} max={max} step={1} value={amount} disabled={action.busy}
       onValueChange={(value) => { idempotencyKey.current = undefined; setAmount(value); }} /></label>
-    <label>{mode === 'grant' ? '公开审计理由' : '打赏留言'}<TextArea rows={3} maxLength={120} value={description}
+    <label>{mode === 'grant' ? '公开审计理由' : '打赏留言'}<TextArea rows={3} maxLength={120} value={description} disabled={action.busy}
       onValueChange={(value) => { idempotencyKey.current = undefined; setDescription(value); }} /></label>
     <div><Button variant="filled" disabled={!valid || action.busy} onClick={() => setConfirm(true)}>{label}</Button></div>
     {confirm && recipient && <AdminConfirm title={`确认${label}`}

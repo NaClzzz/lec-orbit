@@ -59,7 +59,14 @@ export function MemberCombobox({
   }, [query, open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (disabled) {
+      setOpen(false);
+      setQuery('');
+    }
+  }, [disabled]);
+
+  useEffect(() => {
+    if (!open || disabled) return;
     const onPointerDown = (e: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
         setOpen(false);
@@ -68,9 +75,10 @@ export function MemberCombobox({
     };
     window.addEventListener('mousedown', onPointerDown);
     return () => window.removeEventListener('mousedown', onPointerDown);
-  }, [open]);
+  }, [open, disabled]);
 
   const handleSelect = (opt: MemberComboboxOption) => {
+    if (disabled) return;
     onChange(opt.id);
     setOpen(false);
     setQuery('');
@@ -168,7 +176,7 @@ export function MemberCombobox({
         )}
       </div>
 
-      {open && (
+      {open && !disabled && (
         <div className={styles.dropdown} role="listbox" aria-label={label}>
           {filtered.length === 0 ? (
             <div className={styles.empty}>未找到匹配的队友</div>
