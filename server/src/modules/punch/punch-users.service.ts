@@ -1,6 +1,7 @@
 import { scryptSync, randomBytes } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -155,8 +156,9 @@ export class PunchUsersService {
     return this.userRepo.manager.transaction(async (manager) => {
       const { repo, user } = await this.lockAdminMember(manager, teamId, targetUserId);
       if (!user) throw new NotFoundException('成员不存在');
-      if (user.status === 'test' && input.status !== undefined) {
-        throw new ForbiddenException('受控测试账号的隔离状态不可通过后台手动更改');
+      // 受控测试账号由系统隔离托管，禁止通过成员管理后台修改任何字段
+      if (user.status === 'test') {
+        throw new ForbiddenException('受控测试账号不可通过后台手动修改');
       }
       if (input.role === 'member' || input.status === 'disabled') {
         await this.assertOtherActiveAdmin(repo, user);
@@ -173,7 +175,27 @@ export class PunchUsersService {
       if (input.status !== undefined) user.status = input.status;
 
       user.updatedAt = new Date();
-      await repo.save(user);
+      try {
+        await repo.save(user);
+      } catch (err) {
+        // 捕获 PostgreSQL 唯一索引冲突（23505），将重复学号映射为 409 业务提示而非 500
+        const pgErr = err as {
+          code?: string;
+          constraint?: string;
+          detail?: string;
+          driverError?: { code?: string; constraint?: string; detail?: string };
+        };
+        const pgCode = pgErr?.code ?? pgErr?.driverError?.code;
+        const constraint = (pgErr?.constraint ?? pgErr?.driverError?.constraint ?? '').toLowerCase();
+        const detail = (pgErr?.detail ?? pgErr?.driverError?.detail ?? '').toLowerCase();
+        if (
+          pgCode === '23505' &&
+          (input.studentId !== undefined || constraint.includes('student_id') || detail.includes('student_id'))
+        ) {
+          throw new ConflictException('该学号已被其他成员使用');
+        }
+        throw err;
+      }
       return toPunchUserResponse(user);
     });
   }

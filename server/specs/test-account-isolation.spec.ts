@@ -1,14 +1,16 @@
 import 'reflect-metadata';
 import { describe, expect, it } from 'bun:test';
-import { ForbiddenException, type ExecutionContext } from '@nestjs/common';
+import { ForbiddenException, ServiceUnavailableException, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { DataSource, type QueryRunner } from 'typeorm';
 import { loadAppConfig } from '../src/config/env.config.js';
 import { ALL_ENTITIES } from '../src/database/data-source.js';
+import { SsoAuthGuard } from '../src/common/guards/sso-auth.guard.js';
 import {
   isTestAccountCustomData,
   isTestAccountIdentity,
 } from '../src/modules/auth/auth.service.js';
+import { MiniAppsService } from '../src/modules/miniapps/miniapps.service.js';
 import { PunchAttendanceSessionEntity } from '../src/modules/punch/entities/punch-attendance.entities.js';
 import { PunchReportEntity } from '../src/modules/punch/entities/punch-collab.entities.js';
 import { PunchTeamEntity, PunchUserEntity } from '../src/modules/punch/entities/punch-core.entities.js';
@@ -289,5 +291,119 @@ describe('受控测试账号隔离（Logto customData.isTestAccount + ORBIT_TEST
     expect(reportQuery).toBeDefined();
     expect(reportQuery!.sql).toContain('reporter_user_id');
     expect(reportQuery!.sql).not.toContain('reporter_id');
+  });
+
+  it('SsoAuthGuard 首次测试账号同步落库失败时 fail-closed 返回 503', async () => {
+    const authService = {
+      verifyToken: async () => ({
+        userId: 'sub-qa-first',
+        username: 'qa.first',
+        displayName: '首次测试号',
+        avatar: '',
+        organizations: ['lec-studio'],
+        roles: ['lec-studio:member'],
+        isStudio: true,
+        isCaptain: false,
+        isTestAccount: true,
+      }),
+    };
+    const rosterService = {
+      isUserTestAccountCached: () => undefined,
+      upsertFromAuth: async () => {
+        throw new Error('database connection lost');
+      },
+    };
+    const guard = new SsoAuthGuard(authService as never, rosterService as never);
+    const ctx = {
+      switchToHttp: () => ({
+        getRequest: () => ({
+          headers: { authorization: 'Bearer test-token' },
+        }),
+      }),
+    } as unknown as ExecutionContext;
+
+    await expect(guard.canActivate(ctx)).rejects.toThrow(ServiceUnavailableException);
+    await expect(guard.canActivate(ctx)).rejects.toThrow('暂时无法确认测试账号隔离状态，请稍后重试');
+  });
+
+  it('RosterService.upsertFromAuth 在 downgradePunchUserToTest 失败时不写入 30 秒测试号缓存，成功后才写入', async () => {
+    let failDowngrade = true;
+    const { ds } = await createRecordingDataSource((sql) => {
+      if (sql.includes('INSERT INTO orbit_members')) {
+        return [{ is_test_account: true }];
+      }
+      if (sql.includes('UPDATE "punch_users"') && failDowngrade) {
+        throw new Error('transient pg error during downgrade');
+      }
+      return [];
+    });
+    const cfg = loadAppConfig({ ORBIT_TEST_ACCOUNT_SUBS: 'lec.qa' });
+    const service = new RosterService(
+      ds.getRepository(OrbitMemberEntity),
+      cfg,
+      ds.getRepository(PunchUserEntity),
+      ds.getRepository(PunchAttendanceSessionEntity),
+    );
+    const qaUser = {
+      userId: 'sub-qa-cache-timing',
+      username: 'lec.qa',
+      displayName: '测试队长',
+      avatar: '',
+      organizations: ['lec-studio'],
+      roles: ['lec-studio:captain'],
+      isStudio: true,
+      isCaptain: true,
+      isTestAccount: true,
+    };
+
+    await expect(service.upsertFromAuth(qaUser)).rejects.toThrow('transient pg error during downgrade');
+    // 降级失败后绝不写缓存，确保下一次请求继续同步补偿
+    expect(service.isUserTestAccountCached(qaUser.userId)).toBeUndefined();
+
+    failDowngrade = false;
+    await service.upsertFromAuth(qaUser);
+    expect(service.isUserTestAccountCached(qaUser.userId)).toBe(true);
+  });
+
+  it('MiniAppsService.getDetail 查询作者测试号状态异常时 fail-closed 返回 503', async () => {
+    const appRepo = {
+      findOne: async () => ({
+        id: 'app-1',
+        name: '测试工坊应用',
+        ownerId: 'owner-other',
+        status: 'published',
+      }),
+    };
+    const roster = {
+      isUserTestAccount: async () => {
+        throw new Error('db timeout');
+      },
+    };
+    const service = new MiniAppsService(
+      {} as never,
+      appRepo as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      roster as never,
+      {} as never,
+    );
+
+    await expect(
+      service.getDetail(
+        {
+          userId: 'sub-formal-viewer',
+          username: 'formal',
+          displayName: '正式成员',
+          avatar: '',
+          organizations: ['lec-studio'],
+          roles: ['lec-studio:member'],
+          isStudio: true,
+          isCaptain: false,
+          isTestAccount: false,
+        },
+        'app-1',
+      ),
+    ).rejects.toThrow(ServiceUnavailableException);
   });
 });

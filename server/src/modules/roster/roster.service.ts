@@ -353,15 +353,17 @@ export class RosterService implements OnModuleInit {
     )) as Array<{ is_test_account?: boolean }> | undefined;
 
     const effectiveIsTest = Boolean(isTest || upserted?.[0]?.is_test_account);
+
+    // 若命中测试账号（含数据库历史已标测试号），先通过 TypeORM 强类型 QueryBuilder 联动降级并作废活跃会话，
+    // 确认降级成功后再写入 30 秒缓存，避免降级失败后在缓存期内跳过同步补偿
+    if (effectiveIsTest) {
+      await this.downgradePunchUserToTest(user.userId, user.username, now);
+    }
+
     this.testAccountCache.set(user.userId, {
       value: effectiveIsTest,
       expiresAt: Date.now() + 30_000,
     });
-
-    // 若命中测试账号（含数据库历史已标测试号），通过 TypeORM 强类型 QueryBuilder 联动降级并作废活跃会话
-    if (effectiveIsTest) {
-      await this.downgradePunchUserToTest(user.userId, user.username, now);
-    }
   }
 
   async listActive(): Promise<MemberDTO[]> {

@@ -55,9 +55,12 @@ export class SsoAuthGuard implements CanActivate {
 
     req[ORBIT_AUTH_USER_KEY] = user;
     if (this.rosterService) {
-      // 测试账号首次请求（尚未确认落库缓存为 true）同步等待 upsertFromAuth，消除冷启动竞态窗口
+      // 测试账号首次请求（尚未确认落库缓存为 true）同步等待 upsertFromAuth，消除冷启动竞态窗口；
+      // 若首次落库或联动降级失败则 fail-closed 返回 503，防止测试账号在隔离未生效时继续访问业务接口
       if (user.isTestAccount && !alreadyConfirmedTestInCache) {
-        await this.rosterService.upsertFromAuth(user).catch(() => undefined);
+        await this.rosterService.upsertFromAuth(user).catch(() => {
+          throw new ServiceUnavailableException('暂时无法确认测试账号隔离状态，请稍后重试');
+        });
       } else {
         void this.rosterService.upsertFromAuth(user).catch(() => undefined);
       }

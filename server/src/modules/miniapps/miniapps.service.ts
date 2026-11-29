@@ -378,9 +378,12 @@ export class MiniAppsService {
   async getDetail(user: AuthUser, appId: string) {
     const app = await this.appRepo.findOne({ where: { id: appId } });
     if (!app || app.status === 'deleted') throw new NotFoundException('工坊应用不存在');
-    // 单向可见：正式成员按 ID 直访测试账号作品时返回 404，防止绕过目录过滤
+    // 单向可见：正式成员按 ID 直访测试账号作品时返回 404，防止绕过目录过滤；
+    // 若归属查询异常则 fail-closed 抛出 503，避免数据库抖动导致测试作品泄露给正式成员
     if (!user.isTestAccount && app.ownerId !== user.userId) {
-      const ownerIsTest = await this.roster.isUserTestAccount(app.ownerId).catch(() => false);
+      const ownerIsTest = await this.roster.isUserTestAccount(app.ownerId).catch(() => {
+        throw new ServiceUnavailableException('暂时无法确认应用可见范围，请稍后重试');
+      });
       if (ownerIsTest) {
         throw new NotFoundException('工坊应用不存在');
       }
