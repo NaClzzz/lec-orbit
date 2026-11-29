@@ -5,10 +5,28 @@ import {
   createBlankTemplateDraft,
   editorHtmlToSubjectTemplate,
   extractReferencedVariableKeys,
+  isValidMailLink,
   renderTemplatePreview,
   subjectTemplateToEditorHtml,
   SYSTEM_MAIL_TEMPLATES,
 } from '../src/shared/mailTemplates';
+
+describe('邮件编辑器链接校验', () => {
+  it.each([
+    'https://example.invalid/join',
+    '{{baseUrl}}',
+    '{{ baseUrl }}/join?code={{ code }}#details',
+    '{{baseUrl}}?code={{code}}',
+    'https://{{host}}/join/{{code}}',
+  ])('接受完整或组合变量链接：%s', (href) => {
+    expect(isValidMailLink(href)).toBe(true);
+  });
+
+  it.each(['', '/join?code={{code}}', '//{{host}}/join', 'javascript:{{code}}', 'data:text/plain,{{code}}', '{{}}/join']) (
+    '拒绝无法展开为 HTTP(S) 链接的写法：%s',
+    (href) => expect(isValidMailLink(href)).toBe(false),
+  );
+});
 
 describe('mailTemplates 同构声明式模板引擎与零延迟预览', () => {
   it('即使表单完全为空，4 套系统模板也能自动用示例值渲染出完整信函预览', () => {
@@ -101,7 +119,7 @@ describe('mailTemplates 同构声明式模板引擎与零延迟预览', () => {
     const richTpl = {
       ...offerTpl,
       bodyTemplate:
-        '<p style="text-align: center"><strong>你好 <span data-mail-var="candidateName">{{candidateName}}</span></strong></p><ul><li>方向：<span data-mail-var="track">{{track}}</span></li></ul><p><a href="javascript:alert(1)">危险链接</a> <a href="{{confirmUrl}}">确认链接</a></p><script>alert(1)</script>',
+        '<p style="text-align: center"><strong>你好 <span data-mail-var="candidateName">{{candidateName}}</span></strong></p><ul><li>方向：<span data-mail-var="track">{{track}}</span></li></ul><p><a href="{{extraNote}}/join">危险链接</a> <a href="{{confirmUrl}}/join?track={{track}}">确认链接</a></p><script>alert(1)</script>',
     };
 
     const preview = renderTemplatePreview(
@@ -111,6 +129,7 @@ describe('mailTemplates 同构声明式模板引擎与零延迟预览', () => {
         season: '2026 秋招',
         track: '全栈方向',
         confirmUrl: 'https://sso.lecspace.top',
+        extraNote: 'javascript:alert(1)',
       },
       { useSampleFallback: false },
     );
@@ -118,8 +137,9 @@ describe('mailTemplates 同构声明式模板引擎与零延迟预览', () => {
     expect(preview.htmlBody).toContain('text-align:center;');
     expect(preview.htmlBody).toContain('<strong>你好 &lt;b&gt;陈同学&lt;/b&gt;</strong>');
     expect(preview.htmlBody).toContain('<ul style="margin:0 0 16px;padding-left:22px;line-height:1.8;">');
-    expect(preview.htmlBody).toContain('href="https://sso.lecspace.top"');
-    expect(preview.htmlBody).not.toContain('javascript:alert(1)');
+    expect(preview.htmlBody).toContain('href="https://sso.lecspace.top/join?track=全栈方向"');
+    expect(preview.htmlBody).toContain('危险链接');
+    expect(preview.htmlBody).not.toContain('href="javascript:');
     expect(preview.htmlBody).not.toContain('<script>');
     expect(preview.textBody).toContain('• 方向：全栈方向');
 

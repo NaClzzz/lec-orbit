@@ -9,6 +9,17 @@ export function isAbsoluteMailUrl(value: string): boolean {
   return /^https?:\/\//i.test(value) && URL.canParse(value);
 }
 
+const MAIL_VARIABLE_PATTERN = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g;
+
+export function isValidMailLink(value: string): boolean {
+  if (isAbsoluteMailUrl(value)) return true;
+  // 编辑时变量值尚未填写；发送时仍校验展开后的实际链接。
+  const example = value.replace(MAIL_VARIABLE_PATTERN, (_match, _key, offset: number) =>
+    offset === 0 ? 'https://example.invalid' : 'variable',
+  );
+  return isAbsoluteMailUrl(example);
+}
+
 export type MailPresetBannerTheme = 'ocean' | 'cobalt' | 'emerald' | 'slate' | 'amber';
 
 /** 支持 5 套官方预设主题，以及自定义 `#RRGGBB` 纯色或 `#RRGGBB,#RRGGBB` 双色渐变。 */
@@ -685,7 +696,7 @@ function resolveConditionalBlocks(template: string, values: Record<string, strin
 }
 
 function interpolateVarsOnly(text: string, values: Record<string, string>): string {
-  return text.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_m, key: string) => readVar(values, key));
+  return text.replace(MAIL_VARIABLE_PATTERN, (_m, key: string) => readVar(values, key));
 }
 
 function interpolatePlain(template: string, values: Record<string, string>): string {

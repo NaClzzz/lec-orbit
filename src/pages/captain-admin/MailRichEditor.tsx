@@ -42,7 +42,7 @@ import {
 import {
   bodyTemplateToEditorHtml,
   editorHtmlToSubjectTemplate,
-  isAbsoluteMailUrl,
+  isValidMailLink,
   subjectTemplateToEditorHtml,
   type MailTemplateInfoRowDef,
   type MailTemplateVariableDef,
@@ -109,11 +109,6 @@ function insertSlashVariable(editor: Editor | null, from: number, key: string): 
   if (from < 0 || from > to) return;
   editor.chain().focus().deleteRange({ from, to })
     .insertContent({ type: 'mailVariable', attrs: { varKey: key } }).run();
-}
-
-function isValidMailLink(href: string): boolean {
-  return /^\{\{\s*[a-zA-Z0-9_]+\s*\}\}$/.test(href) ||
-    isAbsoluteMailUrl(href);
 }
 
 /** 扫描当前光标前文本，识别是否正处于 `{xxx` 或 `/xxx` 变量触发态。 */
