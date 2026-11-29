@@ -9,6 +9,7 @@ import {
   ForbiddenException,
   Injectable,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ORBIT_AUTH_USER_KEY } from '../decorators/current-user.decorator.js';
 import { AuthService } from '../../modules/auth/auth.service.js';
@@ -35,9 +36,34 @@ export class SsoAuthGuard implements CanActivate {
       throw new ForbiddenException('仅限工作室正式成员访问');
     }
 
+    // 合并数据库中的 is_test_account 标记（带 30s 缓存），防止旧 JWT 或未带 custom_data 的令牌绕过单向隔离
+    let alreadyConfirmedTestInCache = false;
+    if (this.rosterService) {
+      if (user.isTestAccount) {
+        alreadyConfirmedTestInCache =
+          this.rosterService.isUserTestAccountCached?.(user.userId) === true;
+      } else {
+        const dbIsTest = await this.rosterService.isUserTestAccount(user.userId).catch(() => {
+          throw new ServiceUnavailableException('暂时无法确认账号权限，请稍后重试');
+        });
+        if (dbIsTest) {
+          user.isTestAccount = true;
+          alreadyConfirmedTestInCache = true;
+        }
+      }
+    }
+
     req[ORBIT_AUTH_USER_KEY] = user;
     if (this.rosterService) {
-      void this.rosterService.upsertFromAuth(user).catch(() => undefined);
+      // 测试账号首次请求（尚未确认落库缓存为 true）同步等待 upsertFromAuth，消除冷启动竞态窗口；
+      // 若首次落库或联动降级失败则 fail-closed 返回 503，防止测试账号在隔离未生效时继续访问业务接口
+      if (user.isTestAccount && !alreadyConfirmedTestInCache) {
+        await this.rosterService.upsertFromAuth(user).catch(() => {
+          throw new ServiceUnavailableException('暂时无法确认测试账号隔离状态，请稍后重试');
+        });
+      } else {
+        void this.rosterService.upsertFromAuth(user).catch(() => undefined);
+      }
     }
     return true;
   }

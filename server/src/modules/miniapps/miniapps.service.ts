@@ -223,6 +223,9 @@ export class MiniAppsService {
 
   private assertUploadOwner(user: AuthUser, existing: MiniAppEntity | null, targetAppId?: string) {
     if (targetAppId && !existing) throw new NotFoundException('工坊作品不存在');
+    if (user.isTestAccount && existing && existing.ownerId !== user.userId) {
+      throw new ForbiddenException('受控测试账号仅可操作自己上传的测试作品');
+    }
     if (existing && existing.ownerId !== user.userId &&
         (targetAppId || !user.isCaptain || existing.status === 'deleted')) {
       throw new ForbiddenException('仅作品作者可上传新版本');
@@ -230,6 +233,8 @@ export class MiniAppsService {
   }
 
   private async notifyPending(user: AuthUser, app: MiniAppEntity, version: MiniAppVersionEntity) {
+    // 测试账号提交测试作品时不向正式队长群发审核通知，防止打扰正式成员
+    if (user.isTestAccount) return;
     try {
       const captains = await this.roster.listActiveCaptains();
       const metadata = versionMetadata(app, version);
@@ -251,6 +256,15 @@ export class MiniAppsService {
     query: { type?: string; engine?: string; q?: string; mine?: boolean; pending?: boolean },
   ): Promise<MiniAppCatalogDTO[]> {
     const qb = this.appRepo.createQueryBuilder('a').where('a.status <> :deleted', { deleted: 'deleted' });
+    // 单向可见：正式成员（含正式队长）在工坊目录与待审核队列中均不看到测试账号名下作品
+    if (!user.isTestAccount) {
+      qb.andWhere(
+        `NOT EXISTS (
+           SELECT 1 FROM orbit_members om
+           WHERE om.user_id = a.owner_id AND om.is_test_account = TRUE
+         )`,
+      );
+    }
     const keyword = query.q?.trim();
     const filterType = query.type === 'miniapp' || query.type === 'minigame';
     const filterEngine = Boolean(query.engine && query.engine !== 'all');
@@ -364,6 +378,16 @@ export class MiniAppsService {
   async getDetail(user: AuthUser, appId: string) {
     const app = await this.appRepo.findOne({ where: { id: appId } });
     if (!app || app.status === 'deleted') throw new NotFoundException('工坊应用不存在');
+    // 单向可见：正式成员按 ID 直访测试账号作品时返回 404，防止绕过目录过滤；
+    // 若归属查询异常则 fail-closed 抛出 503，避免数据库抖动导致测试作品泄露给正式成员
+    if (!user.isTestAccount && app.ownerId !== user.userId) {
+      const ownerIsTest = await this.roster.isUserTestAccount(app.ownerId).catch(() => {
+        throw new ServiceUnavailableException('暂时无法确认应用可见范围，请稍后重试');
+      });
+      if (ownerIsTest) {
+        throw new NotFoundException('工坊应用不存在');
+      }
+    }
     if (app.status !== 'published' && !user.isCaptain && app.ownerId !== user.userId) {
       throw new ForbiddenException('无权查看尚未上架的应用');
     }
@@ -717,6 +741,9 @@ export class MiniAppsService {
 
     const { app, ver } = await this.dataSource.transaction(async (manager) => {
       const app = await this.lockApp(manager, appId);
+      if (reviewer.isTestAccount && app.ownerId !== reviewer.userId) {
+        throw new ForbiddenException('受控测试账号仅可审核自己上传的测试作品，不可操作正式成员作品');
+      }
       const versions = manager.getRepository(MiniAppVersionEntity);
       const ver = await versions.findOneBy({ id: versionId, appId });
       if (!ver) throw new NotFoundException('目标版本不存在');
@@ -770,6 +797,9 @@ export class MiniAppsService {
   ) {
     await this.dataSource.transaction(async (manager) => {
       const app = await this.lockApp(manager, appId);
+      if (user.isTestAccount && app.ownerId !== user.userId) {
+        throw new ForbiddenException('受控测试账号仅可管理自己上传的测试作品状态');
+      }
       if (!user.isCaptain && app.ownerId !== user.userId) {
         throw new ForbiddenException('仅作者或队长可执行此操作');
       }
@@ -798,11 +828,17 @@ export class MiniAppsService {
     return { ok: true };
   }
 
-  async recordPlay(appId: string) {
-    await this.appRepo.query(
-      `UPDATE mini_apps SET play_count = play_count + 1 WHERE id = $1 AND status <> 'deleted'`,
-      [appId],
-    );
+  async recordPlay(appId: string, user?: AuthUser) {
+    // 受控测试账号游玩绝不递增正式作品的公开 play_count
+    if (user?.isTestAccount) {
+      return { ok: true };
+    }
+    await this.appRepo
+      .createQueryBuilder()
+      .update(MiniAppEntity)
+      .set({ playCount: () => 'play_count + 1' })
+      .where('id = :appId AND status <> :deleted', { appId, deleted: 'deleted' })
+      .execute();
     return { ok: true };
   }
 
@@ -846,25 +882,31 @@ export class MiniAppsService {
       throw new PayloadTooLargeException('单条云存档不能超过 64 KB');
     }
 
-    const [row] = (await this.kvRepo.query(
-      `SELECT COALESCE(SUM(size_bytes), 0)::int AS used
-       FROM mini_app_kv
-       WHERE app_id = $1 AND user_id = $2 AND key <> $3`,
-      [appId, userId, key],
-    )) as [{ used: number }];
-    if (Number(row?.used ?? 0) + sizeBytes > KV_MAX_TOTAL_BYTES) {
+    const row = (await this.kvRepo
+      .createQueryBuilder('k')
+      .select('COALESCE(SUM(k.sizeBytes), 0)', 'used')
+      .where('k.appId = :appId AND k.userId = :userId AND k.key <> :key', {
+        appId,
+        userId,
+        key,
+      })
+      .getRawOne<{ used: string | number }>()) ?? { used: 0 };
+    if (Number(row.used ?? 0) + sizeBytes > KV_MAX_TOTAL_BYTES) {
       throw new PayloadTooLargeException('单应用云存档总配额已达 1 MB 上限');
     }
 
     const now = new Date();
-    await this.kvRepo.query(
-      `INSERT INTO mini_app_kv (app_id, user_id, key, value_json, size_bytes, updated_at)
-       VALUES ($1, $2, $3, $4::jsonb, $5, $6)
-       ON CONFLICT (app_id, user_id, key) DO UPDATE SET
-         value_json = EXCLUDED.value_json,
-         size_bytes = EXCLUDED.size_bytes,
-         updated_at = EXCLUDED.updated_at`,
-      [appId, userId, key, serialized, sizeBytes, now],
+    await this.kvRepo.upsert(
+      {
+        appId,
+        userId,
+        key,
+        // TypeORM QueryDeepPartialEntity 对 jsonb unknown 字段会做递归 Partial 校验，这里显式归一化为 jsonb 允许值
+        valueJson: (value === undefined ? null : value) as never,
+        sizeBytes,
+        updatedAt: now,
+      },
+      ['appId', 'userId', 'key'],
     );
     return { ok: true, key, sizeBytes };
   }

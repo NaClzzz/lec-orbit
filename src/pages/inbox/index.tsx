@@ -1,11 +1,12 @@
 /** 统一通知与公告中心：左侧「应用图标 + 名称」竖向频道列表，右侧实时消息流 / 审批卡片 / 队长富文本公告与 IM 全员已读回执。 */
+import { OrbitDialog } from '@/components/OrbitDialog';
+import { SubmitReportDialog } from '@/components/SubmitReportDialog';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type JSX, type ReactNode } from 'react';
 import {
   Avatar,
   Badge,
   Button,
   Card,
-  Dialog,
   Empty,
   Input,
   Message,
@@ -600,6 +601,7 @@ export function InboxPage(): JSX.Element {
           </div>
 
           <div className={styles.headerActions}>
+            {auth.authenticated && <SubmitReportDialog />}
             {activeChannel === 'announcements' ? (
               auth.isAdmin && (
                 <Button
@@ -1016,7 +1018,7 @@ export function InboxPage(): JSX.Element {
           : null;
         const visual = viewingNotif ? resolveSourceVisual(viewingNotif.sourceApp) : null;
         return (
-          <Dialog
+          <OrbitDialog
             open={Boolean(viewingNotif && detail)}
             onOpenChange={(open) => !open && setViewingNotif(null)}
             size="regular"
@@ -1296,12 +1298,12 @@ export function InboxPage(): JSX.Element {
                 )}
               </div>
             )}
-          </Dialog>
+          </OrbitDialog>
         );
       })()}
 
       {/* 公告阅读全文弹窗 */}
-      <Dialog
+      <OrbitDialog
         open={Boolean(viewingAnn)}
         onOpenChange={(open) => !open && setViewingAnn(null)}
         size="large"
@@ -1335,10 +1337,10 @@ export function InboxPage(): JSX.Element {
             </div>
           </div>
         )}
-      </Dialog>
+      </OrbitDialog>
 
       {/* IM 风格全员已读/未读清单弹窗（所有成员可见） */}
-      <Dialog
+      <OrbitDialog
         open={receiptsOpen}
         onOpenChange={setReceiptsOpen}
         size="regular"
@@ -1409,10 +1411,10 @@ export function InboxPage(): JSX.Element {
             </div>
           </div>
         ) : null}
-      </Dialog>
+      </OrbitDialog>
 
       {/* 队长富文本公告编辑器弹窗 */}
-      <Dialog
+      <OrbitDialog
         open={editorOpen}
         onOpenChange={setEditorOpen}
         size="large"
@@ -1507,7 +1509,7 @@ export function InboxPage(): JSX.Element {
             </Button>
           </div>
         </div>
-      </Dialog>
+      </OrbitDialog>
 
       {/* 工作室成员个人名片弹窗（点击任意 @成员 胶囊弹出） */}
       <MemberProfileDialog seed={profileSeed} onClose={() => setProfileSeed(null)} />

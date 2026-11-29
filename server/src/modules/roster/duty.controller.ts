@@ -29,6 +29,7 @@ export class DutyController {
   async save(@CurrentUser() user: AuthUser, @Body() body: unknown) {
     const captain = isCaptainRole(user.roles, this.cfg.ssoOrgId, false);
     if (!user.isStudio || !captain) throw new ForbiddenException('仅工作室队长可管理值日生');
+    if (user.isTestAccount) throw new ForbiddenException('受控测试账号不可修改正式值日排班');
     const input = schedule.safeParse(body);
     if (!input.success) throw new BadRequestException('排班格式不正确');
     // PostgreSQL xmin changes with each committed edit. Keep an empty row on clear

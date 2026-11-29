@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import {
   BadGatewayException,
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -12,6 +14,7 @@ import { sanitizeAnnouncementHtml } from '../../common/utils/html-sanitizer.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { RealtimeHub } from '../realtime/realtime.hub.js';
+import { OrbitMemberEntity } from '../roster/entities/orbit-member.entity.js';
 import { RosterService } from '../roster/roster.service.js';
 import { S3StorageService } from '../storage/s3-storage.service.js';
 import { AnnouncementEntity } from './entities/announcement.entity.js';
@@ -69,10 +72,24 @@ export class AnnouncementsService {
     private readonly notifications: NotificationsService,
     private readonly hub: RealtimeHub,
     private readonly s3: S3StorageService,
+    @Optional()
+    @InjectRepository(OrbitMemberEntity)
+    private readonly memberRepo?: Repository<OrbitMemberEntity>,
   ) {}
 
-  async list(userId: string): Promise<AnnouncementDTO[]> {
+  private getMemberRepository(): Repository<OrbitMemberEntity> {
+    return this.memberRepo ?? this.annRepo.manager.getRepository(OrbitMemberEntity);
+  }
+
+  async list(user: AuthUser): Promise<AnnouncementDTO[]> {
     const total = await this.roster.countActive();
+    // 单向可见：正式成员绝不看到测试账号发布的公告；测试账号可以看到正式公告 + 测试公告
+    const visibilityClause = user.isTestAccount
+      ? ''
+      : `AND NOT EXISTS (
+           SELECT 1 FROM orbit_members am
+           WHERE am.user_id = a.author_id AND am.is_test_account = TRUE
+         )`;
     const rows = (await this.annRepo.query(
       `SELECT a.id::text AS id, a.title, a.content_html AS "contentHtml", a.content_text AS "contentText",
               a.pinned, a.author_id AS "authorId", a.author_name AS "authorName", a.author_avatar AS "authorAvatar",
@@ -83,9 +100,10 @@ export class AnnouncementsService {
               EXISTS (SELECT 1 FROM announcement_receipts r WHERE r.announcement_id = a.id AND r.user_id = $1) AS "isReadByMe"
        FROM announcements a
        WHERE a.deleted_at IS NULL
+       ${visibilityClause}
        ORDER BY a.pinned DESC, a.created_at DESC
        LIMIT 50`,
-      [userId],
+      [user.userId],
     )) as Array<{
       id: string;
       title: string;
@@ -148,11 +166,14 @@ export class AnnouncementsService {
     });
     await this.annRepo.save(record);
 
-    await this.receiptRepo.query(
-      `INSERT INTO announcement_receipts (announcement_id, user_id, read_at)
-       VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-      [id, user.userId, now],
-    );
+    // 无论测试号还是正式号均写入作者自身回执（readCount 已按 orbit_members.is_active=TRUE 统计，绝不污染正式计数，同时保证测试号刷新后仍显示已读）
+    await this.receiptRepo
+      .createQueryBuilder()
+      .insert()
+      .into(AnnouncementReceiptEntity)
+      .values({ announcementId: id, userId: user.userId, readAt: now })
+      .orIgnore()
+      .execute();
 
     const total = await this.roster.countActive();
     const dto: AnnouncementDTO = {
@@ -164,23 +185,32 @@ export class AnnouncementsService {
       authorId: record.authorId,
       authorName: record.authorName,
       authorAvatar: record.authorAvatar,
-      readCount: 1,
+      readCount: user.isTestAccount ? 0 : 1,
       totalCount: total,
       isReadByMe: true,
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
     };
 
-    void this.hub.broadcast({ type: 'announcement.created', payload: dto });
+    if (user.isTestAccount) {
+      // 测试账号发公告仅实时推给自己，绝不广播给正式成员
+      void this.hub.pushToUser(user.userId, { type: 'announcement.created', payload: dto });
+    } else {
+      void this.hub.broadcast({ type: 'announcement.created', payload: dto });
+    }
     return dto;
   }
 
   async update(
+    user: AuthUser,
     id: string,
     input: { title?: string; contentHtml?: string; pinned?: boolean },
   ) {
     const record = await this.annRepo.findOne({ where: { id } });
     if (!record) throw new NotFoundException('公告不存在');
+    if (user.isTestAccount && record.authorId !== user.userId) {
+      throw new ForbiddenException('受控测试账号仅可修改自己发布的测试公告，不可改动正式公告');
+    }
 
     if (input.title !== undefined && input.title.trim()) {
       record.title = input.title.trim();
@@ -198,7 +228,7 @@ export class AnnouncementsService {
     record.updatedAt = new Date();
     await this.annRepo.save(record);
 
-    void this.hub.broadcast({
+    const event = {
       type: 'announcement.updated',
       payload: {
         id: record.id,
@@ -208,35 +238,50 @@ export class AnnouncementsService {
         pinned: record.pinned,
         updatedAt: record.updatedAt.toISOString(),
       },
-    });
+    };
+    if (user.isTestAccount) {
+      void this.hub.pushToUser(user.userId, event);
+    } else {
+      void this.hub.broadcast(event);
+    }
     return { ok: true, id: record.id, updatedAt: record.updatedAt.toISOString() };
   }
 
-  async softDelete(id: string) {
+  async softDelete(user: AuthUser, id: string) {
+    const record = await this.annRepo.findOne({ where: { id }, select: { id: true, authorId: true } });
+    if (!record) {
+      throw new NotFoundException('公告不存在或已删除');
+    }
+    if (user.isTestAccount && record.authorId !== user.userId) {
+      throw new ForbiddenException('受控测试账号仅可删除自己发布的测试公告，不可删除正式公告');
+    }
     const res = await this.annRepo.softDelete({ id });
     if (!res.affected) {
       throw new NotFoundException('公告不存在或已删除');
     }
-    void this.hub.broadcast({ type: 'announcement.deleted', payload: { id } });
+    if (user.isTestAccount) {
+      void this.hub.pushToUser(user.userId, { type: 'announcement.deleted', payload: { id } });
+    } else {
+      void this.hub.broadcast({ type: 'announcement.deleted', payload: { id } });
+    }
     return { ok: true };
   }
 
   async markRead(user: AuthUser, id: string) {
     const now = new Date();
-    await this.receiptRepo.query(
-      `INSERT INTO announcement_receipts (announcement_id, user_id, read_at)
-       VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-      [id, user.userId, now],
-    );
+    await this.receiptRepo
+      .createQueryBuilder()
+      .insert()
+      .into(AnnouncementReceiptEntity)
+      .values({ announcementId: id, userId: user.userId, readAt: now })
+      .orIgnore()
+      .execute();
 
-    const [row] = (await this.receiptRepo.query(
-      `SELECT COUNT(*)::int AS cnt
-       FROM announcement_receipts r
-       JOIN orbit_members m ON m.user_id = r.user_id AND m.is_active = TRUE
-       WHERE r.announcement_id = $1`,
-      [id],
-    )) as [{ cnt: number }];
-    const readCount = Number(row?.cnt ?? 0);
+    const readCount = await this.receiptRepo
+      .createQueryBuilder('r')
+      .innerJoin(OrbitMemberEntity, 'm', 'm.user_id = r.user_id AND m.is_active = TRUE')
+      .where('r.announcement_id = :id', { id })
+      .getCount();
     const totalCount = Math.max(await this.roster.countActive(), readCount);
 
     const payload = {
@@ -248,21 +293,38 @@ export class AnnouncementsService {
       readCount,
       totalCount,
     };
-    void this.hub.broadcast({ type: 'announcement.receipt', payload });
+    // 测试账号已读回执不向全员广播，防止在实时通知面板暴露测试号
+    if (!user.isTestAccount) {
+      void this.hub.broadcast({ type: 'announcement.receipt', payload });
+    }
     return payload;
   }
 
-  async getReceipts(id: string) {
-    const rows = (await this.receiptRepo.query(
-      `SELECT m.user_id AS "userId", m.username, m.display_name AS "displayName",
-              m.avatar, m.is_captain AS "isCaptain", r.read_at AS "readAt"
-       FROM orbit_members m
-       LEFT JOIN announcement_receipts r
-         ON r.user_id = m.user_id AND r.announcement_id = $1
-       WHERE m.is_active = TRUE
-       ORDER BY (r.read_at IS NULL) ASC, r.read_at ASC, m.display_name ASC`,
-      [id],
-    )) as Array<{
+  async getReceipts(user: AuthUser, id: string) {
+    if (user.isTestAccount) throw new ForbiddenException('受控测试账号不可查看正式公告回执');
+    const announcement = await this.annRepo.findOne({ where: { id }, select: { authorId: true } });
+    if (!announcement || await this.roster.isUserTestAccount(announcement.authorId)) {
+      throw new NotFoundException('公告不存在');
+    }
+    const rows = (await this.getMemberRepository()
+      .createQueryBuilder('m')
+      .leftJoin(
+        AnnouncementReceiptEntity,
+        'r',
+        'r.user_id = m.user_id AND r.announcement_id = :id',
+        { id },
+      )
+      .select('m.user_id', 'userId')
+      .addSelect('m.username', 'username')
+      .addSelect('m.display_name', 'displayName')
+      .addSelect('m.avatar', 'avatar')
+      .addSelect('m.is_captain', 'isCaptain')
+      .addSelect('r.read_at', 'readAt')
+      .where('m.is_active = TRUE')
+      .orderBy('(r.read_at IS NULL)', 'ASC')
+      .addOrderBy('r.read_at', 'ASC')
+      .addOrderBy('m.display_name', 'ASC')
+      .getRawMany()) as Array<{
       userId: string;
       username: string;
       displayName: string;
@@ -299,17 +361,23 @@ export class AnnouncementsService {
   async remindUnread(user: AuthUser, id: string) {
     const ann = await this.annRepo.findOne({ where: { id }, select: { id: true, title: true } });
     if (!ann) throw new NotFoundException('公告不存在');
+    // 受控测试账号绝不向正式成员发送提醒通知，避免测试骚扰全员
+    if (user.isTestAccount) {
+      return { ok: true, remindedCount: 0 };
+    }
 
-    const unreadRows = (await this.annRepo.query(
-      `SELECT m.user_id AS "userId"
-       FROM orbit_members m
-       WHERE m.is_active = TRUE
-         AND NOT EXISTS (
+    const unreadRows = (await this.getMemberRepository()
+      .createQueryBuilder('m')
+      .select('m.user_id', 'userId')
+      .where('m.is_active = TRUE')
+      .andWhere(
+        `NOT EXISTS (
            SELECT 1 FROM announcement_receipts r
-           WHERE r.announcement_id = $1 AND r.user_id = m.user_id
+           WHERE r.announcement_id = :annId AND r.user_id = m.user_id
          )`,
-      [id],
-    )) as Array<{ userId: string }>;
+        { annId: id },
+      )
+      .getRawMany()) as Array<{ userId: string }>;
 
     let remindedCount = 0;
     for (const row of unreadRows) {
@@ -327,7 +395,8 @@ export class AnnouncementsService {
     return { ok: true, remindedCount };
   }
 
-  async uploadImage(buffer: Buffer): Promise<{ url: string }> {
+  async uploadImage(user: AuthUser, buffer: Buffer): Promise<{ url: string }> {
+    if (user.isTestAccount) throw new ForbiddenException('受控测试账号不可上传正式公告图片');
     if (!this.s3.isConfigured()) {
       throw new ServiceUnavailableException('RustFS 对象存储尚未配置');
     }

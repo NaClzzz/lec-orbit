@@ -15,6 +15,7 @@ export interface FnContextClaims {
   username?: string;
   displayName: string;
   isCaptain: boolean;
+  isTestAccount?: boolean;
   scopes: string[];
   allowedDomains: string[];
   exp: number;

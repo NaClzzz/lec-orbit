@@ -10,18 +10,15 @@ LEC（乐程）软件工作室统一桌面工作台与 LecSSO 原生桌面认证
 - **界面层**：React 19、TypeScript、CSS Modules、Zustand、Axios、Zod、`@lec-space/liquidglass`、`@lec-space/icons`
 - **三层本地存储**：`safeStorage` 密文凭据 + 原子写入 JSON 配置 + 内置 `node:sqlite`（WAL 模式）
 
-## 本地开发
+# 本地开发
 
-```sh
-cd apps/lec-orbit
-bun install
-bun run typecheck
-bun test
+```bash
+git clone https://github.com/lec-org/lec-orbit.git
+cd lec-orbit
+bun i --frozen-lockfile
 bun run build
 bun run dev
 ```
-
-也可从平台根目录执行转发命令：`pnpm lec-orbit:typecheck`、`pnpm lec-orbit:test`、`pnpm lec-orbit:build`、`pnpm lec-orbit:dev`。
 
 ### 成员博客联调
 

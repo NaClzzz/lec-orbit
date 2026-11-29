@@ -11,6 +11,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
+import { z } from 'zod';
 import { getOrbitEndpoints } from '../../src/shared/env';
 import { hasStudioRole } from '../../src/shared/studioRole';
 import type {
@@ -25,6 +26,8 @@ import type {
   SignInStepResult,
   SocialConnectionItem,
   SocialConnectionsResult,
+  CreateStudioInvite,
+  StudioInvite,
   StudioMemberCard,
   StudioMembersResult,
 } from '../../src/shared/ipc';
@@ -73,8 +76,16 @@ interface CachedToken {
 }
 
 const DEFAULT_SCOPE =
-  'openid profile offline_access urn:logto:scope:organizations urn:logto:scope:organization_roles studio:access studio:admin:access';
+  'openid profile offline_access custom_data urn:logto:scope:organizations urn:logto:scope:organization_roles studio:access studio:admin:access';
 const REFRESH_SECRET_KEY = 'refresh:campus';
+
+const studioInviteSchema = z.object({
+  id: z.string().min(1), code: z.string().trim().min(1), label: z.string(),
+  status: z.enum(['active', 'expired', 'exhausted', 'revoked']),
+  usedCount: z.number().int(), maxUses: z.number().int().nullable(),
+  expiresAt: z.string().nullable(), allowedStudentNumbers: z.array(z.string()),
+}) satisfies z.ZodType<StudioInvite>;
+const studioInviteListSchema = z.object({ items: z.array(studioInviteSchema) });
 
 function decodeJwtPayload(token: string): Record<string, unknown> {
   try {
@@ -148,6 +159,8 @@ export class AuthService {
   private pendingFlow: PendingExperienceFlow | null = null;
   /** 串行化 refresh_token 轮换，防止并发请求触发 Logto 刷新令牌重放保护导致 401。 */
   private refreshChain: Promise<unknown> = Promise.resolve();
+  /** 会话代际号：登出时递增，防止在途 refresh_token 请求回写已登出会话导致幽灵复活。 */
+  private authEpoch = 0;
   private keepAliveTimer: NodeJS.Timeout | null = null;
   private resumeHandler: (() => void) | null = null;
   private readonly listeners = new Set<(state: AuthState) => void>();
@@ -204,14 +217,18 @@ export class AuthService {
       powerMonitor.removeListener('resume', this.resumeHandler);
       this.resumeHandler = null;
     }
+    this.cancelExternalSignIn();
     this.cleanupPendingFlow();
   }
 
   private async silentRefreshSession(): Promise<void> {
+    const epoch = this.authEpoch;
     const token = await this.getApiToken('orbit', { forceRefresh: true });
-    if (token) {
-      await this.refreshUserProfile(token).catch(() => undefined);
-      this.emit(this.getState());
+    if (token && this.authEpoch === epoch) {
+      await this.refreshUserProfile(token, epoch).catch(() => undefined);
+      if (this.authEpoch === epoch) {
+        this.emit(this.getState());
+      }
     }
   }
 
@@ -252,20 +269,25 @@ export class AuthService {
 
   async restoreSession(): Promise<AuthState> {
     this.startKeepAlive();
+    const epoch = this.authEpoch;
     const token = await this.getApiToken('orbit');
-    if (token) {
+    if (token && this.authEpoch === epoch) {
       // 每次启动都在后台刷新最新资料（同步头像/角色变更），同时断网时保留 cachedProfile 不掉登录
-      await this.refreshUserProfile(token).catch(() => undefined);
+      await this.refreshUserProfile(token, epoch).catch(() => undefined);
     }
     const state = this.getState();
-    this.emit(state);
+    if (this.authEpoch === epoch) {
+      this.emit(state);
+    }
     return state;
   }
 
   private async getDiscovery(): Promise<OidcDiscovery> {
     if (!this.discoveryPromise) {
       const cfg = getOrbitEndpoints();
-      this.discoveryPromise = fetch(`${cfg.ssoEndpoint}/oidc/.well-known/openid-configuration`)
+      this.discoveryPromise = fetch(`${cfg.ssoEndpoint}/oidc/.well-known/openid-configuration`, {
+        signal: AbortSignal.timeout(12_000),
+      })
         .then(async (res) => {
           if (!res.ok) throw new Error(`读取 LecSSO 元数据失败（HTTP ${res.status}）`);
           return (await res.json()) as OidcDiscovery;
@@ -364,6 +386,7 @@ export class AuthService {
       headers,
       body,
       redirect: 'manual',
+      signal: AbortSignal.timeout(12_000),
     });
     for (const c of parseSetCookieHeaders(response.headers)) {
       if (c.value && (c.expirationDate === undefined || c.expirationDate > Math.floor(Date.now() / 1000))) {
@@ -456,6 +479,7 @@ export class AuthService {
         body: { interactionEvent: 'SignIn' },
       });
       if (initRes.status >= 400) {
+        this.cleanupPendingFlow();
         return {
           status: 'error',
           message: String(initRes.json.message ?? '无法初始化 LecSSO 登录会话，请尝试浏览器快捷登录。'),
@@ -474,6 +498,14 @@ export class AuthService {
       });
       if (verifyRes.status >= 400 || typeof verifyRes.json.verificationId !== 'string') {
         this.cleanupPendingFlow();
+        const code = typeof verifyRes.json.code === 'string' ? verifyRes.json.code : '';
+        if (code === 'user.suspended') {
+          return {
+            status: 'error',
+            message: '该账号已被停用，请联系管理员处理。',
+            canFallbackWeb: false,
+          };
+        }
         return {
           status: 'error',
           message: String(verifyRes.json.message ?? '账号或密码错误，请核对 Handle 后重试。'),
@@ -487,6 +519,14 @@ export class AuthService {
       });
       if (identifyRes.status >= 400) {
         this.cleanupPendingFlow();
+        const code = typeof identifyRes.json.code === 'string' ? identifyRes.json.code : '';
+        if (code === 'user.suspended') {
+          return {
+            status: 'error',
+            message: '该账号已被停用，请联系管理员处理。',
+            canFallbackWeb: false,
+          };
+        }
         return {
           status: 'error',
           message: String(identifyRes.json.message ?? '身份绑定失败，请稍后重试。'),
@@ -562,6 +602,14 @@ export class AuthService {
     const redirectTo = typeof submitRes.json.redirectTo === 'string' ? submitRes.json.redirectTo : null;
     if (submitRes.status >= 400 || !redirectTo) {
       this.cleanupPendingFlow();
+      const submitCode = typeof submitRes.json.code === 'string' ? submitRes.json.code : '';
+      if (submitCode === 'user.suspended') {
+        return {
+          status: 'error',
+          message: '该账号已被停用，请联系管理员处理。',
+          canFallbackWeb: false,
+        };
+      }
       return {
         status: 'error',
         message: String(submitRes.json.message ?? '提交登录失败，请重试或改用浏览器快捷登录。'),
@@ -573,6 +621,7 @@ export class AuthService {
     let nextUrl: string | null = redirectTo;
     let authCode: string | null = null;
     let consented = false;
+    let consentFailure: { code: string; message: string } | null = null;
     for (let step = 0; step < 10 && nextUrl; step += 1) {
       const resolvedUrl = nextUrl.startsWith('http')
         ? nextUrl
@@ -605,6 +654,10 @@ export class AuthService {
           continue;
         }
         console.error('[orbit:auth] auto-consent failed:', consentRes.status, consentRes.json);
+        consentFailure = {
+          code: typeof consentRes.json.code === 'string' ? consentRes.json.code : '',
+          message: typeof consentRes.json.message === 'string' ? consentRes.json.message : '',
+        };
         break;
       }
 
@@ -615,6 +668,30 @@ export class AuthService {
     if (!authCode) {
       console.error('[orbit:auth] submitExperienceFlow ended without code, last nextUrl=', nextUrl);
       this.cleanupPendingFlow();
+
+      // 将 Logto 常见的组织成员资格 / 账号停用错误翻译为明确中文提示，避免退化为笼统的回调失败
+      if (consentFailure?.code === 'organization.require_membership') {
+        return {
+          status: 'error',
+          message: `该账号尚未加入乐程工作室组织（${cfg.ssoOrganizationId}），仅限正式成员登录 Orbit；请联系队长在 LecSSO 控制台添加成员资格后再试。`,
+          canFallbackWeb: false,
+        };
+      }
+      if (consentFailure?.code === 'user.suspended') {
+        return {
+          status: 'error',
+          message: '该账号已被停用，请联系管理员处理。',
+          canFallbackWeb: false,
+        };
+      }
+      if (consentFailure?.message) {
+        return {
+          status: 'error',
+          message: `自动授权确认失败：${consentFailure.message}`,
+          canFallbackWeb: true,
+        };
+      }
+
       return {
         status: 'error',
         message: '未能自动完成授权回调，请重试或点击下方使用浏览器快捷登录。',
@@ -647,24 +724,36 @@ export class AuthService {
    */
   async signInWithEmbeddedWindow(
     parentWindow: BrowserWindow | null,
-    options?: ExternalSignInOptions,
+    options: ExternalSignInOptions,
+    onAuthorizationUrl: (url: string) => void,
   ): Promise<SignInStepResult> {
     this.cleanupPendingFlow();
     this.cancelExternalSignIn();
+    let cancelError: Error | undefined;
+    let rejectWait!: (error: Error) => void;
+    const cancelPromise = new Promise<never>((_, reject) => { rejectWait = reject; });
+    void cancelPromise.catch(() => undefined);
+    const cancel = () => {
+      cancelError = new Error('已取消浏览器登录。');
+      rejectWait(cancelError);
+    };
+    this.pendingExternalCancel = cancel;
+
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     try {
       const cfg = getOrbitEndpoints();
-      const discovery = await this.getDiscovery();
+      const discovery = await Promise.race([this.getDiscovery(), cancelPromise]);
+      if (cancelError) throw cancelError;
       const state = randomBytes(32).toString('base64url');
       const verifier = randomBytes(64).toString('base64url');
       const challenge = createHash('sha256').update(verifier).digest('base64url');
       const { server, redirectUri, callbackPromise } = await this.createLoopbackCallback(state);
-      // 防止取消或 openExternal 失败后 callbackPromise 延迟 reject 引发 UnhandledPromiseRejection
+      // 回调可能在取消后才拒绝，避免未处理的 Promise rejection。
       callbackPromise.catch(() => undefined);
 
-      let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
-      let cancelFn: (() => void) | null = null;
-
       try {
+        // 等待监听器完成初始化再退出，确保取消时仍会关闭端口。
+        if (cancelError) throw cancelError;
         const authUrl = new URL(discovery.authorization_endpoint);
         authUrl.searchParams.set('client_id', cfg.ssoClientId);
         authUrl.searchParams.set('redirect_uri', redirectUri);
@@ -687,21 +776,27 @@ export class AuthService {
         }
         authUrl.searchParams.set('state', state);
 
-        const cancelPromise = new Promise<never>((_, reject) => {
-          cancelFn = () => reject(new Error('已取消浏览器登录。'));
-          this.pendingExternalCancel = cancelFn;
-          timeoutHandle = setTimeout(
-            () => reject(new Error('浏览器登录已超时（5 分钟），请重新点击登录。')),
-            5 * 60_000,
-          );
-        });
-        cancelPromise.catch(() => undefined);
-
-        await shell.openExternal(authUrl.toString());
+        timeoutHandle = setTimeout(
+          () => rejectWait(new Error('浏览器登录已超时（5 分钟），请重新点击登录。')),
+          5 * 60_000,
+        );
+        const url = authUrl.toString();
+        onAuthorizationUrl(url);
+        // 系统浏览器启动失败时，用户仍可复制链接并手动完成授权。
+        void Promise.resolve().then(() => {
+          if (!cancelError) return shell.openExternal(url);
+        }).catch(() => undefined);
 
         const code = await Promise.race([callbackPromise, cancelPromise]);
-        await this.exchangeCodeAndPersist(code, redirectUri, verifier);
+        clearTimeout(timeoutHandle);
+        timeoutHandle = undefined;
+        await this.exchangeCodeAndPersist(code, redirectUri, verifier, () => {
+          if (cancelError) throw cancelError;
+          if (this.pendingExternalCancel === cancel) this.pendingExternalCancel = null;
+        });
+        if (cancelError) throw cancelError;
         const auth = this.getState();
+        if (!auth.authenticated) throw new Error('登录会话已结束，请重新登录。');
         this.emit(auth);
         if (parentWindow && !parentWindow.isDestroyed()) {
           if (parentWindow.isMinimized()) parentWindow.restore();
@@ -710,11 +805,6 @@ export class AuthService {
         }
         return { status: 'authenticated', auth };
       } finally {
-        if (timeoutHandle) clearTimeout(timeoutHandle);
-        // 仅清理属于本次调用的取消句柄，避免并发切换新登录方式时误清后者
-        if (cancelFn && this.pendingExternalCancel === cancelFn) {
-          this.pendingExternalCancel = null;
-        }
         server.close();
       }
     } catch (err) {
@@ -723,6 +813,9 @@ export class AuthService {
         message: err instanceof Error ? err.message : '浏览器快捷登录失败，请稍后重试。',
         canFallbackWeb: true,
       };
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+      if (this.pendingExternalCancel === cancel) this.pendingExternalCancel = null;
     }
   }
 
@@ -730,7 +823,9 @@ export class AuthService {
     code: string,
     redirectUri: string,
     verifier: string,
+    beforePersist?: () => void,
   ): Promise<void> {
+    const epochAtStart = this.authEpoch;
     const cfg = getOrbitEndpoints();
     const discovery = await this.getDiscovery();
     // 1. authorization_code 阶段换取 OIDC 基础令牌（opaque access_token + id_token + refresh_token）
@@ -742,6 +837,17 @@ export class AuthService {
       redirect_uri: redirectUri,
       code_verifier: verifier,
     });
+
+    // 若换票期间发生登出或新的登录切号，直接丢弃旧回调结果，绝不覆盖新账号状态
+    if (this.authEpoch !== epochAtStart) {
+      return;
+    }
+
+    beforePersist?.();
+
+    // 正式落盘新会话前推进会话代际号，确保旧会话任何在途 refresh_token / userinfo 请求均无法再回写或误踢新账号
+    const nextEpoch = ++this.authEpoch;
+    this.tokenCache.clear();
 
     if (tokens.refresh_token) {
       this.secrets.setRefreshToken(REFRESH_SECRET_KEY, tokens.refresh_token);
@@ -767,7 +873,10 @@ export class AuthService {
         : [],
     };
     this.persistProfile(this.profile);
-    await this.refreshUserProfile(tokens.access_token).catch(() => undefined);
+    await this.refreshUserProfile(tokens.access_token, nextEpoch).catch(() => undefined);
+    if (this.authEpoch !== nextEpoch) {
+      return;
+    }
     // 2. 预热 LecPunch 组织级 API JWT（resource + organization_id）
     const punchToken = await this.getApiToken('punch').catch((err) => {
       console.error('[orbit:auth] prefetch punch token failed:', err);
@@ -778,14 +887,17 @@ export class AuthService {
     );
   }
 
-  private async refreshUserProfile(accessToken: string): Promise<void> {
+  private async refreshUserProfile(accessToken: string, expectedEpoch?: number): Promise<void> {
+    const epoch = expectedEpoch ?? this.authEpoch;
     const discovery = await this.getDiscovery();
     if (!discovery.userinfo_endpoint) return;
     const res = await fetch(discovery.userinfo_endpoint, {
       headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(12_000),
     });
-    if (!res.ok) return;
+    if (!res.ok || this.authEpoch !== epoch) return;
     const data = (await res.json()) as Record<string, unknown>;
+    if (this.authEpoch !== epoch) return;
     const cfg = getOrbitEndpoints();
     this.profile = {
       issuer: this.profile?.issuer ?? discovery.issuer,
@@ -812,6 +924,7 @@ export class AuthService {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
+      signal: AbortSignal.timeout(12_000),
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
@@ -843,6 +956,7 @@ export class AuthService {
 
       const refreshToken = this.secrets.getRefreshToken(REFRESH_SECRET_KEY);
       if (!refreshToken) return null;
+      const epochAtStart = this.authEpoch;
 
       try {
         const cfg = getOrbitEndpoints();
@@ -857,6 +971,10 @@ export class AuthService {
           params.organization_id = cfg.ssoOrganizationId;
         }
         const tokens = await this.requestToken(discovery.token_endpoint, params);
+        // 若刷新期间用户已点击登出，丢弃本次结果绝不回写缓存与 refresh_token
+        if (this.authEpoch !== epochAtStart) {
+          return null;
+        }
         if (tokens.refresh_token) {
           this.secrets.setRefreshToken(REFRESH_SECRET_KEY, tokens.refresh_token);
         }
@@ -878,8 +996,9 @@ export class AuthService {
       } catch (err) {
         const typed = err as { isInvalidGrant?: boolean };
         console.error(`[orbit:auth] getApiToken(${target}) failed:`, err);
-        // 仅在 LecSSO 明确返回 invalid_grant（令牌确实过期/被撤销）时才清理登录态；网络抖动或断网绝不清除 refresh_token
-        if (typed.isInvalidGrant) {
+        // 仅在 LecSSO 明确返回 invalid_grant 且未发生登出/切号（authEpoch 未变）时才清理登录态；
+        // 避免旧账号在途 refresh 返回 invalid_grant 误踢新登录账号，且网络抖动绝不清除 refresh_token
+        if (typed.isInvalidGrant && this.authEpoch === epochAtStart) {
           this.secrets.deleteRefreshToken(REFRESH_SECRET_KEY);
           this.tokenCache.clear();
           this.profile = null;
@@ -906,7 +1025,10 @@ export class AuthService {
     const cfg = getOrbitEndpoints();
     const res = await fetch(
       `${cfg.ssoEndpoint}/api/lec/orbit-auth/challenges/${encodeURIComponent(challengeId)}`,
-      { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } },
+      {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+        signal: AbortSignal.timeout(12_000),
+      },
     );
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
@@ -934,6 +1056,7 @@ export class AuthService {
           Accept: 'application/json',
         },
         body: JSON.stringify({ action }),
+        signal: AbortSignal.timeout(12_000),
       },
     );
     if (!res.ok) {
@@ -1118,6 +1241,37 @@ export class AuthService {
         message: err instanceof Error ? err.message : '修改密码失败，请检查网络连接。',
       };
     }
+  }
+
+  private async requestStudioInvites<T>(method: 'GET' | 'POST', schema: z.ZodType<T>, suffix = '', input?: CreateStudioInvite): Promise<T> {
+    const state = this.getState();
+    if (!state.isStudioMember || !state.isAdmin) throw new Error('仅工作室队长可管理邀请码。');
+    const token = await this.getApiToken('orbit');
+    if (!token) throw new Error('登录状态已失效，请重新登录 LecSSO。');
+    const res = await fetch(`${getOrbitEndpoints().ssoEndpoint}/api/lec/studio-invites${suffix}`, {
+      method,
+      signal: AbortSignal.timeout(15000),
+      headers: { Authorization: `Bearer ${token}`, ...(input && { 'Content-Type': 'application/json' }) },
+      body: input && JSON.stringify(input),
+    });
+    if (res.status === 401) throw new Error('登录状态已失效，请重新登录 LecSSO。');
+    if (res.status === 403) throw new Error('仅工作室队长可管理邀请码。');
+    if (!res.ok) throw new Error(await this.extractLogtoErrorMessage(res, '邀请码操作失败'));
+    const parsed = schema.safeParse(await res.json());
+    if (!parsed.success) throw new Error('LecSSO 返回的邀请码数据格式异常。');
+    return parsed.data;
+  }
+
+  async listStudioInvites() {
+    return (await this.requestStudioInvites('GET', studioInviteListSchema)).items;
+  }
+
+  createStudioInvite(input: CreateStudioInvite) {
+    return this.requestStudioInvites('POST', studioInviteSchema, '', input);
+  }
+
+  revokeStudioInvite(id: string) {
+    return this.requestStudioInvites('POST', studioInviteSchema, `/${encodeURIComponent(id)}/revoke`);
   }
 
   /** 查询 LecSSO 当前账号已启用的第三方社交连接器与绑定状态（GitHub / 飞书等）。 */
@@ -1366,6 +1520,8 @@ export class AuthService {
   }
 
   async signOut(): Promise<AuthState> {
+    this.authEpoch += 1;
+    this.cancelExternalSignIn();
     this.cleanupPendingFlow();
     const refreshToken = this.secrets.getRefreshToken(REFRESH_SECRET_KEY);
     this.secrets.deleteRefreshToken(REFRESH_SECRET_KEY);
@@ -1384,6 +1540,7 @@ export class AuthService {
               client_id: cfg.ssoClientId,
               token: refreshToken,
             }).toString(),
+            signal: AbortSignal.timeout(8_000),
           });
         }
       } catch {

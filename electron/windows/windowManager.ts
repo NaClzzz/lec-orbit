@@ -52,6 +52,8 @@ export class WindowManager {
   private docActive = false;
   private docOverlayHidden = false;
   private docBounds: DocBounds = { x: 0, y: 0, width: 0, height: 0 };
+  private docLastAppliedBounds: DocBounds | null = null;
+  private docLastBorderRadius: number | null = null;
   private docLastUrl: string;
   private docTitle = 'LecDoc';
   private docLoading = false;
@@ -599,14 +601,33 @@ export class WindowManager {
     if (shouldShow) {
       if (!alreadyAttached) {
         win.contentView.addChildView(this.docView);
+        this.docLastAppliedBounds = null;
+        this.docLastBorderRadius = null;
+      }
+      // 严格按 addChildView → setBorderRadius(13) → setBounds → setVisible(true) 顺序执行，并以 JS 侧缓存去重防 DPI 舍入抖动
+      if (typeof this.docView.setBorderRadius === 'function' && this.docLastBorderRadius !== 13) {
+        this.docView.setBorderRadius(13);
+        this.docLastBorderRadius = 13;
+      }
+      const prevBounds = this.docLastAppliedBounds;
+      if (
+        !prevBounds ||
+        prevBounds.x !== this.docBounds.x ||
+        prevBounds.y !== this.docBounds.y ||
+        prevBounds.width !== this.docBounds.width ||
+        prevBounds.height !== this.docBounds.height
+      ) {
+        this.docView.setBounds(this.docBounds);
+        this.docLastAppliedBounds = { ...this.docBounds };
       }
       this.docView.setVisible(true);
-      this.docView.setBounds(this.docBounds);
     } else {
       this.docView.setVisible(false);
       if (alreadyAttached) {
         win.contentView.removeChildView(this.docView);
       }
+      this.docLastAppliedBounds = null;
+      this.docLastBorderRadius = null;
     }
   }
 
@@ -643,6 +664,8 @@ export class WindowManager {
       // 忽略关闭异常
     }
     this.docView = null;
+    this.docLastAppliedBounds = null;
+    this.docLastBorderRadius = null;
     this.docHibernated = markHibernated;
     this.docLoading = false;
     this.emitDocState();

@@ -21,7 +21,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, Not, Repository } from 'typeorm';
 import { getShanghaiWeekKey } from '../../common/utils/week-key.js';
 import { APP_CONFIG, type AppConfig } from '../../config/env.config.js';
 import { EconomyLedgerService } from '../economy/economy-ledger.service.js';
@@ -250,7 +250,10 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
     enabledAt: number,
     currentWeek: string,
   ): Promise<void> {
-    const members = await this.userRepo.find({ where: { teamId } });
+    // 严格排除受控测试账号（status = 'test'），防止测试号拉高 requiredEnrollYears 或停留在 pending 触发反复结算
+    const members = await this.userRepo.find({
+      where: { teamId, status: Not('test') },
+    });
     if (members.length === 0) return;
 
     const requiredYears = await this.observedRequiredYears(
@@ -758,15 +761,10 @@ export class PunchStatsAssessmentController {
     @Param('memberKey') memberKey: string,
     @Query('limit') limit?: string,
   ) {
-    const uid = this.usersService.resolveMemberKey(memberKey);
-    if (!uid) throw new BadRequestException('无效的 memberKey');
-    const member = await this.usersService.findById(uid);
-    if (!member || member.teamId !== user.teamId) {
-      throw new ForbiddenException('不可查看其他团队成员');
-    }
+    const member = await this.usersService.requireVisibleMember(user, memberKey);
     const items = await this.service.getUserWeeklyHistory(
       user.teamId,
-      uid,
+      member.id,
       limit ? Number.parseInt(limit, 10) || 24 : 24,
     );
     return {
@@ -804,17 +802,16 @@ export class PunchStatsAssessmentController {
   }
 
   @Get('assessment/members/:memberKey/history')
-  memberHistory(
+  async memberHistory(
     @PunchCurrentUser() user: PunchAuthUser,
     @Param('memberKey') memberKey: string,
     @Query('before') before?: string,
     @Query('limit') limit = '20',
   ) {
-    const uid = this.usersService.resolveMemberKey(memberKey);
-    if (!uid) throw new BadRequestException('无效的 memberKey');
+    const member = await this.usersService.requireVisibleMember(user, memberKey);
     return this.service.getAssessmentHistory(
       user.teamId,
-      uid,
+      member.id,
       before?.trim() || undefined,
       Number.parseInt(limit, 10) || 20,
     );

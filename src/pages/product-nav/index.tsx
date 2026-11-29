@@ -5,6 +5,7 @@ import { BookOpen, Check, Clock3, Copy, ExternalLink, Search } from '@lec-space/
 import {
   ArrowUpRight,
   Code2,
+  Gamepad2,
   GitBranch,
   Globe,
   HardDrive,
@@ -59,6 +60,8 @@ function renderProductIcon(icon: ProductIconKey): { node: JSX.Element; isBrandIm
       return { node: <Layers size={20} /> };
     case 'icons':
       return { node: <Palette size={20} /> };
+    case 'hub-docs':
+      return { node: <Gamepad2 size={20} /> };
     case 'logto':
       return { node: <KeyRound size={20} /> };
     case 'logto-admin':

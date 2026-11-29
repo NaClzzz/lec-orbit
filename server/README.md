@@ -12,8 +12,19 @@
 - **乐币与打卡时长通用交易底层**（`EconomyModule`）：
   - 极简双资产：`coin`（乐币，跨周留存）+ `punch_minutes`（本周打卡时长，不修改原始考勤）+ 只读 `lifetimeEarnedCoins`；
   - 5 道防刷硬防线：零和守恒强校验、一应用一密钥（AES-256-GCM 静态加密 + 全要素 HMAC-SHA256 + Nonce 防重放）、后端强校验应用上架与 Manifest scope、每周净赢/净输与同对手频次硬上限 + 真实打卡门槛、双超时自动解冻退款调度器。
+- **统一官方发信与招新邮件发件箱**（`MailModule`）：
+  - 基于 PostgreSQL `mail_messages` Transactional Outbox（`FOR UPDATE SKIP LOCKED`）+ 幂等键（`idempotencyKey`）+ 滑动分钟限速 + 指数退避重试 + 死信人工重投；
+  - 内置 4 套高兼容性内联样式模板（`recruit-offer` / `recruit-interview` / `recruit-result` / `studio-notice`），支持发前预览与最多 1,000 人单次批量入队；
+  - 可插拔发信通道：`dry-run`（默认预演）、`smtp`（默认对接阿里云 DirectMail `smtpdm.aliyun.com:465` SSL）、`aliyun-dm`（阿里云 DirectMail 原生 `SingleSendMail` HTTPS API）。
 
 ## 本地开发与校验
+
+### NestJS + TypeORM 数据访问约定（对齐 <https://docs.nestjs.com/data/typeorm>）
+
+- **Repository Pattern**：模块内统一通过 `TypeOrmModule.forFeature([...])` 注册实体，Service/Guard 通过 `@InjectRepository(Entity)` 注入强类型 `Repository<Entity>`；
+- **强类型 API 优先**：常规 CRUD、统计与更新一律使用 `repo.*`（`find` / `findOne` / `count` / `existsBy` / `upsert` / `softDelete`）或 `createQueryBuilder`，让 TypeScript 与 Entity 元数据在编译期捕获列名错误；
+- **标准事务**：多步原子操作注入 `DataSource` 并使用 `dataSource.transaction(async (manager) => ...)`，事务体内仅使用回调 `manager`；
+- **原始 SQL 仅限 PG 专有高并发原语**：仅 `FOR UPDATE SKIP LOCKED`、`pg_try_advisory_xact_lock`、`LEFT JOIN LATERAL` 与带不可逆状态保留的 `ON CONFLICT` 允许使用 `.query()`，并由 `specs/schema-sql-integrity.spec.ts` 与 `specs/orm-refactor-behavior.spec.ts` 强制守护。
 
 ```bash
 # 1. 启动本地 PostgreSQL 16 + Redis 7
@@ -42,6 +53,14 @@ DATABASE_URL=postgres://orbit:orbit_dev_password@127.0.0.1:15432/lec_orbit_dev n
 | `ECONOMY_MAX_PUNCH_PER_ORDER` | `30` | 单笔打卡时长赌约上限（分钟） |
 | `ECONOMY_WEEKLY_PUNCH_GAIN_LIMIT` | `60` | 每周净赢打卡时长硬上限（分钟，防刷周考核） |
 | `ECONOMY_PUNCH_MIN_RECORDED_MINUTES` | `60` | 参与打卡时长赌约所需的本周最低真实打卡分钟数 |
+| `MAIL_PROVIDER` | `dry-run` | 发信适配器：`dry-run`（默认不真实外发）/ `smtp` / `aliyun-dm` |
+| `MAIL_FROM_ADDRESS` | `offer@mail.lecspace.top` | 默认发件人地址 |
+| `MAIL_FROM_NAME` | `LEC 乐程软件工作室` | 默认发件人显示名 |
+| `MAIL_REPLY_TO` | 空 | 可选回信地址（`Reply-To`） |
+| `MAIL_SMTP_HOST` / `MAIL_SMTP_PORT` / `MAIL_SMTP_PASS` | `smtpdm.aliyun.com` / `465` / 空 | 阿里云 DirectMail SMTP 通道配置（`MAIL_PROVIDER=smtp` 时必填 `MAIL_SMTP_PASS`） |
+| `MAIL_ALIYUN_ACCESS_KEY_ID` / `MAIL_ALIYUN_ACCESS_KEY_SECRET` | 空 | 阿里云 DirectMail OpenAPI 最小权限 RAM 凭据（`MAIL_PROVIDER=aliyun-dm` 时必填） |
+| `MAIL_RATE_LIMIT_PER_MINUTE` | `60` | 每分钟最大投递速率上限（平滑分摊，防触发上游风控） |
+| `ORBIT_TEST_ACCOUNT_SUBS` | 空 | 可选逗号分隔的受控测试号 `sub` 或 `username`；也可在 Logto 用户 `customData` 中设置 `{"isTestAccount": true}`，不改 Logto 即可自动从花名册、公告未读与考勤周榜中隔离 |
 
 ## MongoDB → PostgreSQL 生产数据无损迁移（LecPunch 融合）
 

@@ -17,7 +17,6 @@ import type {
   DocBounds,
   DocEditRequestEvent,
   DocViewState,
-  ExternalSignInOptions,
   FloatingBallState,
   MfaVerifyInput,
   OrbitBridge,
@@ -45,6 +44,8 @@ import type {
   UpsertCourseInput,
 } from '../src/shared/schedule';
 
+let externalSignInRequestId = 0;
+
 const bridge: OrbitBridge = {
   platform: process.platform,
   isPackaged: process.env.NODE_ENV === 'production',
@@ -53,8 +54,18 @@ const bridge: OrbitBridge = {
     signInWithPassword: (input: PasswordSignInInput) =>
       ipcRenderer.invoke('orbit:auth:signInWithPassword', input),
     verifyMfa: (input: MfaVerifyInput) => ipcRenderer.invoke('orbit:auth:verifyMfa', input),
-    signInWithEmbeddedWindow: (options?: ExternalSignInOptions) =>
-      ipcRenderer.invoke('orbit:auth:signInWithEmbeddedWindow', options),
+    signInWithEmbeddedWindow: async (options, onAuthorizationUrl) => {
+      const requestId = ++externalSignInRequestId;
+      const wrapped = (_event: Electron.IpcRendererEvent, id: number, url: string) => {
+        if (id === requestId) onAuthorizationUrl(url);
+      };
+      ipcRenderer.on('orbit:auth:authorizationUrl', wrapped);
+      try {
+        return await ipcRenderer.invoke('orbit:auth:signInWithEmbeddedWindow', { options, requestId });
+      } finally {
+        ipcRenderer.removeListener('orbit:auth:authorizationUrl', wrapped);
+      }
+    },
     cancelExternalSignIn: () => ipcRenderer.invoke('orbit:auth:cancelExternalSignIn'),
     getApiToken: (target: 'punch' | 'orbit') =>
       ipcRenderer.invoke('orbit:auth:getApiToken', target),
@@ -64,6 +75,9 @@ const bridge: OrbitBridge = {
     changePassword: (input: ChangePasswordInput) =>
       ipcRenderer.invoke('orbit:auth:changePassword', input),
     getSocialConnections: () => ipcRenderer.invoke('orbit:auth:getSocialConnections'),
+    listStudioInvites: () => ipcRenderer.invoke('orbit:auth:listStudioInvites'),
+    createStudioInvite: input => ipcRenderer.invoke('orbit:auth:createStudioInvite', input),
+    revokeStudioInvite: id => ipcRenderer.invoke('orbit:auth:revokeStudioInvite', id),
     listStudioMembers: () => ipcRenderer.invoke('orbit:auth:listStudioMembers'),
     signOut: () => ipcRenderer.invoke('orbit:auth:signOut'),
     onStateChanged: (listener) => {

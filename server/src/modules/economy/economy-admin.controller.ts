@@ -9,6 +9,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -32,6 +33,7 @@ const AdminGrantSchema = z.object({
   userId: z.string().trim().min(1, '缺少目标成员 userId').max(64),
   amount: z.number().int().min(1).max(10_000),
   title: z.string().trim().min(1, '请填写发奖理由（将记入公开审计账单）').max(120),
+  idempotencyKey: z.string().trim().min(1).max(128).optional(),
 });
 
 const AdminRefundSchema = z.object({
@@ -47,8 +49,13 @@ export class EconomyAdminController {
     private readonly ledger: EconomyLedgerService,
   ) {}
 
+  private assertProductionCaptain(captain: AuthUser) {
+    if (captain.isTestAccount) throw new ForbiddenException('受控测试账号不可管理正式经济数据');
+  }
+
   @Get('credentials')
-  async listCredentials() {
+  async listCredentials(@CurrentUser() captain: AuthUser) {
+    this.assertProductionCaptain(captain);
     const items = await this.gateway.listCredentials();
     return { items };
   }
@@ -60,18 +67,21 @@ export class EconomyAdminController {
     @Param('appId') appId: string,
     @Body() rawBody: unknown,
   ) {
+    this.assertProductionCaptain(captain);
     const input = IssueCredentialSchema.parse(rawBody);
     return this.gateway.issueOrRotateCredential(captain, appId.trim(), input);
   }
 
   @Delete('apps/:appId/credential')
   @HttpCode(HttpStatus.OK)
-  revokeCredential(@Param('appId') appId: string) {
+  revokeCredential(@CurrentUser() captain: AuthUser, @Param('appId') appId: string) {
+    this.assertProductionCaptain(captain);
     return this.gateway.revokeCredential(appId.trim());
   }
 
   @Get('orders/disputed')
-  async listDisputedOrders() {
+  async listDisputedOrders(@CurrentUser() captain: AuthUser) {
+    this.assertProductionCaptain(captain);
     const items = await this.gateway.listDisputedOrders();
     return { items };
   }
@@ -83,27 +93,31 @@ export class EconomyAdminController {
     @Param('orderId') orderId: string,
     @Body() rawBody: unknown,
   ) {
+    this.assertProductionCaptain(captain);
     const input = AdminResolveOrderSchema.parse(rawBody ?? {});
     return this.gateway.adminResolveOrder(captain, UuidSchema.parse(orderId.trim()), input);
   }
 
   @Post('orders/:orderId/refund')
   @HttpCode(HttpStatus.OK)
-  forceRefundOrder(@Param('orderId') orderId: string, @Body() rawBody: unknown) {
+  forceRefundOrder(@CurrentUser() captain: AuthUser, @Param('orderId') orderId: string, @Body() rawBody: unknown) {
+    this.assertProductionCaptain(captain);
     const body = AdminRefundSchema.parse(rawBody ?? {});
     return this.gateway.adminForceRefund(UuidSchema.parse(orderId.trim()), body.note ?? '');
   }
 
   @Post('grant')
   @HttpCode(HttpStatus.CREATED)
-  grantActivityCoins(@CurrentUser() captain: AuthUser, @Body() rawBody: unknown) {
+  async grantActivityCoins(@CurrentUser() captain: AuthUser, @Body() rawBody: unknown) {
+    this.assertProductionCaptain(captain);
     const input = AdminGrantSchema.parse(rawBody);
+    await this.gateway.assertTradingCounterparty(input.userId);
     return this.ledger.mintCoins({
       userId: input.userId,
       amount: input.amount,
       reason: 'admin_grant',
       title: `${input.title}（发奖人：${captain.displayName || captain.username}）`,
-      idempotencyKey: `admin-grant:${randomUUID()}`,
+      idempotencyKey: `admin-grant:${input.idempotencyKey ?? randomUUID()}`,
       appId: 'orbit-admin',
     });
   }

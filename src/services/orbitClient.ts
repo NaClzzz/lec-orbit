@@ -50,13 +50,16 @@ const browserFallback: OrbitBridge = {
       message: '当前未连接到桌面主进程。',
       canFallbackWeb: false,
     }),
-    signInWithEmbeddedWindow: async (_options) => ({
+    signInWithEmbeddedWindow: async () => ({
       status: 'error',
       message: '请通过 Electron 桌面端打开浏览器快捷登录。',
       canFallbackWeb: false,
     }),
     cancelExternalSignIn: async () => undefined,
     getApiToken: async () => null,
+    listStudioInvites: async () => { throw new Error('请在桌面客户端中管理邀请码。'); },
+    createStudioInvite: async () => { throw new Error('请在桌面客户端中管理邀请码。'); },
+    revokeStudioInvite: async () => { throw new Error('请在桌面客户端中管理邀请码。'); },
     pickAndUploadAvatar: async () => ({ ok: false, message: '请在桌面客户端中操作。' }),
     updateAvatarUrl: async () => ({ ok: false, message: '请在桌面客户端中操作。' }),
     changePassword: async () => ({ ok: false, message: '请在桌面客户端中操作。' }),

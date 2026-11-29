@@ -47,8 +47,9 @@ export class PunchUserEntity {
   @Column({ name: 'role', type: 'text', default: 'member' })
   role: 'member' | 'admin';
 
+  /** active=正式在岗成员；disabled=已禁用；test=受控测试账号（可调管理接口但不入榜不入考核）。 */
   @Column({ name: 'status', type: 'text', default: 'active' })
-  status: 'active' | 'disabled';
+  status: 'active' | 'disabled' | 'test';
 
   @Column({ name: 'enroll_year', type: 'int' })
   enrollYear: number;

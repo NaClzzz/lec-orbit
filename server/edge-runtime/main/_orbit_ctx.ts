@@ -16,6 +16,7 @@ interface InjectedMeta {
     username?: string;
     displayName: string;
     isCaptain: boolean;
+    isTestAccount?: boolean;
   };
 }
 

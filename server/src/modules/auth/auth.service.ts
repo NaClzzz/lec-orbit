@@ -29,6 +29,38 @@ export function isCaptainRole(roles: string[], orgId: string, allowAdmin = true)
   return false;
 }
 
+/**
+ * 判断 Logto customData 是否标记为受控测试账号：
+ * 支持布尔值 isTestAccount / is_test_account，或 accountType === 'test'。
+ */
+export function isTestAccountCustomData(customData?: unknown): boolean {
+  if (!customData || typeof customData !== 'object') return false;
+  const record = customData as Record<string, unknown>;
+  const flag = record.isTestAccount ?? record.is_test_account;
+  if (flag === true) return true;
+  if (typeof flag === 'string' && flag.trim().toLowerCase() === 'true') return true;
+  const accountType = record.accountType ?? record.account_type;
+  if (typeof accountType === 'string' && accountType.trim().toLowerCase() === 'test') {
+    return true;
+  }
+  return false;
+}
+
+/** 结合环境变量 ORBIT_TEST_ACCOUNT_SUBS 与 Logto customData 综合判定测试账号。 */
+export function isTestAccountIdentity(params: {
+  userId?: string;
+  username?: string;
+  customData?: unknown;
+  configuredIds?: readonly string[];
+}): boolean {
+  if (isTestAccountCustomData(params.customData)) return true;
+  const allow = params.configuredIds ?? [];
+  if (allow.length === 0) return false;
+  const uid = (params.userId ?? '').trim().toLowerCase();
+  const uname = (params.username ?? '').trim().toLowerCase();
+  return (Boolean(uid) && allow.includes(uid)) || (Boolean(uname) && allow.includes(uname));
+}
+
 function extractStringArray(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter((item): item is string => typeof item === 'string' && item.length > 0);
@@ -83,6 +115,12 @@ export class AuthService {
       const username = typeof payload.username === 'string' ? payload.username : '';
       const name = typeof payload.name === 'string' ? payload.name : '';
       const avatar = typeof payload.picture === 'string' ? payload.picture : '';
+      const isTestAccount = isTestAccountIdentity({
+        userId: sub,
+        username,
+        customData: payload.custom_data,
+        configuredIds: this.cfg.testAccountIdentifiers,
+      });
 
       return {
         userId: sub,
@@ -93,6 +131,7 @@ export class AuthService {
         roles,
         isStudio: orgId === this.cfg.ssoOrgId || orgs.includes(this.cfg.ssoOrgId),
         isCaptain,
+        isTestAccount,
       };
     } catch (err) {
       if (err instanceof UnauthorizedException) throw err;
@@ -105,7 +144,7 @@ export class AuthService {
     const now = Date.now();
     const cached = this.opaqueCache.get(cacheKey);
     if (cached && cached.expiresAt > now) {
-      return cached.user;
+      return structuredClone(cached.user);
     }
 
     const resp = await fetch(`${this.cfg.ssoIssuer}/me`, {
@@ -122,8 +161,7 @@ export class AuthService {
     });
 
     if (!resp.ok) {
-      const text = (await resp.text().catch(() => '')).slice(0, 512).trim();
-      throw new UnauthorizedException(`LecSSO 令牌无效（HTTP ${resp.status}）: ${text}`);
+      throw new UnauthorizedException(`LecSSO 令牌无效或已过期（HTTP ${resp.status}）`);
     }
 
     const payload = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
@@ -147,12 +185,18 @@ export class AuthService {
       roles,
       isStudio: orgs.includes(this.cfg.ssoOrgId),
       isCaptain: isCaptainRole(roles, this.cfg.ssoOrgId),
+      isTestAccount: isTestAccountIdentity({
+        userId: sub,
+        username,
+        customData: payload?.custom_data,
+        configuredIds: this.cfg.testAccountIdentifiers,
+      }),
     };
 
     if (this.opaqueCache.size > 2000) {
       this.opaqueCache.clear();
     }
     this.opaqueCache.set(cacheKey, { user, expiresAt: now + 60_000 });
-    return user;
+    return structuredClone(user);
   }
 }

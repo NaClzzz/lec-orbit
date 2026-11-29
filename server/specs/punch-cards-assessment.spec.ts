@@ -235,6 +235,24 @@ describe('卡牌工坊 21 张卡完整引擎（对接新版 coin 乐币）', () 
     expect(state.members.u2.weeks['2026-11-30'].immuneUntil).toBe(sundayNight + 24 * 3_600_000);
   });
 
+  it('周一凌晨未签退时保留上周加速，跨午夜签退后结算到原周', () => {
+    const state = createGameState();
+    const week = '2026-11-23';
+    const playerWeek = getPlayerWeek(state, 'u1', week);
+    playerWeek.accelerationAt = Date.parse('2026-11-29T22:00:00+08:00');
+    const first = makeCtx({ week: '2026-11-30', now: Date.parse('2026-11-30T00:05:00+08:00') });
+    advanceGameState(state, first);
+    expect(playerWeek.accelerationAt).toBeDefined();
+
+    const checkOutAt = Date.parse('2026-11-30T01:00:00+08:00');
+    advanceGameState(state, {
+      ...first, now: checkOutAt,
+      sessions: [{ id: 'overnight', userId: 'u1', weekKey: week, durationSeconds: 9_000, checkOutAt }],
+    });
+    expect(playerWeek.accelerationAt).toBeUndefined();
+    expect(playerWeek.entertainmentSeconds).toBe(1_350);
+  });
+
   it('加速卡下次有效签退自动结算 +15%（上限 30min），并覆盖控制卡与群体卡', () => {
     const state = createGameState();
     const week = '2026-11-23';

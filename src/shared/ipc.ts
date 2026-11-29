@@ -194,6 +194,24 @@ export interface SocialConnectionItem {
   identity: SocialConnectionIdentity | null;
 }
 
+export interface CreateStudioInvite {
+  label: string;
+  maxUses: number | null;
+  expiresInDays: number | null;
+  allowedStudentNumbers: string | null;
+}
+
+export interface StudioInvite {
+  id: string;
+  label: string;
+  code: string;
+  maxUses: number | null;
+  usedCount: number;
+  allowedStudentNumbers: string[];
+  expiresAt: string | null;
+  status: 'active' | 'expired' | 'exhausted' | 'revoked';
+}
+
 export interface SocialConnectionsResult {
   ok: boolean;
   items: SocialConnectionItem[];
@@ -391,13 +409,19 @@ export interface OrbitBridge {
     getState: () => Promise<AuthState>;
     signInWithPassword: (input: PasswordSignInInput) => Promise<SignInStepResult>;
     verifyMfa: (input: MfaVerifyInput) => Promise<SignInStepResult>;
-    signInWithEmbeddedWindow: (options?: ExternalSignInOptions) => Promise<SignInStepResult>;
+    signInWithEmbeddedWindow: (
+      options: ExternalSignInOptions,
+      onAuthorizationUrl: (url: string) => void,
+    ) => Promise<SignInStepResult>;
     cancelExternalSignIn: () => Promise<void>;
     getApiToken: (target: 'punch' | 'orbit') => Promise<string | null>;
     pickAndUploadAvatar: () => Promise<AccountActionResult>;
     updateAvatarUrl: (input: UpdateAvatarUrlInput) => Promise<AccountActionResult>;
     changePassword: (input: ChangePasswordInput) => Promise<AccountActionResult>;
     getSocialConnections: () => Promise<SocialConnectionsResult>;
+    listStudioInvites: () => Promise<StudioInvite[]>;
+    createStudioInvite: (input: CreateStudioInvite) => Promise<StudioInvite>;
+    revokeStudioInvite: (id: string) => Promise<StudioInvite>;
     listStudioMembers: () => Promise<StudioMembersResult>;
     signOut: () => Promise<AuthState>;
     onStateChanged: (listener: (state: AuthState) => void) => () => void;

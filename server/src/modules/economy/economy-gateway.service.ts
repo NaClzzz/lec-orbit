@@ -22,6 +22,9 @@ import { APP_CONFIG, type AppConfig } from '../../config/env.config.js';
 import { generateAppSecret, openAppSecret, sealAppSecret } from '../../common/utils/crypto-secret.js';
 import { InMemoryNonceStore, verifyS2SSignature } from '../../common/utils/hmac.js';
 import { getShanghaiDayBounds, getShanghaiWeekKey } from '../../common/utils/week-key.js';
+import { isTestAccountIdentity } from '../auth/auth.service.js';
+import { PunchUserEntity } from '../punch/entities/punch-core.entities.js';
+import { OrbitMemberEntity } from '../roster/entities/orbit-member.entity.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import { MiniAppEntity } from '../miniapps/entities/mini-app.entity.js';
 import { MiniAppVersionEntity } from '../miniapps/entities/mini-app-version.entity.js';
@@ -146,6 +149,44 @@ export class EconomyGatewayService {
     return Number(row?.cnt ?? 0);
   }
 
+  private assertTradingAccount(user: AuthUser): void {
+    if (user.isTestAccount) {
+      throw new ForbiddenException('受控测试账号不可发起或接受经济交易');
+    }
+  }
+
+  async assertTradingCounterparty(userId: string, manager: EntityManager = this.dataSource.manager): Promise<void> {
+    const member = await manager.findOne(OrbitMemberEntity, {
+      where: { userId },
+      select: { username: true, isTestAccount: true },
+    });
+    // 同步复核 punch_users（兼容按 logto_user_id 或历史 punch_users.id 传入的对手标识），
+    // 防止仅在考勤表标为 test 而尚未同步至 orbit_members 的测试号绕过交易隔离
+    const punchUsers = await manager.find(PunchUserEntity, {
+      where: [{ logtoUserId: userId }, { id: userId }],
+      select: { username: true, status: true },
+    });
+    if (
+      member?.isTestAccount ||
+      punchUsers.some(
+        (pu) =>
+          pu.status === 'test' ||
+          isTestAccountIdentity({
+            userId,
+            username: pu.username,
+            configuredIds: this.cfg.testAccountIdentifiers,
+          }),
+      ) ||
+      isTestAccountIdentity({
+        userId,
+        username: member?.username,
+        configuredIds: this.cfg.testAccountIdentifiers,
+      })
+    ) {
+      throw new ForbiddenException('受控测试账号不可参与经济交易');
+    }
+  }
+
   // ── 托管赌约（escrow_wager）全生命周期 ──
 
   async createWager(
@@ -153,6 +194,7 @@ export class EconomyGatewayService {
     appId: string,
     input: CreateWagerInput,
   ): Promise<EconomyOrderDTO> {
+    this.assertTradingAccount(user);
     const requiredScope =
       input.asset === 'coin' ? 'economy.wager.coin' : 'economy.wager.punch';
     const now = new Date();
@@ -171,6 +213,10 @@ export class EconomyGatewayService {
         input.asset,
         false,
       );
+
+      if (input.opponentUserId) {
+        await this.assertTradingCounterparty(input.opponentUserId, manager);
+      }
 
       // 校验单笔上限（若存在应用专属凭证则取平台与专属上限较小值，否则取平台安全默认值）
       const maxPerOrder =
@@ -303,11 +349,8 @@ export class EconomyGatewayService {
     // 待应战的公开约战允许任意工作室成员查看详情以确认画押；其余状态仅参与方或队长可见
     const isParticipant = participants.some((p) => p.userId === user.userId);
     const hasDesignatedOpponent = participants.some((p) => p.role === 'opponent');
-    if (
-      !isParticipant &&
-      !user.isCaptain &&
-      !(order.status === 'pending_accept' && !hasDesignatedOpponent)
-    ) {
+    const isPublic = order.status === 'pending_accept' && !hasDesignatedOpponent;
+    if (!isParticipant && (user.isTestAccount || (!user.isCaptain && !isPublic))) {
       throw new ForbiddenException('无权查看该托管单详情');
     }
 
@@ -315,11 +358,15 @@ export class EconomyGatewayService {
   }
 
   async acceptWager(user: AuthUser, appId: string, orderId: string): Promise<EconomyOrderDTO> {
+    this.assertTradingAccount(user);
     const now = new Date();
     const currentWeekKey = getShanghaiWeekKey(now);
     const ec = this.cfg.economy;
 
-    const { order, participants } = await this.dataSource.transaction(async (manager) => {
+    const txResult = await this.dataSource.transaction<
+      | { expired: true }
+      | { expired: false; order: EconomyOrderEntity; participants: EconomyOrderParticipantEntity[] }
+    >(async (manager) => {
       const target = await manager
         .createQueryBuilder(EconomyOrderEntity, 'o')
         .setLock('pessimistic_write')
@@ -337,13 +384,15 @@ export class EconomyGatewayService {
         where: { orderId: target.id },
       });
 
-      // 懒触发过期检查：过期或 punch_minutes 跨周则立即自动解冻退还发起人
+      await this.assertTradingCounterparty(target.creatorUserId, manager);
+
+      // 懒触发过期检查：先在事务内完成解冻退款并正常提交，再在事务外抛 410，避免异常回滚导致退款丢失
       const expired =
         now > target.acceptExpiresAt ||
         (target.asset === 'punch_minutes' && target.weekKey !== currentWeekKey);
       if (expired) {
         await this.refundOrderTx(manager, target, parts, 'expired', '超时未应战自动退还', now);
-        throw new GoneException('该托管赌约已过期并自动退还筹码');
+        return { expired: true };
       }
 
       if (target.creatorUserId === user.userId) {
@@ -451,8 +500,14 @@ export class EconomyGatewayService {
       target.updatedAt = now;
       await manager.save(EconomyOrderEntity, target);
 
-      return { order: target, participants: parts };
+      return { expired: false, order: target, participants: parts };
     });
+
+    if (txResult.expired) {
+      throw new GoneException('该托管赌约已过期并自动退还筹码');
+    }
+
+    const { order, participants } = txResult;
 
     return this.toOrderDTO(order, participants);
   }
@@ -468,6 +523,9 @@ export class EconomyGatewayService {
 
       if (!target) {
         throw new NotFoundException('托管赌约单不存在');
+      }
+      if (user.isTestAccount && target.creatorUserId !== user.userId) {
+        throw new ForbiddenException('受控测试账号仅可取消自己发起的历史赌约');
       }
       if (target.status === 'cancelled' || target.status === 'refunded' || target.status === 'expired') {
         return;
@@ -501,11 +559,31 @@ export class EconomyGatewayService {
     input: TipCoinInput,
     viaMiniApp: boolean,
   ): Promise<EconomyOrderDTO> {
+    this.assertTradingAccount(user);
     const now = new Date();
     const weekKey = getShanghaiWeekKey(now);
     const ec = this.cfg.economy;
 
-    const { order, participants } = await this.dataSource.transaction(async (manager) => {
+    const { order, participants, duplicated } = await this.dataSource.transaction(async (manager) => {
+      await this.assertTradingCounterparty(input.toUserId, manager);
+      const orderId = input.idempotencyKey?.toLowerCase() ?? randomUUID();
+      if (input.idempotencyKey) {
+        // 同一幂等键在事务提交前只能由一个请求扣款。
+        await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`economy-tip:${orderId}`]);
+        const existing = await manager.findOne(EconomyOrderEntity, { where: { id: orderId } });
+        if (existing) {
+          if (existing.creatorUserId !== user.userId || existing.appId !== appId || existing.orderType !== 'p2p_tip') {
+            throw new ConflictException('幂等键已被其他订单占用');
+          }
+          const existingParts = await manager.find(EconomyOrderParticipantEntity, { where: { orderId } });
+          if (existing.amount !== input.amount || existing.title !== input.note ||
+              !existingParts.some((part) => part.role === 'recipient' && part.userId === input.toUserId)) {
+            throw new ConflictException('幂等键已用于不同的打赏请求');
+          }
+          return { order: existing, participants: existingParts, duplicated: true };
+        }
+      }
+
       let maxPerOrder = ec.maxCoinPerOrder;
       if (viaMiniApp) {
         const { credential } = await this.assertAppAuthorizedForEconomy(
@@ -536,7 +614,6 @@ export class EconomyGatewayService {
         throw new BadRequestException(risk.reason);
       }
 
-      const orderId = randomUUID();
       const transfer = await this.ledger.transferCoinTx(
         manager,
         {
@@ -595,13 +672,15 @@ export class EconomyGatewayService {
       ];
       await manager.save(EconomyOrderParticipantEntity, parts);
 
-      return { order: newOrder, participants: parts };
+      return { order: newOrder, participants: parts, duplicated: false };
     });
 
-    void this.hub.pushToUser(input.toUserId, {
-      type: 'economy.order.settled',
-      payload: this.toOrderDTO(order, participants),
-    });
+    if (!duplicated) {
+      void this.hub.pushToUser(input.toUserId, {
+        type: 'economy.order.settled',
+        payload: this.toOrderDTO(order, participants),
+      });
+    }
     return this.toOrderDTO(order, participants);
   }
 
@@ -1120,6 +1199,18 @@ export class EconomyGatewayService {
             .getOne();
 
           if (!target || (target.status !== 'pending_accept' && target.status !== 'locked')) {
+            return;
+          }
+          // 持行锁后按最新状态复检过期或跨周条件，防止扫描与加锁窗口内刚被应战进入 locked 的订单被误回收
+          const crossWeekPunch =
+            target.asset === 'punch_minutes' && target.weekKey !== currentWeekKey;
+          const isStillExpired =
+            crossWeekPunch ||
+            (target.status === 'pending_accept' && target.acceptExpiresAt <= now) ||
+            (target.status === 'locked' &&
+              target.settleExpiresAt !== null &&
+              target.settleExpiresAt <= now);
+          if (!isStillExpired) {
             return;
           }
           const parts = await manager.find(EconomyOrderParticipantEntity, {

@@ -23,38 +23,64 @@ jobs:
   verify:
     name: 类型检查与单元测试
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: orbit_test
+          POSTGRES_PASSWORD: orbit_test
+          POSTGRES_DB: orbit_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U orbit_test -d orbit_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - name: 检出 lec-orbit
         uses: actions/checkout@v4
         with:
           path: apps/lec-orbit
-      - name: 检出共享图标库 @lec-space/icons
-        uses: actions/checkout@v4
-        with:
-          repository: lec-org/lec-icons
-          path: packages/icons
-      - name: 检出组件库 @lec-space/liquidglass
-        uses: actions/checkout@v4
-        with:
-          repository: lec-org/liquidglass
-          path: packages/liquidglass
       - name: 安装 Node 22 与 Bun
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: 校验发版标签与桌面端版本一致
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        working-directory: apps/lec-orbit
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+        run: |
+          EXPECTED_TAG="v$(node -p 'require("./package.json").version')"
+          if [ "$RELEASE_TAG" != "$EXPECTED_TAG" ]; then
+            echo "::error::发版标签应为 $EXPECTED_TAG，实际为 ${RELEASE_TAG:-未填写}"
+            exit 1
+          fi
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
       - name: 安装依赖并校验 TypeScript 与单元测试
         working-directory: apps/lec-orbit
         run: |
-          bun install --no-save
+          bun install --frozen-lockfile
           bun run typecheck
           bun run test
           bun run build
-      - name: NestJS 12 服务端类型检查、单测与编译
+      - name: Electron 邀请码回归测试
+        working-directory: apps/lec-orbit
+        env:
+          ORBIT_E2E_NO_SANDBOX: '1'
+        run: xvfb-run -a bun run test:e2e:invites
+      - name: NestJS 12 服务端类型检查、PostgreSQL 回归与编译
         working-directory: apps/lec-orbit/server
+        env:
+          POSTGRES_TEST_PORT: ${{ job.services.postgres.ports['5432'] }}
+          PGPASSWORD: orbit_test
         run: |
+          createdb -h 127.0.0.1 -p "$POSTGRES_TEST_PORT" -U orbit_test orbit_duty_test
+          export ORBIT_TEST_POSTGRES_DSN="postgresql://orbit_test:orbit_test@127.0.0.1:$POSTGRES_TEST_PORT/orbit_test"
+          export DUTY_TEST_DB_URL="postgresql://orbit_test:orbit_test@127.0.0.1:$POSTGRES_TEST_PORT/orbit_duty_test"
           bun install --frozen-lockfile || bun install
           bun run typecheck
           bun run test
@@ -125,16 +151,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: apps/lec-orbit
-      - name: 检出共享图标库 @lec-space/icons
-        uses: actions/checkout@v4
-        with:
-          repository: lec-org/lec-icons
-          path: packages/icons
-      - name: 检出组件库 @lec-space/liquidglass
-        uses: actions/checkout@v4
-        with:
-          repository: lec-org/liquidglass
-          path: packages/liquidglass
       - name: 下载已构建的内置 LecDoc 前端包
         uses: actions/download-artifact@v4
         with:
@@ -156,7 +172,7 @@ jobs:
           bun-version: latest
       - name: 安装依赖
         working-directory: apps/lec-orbit
-        run: bun install
+        run: bun install --frozen-lockfile
       - name: 构建 Electron 产物
         working-directory: apps/lec-orbit
         run: bun run build

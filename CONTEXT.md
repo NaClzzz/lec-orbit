@@ -19,3 +19,8 @@ Orbit 是 LEC（乐程）软件工作室的统一桌面工作台与 LecSSO 原�
   1. `SecretStore`：Electron `safeStorage`（Keychain / DPAPI）加密保存 Refresh Token；
   2. `ConfigStore`：原子写入 JSON + Zod 校验（窗口位置、主题、提醒、环境）；
   3. `LocalDB`：内置 `node:sqlite`（WAL 模式 + 同步事务封装），保存 SWR 缓存、周报草稿、通知历史与 `LecDoc` 最近访问记录。
+- **服务端数据访问规范（NestJS + TypeORM，对齐 <https://docs.nestjs.com/data/typeorm>）**：
+  1. **Repository 模式与显式注册**：每个功能模块在 `*.module.ts` 中通过 `TypeOrmModule.forFeature([Entity...])` 显式注册所需实体，在 Service / Guard 中使用 `@InjectRepository(Entity)` 注入强类型 `Repository<Entity>`；跨表读写须注册对应实体 Repository，严禁借用其他表的 `repo.query('UPDATE ...')` 手写裸 SQL 绕过类型检查。
+  2. **强类型查询优先**：常规 CRUD、条件更新、统计与联表优先使用 `repo.find*` / `repo.findOneBy` / `repo.count` / `repo.existsBy` / `repo.upsert` / `repo.softDelete` 与 `repo.createQueryBuilder(alias)`，确保表名、字段名、枚举值在编译期受 TypeScript 与 Entity 元数据静态校验。
+  3. **事务管理**：多步原子写入通过注入 `DataSource` 并调用 `this.dataSource.transaction(async (manager) => { ... })`（自动提交/回滚），事务内所有数据库操作必须通过回调传入的事务作用域 `manager` 执行，不可混用外部全局 Repository。
+  4. **生产迁移与原始 SQL 边界**：生产环境严禁开启 `synchronize: true`，表结构变更统一走幂等 Migration；仅限 PostgreSQL 专有高并发/高级语法（如 `CTE + FOR UPDATE SKIP LOCKED`、`pg_try_advisory_xact_lock`、`LEFT JOIN LATERAL`、带条件状态保留的 `ON CONFLICT DO UPDATE`）允许使用 `.query()`，且必须受 `server/specs/schema-sql-integrity.spec.ts` 实体物理列名门禁与严格行为单测覆盖。

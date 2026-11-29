@@ -10,6 +10,7 @@ import { AddMiniAppVersionIconUrl1764200000000 } from '../src/database/migration
 import { AddOrbitMemberProfileFields1764400000000 } from '../src/database/migrations/1764400000000-AddOrbitMemberProfileFields.js';
 import { AddMiniAppEngagementTables1764500000000 } from '../src/database/migrations/1764500000000-AddMiniAppEngagementTables.js';
 import { AddMiniAppPlayDaily1764600000000 } from '../src/database/migrations/1764600000000-AddMiniAppPlayDaily.js';
+import { AddOrbitMemberTestAccountFlag1765300000000 } from '../src/database/migrations/1765300000000-AddOrbitMemberTestAccountFlag.js';
 import type { AuthUser } from '../src/modules/auth/auth.types.js';
 import { MiniAppKvEntity } from '../src/modules/miniapps/entities/mini-app-kv.entity.js';
 import { MiniAppVersionEntity } from '../src/modules/miniapps/entities/mini-app-version.entity.js';
@@ -107,6 +108,7 @@ describe.skipIf(!dsn)('Workshop release lifecycle (PostgreSQL)', () => {
       await new AddOrbitMemberProfileFields1764400000000().up(runner);
       await new AddMiniAppEngagementTables1764500000000().up(runner);
       await new AddMiniAppPlayDaily1764600000000().up(runner);
+      await new AddOrbitMemberTestAccountFlag1765300000000().up(runner);
     } finally {
       await runner.release();
     }

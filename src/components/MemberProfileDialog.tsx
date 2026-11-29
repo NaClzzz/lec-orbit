@@ -1,6 +1,7 @@
 /** 工作室成员个人信息卡弹窗：聚合 LecSSO 公开资料、第三方绑定（GitHub / 飞书）、在岗状态、本周考勤排名与双人日程对比视图。 */
+import { OrbitDialog } from '@/components/OrbitDialog';
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import { Avatar, Button, Dialog, Tag } from '@lec-space/liquidglass';
+import { Avatar, Button, Tag } from '@lec-space/liquidglass';
 import {
   ArrowUpRight,
   CalendarDays,
@@ -584,7 +585,7 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
   const isScheduleView = view === 'schedule';
 
   return (
-    <Dialog
+    <OrbitDialog
       open={Boolean(seed && resolved)}
       onOpenChange={(open) => {
         if (!open) onClose();
@@ -899,6 +900,6 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
           </div>
         </div>
       ) : null}
-    </Dialog>
+    </OrbitDialog>
   );
 }

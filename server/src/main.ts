@@ -6,15 +6,16 @@ import 'reflect-metadata';
 import type { Server as HttpServer } from 'node:http';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { NodeAdapter } from '@nestjs/platform-node';
+import { NodeAdapter, type NestNodeApplication } from '@nestjs/platform-node';
 import { AppModule } from './app.module.js';
 import { APP_CONFIG, type AppConfig } from './config/env.config.js';
 import { OrbitHttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import { RealtimeHub } from './modules/realtime/realtime.hub.js';
+import { registerLedgerEntryBodyParser } from './modules/punch/punch-ledger-body.js';
 
 async function bootstrap(): Promise<void> {
   const logger = new Logger('Bootstrap');
-  const app = await NestFactory.create(AppModule, new NodeAdapter(), {
+  const app = await NestFactory.create<NestNodeApplication>(AppModule, new NodeAdapter(), {
     rawBody: true,
   });
 
@@ -35,6 +36,7 @@ async function bootstrap(): Promise<void> {
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
   });
 
+  registerLedgerEntryBodyParser(app);
   app.useGlobalFilters(new OrbitHttpExceptionFilter());
   app.enableShutdownHooks();
 

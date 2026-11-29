@@ -48,7 +48,7 @@ export class AnnouncementsController {
 
   @Get('announcements')
   async list(@CurrentUser() user: AuthUser) {
-    const items = await this.service.list(user.userId);
+    const items = await this.service.list(user);
     return { items };
   }
 
@@ -62,15 +62,19 @@ export class AnnouncementsController {
 
   @Patch('announcements/:id')
   @RequireCaptain()
-  update(@Param('id') id: string, @Body() rawBody: unknown) {
+  update(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() rawBody: unknown,
+  ) {
     const input = UpdateAnnouncementSchema.parse(rawBody);
-    return this.service.update(UuidSchema.parse(id), input);
+    return this.service.update(user, UuidSchema.parse(id), input);
   }
 
   @Delete('announcements/:id')
   @RequireCaptain()
-  remove(@Param('id') id: string) {
-    return this.service.softDelete(UuidSchema.parse(id));
+  remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.softDelete(user, UuidSchema.parse(id));
   }
 
   @Post('announcements/:id/read')
@@ -80,8 +84,8 @@ export class AnnouncementsController {
   }
 
   @Get('announcements/:id/receipts')
-  getReceipts(@Param('id') id: string) {
-    return this.service.getReceipts(UuidSchema.parse(id));
+  getReceipts(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.getReceipts(user, UuidSchema.parse(id));
   }
 
   @Post('announcements/:id/remind-unread')
@@ -95,10 +99,10 @@ export class AnnouncementsController {
   @RequireCaptain()
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }))
-  uploadImage(@UploadedFile() file: UploadedBinaryFile | undefined) {
+  uploadImage(@CurrentUser() user: AuthUser, @UploadedFile() file: UploadedBinaryFile | undefined) {
     if (!file?.buffer) {
       throw new BadRequestException('请上传图片文件（字段名 file）');
     }
-    return this.service.uploadImage(file.buffer);
+    return this.service.uploadImage(user, file.buffer);
   }
 }
