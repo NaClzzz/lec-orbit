@@ -300,7 +300,12 @@ export class AnnouncementsService {
     return payload;
   }
 
-  async getReceipts(id: string) {
+  async getReceipts(user: AuthUser, id: string) {
+    if (user.isTestAccount) throw new ForbiddenException('受控测试账号不可查看正式公告回执');
+    const announcement = await this.annRepo.findOne({ where: { id }, select: { authorId: true } });
+    if (!announcement || await this.roster.isUserTestAccount(announcement.authorId)) {
+      throw new NotFoundException('公告不存在');
+    }
     const rows = (await this.getMemberRepository()
       .createQueryBuilder('m')
       .leftJoin(
@@ -390,7 +395,8 @@ export class AnnouncementsService {
     return { ok: true, remindedCount };
   }
 
-  async uploadImage(buffer: Buffer): Promise<{ url: string }> {
+  async uploadImage(user: AuthUser, buffer: Buffer): Promise<{ url: string }> {
+    if (user.isTestAccount) throw new ForbiddenException('受控测试账号不可上传正式公告图片');
     if (!this.s3.isConfigured()) {
       throw new ServiceUnavailableException('RustFS 对象存储尚未配置');
     }

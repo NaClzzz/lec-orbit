@@ -84,8 +84,8 @@ export class AnnouncementsController {
   }
 
   @Get('announcements/:id/receipts')
-  getReceipts(@Param('id') id: string) {
-    return this.service.getReceipts(UuidSchema.parse(id));
+  getReceipts(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.getReceipts(user, UuidSchema.parse(id));
   }
 
   @Post('announcements/:id/remind-unread')
@@ -99,10 +99,10 @@ export class AnnouncementsController {
   @RequireCaptain()
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }))
-  uploadImage(@UploadedFile() file: UploadedBinaryFile | undefined) {
+  uploadImage(@CurrentUser() user: AuthUser, @UploadedFile() file: UploadedBinaryFile | undefined) {
     if (!file?.buffer) {
       throw new BadRequestException('请上传图片文件（字段名 file）');
     }
-    return this.service.uploadImage(file.buffer);
+    return this.service.uploadImage(user, file.buffer);
   }
 }

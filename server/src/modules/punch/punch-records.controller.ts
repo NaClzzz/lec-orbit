@@ -8,7 +8,6 @@ import {
   Body,
   Controller,
   Delete,
-  ForbiddenException,
   Get,
   Header,
   NotFoundException,
@@ -80,12 +79,7 @@ export class PunchRecordsController {
     @Query('page') rawPage?: string,
     @Query('pageSize') rawSize?: string,
   ) {
-    const targetUserId = this.usersService.resolveMemberKey(memberKey);
-    if (!targetUserId) throw new BadRequestException('无效的 memberKey');
-    const target = await this.usersService.findById(targetUserId);
-    if (!target || target.teamId !== user.teamId) {
-      throw new ForbiddenException('无权查看其他团队成员记录');
-    }
+    const target = await this.usersService.requireVisibleMember(user, memberKey);
     const page = Math.max(1, Number.parseInt(rawPage ?? '1', 10) || 1);
     const pageSize = Math.min(100, Math.max(1, Number.parseInt(rawSize ?? '20', 10) || 20));
     const [items, total] = await this.sessionRepo.findAndCount({

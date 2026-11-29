@@ -7,8 +7,9 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Not, Repository } from 'typeorm';
+import { Not, Repository, type EntityManager } from 'typeorm';
 import { APP_CONFIG, type AppConfig } from '../../config/env.config.js';
+import type { PunchAuthUser } from './punch-auth.guard.js';
 import { PunchUserEntity } from './entities/punch-core.entities.js';
 import {
   isValidEnrollmentYear,
@@ -72,6 +73,17 @@ export class PunchUsersService {
 
   resolveMemberKey(memberKey: string): string | null {
     return verifyMemberKey(memberKey, this.cfg.internalServiceToken);
+  }
+
+  async requireVisibleMember(viewer: PunchAuthUser, memberKey: string): Promise<PunchUserEntity> {
+    const id = this.resolveMemberKey(memberKey);
+    if (!id) throw new BadRequestException('无效的 memberKey');
+    const member = await this.findById(id);
+    if (!member || member.teamId !== viewer.teamId ||
+        (member.id !== viewer.userId && (member.status === 'test' || viewer.isTestAccount))) {
+      throw new ForbiddenException('无权查看该成员的详细数据');
+    }
+    return member;
   }
 
   async updateSelfProfile(
@@ -140,38 +152,57 @@ export class PunchUsersService {
       status?: 'active' | 'disabled';
     },
   ) {
-    const user = await this.userRepo.findOne({ where: { id: targetUserId } });
-    if (!user) throw new NotFoundException('成员不存在');
-    if (user.teamId !== teamId) throw new ForbiddenException('禁止跨团队操作成员');
-
-    if (input.displayName !== undefined) user.displayName = input.displayName.trim();
-    if (input.realName !== undefined) user.realName = input.realName;
-    if (input.studentId !== undefined) user.studentId = input.studentId;
-    if (input.enrollYear !== undefined) {
-      if (!isValidEnrollmentYear(input.enrollYear)) throw new BadRequestException('入学年级无效');
-      user.enrollYear = input.enrollYear;
-    }
-    if (input.role !== undefined) user.role = input.role;
-    if (input.status !== undefined) {
-      if (user.status === 'test') {
+    return this.userRepo.manager.transaction(async (manager) => {
+      const { repo, user } = await this.lockAdminMember(manager, teamId, targetUserId);
+      if (!user) throw new NotFoundException('成员不存在');
+      if (user.status === 'test' && input.status !== undefined) {
         throw new ForbiddenException('受控测试账号的隔离状态不可通过后台手动更改');
       }
-      user.status = input.status;
-    }
+      if (input.role === 'member' || input.status === 'disabled') {
+        await this.assertOtherActiveAdmin(repo, user);
+      }
 
-    user.updatedAt = new Date();
-    await this.userRepo.save(user);
-    return toPunchUserResponse(user);
+      if (input.displayName !== undefined) user.displayName = input.displayName.trim();
+      if (input.realName !== undefined) user.realName = input.realName;
+      if (input.studentId !== undefined) user.studentId = input.studentId;
+      if (input.enrollYear !== undefined) {
+        if (!isValidEnrollmentYear(input.enrollYear)) throw new BadRequestException('入学年级无效');
+        user.enrollYear = input.enrollYear;
+      }
+      if (input.role !== undefined) user.role = input.role;
+      if (input.status !== undefined) user.status = input.status;
+
+      user.updatedAt = new Date();
+      await repo.save(user);
+      return toPunchUserResponse(user);
+    });
   }
 
   async adminDeleteMember(teamId: string, actorUserId: string, targetUserId: string) {
-    if (actorUserId === targetUserId) {
-      throw new BadRequestException('不能删除自己的账号');
+    if (actorUserId === targetUserId) throw new BadRequestException('不能删除自己的账号');
+    return this.userRepo.manager.transaction(async (manager) => {
+      const { repo, user } = await this.lockAdminMember(manager, teamId, targetUserId);
+      if (!user) throw new NotFoundException('成员不存在');
+      if (user.status === 'test') throw new ForbiddenException('不能通过成员管理删除受控测试账号');
+      await this.assertOtherActiveAdmin(repo, user);
+      await repo.delete({ id: targetUserId });
+      return { ok: true, id: targetUserId };
+    });
+  }
+
+  private async lockAdminMember(manager: EntityManager, teamId: string, userId: string) {
+    await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`punch-members:${teamId}`]);
+    const repo = manager.getRepository(PunchUserEntity);
+    const user = await repo.findOne({ where: { id: userId }, lock: { mode: 'pessimistic_write' } });
+    if (user && user.teamId !== teamId) throw new ForbiddenException('禁止跨团队操作成员');
+    return { repo, user };
+  }
+
+  private async assertOtherActiveAdmin(repo: Repository<PunchUserEntity>, member: PunchUserEntity) {
+    if (member.role === 'admin' && member.status === 'active' && !(await repo.exists({
+      where: { teamId: member.teamId, id: Not(member.id), role: 'admin', status: 'active' },
+    }))) {
+      throw new ForbiddenException('团队必须至少保留一名启用的管理员');
     }
-    const user = await this.userRepo.findOne({ where: { id: targetUserId } });
-    if (!user) throw new NotFoundException('成员不存在');
-    if (user.teamId !== teamId) throw new ForbiddenException('禁止跨团队删除成员');
-    await this.userRepo.delete({ id: targetUserId });
-    return { ok: true, id: targetUserId };
   }
 }

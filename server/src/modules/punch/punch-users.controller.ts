@@ -28,9 +28,9 @@ const UpdateMeSchema = z.object({
 });
 
 const AdminUpdateMemberSchema = z.object({
-  displayName: z.string().optional(),
-  realName: z.string().nullable().optional(),
-  studentId: z.string().nullable().optional(),
+  displayName: z.string().trim().min(1).max(32).regex(/^[^\0]+$/).optional(),
+  realName: z.string().trim().min(1).max(64).regex(/^[^\0]+$/).nullable().optional(),
+  studentId: z.string().trim().min(1).max(32).regex(/^[^\0]+$/).nullable().optional(),
   enrollYear: z.number().int().optional(),
   role: z.enum(['member', 'admin']).optional(),
   status: z.enum(['active', 'disabled']).optional(),

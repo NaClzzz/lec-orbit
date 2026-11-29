@@ -174,6 +174,7 @@ export class NotificationsService {
   }
 
   async createDocEditRequest(user: AuthUser, pageKey: string, rawReason?: string) {
+    if (user.isTestAccount) throw new ForbiddenException('受控测试账号不可发送正式文档协作申请');
     const meta = await this.docBridge.resolvePageMeta(pageKey, user.userId);
     if (meta.requesterCanEdit) {
       throw new BadRequestException('你已拥有该文档的编辑权限，无需重复申请');

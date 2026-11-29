@@ -761,15 +761,10 @@ export class PunchStatsAssessmentController {
     @Param('memberKey') memberKey: string,
     @Query('limit') limit?: string,
   ) {
-    const uid = this.usersService.resolveMemberKey(memberKey);
-    if (!uid) throw new BadRequestException('无效的 memberKey');
-    const member = await this.usersService.findById(uid);
-    if (!member || member.teamId !== user.teamId) {
-      throw new ForbiddenException('不可查看其他团队成员');
-    }
+    const member = await this.usersService.requireVisibleMember(user, memberKey);
     const items = await this.service.getUserWeeklyHistory(
       user.teamId,
-      uid,
+      member.id,
       limit ? Number.parseInt(limit, 10) || 24 : 24,
     );
     return {
@@ -807,17 +802,16 @@ export class PunchStatsAssessmentController {
   }
 
   @Get('assessment/members/:memberKey/history')
-  memberHistory(
+  async memberHistory(
     @PunchCurrentUser() user: PunchAuthUser,
     @Param('memberKey') memberKey: string,
     @Query('before') before?: string,
     @Query('limit') limit = '20',
   ) {
-    const uid = this.usersService.resolveMemberKey(memberKey);
-    if (!uid) throw new BadRequestException('无效的 memberKey');
+    const member = await this.usersService.requireVisibleMember(user, memberKey);
     return this.service.getAssessmentHistory(
       user.teamId,
-      uid,
+      member.id,
       before?.trim() || undefined,
       Number.parseInt(limit, 10) || 20,
     );

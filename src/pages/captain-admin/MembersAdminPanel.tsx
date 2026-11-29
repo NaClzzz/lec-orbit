@@ -149,11 +149,11 @@ function MemberEditor({ member, busy, onClose, onSave }: {
         event.preventDefault();
         if (canSave) onSave(patch);
       }}>
-        <label>昵称<Input required value={displayName} onValueChange={setDisplayName} disabled={busy} aria-invalid={!validDisplayName} />
+        <label>昵称<Input required maxLength={32} value={displayName} onValueChange={setDisplayName} disabled={busy} aria-invalid={!validDisplayName} />
           {!validDisplayName && <span className={surfaceStyles.adminHint}>昵称不能为空。</span>}
         </label>
-        <label>真实姓名<Input value={realName} onValueChange={setRealName} disabled={busy} /></label>
-        <label>学号<Input value={studentId} onValueChange={setStudentId} disabled={busy} /></label>
+        <label>真实姓名<Input maxLength={64} value={realName} onValueChange={setRealName} disabled={busy} /></label>
+        <label>学号<Input maxLength={32} value={studentId} onValueChange={setStudentId} disabled={busy} /></label>
         <label>入学年级<Input type="number" step={1} value={year} onValueChange={setYear} disabled={busy} aria-invalid={!validYear} />
           {!validYear && <span className={surfaceStyles.adminHint}>请输入 2000 至 {new Date().getFullYear() + 1} 的整数年份。</span>}
         </label>
