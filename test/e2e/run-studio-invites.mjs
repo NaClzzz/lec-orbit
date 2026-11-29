@@ -1,4 +1,4 @@
-// Run with: node scripts/test-studio-invites.mjs (requires a desktop session).
+// Run with: bun run test:e2e:invites (requires a desktop session).
 // The fixture loads the production card and design system; no SSO account is used.
 import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -14,8 +14,10 @@ const server = await createServer({ configFile: false, plugins: [react()],
   server: { host: '127.0.0.1', port: 0 }, logLevel: 'error' });
 try {
   await server.listen();
-  const url = `http://127.0.0.1:${server.httpServer.address().port}/scripts/invite-ui/index.html`;
-  const child = spawn(electron, [`--user-data-dir=${profile}`, 'scripts/invite-ui/check.cjs', url], {stdio: 'inherit'});
+  const url = `http://127.0.0.1:${server.httpServer.address().port}/test/e2e/invite-ui/index.html`;
+  const args = [`--user-data-dir=${profile}`, 'test/e2e/invite-ui/check.cjs', url];
+  if (process.env.ORBIT_E2E_NO_SANDBOX === '1') args.unshift('--no-sandbox');
+  const child = spawn(electron, args, { stdio: 'inherit' });
   const timer = setTimeout(() => child.kill(), 60000);
   try { process.exitCode = await new Promise((resolve, reject) => {
     child.on('error', reject); child.on('exit', code => resolve(code ?? 1));

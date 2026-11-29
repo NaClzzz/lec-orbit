@@ -31,6 +31,10 @@ app.whenReady().then(async () => {
   }
   await js(`fill(0,'录取批次'); fill(1,'501'); document.querySelector('form').requestSubmit()`);
   assert.equal(await js('fixture.requests.length'), 0);
+  await js(`fixture.failCreate=true; fill(1,''); document.querySelector('form').requestSubmit()`);
+  await wait(`document.body.innerText.includes('邀请码请求参数无效') &&
+    !btn('生成邀请码并复制注册链接').disabled && btn('复制注册链接')`);
+  await js(`fixture.failCreate=false; fixture.requests.length=0`);
   await js(`fill(1,''); fill(2,''); fill(3,'202631061101\\n202631061102'); const f=document.querySelector('form'); f.requestSubmit(); f.requestSubmit();`);
   await wait(`fixture.requests.length === 1 && btn('刷新列表').disabled`);
   assert.deepEqual(await js('fixture.requests[0]'), {label:'录取批次', maxUses:null, expiresInDays:null, allowedStudentNumbers:'202631061101\n202631061102'});
@@ -41,7 +45,7 @@ app.whenReady().then(async () => {
   await js(`btn('作废').click()`);
   await wait(`document.body.innerText.includes('已作废') && document.querySelectorAll('button[data-destructive]').length === 1`);
   await js(`fixture.failRevoke=true; btn('作废').click()`);
-  await wait(`document.querySelector('[role=alert]') && !btn('复制注册链接')`);
+  await wait(`document.body.innerText.includes('仅工作室队长可管理邀请码') && btn('复制注册链接') && !btn('生成邀请码并复制注册链接').disabled`);
   await js(`fixture.empty=true; btn('刷新列表').click()`);
   await wait(`document.body.innerText.includes('暂无已创建的邀请码')`);
   await js(`fixture.failCopy=false; fill(0,'切换账号'); document.querySelector('form').requestSubmit()`);
