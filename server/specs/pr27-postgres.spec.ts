@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import { loadAppConfig } from '../src/config/env.config.js';
 import { ALL_ENTITIES, ALL_MIGRATIONS } from '../src/database/data-source.js';
 import type { AuthUser } from '../src/modules/auth/auth.types.js';
+import { EconomyAdminController } from '../src/modules/economy/economy-admin.controller.js';
 import { EconomyGatewayService } from '../src/modules/economy/economy-gateway.service.js';
 import { EconomyLedgerService } from '../src/modules/economy/economy-ledger.service.js';
 import { MailMessageEntity } from '../src/modules/mail/entities/mail-message.entity.js';
@@ -25,6 +26,7 @@ import { PunchUserEntity } from '../src/modules/punch/entities/punch-core.entiti
 import { PunchTeamOpsController } from '../src/modules/punch/punch-team-ops.controller.js';
 import type { RealtimeHub } from '../src/modules/realtime/realtime.hub.js';
 import { OrbitMemberEntity } from '../src/modules/roster/entities/orbit-member.entity.js';
+import { RosterService } from '../src/modules/roster/roster.service.js';
 import type { S3StorageService } from '../src/modules/storage/s3-storage.service.js';
 
 const dsn = process.env.ORBIT_TEST_POSTGRES_DSN?.trim();
@@ -76,7 +78,21 @@ describe.skipIf(!dsn)('PR #27 PostgreSQL 并发回归', () => {
       api.reverseLedger(captain, first.id, reversal), api.reverseLedger(captain, first.id, reversal),
     ]);
     expect(rev1.id).toBe(rev2.id);
-    expect(await ledgerRepo.count()).toBe(2);
+    await expect(api.reverseLedger(captain, first.id, { requestKey: 'another-key' })).rejects.toMatchObject({ status: 409 });
+    await expect(api.reverseLedger(captain, rev1.id, { requestKey: 'nested-key' })).rejects.toMatchObject({ status: 409 });
+    await expect(api.voidLedger(captain, first.id, { reason: '已冲正' })).rejects.toMatchObject({ status: 409 });
+    await api.voidLedger(captain, rev1.id, { reason: '重新冲正' });
+
+    const races = await Promise.allSettled(['new-reversal-a', 'new-reversal-b'].map((requestKey) =>
+      api.reverseLedger(captain, first.id, { requestKey }),
+    ));
+    expect(races.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(races.find((result) => result.status === 'rejected')).toMatchObject({ reason: { status: 409 } });
+    expect(await ledgerRepo.countBy({ reversalOfEntryId: first.id, status: 'active' })).toBe(1);
+
+    const toVoid = await api.createLedger(captain, { ...input, requestKey: 'void-original' });
+    await api.voidLedger(captain, toVoid.id, { reason: '撤销' });
+    await expect(api.reverseLedger(captain, toVoid.id, {})).rejects.toMatchObject({ status: 409 });
     expect(await api.exportLedger(captain)).toContain('"材料,""纸""","","\'=1+1"');
   });
 
@@ -104,12 +120,46 @@ describe.skipIf(!dsn)('PR #27 PostgreSQL 并发回归', () => {
     await expect(gateway.tipCoin(sender, 'orbit-native', { ...tip, toUserId: 'other' }, false)).rejects.toMatchObject({ status: 409 });
     await expect(gateway.tipCoin(sender, 'orbit-native', { ...tip, toUserId: 'test-recipient' }, false)).rejects.toMatchObject({ status: 403 });
     await expect(gateway.tipCoin({ ...sender, isTestAccount: true }, 'orbit-native', tip, false)).rejects.toMatchObject({ status: 403 });
+    const admin = new EconomyAdminController(gateway, ledger);
+    const testCaptain = { ...sender, userId: 'tester', isCaptain: true, isTestAccount: true };
+    await expect(gateway.getWager(testCaptain, 'orbit-native', first.orderId)).rejects.toMatchObject({ status: 403 });
+    await expect(admin.listCredentials(testCaptain)).rejects.toMatchObject({ status: 403 });
+    await expect(admin.listDisputedOrders(testCaptain)).rejects.toMatchObject({ status: 403 });
+    await expect(admin.grantActivityCoins({ ...sender, isCaptain: true }, {
+      userId: 'test-recipient', amount: 10, title: '测试',
+    })).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('花名册登录与启动对账都可按大小写不同的历史用户名隔离未绑定账号', async () => {
+    const members = db.getRepository(OrbitMemberEntity);
+    const users = db.getRepository(PunchUserEntity);
+    const now = new Date();
+    await users.insert([
+      { id: 'legacy-login', username: 'LegacyLogin', displayName: '历史成员', teamId: 'team', enrollYear: 2025, createdAt: now, updatedAt: now },
+      { id: 'legacy-reconcile', username: 'LegacyReconcile', displayName: '历史成员', teamId: 'team', enrollYear: 2025, createdAt: now, updatedAt: now },
+      { id: 'bound-formal', username: 'LEGACYLOGIN', logtoUserId: 'formal-user', displayName: '正式成员', teamId: 'team', enrollYear: 2025, createdAt: now, updatedAt: now },
+    ]);
+    const roster = new RosterService(members, config);
+    await roster.upsertFromAuth({
+      userId: 'test-login', username: 'legacylogin', displayName: '测试成员', avatar: '',
+      organizations: ['lec-studio'], roles: [], isStudio: true, isCaptain: false, isTestAccount: true,
+    });
+    expect((await users.findOneByOrFail({ id: 'legacy-login' })).status).toBe('test');
+    expect((await users.findOneByOrFail({ id: 'bound-formal' })).status).toBe('active');
+
+    await members.insert({ userId: 'test-reconcile', username: 'legacyreconcile', isTestAccount: true, updatedAt: now });
+    await roster.reconcileConfiguredTestAccounts();
+    expect((await users.findOneByOrFail({ id: 'legacy-reconcile' })).status).toBe('test');
+    expect((await users.findOneByOrFail({ id: 'bound-formal' })).status).toBe('active');
   });
 
   it('批量幂等与失效租约后的回执在真实队列表中收敛', async () => {
     const repo = db.getRepository(MailMessageEntity);
     const templates = db.getRepository(MailTemplateEntity);
-    const otherWorker = new MailService(config, new DryRunMailProvider(), repo, templates, db);
+    const limitedConfig = loadAppConfig({
+      NODE_ENV: 'test', MAIL_WORKER_ENABLED: 'false', MAIL_RATE_LIMIT_PER_MINUTE: '1',
+    });
+    const otherWorker = new MailService(limitedConfig, new DryRunMailProvider(), repo, templates, db);
     const actor = { userId: 'captain', displayName: '测试队长', source: 'test' };
     const vars = MAIL_TEMPLATE_DESCRIPTORS[0].sampleVars;
     const templateId = 'recruit-offer';
@@ -124,20 +174,48 @@ describe.skipIf(!dsn)('PR #27 PostgreSQL 并发回归', () => {
     expect(submissions.map(({ queued }) => queued).sort()).toEqual([0, 2]);
     await Promise.all(submissions[0].items.map(({ message }) => otherWorker.cancelMessage(message.id)));
 
+    const legacyBatchId = randomUUID();
+    const legacy = await otherWorker.enqueue({
+      templateId, idempotencyKey: `${templateId}:旧批次:legacy@example.test`,
+      toEmail: 'legacy@example.test', batchId: legacyBatchId, vars,
+    }, actor);
+    const appended = await otherWorker.enqueueBatch({
+      templateId, batchKey: '旧批次', recipients: [{ toEmail: 'append@example.test', vars }],
+    }, actor);
+    expect(appended.batchId).toBe(legacyBatchId);
+    await otherWorker.cancelMessage(legacy.message.id);
+    await otherWorker.cancelMessage(appended.items[0].message.id);
+
+    const configWithShortLease = loadAppConfig({
+      NODE_ENV: 'test', MAIL_WORKER_ENABLED: 'false', MAIL_STALE_LOCK_SECONDS: '30',
+      MAIL_RATE_LIMIT_PER_MINUTE: '10', MAIL_WORKER_INTERVAL_MS: '15000',
+    });
+    let firstId: string;
+    let secondId: string;
     const provider: MailProvider = {
       kind: 'dry-run',
+      dispatchBudgetMs: 50_000,
       async send({ messageId }) {
-        await repo.update({ id: messageId }, { lockedAt: new Date(Date.now() - 300_000) });
-        expect((await otherWorker.processQueueBatch()).recoveredStale).toBe(1);
-        await expect(otherWorker.retryMessage(messageId)).rejects.toMatchObject({ status: 409 });
+        if (messageId === firstId) {
+          expect(await otherWorker.getMessage(secondId)).toMatchObject({ status: 'pending', attempts: 0 });
+          await repo.update({ id: messageId }, { lockedAt: new Date(Date.now() - 300_000) });
+          expect((await otherWorker.processQueueBatch()).recoveredStale).toBe(1);
+          expect(await otherWorker.getMessage(secondId)).toMatchObject({ status: 'pending', attempts: 0 });
+          await expect(otherWorker.retryMessage(messageId)).rejects.toMatchObject({ status: 409 });
+        }
         return { provider: 'dry-run', providerMessageId: 'receipt-after-lease' };
       },
     };
-    const sender = new MailService(config, provider, repo, templates, db);
-    const { message } = await sender.enqueue({
+    const sender = new MailService(configWithShortLease, provider, repo, templates, db);
+    firstId = (await sender.enqueue({
       templateId, idempotencyKey: 'late-receipt', toEmail: 'late@example.test', vars,
-    }, actor);
-    expect((await sender.processQueueBatch()).sent).toBe(1);
-    expect(await sender.getMessage(message.id)).toMatchObject({ status: 'sent', providerMessageId: 'receipt-after-lease' });
+    }, actor)).message.id;
+    secondId = (await sender.enqueue({
+      templateId, idempotencyKey: 'next-mail', toEmail: 'next@example.test', vars,
+    }, actor)).message.id;
+    await repo.update({ id: firstId }, { nextRetryAt: new Date(Date.now() - 1000) });
+    expect((await sender.processQueueBatch()).sent).toBe(2);
+    expect(await sender.getMessage(firstId)).toMatchObject({ status: 'sent', providerMessageId: 'receipt-after-lease' });
+    expect(await sender.getMessage(secondId)).toMatchObject({ status: 'sent', attempts: 1 });
   });
 });
