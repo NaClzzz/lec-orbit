@@ -145,11 +145,13 @@ export function PunchTodayPage(): JSX.Element {
   // 课表与日程/任务数据（供首页课表与日程任务小组件直接消费）
   const scheduleLoaded = useScheduleStore((s) => s.loaded);
   const scheduleLoading = useScheduleStore((s) => s.loading);
+  const scheduleLoadError = useScheduleStore((s) => s.loadError);
   const scheduleDetail = useScheduleStore((s) => s.activeDetail);
   const loadScheduleAll = useScheduleStore((s) => s.loadAll);
 
   const calendarLoaded = useCalendarStore((s) => s.loaded);
   const calendarLoading = useCalendarStore((s) => s.loading);
+  const calendarLoadError = useCalendarStore((s) => s.loadError);
   const calendarEvents = useCalendarStore((s) => s.events);
   const studioEvents = useCalendarStore((s) => s.studioEvents);
   const calendarTasks = useCalendarStore((s) => s.tasks);
@@ -252,23 +254,65 @@ export function PunchTodayPage(): JSX.Element {
     setEditMode(false);
   };
 
-  // 首次打开首页时按需预加载课表与日程快照，保证小组件开屏即有真实数据
-  useEffect(() => {
-    if (!scheduleLoaded && !scheduleLoading) {
-      void loadScheduleAll();
-    }
-  }, [scheduleLoaded, scheduleLoading, loadScheduleAll]);
+  // 首次打开首页（或切换账号）时按需预加载一次课表与日程快照；
+  // 通过账号级尝试标记与 loadError 守卫，防止桌面存储异常时因 loading 回到 false 触发无限重试循环。
+  const schedulePreloadKeyRef = useRef<string | null>(null);
+  const calendarPreloadKeyRef = useRef<string | null>(null);
+  const calendarPreloadKey = `${storageKey}:${auth.authenticated && auth.isStudioMember ? 'studio' : 'local'}`;
 
   useEffect(() => {
-    if (!calendarLoaded && !calendarLoading) {
-      void loadCalendarSnapshot({
-        syncStudio: auth.authenticated && auth.isStudioMember,
-        subject: auth.profile?.subject ?? null,
-      });
+    if (scheduleLoaded) {
+      schedulePreloadKeyRef.current = storageKey;
+      return;
     }
+    if (scheduleLoading || scheduleLoadError || schedulePreloadKeyRef.current === storageKey) {
+      return;
+    }
+    schedulePreloadKeyRef.current = storageKey;
+    void loadScheduleAll();
+  }, [storageKey, scheduleLoaded, scheduleLoading, scheduleLoadError, loadScheduleAll]);
+
+  useEffect(() => {
+    if (calendarLoaded) {
+      calendarPreloadKeyRef.current = calendarPreloadKey;
+      return;
+    }
+    if (
+      calendarLoading ||
+      calendarLoadError ||
+      calendarPreloadKeyRef.current === calendarPreloadKey
+    ) {
+      return;
+    }
+    calendarPreloadKeyRef.current = calendarPreloadKey;
+    void loadCalendarSnapshot({
+      syncStudio: auth.authenticated && auth.isStudioMember,
+      subject: auth.profile?.subject ?? null,
+    });
   }, [
+    calendarPreloadKey,
     calendarLoaded,
     calendarLoading,
+    calendarLoadError,
+    loadCalendarSnapshot,
+    auth.authenticated,
+    auth.isStudioMember,
+    auth.profile?.subject,
+  ]);
+
+  const handleRetrySchedule = useCallback(() => {
+    schedulePreloadKeyRef.current = storageKey;
+    void loadScheduleAll();
+  }, [storageKey, loadScheduleAll]);
+
+  const handleRetryCalendar = useCallback(() => {
+    calendarPreloadKeyRef.current = calendarPreloadKey;
+    void loadCalendarSnapshot({
+      syncStudio: auth.authenticated && auth.isStudioMember,
+      subject: auth.profile?.subject ?? null,
+    });
+  }, [
+    calendarPreloadKey,
     loadCalendarSnapshot,
     auth.authenticated,
     auth.isStudioMember,
@@ -850,9 +894,15 @@ export function PunchTodayPage(): JSX.Element {
     dutySchedule: schedule,
     dutyMessage,
     scheduleDetail,
+    scheduleLoadError,
+    scheduleLoading,
+    onRetrySchedule: handleRetrySchedule,
     calendarEvents,
     studioEvents,
     calendarTasks,
+    calendarLoadError,
+    calendarLoading,
+    onRetryCalendar: handleRetryCalendar,
     onToggleTask: (taskId, completed) => void toggleCalendarTask(taskId, completed),
     teamRanking,
     onNavigateTab: setActiveTab,

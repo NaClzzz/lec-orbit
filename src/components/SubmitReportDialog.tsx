@@ -3,7 +3,7 @@ import { Button, Dialog, TextArea } from '@lec-space/liquidglass';
 import { validateFeedbackImages } from '@shared/punchAdminPhase2';
 import { punchApi } from '@/services/punchApi';
 import { notifyToast } from '@/services/orbitToast';
-import { useAdminAction } from '@/pages/captain-admin/adminPanelShared';
+import { useAdminAction, useOrbitOverlay } from '@/pages/captain-admin/adminPanelShared';
 import styles from '@/components/AdminSurface.module.css';
 
 export function SubmitReportDialog() {
@@ -15,6 +15,7 @@ export function SubmitReportDialog() {
 }
 
 function ReportForm({ onClose }: { onClose: () => void }) {
+  useOrbitOverlay();
   const [description, setDescription] = useState('');
   const [images, setImages] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);

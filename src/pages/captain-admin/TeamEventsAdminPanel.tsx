@@ -3,7 +3,7 @@ import { Button, Dialog, Input, Message, Select, Tag, TextArea } from '@lec-spac
 import type { AdminTeamEventItem } from '@shared/punch';
 import { punchApi } from '@/services/punchApi';
 import { useOrbitStore } from '@/stores/useOrbitStore';
-import { AdminEmpty, AdminQueryState, formatAdminTime, useAdminAction, useAdminQuery } from './adminPanelShared';
+import { AdminEmpty, AdminQueryState, formatAdminTime, useAdminAction, useAdminQuery, useOrbitOverlay } from './adminPanelShared';
 import styles from './CaptainAdmin.module.css';
 import surfaceStyles from '@/components/AdminSurface.module.css';
 
@@ -70,6 +70,7 @@ function TeamEventEditor({ event, busy, onClose, onSave }: {
   onClose: () => void;
   onSave: (input: { title: string; eventAt: string; status: AdminTeamEventItem['status']; description?: string }) => void;
 }) {
+  useOrbitOverlay();
   const [title, setTitle] = useState(event?.title ?? '');
   const [description, setDescription] = useState(event?.description ?? '');
   const [status, setStatus] = useState(event?.status ?? 'planned');

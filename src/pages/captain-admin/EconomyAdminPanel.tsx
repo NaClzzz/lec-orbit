@@ -4,7 +4,7 @@ import type { EconomyAsset, EconomyCredential, EconomyCredentialInput, EconomyIs
 import { EconomyTransferForm } from '@/components/EconomyTransferForm';
 import { orbitServerApi } from '@/services/orbitServerApi';
 import { useOrbitStore } from '@/stores/useOrbitStore';
-import { AdminConfirm, AdminEmpty, AdminQueryState, useAdminAction, useAdminQuery } from './adminPanelShared';
+import { AdminConfirm, AdminEmpty, AdminQueryState, useAdminAction, useAdminQuery, useOrbitOverlay } from './adminPanelShared';
 import styles from './CaptainAdmin.module.css';
 import surfaceStyles from '@/components/AdminSurface.module.css';
 
@@ -30,6 +30,7 @@ function Credentials() {
   const [editor, setEditor] = useState<EconomyCredential | 'new' | null>(null);
   const [revoking, setRevoking] = useState<EconomyCredential | null>(null);
   const [issued, setIssued] = useState<EconomyIssuedCredential | null>(null);
+  useOrbitOverlay(Boolean(issued));
   const action = useAdminAction();
   return <div className={surfaceStyles.adminStack}>
     <div><Button variant="filled" size="small" onClick={() => setEditor('new')}>签发 / 轮换凭证</Button></div>
@@ -77,6 +78,7 @@ function CredentialEditor({ credential, busy, onClose, onSave }: {
   credential?: EconomyCredential; busy: boolean; onClose: () => void;
   onSave: (appId: string, input: EconomyCredentialInput) => void;
 }) {
+  useOrbitOverlay();
   const [appId, setAppId] = useState(credential?.appId ?? '');
   const [allowed, setAllowed] = useState<EconomyAsset[]>(credential?.allowedAssets ?? ['coin']);
   const [coin, setCoin] = useState(String(credential?.maxCoinPerOrder ?? 50));
@@ -149,6 +151,7 @@ function Disputes() {
 function OrderDecision({ order, force, participantLabel, onClose, onSaved }: {
   order: EconomyOrder; force: boolean; participantLabel: (userId: string) => string; onClose: () => void; onSaved: () => void;
 }) {
+  useOrbitOverlay();
   const [result, setResult] = useState<EconomyResolveInput['result']>('refund');
   const [winner, setWinner] = useState('');
   const [note, setNote] = useState('');

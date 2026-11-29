@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -122,6 +122,31 @@ function sanitizeHeaderText(value: string | undefined): string {
 }
 
 /**
+ * 基于模板编码与 batchKey 派生确定性 UUID v5 作为批次编号：
+ * 相同模板与批次幂等前缀在重复提交、追加收件人或并发重试时恒定映射到同一 batchId，
+ * 避免全量去重后返回不存在任何记录的空 batchId 导致前端查询进度 404。
+ */
+export function deriveStableBatchId(templateCode: string, batchKey: string): string {
+  const bytes = createHash('sha256')
+    .update(`lec-orbit:mail-batch:v1:${templateCode}:${batchKey}`)
+    .digest()
+    .subarray(0, 16);
+  // 写入 RFC 4122 UUID v5 版本位与变体位，确保满足 PostgreSQL UUID 与 Zod uuid() 校验
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+interface PendingSentWrite {
+  id: string;
+  provider: string;
+  providerMessageId: string;
+  maskedTo: string;
+  sentAt: Date;
+}
+
+/**
  * 计算失败重试的指数退避秒数（base * 2^(attempt-1)），单次最长封顶 1 小时，
  * 避免上游 SMTP/API 临时抖动时无限高频重试拖垮配额或触发风控。
  */
@@ -222,6 +247,8 @@ export class MailService {
   private stopping = false;
   private activeDrainPromise: Promise<DispatchBatchReport> | null = null;
   private lastImmediateWakeAt = 0;
+  /** 外发成功但数据库写回 sent 遇瞬断时暂存待补写记录，在下一轮巡检和停机前优先落库，杜绝重发。 */
+  private readonly pendingSentWrites = new Map<string, PendingSentWrite>();
 
   /** 优雅停机：阻止认领新任务并等待当前正在处理的发信落库（20s 超时兜底防止卡死关机流程）。 */
   async beginShutdown(): Promise<void> {
@@ -236,6 +263,9 @@ export class MailService {
         }),
       ]);
       if (timer) clearTimeout(timer);
+    }
+    if (this.pendingSentWrites.size > 0) {
+      await this.flushPendingSentWrites().catch(() => undefined);
     }
   }
 
@@ -599,11 +629,11 @@ export class MailService {
       throw new BadRequestException('单次批量发信最多支持 1000 位收件人');
     }
 
-    const batchId = randomUUID();
     const batchKey = input.batchKey.trim();
 
     // 先在事务外完成全部模板校验与渲染（结果直接复用入库，避免二次渲染），只要有一条参数错误就整体 400 拒绝
     const resolvedTemplate = await this.resolveTemplate(input.templateId);
+    const batchId = deriveStableBatchId(resolvedTemplate.code, batchKey);
     const prepared = input.recipients.map((recipient, idx) => {
       const toEmail = recipient.toEmail.trim().toLowerCase();
       // 幂等键纳入 templateId，防止同日切换模板群发给同一批候选人时被静默去重漏发
@@ -653,13 +683,18 @@ export class MailService {
 
     const queued = items.filter((item) => !item.deduplicated).length;
     const deduplicated = items.length - queued;
+    // 若本次提交全部命中去重（含自定义 idempotencyKey 命中其他历史批次），优先返回已有邮件所属的真实批次编号
+    const resolvedBatchId =
+      queued === 0
+        ? (items.find((item) => item.message.batchId)?.message.batchId ?? batchId)
+        : batchId;
 
     if (queued > 0) {
       this.scheduleImmediateWake();
     }
 
     return {
-      batchId,
+      batchId: resolvedBatchId,
       total: items.length,
       queued,
       deduplicated,
@@ -966,6 +1001,10 @@ export class MailService {
       let nextIndex = 0;
 
       try {
+        // 先补写此前外发成功但因 DB 瞬断未落库的 sent 记录，避免随后被僵死锁回收误判为状态未知
+        await this.flushPendingSentWrites();
+        if (this.stopping) return report;
+
         report.recoveredStale = await this.recoverStaleLocks();
         if (this.stopping) return report;
 
@@ -1041,17 +1080,17 @@ export class MailService {
 
   /**
    * 回收僵死投递锁：
-   * 若某副本在 status='sending' 期间崩溃重启，超过 staleLockSeconds 后自动将其释放回队列（或达到重试上限转 dead）。
+   * 若某副本在 status='sending' 期间崩溃或写回超时，因外部邮件投递不可逆、无法排除上游已发出，
+   * 一律收敛为 dead（待人工核对）而绝不自动回退为 failed 重新入队，彻底杜绝重复向正式收件人发信。
    */
   private async recoverStaleLocks(): Promise<number> {
     const res = await this.mailRepo
       .createQueryBuilder()
       .update(MailMessageEntity)
       .set({
-        status: () => "CASE WHEN attempts >= max_attempts THEN 'dead' ELSE 'failed' END",
-        lastError: () =>
-          "CASE WHEN attempts >= max_attempts THEN '投递任务超时中断且已达最大重试次数' ELSE '投递任务超时中断，已自动重新入队' END",
-        nextRetryAt: () => 'NOW()',
+        status: 'dead',
+        lastError:
+          '投递状态未知（可能已发出但写回超时或进程中断），为防止重复发信已转入待核对死信，请核实上游发信日志后按需手动重试',
         lockedAt: null,
         lockedBy: '',
         updatedAt: () => 'NOW()',
@@ -1064,9 +1103,56 @@ export class MailService {
       .execute();
     const rows = (res.raw as Array<{ id: string }>) ?? [];
     if (rows.length > 0) {
-      this.logger.warn(`回收 ${rows.length} 条超时未释放的邮件投递锁`);
+      this.logger.warn(
+        `回收 ${rows.length} 条超时未释放的邮件投递锁（已转入 dead 待人工核对，禁止自动重发）`,
+      );
     }
     return rows.length;
+  }
+
+  /**
+   * 持续补偿写回「外发已成功但数据库短暂不可用未写回 sent」的记录：
+   * 只要数据库恢复，优先将记录收敛为 sent（即便已被超时回收至 dead 也可修正回 sent），绝不遗漏。
+   */
+  private async flushPendingSentWrites(): Promise<number> {
+    if (this.pendingSentWrites.size === 0) return 0;
+    let flushed = 0;
+    for (const [id, pending] of [...this.pendingSentWrites.entries()]) {
+      try {
+        const res = await this.mailRepo
+          .createQueryBuilder()
+          .update(MailMessageEntity)
+          .set({
+            status: 'sent',
+            provider: pending.provider,
+            providerMessageId: pending.providerMessageId,
+            lastError: '',
+            lockedAt: null,
+            lockedBy: '',
+            sentAt: pending.sentAt,
+            updatedAt: () => 'NOW()',
+          })
+          .where('id = :id AND status IN (:...allowed)', {
+            id: pending.id,
+            allowed: ['sending', 'failed', 'dead'],
+          })
+          .returning('id')
+          .execute();
+        const updated = (res.raw as Array<{ id: string }>) ?? [];
+        this.pendingSentWrites.delete(id);
+        if (updated.length > 0) {
+          flushed += 1;
+          this.logger.log(
+            `已补偿写回邮件 sent 状态 id=${pending.id} to=${pending.maskedTo} providerMsgId=${pending.providerMessageId}`,
+          );
+        }
+      } catch (dbErr) {
+        this.logger.warn(
+          `补偿写回 sent 仍失败，保留待下轮重试 id=${pending.id} err=${dbErr instanceof Error ? dbErr.message : String(dbErr)}`,
+        );
+      }
+    }
+    return flushed;
   }
 
   private async getRemainingMinuteBudget(): Promise<number> {
@@ -1251,8 +1337,15 @@ export class MailService {
       }
     }
     if (lastSentDbErr) {
+      this.pendingSentWrites.set(message.id, {
+        id: message.id,
+        provider: sendResult.provider,
+        providerMessageId: sendResult.providerMessageId,
+        maskedTo,
+        sentAt: new Date(),
+      });
       this.logger.error(
-        `邮件已成功投递但写回 sent 重试后仍失败（严禁自动回退 failed 以免重发）id=${message.id} to=${maskedTo} providerMsgId=${sendResult.providerMessageId} err=${lastSentDbErr instanceof Error ? lastSentDbErr.message : String(lastSentDbErr)}`,
+        `邮件已成功投递但写回 sent 重试后仍失败（已加入待补写队列，严禁自动回退 failed 以免重发）id=${message.id} to=${maskedTo} providerMsgId=${sendResult.providerMessageId} err=${lastSentDbErr instanceof Error ? lastSentDbErr.message : String(lastSentDbErr)}`,
       );
     }
     return 'sent';

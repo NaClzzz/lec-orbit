@@ -4,7 +4,7 @@ import type { AdminLedgerEntry, CreateAdminLedgerInput, LedgerType } from '@shar
 import { formatLedgerYuan, yuanToCents } from '@shared/punchAdminPhase2';
 import { punchApi } from '@/services/punchApi';
 import { notifyToast } from '@/services/orbitToast';
-import { AdminEmpty, AdminQueryState, formatAdminTime, useAdminAction, useAdminQuery } from './adminPanelShared';
+import { AdminEmpty, AdminQueryState, formatAdminTime, useAdminAction, useAdminQuery, useOrbitOverlay } from './adminPanelShared';
 import styles from './CaptainAdmin.module.css';
 import surfaceStyles from '@/components/AdminSurface.module.css';
 
@@ -34,6 +34,7 @@ export function LedgerAdminPanel() {
   const [editor, setEditor] = useState(false);
   const [proof, setProof] = useState<AdminLedgerEntry | null>(null);
   const [mutation, setMutation] = useState<{ entry: AdminLedgerEntry; kind: 'void' | 'reversal' } | null>(null);
+  useOrbitOverlay(Boolean(mutation));
   const [reason, setReason] = useState('');
   const dateFrom = from ? new Date(from + 'T00:00:00').toISOString() : undefined;
   const dateTo = to ? new Date(to + 'T23:59:59.999').toISOString() : undefined;
@@ -142,6 +143,7 @@ export function LedgerAdminPanel() {
 }
 
 function LedgerEditor({ busy, onClose, onSave }: { busy: boolean; onClose: () => void; onSave: (input: CreateAdminLedgerInput) => Promise<void> }) {
+  useOrbitOverlay();
   const [type, setType] = useState<LedgerType>('expense');
   const [amount, setAmount] = useState('');
   const [time, setTime] = useState(() => {
@@ -199,6 +201,7 @@ function LedgerEditor({ busy, onClose, onSave }: { busy: boolean; onClose: () =>
 }
 
 function LedgerProof({ entry, onClose }: { entry: AdminLedgerEntry; onClose: () => void }) {
+  useOrbitOverlay();
   const action = useAdminAction();
   const mime = entry.proofFileMimeType || 'application/octet-stream';
   const image = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mime);

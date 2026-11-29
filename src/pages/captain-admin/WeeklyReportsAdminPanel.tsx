@@ -5,7 +5,7 @@ import { getOrbitClient } from '@/services/orbitClient';
 import { punchApi } from '@/services/punchApi';
 import {
   AdminEmpty, AdminQueryState, AdminWeekPicker, formatAdminAdjustment, formatAdminTime,
-  useAdminAction, useAdminQuery,
+  useAdminAction, useAdminQuery, useOrbitOverlay,
 } from './adminPanelShared';
 import styles from './CaptainAdmin.module.css';
 import surfaceStyles from '@/components/AdminSurface.module.css';
@@ -23,6 +23,7 @@ export function WeeklyReportsAdminPanel() {
   const [grade, setGrade] = useState('all');
   const [status, setStatus] = useState('all');
   const [selected, setSelected] = useState<AdminWeeklyReportRow | null>(null);
+  useOrbitOverlay(Boolean(selected));
   const load = useCallback(() => punchApi.fetchAdminWeeklyReports(week), [week]);
   const reports = useAdminQuery(load, '加载成员周报失败');
   const external = useAdminAction();

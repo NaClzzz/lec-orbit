@@ -62,10 +62,12 @@ async function createInMemoryMailHarness(options?: {
   rateLimitPerMinute?: number;
   maxAttempts?: number;
   provider?: MailProvider;
+  failSentWriteCount?: number;
 }) {
   const rows = new Map<string, StoredMailRow>();
   const byIdempotency = new Map<string, string>();
   const templateRows = new Map<string, MailTemplateEntity>();
+  let remainingSentWriteFailures = options?.failSentWriteCount ?? 0;
 
   class MetadataDataSource extends DataSource {
     async loadMetadatas(): Promise<void> {
@@ -167,7 +169,7 @@ async function createInMemoryMailHarness(options?: {
       return [row];
     }
 
-    // TypeORM findOne on mail_messages (by idempotency_key or id)
+    // TypeORM findOne / find on mail_messages (by idempotency_key, id, or batch_id)
     if (low.startsWith('select') && low.includes('from "mail_messages"') && !low.includes('count(') && !low.includes('group by')) {
       if (low.includes('"idempotency_key" = $1')) {
         const id = byIdempotency.get(String(params[0]));
@@ -178,6 +180,13 @@ async function createInMemoryMailHarness(options?: {
         const r = rows.get(String(params[0]));
         return r ? [toTypeOrmMailRecord(r)] : [];
       }
+      if (low.includes('"batch_id" = $1')) {
+        const targetBatchId = String(params[0]);
+        return [...rows.values()]
+          .filter((r) => r.batch_id === targetBatchId)
+          .sort((a, b) => a.created_at.getTime() - b.created_at.getTime())
+          .map(toTypeOrmMailRecord);
+      }
     }
 
     // recoverStaleLocks (TypeORM UpdateQueryBuilder)
@@ -187,10 +196,11 @@ async function createInMemoryMailHarness(options?: {
       const recovered: Array<{ id: string }> = [];
       for (const row of rows.values()) {
         if (row.status === 'sending' && row.locked_at && row.locked_at.getTime() < cutoff) {
-          row.status = row.attempts >= row.max_attempts ? 'dead' : 'failed';
+          row.status = 'dead';
+          row.last_error = String(params[1] ?? '');
           row.locked_at = null;
           row.locked_by = '';
-          row.next_retry_at = new Date();
+          row.updated_at = new Date();
           recovered.push({ id: row.id });
         }
       }
@@ -240,6 +250,10 @@ async function createInMemoryMailHarness(options?: {
 
     // dispatchClaimedMessage: 写回 sent (TypeORM UpdateQueryBuilder)
     if (low.startsWith('update "mail_messages"') && low.includes('"sent_at" = now()')) {
+      if (remainingSentWriteFailures > 0) {
+        remainingSentWriteFailures -= 1;
+        throw new Error('simulated postgres transient outage on sent writeback');
+      }
       const [status, provider, providerMessageId, lastError, lockedAt, lockedBy, id, expectedStatus, expectedLock] = params as [
         MailMessageEntity['status'],
         string,
@@ -260,6 +274,38 @@ async function createInMemoryMailHarness(options?: {
         row.locked_at = lockedAt;
         row.locked_by = String(lockedBy);
         row.sent_at = new Date();
+        row.updated_at = new Date();
+        return [{ id: row.id }];
+      }
+      return [];
+    }
+
+    // flushPendingSentWrites: 补偿写回 sent (TypeORM UpdateQueryBuilder)
+    if (low.startsWith('update "mail_messages"') && low.includes('"sent_at" = $')) {
+      if (remainingSentWriteFailures > 0) {
+        remainingSentWriteFailures -= 1;
+        throw new Error('simulated postgres transient outage on sent compensation');
+      }
+      const [status, provider, providerMessageId, lastError, lockedAt, lockedBy, sentAt, id, ...allowedStatuses] = params as [
+        MailMessageEntity['status'],
+        string,
+        string,
+        string,
+        Date | null,
+        string,
+        Date,
+        string,
+        ...string[],
+      ];
+      const row = rows.get(String(id));
+      if (row && allowedStatuses.includes(row.status)) {
+        row.status = status;
+        row.provider = String(provider);
+        row.provider_message_id = String(providerMessageId);
+        row.last_error = String(lastError);
+        row.locked_at = lockedAt;
+        row.locked_by = String(lockedBy);
+        row.sent_at = sentAt;
         row.updated_at = new Date();
         return [{ id: row.id }];
       }
@@ -676,6 +722,93 @@ describe('MailService Outbox 幂等、批量校验、限速、退避与死信重
     expect(ok.queued).toBe(2);
     expect(ok.deduplicated).toBe(1);
     expect(rows.size).toBe(2);
+
+    // 相同 batchKey 重试整批发信（全部去重）必须返回稳定有效的原 batchId，getBatchSummary 不得返回 404
+    const retrySameBatch = await service.enqueueBatch(
+      {
+        batchKey: '2026-fall-offer',
+        templateId: 'recruit-offer',
+        recipients: [
+          { toEmail: 'a@qq.com', vars: goodVars },
+          { toEmail: 'b@qq.com', vars: goodVars },
+        ],
+      },
+      captainActor,
+    );
+    expect(retrySameBatch.queued).toBe(0);
+    expect(retrySameBatch.deduplicated).toBe(2);
+    expect(retrySameBatch.batchId).toBe(ok.batchId);
+
+    const summary = await service.getBatchSummary(retrySameBatch.batchId);
+    expect(summary.batchId).toBe(ok.batchId);
+    expect(summary.counts.total).toBe(2);
+    expect(summary.items).toHaveLength(2);
+  });
+
+  it('外发成功后写回 sent 遇数据库瞬断绝不重复投递，恢复后自动补写为 sent，超时僵死锁收敛为 dead 待人工核对', async () => {
+    let sendCalls = 0;
+    const countingProvider: MailProvider = {
+      kind: 'smtp',
+      send: async () => {
+        sendCalls += 1;
+        return { provider: 'smtp', providerMessageId: `<sent-${sendCalls}@mail.lecspace.top>` };
+      },
+    };
+
+    // 前 3 次写回 sent 全部失败（耗尽 dispatchClaimedMessage 内短退避重试），第 4 次恢复成功
+    const { service, rows } = await createInMemoryMailHarness({
+      provider: countingProvider,
+      failSentWriteCount: 3,
+    });
+
+    const { message } = await service.enqueue(
+      {
+        idempotencyKey: 'sent-writeback-outage-1',
+        templateId: 'recruit-offer',
+        toEmail: 'candidate@qq.com',
+        vars: MAIL_TEMPLATE_DESCRIPTORS[0].sampleVars,
+      },
+      captainActor,
+    );
+
+    const firstTick = await service.processQueueBatch();
+    expect(firstTick.sent).toBe(1);
+    expect(sendCalls).toBe(1);
+    // 此时 DB 写回失败，行仍停留在 sending
+    expect(rows.get(message.id)!.status).toBe('sending');
+
+    // 模拟锁已超过 staleLockSeconds，随后 DB 恢复执行下一轮巡检：
+    // 必须优先通过补偿队列写回 sent，且绝不能被 recoverStaleLocks 回退为 failed 再次发信
+    rows.get(message.id)!.locked_at = new Date(Date.now() - 300_000);
+    const secondTick = await service.processQueueBatch();
+    expect(secondTick.recoveredStale).toBe(0);
+    expect(secondTick.claimed).toBe(0);
+    expect(sendCalls).toBe(1);
+    expect(rows.get(message.id)!.status).toBe('sent');
+    expect(rows.get(message.id)!.provider_message_id).toBe('<sent-1@mail.lecspace.top>');
+
+    // 另测进程崩溃场景（不在内存补偿队列中的超时 sending 记录）：回收后进入 dead 待核对，不自动重发
+    const { message: crashedMsg } = await service.enqueue(
+      {
+        idempotencyKey: 'crashed-sending-1',
+        templateId: 'studio-notice',
+        toEmail: 'member@qq.com',
+        vars: MAIL_TEMPLATE_DESCRIPTORS[3].sampleVars,
+      },
+      captainActor,
+    );
+    const crashedRow = rows.get(crashedMsg.id)!;
+    crashedRow.status = 'sending';
+    crashedRow.attempts = 1;
+    crashedRow.locked_at = new Date(Date.now() - 300_000);
+    crashedRow.locked_by = 'dead-pod-1';
+
+    const thirdTick = await service.processQueueBatch();
+    expect(thirdTick.recoveredStale).toBe(1);
+    expect(thirdTick.claimed).toBe(0);
+    expect(sendCalls).toBe(1);
+    expect(rows.get(crashedMsg.id)!.status).toBe('dead');
+    expect(rows.get(crashedMsg.id)!.last_error).toContain('防止重复发信');
   });
 
   it('失败按指数退避并在达到 maxAttempts 后进入 dead，支持手动重投与取消', async () => {
@@ -783,6 +916,18 @@ describe('MailController 与 InternalMailController 权限与 HTTP 校验', () =
     isCaptain: false,
   };
 
+  const testCaptainUser: AuthUser = {
+    userId: 'u-test-captain',
+    username: 'qa.captain',
+    displayName: '测试队长',
+    avatar: '',
+    organizations: ['lec-studio'],
+    roles: ['captain'],
+    isStudio: true,
+    isCaptain: true,
+    isTestAccount: true,
+  };
+
   const testCfg = loadAppConfig({ ORBIT_INTERNAL_TOKEN: 'secret-internal-bus-token' });
 
   beforeAll(async () => {
@@ -799,6 +944,7 @@ describe('MailController 与 InternalMailController 权限与 HTTP 校验', () =
             verifyToken: async (token: string) => {
               if (token === 'captain-token') return captainUser;
               if (token === 'member-token') return memberUser;
+              if (token === 'test-captain-token') return testCaptainUser;
               throw new Error('invalid');
             },
           },
@@ -1016,5 +1162,75 @@ describe('MailController 与 InternalMailController 权限与 HTTP 校验', () =
       extraNote: 'hello\u0000world',
     });
     expect(rendered.normalizedVars.extraNote).toBe('helloworld');
+  });
+
+  it('受控测试队长账号仅允许只读查询与预览，禁止修改正式邮件模板或触发任何发信写操作', async () => {
+    const headers = {
+      Authorization: 'Bearer test-captain-token',
+      'Content-Type': 'application/json',
+    };
+
+    // 1. 只读与纯预览接口放行
+    const templatesResp = await fetch(`${baseUrl}/api/v1/mail/templates`, { headers });
+    expect(templatesResp.status).toBe(200);
+    const previewResp = await fetch(`${baseUrl}/api/v1/mail/preview`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        templateId: 'recruit-offer',
+        vars: MAIL_TEMPLATE_DESCRIPTORS[0].sampleVars,
+      }),
+    });
+    expect(previewResp.status).toBe(200);
+
+    // 2. 模板增/改/删、单发、群发、重试、取消一律 403 拒绝
+    const dummyUuid = '00000000-0000-4000-8000-000000000001';
+    const writeRequests: Array<[string, string, unknown?]> = [
+      ['POST', '/api/v1/mail/templates', {
+        code: 'qa-illegal-tpl',
+        name: '测试污染模板',
+        bannerTheme: 'ocean',
+        bannerSubtitle: 'QA',
+        bannerSlogan: 'QA',
+        subjectTemplate: 'QA',
+        bodyTemplate: '<p>QA</p>',
+        signature: 'QA',
+      }],
+      ['PUT', '/api/v1/mail/templates/recruit-offer', {
+        name: '被测试号篡改的模板',
+        bannerTheme: 'ocean',
+        bannerSubtitle: 'QA',
+        bannerSlogan: 'QA',
+        subjectTemplate: 'QA',
+        bodyTemplate: '<p>QA</p>',
+        signature: 'QA',
+      }],
+      ['DELETE', '/api/v1/mail/templates/recruit-offer'],
+      ['POST', '/api/v1/mail/send', {
+        idempotencyKey: 'qa-send-blocked-1',
+        templateId: 'recruit-offer',
+        toEmail: 'real-member@qq.com',
+        vars: MAIL_TEMPLATE_DESCRIPTORS[0].sampleVars,
+      }],
+      ['POST', '/api/v1/mail/send-batch', {
+        batchKey: 'qa-batch-blocked-1',
+        templateId: 'recruit-offer',
+        recipients: [
+          { toEmail: 'real-member@qq.com', vars: MAIL_TEMPLATE_DESCRIPTORS[0].sampleVars },
+        ],
+      }],
+      ['POST', `/api/v1/mail/messages/${dummyUuid}/retry`],
+      ['POST', `/api/v1/mail/messages/${dummyUuid}/cancel`],
+      ['POST', `/api/v1/mail/batches/${dummyUuid}/retry`],
+    ];
+
+    for (const [method, path, body] of writeRequests) {
+      const resp = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      expect(resp.status).toBe(403);
+    }
   });
 });

@@ -78,9 +78,15 @@ export interface HomeWidgetRenderContext {
   dutyMessage: string;
 
   scheduleDetail: ScheduleDetail | null;
+  scheduleLoadError?: string | null;
+  scheduleLoading?: boolean;
+  onRetrySchedule?: () => void;
   calendarEvents: CalendarEvent[];
   studioEvents: CalendarEvent[];
   calendarTasks: CalendarTask[];
+  calendarLoadError?: string | null;
+  calendarLoading?: boolean;
+  onRetryCalendar?: () => void;
   onToggleTask: (taskId: string, completed: boolean) => void;
 
   teamRanking: TeamWeeklyRankingItem[];
@@ -708,7 +714,28 @@ function TodayCoursesWidget({ ctx }: WidgetProps): JSX.Element {
       </div>
 
       <div className={styles.widgetScrollArea}>
-        {!ctx.scheduleDetail ? (
+        {ctx.scheduleLoadError && !ctx.scheduleDetail ? (
+          <div className={styles.compactEmpty}>
+            <BookOpen size={20} className={styles.compactEmptyIcon} />
+            <div>
+              <div className={styles.compactEmptyTitle}>课表加载失败</div>
+              <div className={styles.compactEmptyDesc}>{ctx.scheduleLoadError}</div>
+              {ctx.onRetrySchedule && (
+                <div style={{ marginTop: 8 }}>
+                  <Button
+                    size="small"
+                    variant="glass"
+                    loading={Boolean(ctx.scheduleLoading)}
+                    disabled={ctx.editMode}
+                    onClick={ctx.onRetrySchedule}
+                  >
+                    重试加载
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : !ctx.scheduleDetail ? (
           <div className={styles.compactEmpty}>
             <BookOpen size={20} className={styles.compactEmptyIcon} />
             <div>
@@ -820,7 +847,28 @@ function TodayAgendaWidget({ ctx }: WidgetProps): JSX.Element {
       </div>
 
       <div className={styles.widgetScrollArea}>
-        {todayEvents.length === 0 && displayTasks.length === 0 ? (
+        {ctx.calendarLoadError && todayEvents.length === 0 && displayTasks.length === 0 ? (
+          <div className={styles.compactEmpty}>
+            <Calendar size={20} className={styles.compactEmptyIcon} />
+            <div>
+              <div className={styles.compactEmptyTitle}>日程加载失败</div>
+              <div className={styles.compactEmptyDesc}>{ctx.calendarLoadError}</div>
+              {ctx.onRetryCalendar && (
+                <div style={{ marginTop: 8 }}>
+                  <Button
+                    size="small"
+                    variant="glass"
+                    loading={Boolean(ctx.calendarLoading)}
+                    disabled={ctx.editMode}
+                    onClick={ctx.onRetryCalendar}
+                  >
+                    重试加载
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : todayEvents.length === 0 && displayTasks.length === 0 ? (
           <div className={styles.compactEmpty}>
             <Calendar size={20} className={styles.compactEmptyIcon} />
             <div>

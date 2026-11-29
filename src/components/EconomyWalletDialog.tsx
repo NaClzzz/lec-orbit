@@ -3,7 +3,7 @@ import { Button, Dialog, SegmentedControl, Select, Tag } from '@lec-space/liquid
 import type { EconomyAsset } from '@shared/economy';
 import { orbitServerApi } from '@/services/orbitServerApi';
 import { useOrbitStore } from '@/stores/useOrbitStore';
-import { AdminEmpty, AdminQueryState, formatAdminTime, useAdminQuery } from '@/pages/captain-admin/adminPanelShared';
+import { AdminEmpty, AdminQueryState, formatAdminTime, useAdminQuery, useOrbitOverlay } from '@/pages/captain-admin/adminPanelShared';
 import { EconomyTransferForm } from './EconomyTransferForm';
 import styles from '@/components/AdminSurface.module.css';
 
@@ -24,6 +24,7 @@ export function EconomyWalletDialog() {
 }
 
 function WalletView({ onClose }: { onClose: () => void }) {
+  useOrbitOverlay();
   const [section, setSection] = useState('ledger');
   const [asset, setAsset] = useState('all');
   const wallet = useAdminQuery(orbitServerApi.getMyEconomyWallet, '加载钱包失败');

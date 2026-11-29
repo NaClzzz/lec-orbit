@@ -19,6 +19,8 @@ import { getOrbitClient } from '@/services/orbitClient';
 interface ScheduleStoreState {
   loading: boolean;
   loaded: boolean;
+  /** 最近一次加载课表失败的错误信息，用于阻止首页预加载死循环并展示手动重试入口。 */
+  loadError: string | null;
   /** 最近一次成功加载课表时对应的账号 subject，防切号串数据上报。 */
   loadedSubject: string | null;
   schedules: ScheduleSummary[];
@@ -68,6 +70,7 @@ let scheduleLoadSeq = 0;
 export const useScheduleStore = create<ScheduleStoreState>((set, get) => ({
   loading: false,
   loaded: false,
+  loadError: null,
   loadedSubject: null,
   schedules: [],
   timetables: [],
@@ -81,6 +84,7 @@ export const useScheduleStore = create<ScheduleStoreState>((set, get) => ({
     set({
       loading: false,
       loaded: false,
+      loadError: null,
       loadedSubject: null,
       schedules: [],
       timetables: [],
@@ -93,7 +97,7 @@ export const useScheduleStore = create<ScheduleStoreState>((set, get) => ({
 
   loadAll: async (preferredScheduleId, options) => {
     const reqSeq = ++scheduleLoadSeq;
-    set({ loading: true });
+    set({ loading: true, loadError: null });
     try {
       const client = getOrbitClient();
       const api = client.schedule;
@@ -133,6 +137,7 @@ export const useScheduleStore = create<ScheduleStoreState>((set, get) => ({
       set({
         loading: false,
         loaded: true,
+        loadError: null,
         loadedSubject: resolvedSubject,
         schedules,
         timetables,
@@ -140,10 +145,13 @@ export const useScheduleStore = create<ScheduleStoreState>((set, get) => ({
         viewingWeek: nextWeek,
         importState,
       });
-    } catch {
+    } catch (err) {
       if (reqSeq !== scheduleLoadSeq) return;
-      // 加载异常时不标记 loaded=true，防止页面把空课表快照误上报覆盖云端
-      set({ loading: false });
+      // 加载异常时不标记 loaded=true，防止页面把空课表快照误上报覆盖云端；记录 loadError 避免调用方紧循环重试
+      set({
+        loading: false,
+        loadError: err instanceof Error && err.message ? err.message : '加载课表数据失败',
+      });
     }
   },
 

@@ -87,6 +87,8 @@ export interface PendingScheduleCreateDraft {
 
 interface CalendarStoreState {
   loaded: boolean;
+  /** 最近一次加载本地日程快照失败的错误信息，用于阻止首页预加载死循环并展示手动重试入口。 */
+  loadError: string | null;
   /** 最近一次成功加载快照时对应的账号 subject，防切号串数据上报。 */
   loadedSubject: string | null;
   loading: boolean;
@@ -189,6 +191,7 @@ function buildStudioSyncWindow(): { from: string; to: string } {
 
 export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
   loaded: false,
+  loadError: null,
   loadedSubject: null,
   loading: false,
   categories: [],
@@ -228,6 +231,7 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
     studioMutationVersion += 1;
     set({
       loaded: false,
+      loadError: null,
       loadedSubject: null,
       loading: false,
       categories: [],
@@ -247,7 +251,7 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
   loadSnapshot: async (options) => {
     const reqSeq = ++snapshotLoadSeq;
     const shouldSyncStudio = options?.syncStudio ?? !get().loaded;
-    set({ loading: true });
+    set({ loading: true, loadError: null });
     try {
       const client = getOrbitClient();
       const [snap, cachedStudio, authState] = await Promise.all([
@@ -264,6 +268,7 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
 
       set((s) => ({
         loaded: true,
+        loadError: null,
         loadedSubject: resolvedSubject,
         loading: false,
         categories: snap.categories,
@@ -303,10 +308,13 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
             });
         }
       }
-    } catch {
+    } catch (err) {
       if (reqSeq !== snapshotLoadSeq) return;
-      // 加载异常时不标记 loaded=true，防止页面把空快照误上报覆盖云端忙闲数据
-      set({ loading: false });
+      // 加载异常时不标记 loaded=true，防止页面把空快照误上报覆盖云端忙闲数据；记录 loadError 避免调用方紧循环重试
+      set({
+        loading: false,
+        loadError: err instanceof Error && err.message ? err.message : '加载日程数据失败',
+      });
     }
   },
 
