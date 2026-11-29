@@ -69,7 +69,7 @@ describe('EconomyGatewayService 交易隔离、过期退款提交与定时回收
   });
 
   it('acceptWager 发现赌约过期时先在事务内正常提交退款，再在事务外抛 410 GoneException', async () => {
-    const expiredOrder = Object.assign(new EconomyOrderEntity(), {
+    const expiredOrder: EconomyOrderEntity = Object.assign(new EconomyOrderEntity(), {
       id: 'order-expired-1',
       appId: 'app-1',
       orderType: 'escrow_wager' as const,
@@ -78,7 +78,7 @@ describe('EconomyGatewayService 交易隔离、过期退款提交与定时回收
       asset: 'coin' as const,
       amount: 20,
       weekKey: getShanghaiWeekKey(new Date()),
-      status: 'pending_accept' as const,
+      status: 'pending_accept' as EconomyOrderEntity['status'],
       creatorUserId: 'sub-creator',
       summary: '',
       acceptExpiresAt: new Date(Date.now() - 60_000),
@@ -179,12 +179,12 @@ describe('EconomyGatewayService 交易隔离、过期退款提交与定时回收
     });
 
     // 另一笔确实已过结算超时的 locked 订单应正常回收
-    const genuinelyExpired = Object.assign(new EconomyOrderEntity(), {
+    const genuinelyExpired: EconomyOrderEntity = Object.assign(new EconomyOrderEntity(), {
       id: 'order-really-expired',
       appId: 'app-1',
       asset: 'coin' as const,
       weekKey: currentWeekKey,
-      status: 'locked' as const,
+      status: 'locked' as EconomyOrderEntity['status'],
       acceptExpiresAt: new Date(now.getTime() - 3600_000),
       settleExpiresAt: new Date(now.getTime() - 10_000),
     });

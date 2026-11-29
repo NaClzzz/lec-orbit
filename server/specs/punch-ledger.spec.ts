@@ -193,7 +193,7 @@ describe('PunchTeamOpsController 账本 OOM 防护、无键冲正与服务端 Zo
     });
     entries.set(orig.id, orig);
 
-    const fakeRepo = {
+    const fakeRepo: Record<string, unknown> = {
       create: (data: Partial<PunchTeamLedgerEntryEntity>) =>
         Object.assign(new PunchTeamLedgerEntryEntity(), data),
       findOne: async (opts: { where: { id?: string; teamId?: string } }) => {
@@ -226,10 +226,10 @@ describe('PunchTeamOpsController 账本 OOM 防护、无键冲正与服务端 Zo
           }),
         }),
       }),
-      manager: {
-        transaction: async <T>(fn: (mgr: { getRepository: () => typeof fakeRepo }) => Promise<T>) =>
-          fn({ getRepository: () => fakeRepo }),
-      },
+    };
+    fakeRepo.manager = {
+      transaction: async <T>(fn: (mgr: { getRepository: () => typeof fakeRepo }) => Promise<T>) =>
+        fn({ getRepository: () => fakeRepo }),
     };
 
     const controller = new PunchTeamOpsController(
