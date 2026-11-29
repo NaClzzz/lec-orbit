@@ -828,7 +828,9 @@ export class PunchCardsService {
     const currentWeek = getShanghaiWeekKey(new Date());
     if (
       weekKey === currentWeek ||
-      Object.values(state.members).some((m) => m.weeks?.[weekKey]?.accelerationAt !== undefined) ||
+      Object.values(state.members).some((m) =>
+        m.weeks?.[weekKey]?.accelerationAt !== undefined || (m.pendingCapsules?.[weekKey] ?? 0) > 0
+      ) ||
       (state.teamAuras ?? []).some((a) => !a.settled && a.week === weekKey)
     ) {
       game = (await this.refreshTeamState(teamId)).game;
@@ -881,15 +883,18 @@ export class PunchCardsService {
     if (input.cardId && !internalCardId) {
       throw new BadRequestException('卡片不存在');
     }
+    if (input.copyCardId !== undefined && (input.action !== 'use' || internalCardId !== 'sr-copy')) {
+      throw new BadRequestException('只有使用复制卡时才能指定要复制的卡片');
+    }
     const internalCopyCardId = input.copyCardId
       ? resolveInternalCardId(input.copyCardId)
       : undefined;
-    if (input.copyCardId && !internalCopyCardId) {
+    if (input.copyCardId !== undefined && !internalCopyCardId) {
       throw new BadRequestException('要复制的目标卡片不存在');
     }
     if (
       input.action === 'draw' &&
-      (input.cardId || input.targetId || input.secondTargetId || input.copyCardId)
+      (input.cardId || input.targetId || input.secondTargetId)
     ) {
       throw new BadRequestException('抽卡不能指定卡片或目标');
     }

@@ -193,7 +193,7 @@ describe('新增 6 张平衡卡牌（时间胶囊、团队光环、再来亿次�
   });
 
   it('回归 PR #23 Bot 评审：跨周团队光环补结算、复制控制卡不缩短已有时长、复制卡保留原卡称号交互', () => {
-    // 1. 跨周补结算团队光环：周日达标但周一才首次 advanceGameState，仍应补发到上周
+    // 周一 00:05 查看到仍未达标的光环，01:00 跨午夜签退后仍可补发到上周。
     const auraState = createGameState();
     getPlayerWeek(auraState, 'u1', '2026-11-23');
     getPlayerWeek(auraState, 'u2', '2026-11-23');
@@ -204,11 +204,19 @@ describe('新增 6 张平衡卡牌（时间胶囊、团队光环、再来亿次�
       { action: 'use', cardId: 'r-aura' },
       makeContext({ week: '2026-11-23', recordedSeconds: { u1: 10 * 3600, u2: 20 * 3600 } }),
     );
+    advanceGameState(auraState, makeContext({
+      week: '2026-11-30',
+      now: Date.parse('2026-11-30T00:05:00+08:00'),
+      recordedSecondsByWeek: { '2026-11-23': { u1: 18 * 3600, u2: 26 * 3600 } },
+    }));
+    expect(auraState.teamAuras).toHaveLength(1);
+    expect(auraState.teamAuras?.[0].settled).toBe(false);
+
     advanceGameState(
       auraState,
       makeContext({
         week: '2026-11-30',
-        now: Date.parse('2026-12-01T09:00:00+08:00'),
+        now: Date.parse('2026-11-30T01:00:00+08:00'),
         recordedSeconds: { u1: 0, u2: 0 },
         recordedSecondsByWeek: {
           '2026-11-23': { u1: 20 * 3600, u2: 26 * 3600 },
@@ -268,5 +276,17 @@ describe('新增 6 张平衡卡牌（时间胶囊、团队光环、再来亿次�
     });
     expect(posEvents).toHaveLength(1);
     expect(posEvents[0].polarity).toBe('positive');
+
+    const legacyForgedReceipt = extractCardInteractionsFromReceipt({
+      actorId: 'u1',
+      at: '2026-11-25T10:06:00+08:00',
+      result: {
+        action: 'use',
+        actionCard: { name: '兵粮寸断' },
+        copiedCard: { name: '五谷丰登' },
+        effects: [{ target: { id: 'u2' }, kind: 'status', outcome: 'applied' }],
+      },
+    });
+    expect(legacyForgedReceipt[0].polarity).toBe('negative');
   });
 });

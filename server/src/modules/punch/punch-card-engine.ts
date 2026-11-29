@@ -557,7 +557,11 @@ export function advanceGameState(state: GameState, context: GameContext): void {
       trySettleTeamAura(state, context, aura);
     }
   }
-  state.teamAuras = (state.teamAuras ?? []).filter((aura) => aura.week === context.week);
+  state.teamAuras = (state.teamAuras ?? []).filter((aura) => {
+    if (aura.week >= context.week) return true;
+    const weekEnd = shanghaiDayStartMs(addShanghaiDays(aura.week, 7), 0);
+    return !aura.settled && context.now < weekEnd + 5 * 3_600_000;
+  });
 
   state.links = (state.links ?? []).filter((link) => link.week === context.week);
 }
@@ -1083,7 +1087,7 @@ export function applyGameAction(
           if (totalSeconds(actorId) < 3600) {
             throw new Error('本周当前综合时长不足 1 小时，无法封存时间胶囊');
           }
-          change(next, context, actorId, -3600, actorId, activeCard, true, true, true);
+          change(next, context, actorId, -3600, actorId, activeCard, true, false, true);
           week.capsuleStored = true;
           const nextWeekKey = addShanghaiDays(context.week, 7);
           member.pendingCapsules = {
@@ -1157,6 +1161,7 @@ export function applyGameAction(
           const victimLoss = half
             ? Math.min(2700, Math.floor(victimTotal * 0.05))
             : Math.min(5400, Math.floor(victimTotal * 0.1));
+          if (victimLoss === 0) throw new Error('目标当前综合时长过低，无法扣减时长');
           // 自身代价直接扣除（不触发自身护盾）
           change(next, context, actorId, -selfLoss, actorId, activeCard, true, true, true);
           // 对目标造成穿防扣时（仅 SSR 无懈可击可免疫，无视仁王盾/名刀司命/反弹）
@@ -1180,6 +1185,7 @@ export function applyGameAction(
           }
           const rawBoost = goal - current;
           const boost = half ? capPositive(Math.floor(rawBoost / 2)) : rawBoost;
+          if (boost === 0) throw new Error('目标距离达标不足两秒，无法减半赠送时长');
           targetWeek.snowCoalReceived = true;
           update(target, boost, true, false, activeCard);
           break;

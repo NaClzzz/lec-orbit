@@ -521,7 +521,10 @@ export function extractCardInteractionsFromReceipt(receipt: {
     return events;
   }
 
-  const cardName = result.copiedCard?.name ?? result.actionCard?.name ?? '';
+  const originalCardName = result.actionCard?.name ?? '';
+  const cardName = originalCardName === '复制卡'
+    ? result.copiedCard?.name ?? originalCardName
+    : originalCardName;
   for (const effect of result.effects) {
     // 跳过判定过程日志（如「雷电」命中前生成的 judgement 项），避免被无懈可击阻挡/反弹时误判为负面效果已生效
     if (effect.kind === 'judgement') continue;
