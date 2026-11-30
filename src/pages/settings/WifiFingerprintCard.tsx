@@ -267,7 +267,7 @@ export function WifiFingerprintCard(): JSX.Element {
         </div>
       }
     >
-      <div className={styles.settingList}>
+      <div className={`${styles.settingList} ${styles.wifiSettings}`}>
         <p className={styles.wifiLead}>
           团队独立 Wi-Fi 撤除后，通过被动扫描周边固定路由器 / 校园 AP 的硬件 BSSID 与信号强度（无需连接目标 Wi-Fi，不受防火墙 / NetBIOS 限制），确认成员上下卡时身处工作室现场。
         </p>
@@ -294,7 +294,7 @@ export function WifiFingerprintCard(): JSX.Element {
               />
             </div>
 
-            <div className={styles.settingRow}>
+            <div className={styles.wifiThresholdRow}>
               <div>
                 <div className={styles.settingTitle}>最少命中信号点数量</div>
                 <div className={styles.settingDesc}>
@@ -302,6 +302,8 @@ export function WifiFingerprintCard(): JSX.Element {
                 </div>
               </div>
               <SegmentedControl
+                aria-label="最少命中信号点数量"
+                className={styles.wifiThresholdOptions}
                 value={String(Math.min(3, Math.max(1, config.minMatchCount)))}
                 onValueChange={(v) => void handleThresholdChange({ minMatchCount: Number(v) })}
                 items={[
@@ -312,7 +314,7 @@ export function WifiFingerprintCard(): JSX.Element {
               />
             </div>
 
-            <div className={styles.settingRow}>
+            <div className={styles.wifiThresholdRow}>
               <div>
                 <div className={styles.settingTitle}>最低信号强度门限</div>
                 <div className={styles.settingDesc}>
@@ -320,6 +322,8 @@ export function WifiFingerprintCard(): JSX.Element {
                 </div>
               </div>
               <SegmentedControl
+                aria-label="最低信号强度门限"
+                className={styles.wifiThresholdOptions}
                 value={
                   config.minRssi >= -78 ? '-75' : config.minRssi <= -85 ? '-88' : '-82'
                 }

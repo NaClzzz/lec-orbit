@@ -256,6 +256,38 @@
   gap: 8px;
 }
 
+.wifiSettings {
+  container-type: inline-size;
+}
+
+.wifiThresholdRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.wifiThresholdRow > :first-child {
+  flex: 1 1 22rem;
+  min-width: 0;
+}
+
+.wifiThresholdOptions {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+@container (max-width: 320px) {
+  .wifiThresholdOptions {
+    font-size: 13px;
+  }
+
+  .wifiThresholdOptions button {
+    padding-inline: 4px;
+  }
+}
+
 .wifiHeaderTags {
   display: flex;
   align-items: center;

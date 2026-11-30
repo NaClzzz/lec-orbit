@@ -1395,7 +1395,8 @@
 
 .drawerBackdrop {
   position: fixed;
-  inset: 0;
+  /* 抽屉和遮罩都从原生标题栏下方开始；36px 对齐主窗口的 titleBarOverlay。 */
+  inset: max(36px, calc(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px))) 0 0;
   z-index: 70;
   background: rgba(15, 23, 42, 0.28);
   display: flex;
