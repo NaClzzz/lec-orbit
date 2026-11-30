@@ -7,18 +7,23 @@ let PunchApiError: typeof import('../src/services/punchApi').PunchApiError;
 let request: InternalAxiosRequestConfig;
 let response: unknown;
 let errorStatus: number | undefined;
+let postUnsupported = false;
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
 
 beforeAll(async () => {
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
-    value: { orbit: { auth: { getApiToken: async () => 'test-token' } } },
+    value: { orbit: {
+      auth: { getApiToken: async () => 'test-token' },
+      system: { scanWifi: async () => ({ ok: false, error: '定位权限未开启', permissionDenied: true }) },
+    } },
   });
   const originalAdapter = axios.defaults.adapter;
   axios.defaults.adapter = async (config) => {
     request = config;
-    const result = { data: response, status: errorStatus ?? 200, statusText: '', headers: {}, config };
-    if (errorStatus) throw new AxiosError('Request failed', undefined, config, undefined, result);
+    const status = postUnsupported && config.method === 'post' ? 405 : errorStatus;
+    const result = { data: response, status: status ?? (response === undefined ? 204 : 200), statusText: '', headers: {}, config };
+    if (status) throw new AxiosError('Request failed', undefined, config, undefined, result);
     return result;
   };
   try {
@@ -95,4 +100,59 @@ it('队长接口继续将 401 和 403 归一化为 PunchApiError', async () => {
   } finally {
     errorStatus = undefined;
   }
+});
+
+it('白名单读取成员和只读状态，更新只提交该成员的 enabled 字段', async () => {
+  response = { readOnly: true, items: [{ id: 'test/a+b', displayName: '林岚', username: 'lan', status: 'test', enabled: true }] };
+  expect(await punchApi.fetchAdminNetworkAllowlist()).toEqual(response as object);
+  expect(request.method).toBe('get');
+  expect(request.url).toBe('/attendance/admin/network-allowlist');
+
+  response = undefined;
+  expect(await punchApi.updateAdminNetworkAllowlist('test/a+b', false)).toBeUndefined();
+  expect(request.method).toBe('patch');
+  expect(request.url).toBe('/attendance/admin/network-allowlist/test%2Fa%2Bb');
+  expect(JSON.parse(request.data)).toEqual({ enabled: false });
+});
+
+it('白名单放行保留真实的网络检测结果，不展示无关的扫描错误，移出后恢复提示', async () => {
+  const status = {
+    isAllowed: true, isAllowlisted: true, ipAllowed: false, wifiAllowed: false,
+    wifiFingerprintEnabled: true, matchedCount: 1, requiredMatchCount: 2, configuredAnchorCount: 4,
+  };
+  response = status;
+  expect(await punchApi.fetchNetworkStatus()).toEqual({
+    allowed: true, isAllowlisted: true, ipAllowed: false, wifiAllowed: false,
+    wifiFingerprintEnabled: true, matchedCount: 1, requiredMatchCount: 2, configuredAnchorCount: 4,
+  });
+  response = { elapsedSeconds: 32, environment: status };
+  expect(await punchApi.sendAttendanceKeepAlive()).toMatchObject({
+    elapsedSeconds: 32, environment: { allowed: true, isAllowlisted: true, wifiAllowed: false, scanPermissionDenied: undefined },
+  });
+
+  response = { ...status, isAllowed: false, isAllowlisted: false, reason: '当前不在打卡范围内' };
+  expect(await punchApi.fetchNetworkStatus()).toMatchObject({
+    allowed: false, isAllowlisted: false, reason: '当前不在打卡范围内', scanPermissionDenied: true,
+  });
+});
+
+it('GET 回退保留白名单和实际检测结果，旧服务沿用原状态和扫描提示', async () => {
+  try {
+    postUnsupported = true;
+    response = { isAllowed: true, isAllowlisted: true, ipAllowed: false, wifiAllowed: false, matchedCount: 0 };
+    expect(await punchApi.fetchNetworkStatus()).toMatchObject({
+      allowed: true, isAllowlisted: true, ipAllowed: false, wifiAllowed: false, matchedCount: 0,
+    });
+    expect(request.method).toBe('get');
+
+    response = { allowed: false, reason: '旧版拒绝提示' };
+    expect(await punchApi.fetchNetworkStatus()).toEqual({ allowed: false, reason: '旧版拒绝提示' });
+  } finally {
+    postUnsupported = false;
+  }
+
+  response = { isAllowed: false, wifiFingerprintEnabled: true };
+  const legacy = await punchApi.fetchNetworkStatus();
+  expect(legacy).not.toHaveProperty('isAllowlisted');
+  expect(legacy).toMatchObject({ allowed: false, reason: '定位权限未开启', scanPermissionDenied: true });
 });

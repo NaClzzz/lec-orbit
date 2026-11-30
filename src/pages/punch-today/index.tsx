@@ -452,7 +452,13 @@ export function PunchTodayPage(): JSX.Element {
     try {
       const next = await refreshNetworkStatus(true);
       if (!next) return;
-      if (next.wifiFingerprintEnabled) {
+      if (next.isAllowlisted) {
+        notifyToast({
+          tone: 'success',
+          title: '打卡白名单已生效',
+          description: '签到、签退无需通过 IP 和 Wi-Fi 检查，打卡时长照常记录。',
+        });
+      } else if (next.wifiFingerprintEnabled) {
         notifyToast({
           tone: next.allowed ? 'success' : 'info',
           title: next.allowed ? '已识别工作室环境' : '未识别到工作室环境',
@@ -1017,14 +1023,16 @@ export function PunchTodayPage(): JSX.Element {
                   className={styles.statusTrigger}
                   onClick={() => void handleRecheckEnvironment()}
                   disabled={recheckingEnv}
-                  title={networkStatus.scanError || networkStatus.reason || '点击重新检测当前工作室环境'}
+                  title={networkStatus.isAllowlisted
+                    ? '签到、签退无需通过 IP 和 Wi-Fi 检查，打卡时长照常记录。点击刷新网络状态。'
+                    : networkStatus.scanError || networkStatus.reason || '点击重新检测当前工作室环境'}
                 >
                   <Tag
                     tone={networkStatus.allowed ? 'success' : 'warning'}
                     icon={
                       recheckingEnv ? (
                         <RefreshCw size={13} className={styles.spinIcon} />
-                      ) : networkStatus.wifiFingerprintEnabled ? (
+                      ) : !networkStatus.isAllowlisted && networkStatus.wifiFingerprintEnabled ? (
                         <Wifi size={13} />
                       ) : (
                         <ShieldCheck size={13} />
@@ -1032,14 +1040,16 @@ export function PunchTodayPage(): JSX.Element {
                     }
                   >
                     {recheckingEnv
-                      ? '正在检测环境…'
-                      : networkStatus.wifiFingerprintEnabled
-                        ? networkStatus.allowed
-                          ? `工作室环境（${networkStatus.matchedCount ?? 0} 信号）`
-                          : '未在工作室环境内（点此重扫）'
-                        : networkStatus.allowed
-                          ? `允许签到网络`
-                          : '当前网络禁止签到'}
+                      ? (networkStatus.isAllowlisted ? '正在刷新网络状态…' : '正在检测环境…')
+                      : networkStatus.isAllowlisted
+                        ? '打卡白名单已生效'
+                        : networkStatus.wifiFingerprintEnabled
+                          ? networkStatus.allowed
+                            ? `工作室环境（${networkStatus.matchedCount ?? 0} 信号）`
+                            : '未在工作室环境内（点此重扫）'
+                          : networkStatus.allowed
+                            ? '允许签到网络'
+                            : '当前网络禁止签到'}
                   </Tag>
                 </button>
               ) : (

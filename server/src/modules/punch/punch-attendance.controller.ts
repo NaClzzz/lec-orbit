@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import {
   PunchAdminOnly,
@@ -30,6 +30,10 @@ const AdjustDurationSchema = z.object({
   durationSeconds: z.number().int().min(1).max(36_000),
   reason: z.string().max(200).optional(),
   requestKey: z.string().max(128).optional(),
+});
+
+const NetworkAllowlistUpdateSchema = z.object({
+  enabled: z.boolean({ error: '打卡白名单更新参数无效。' }),
 });
 
 @Controller('attendance')
@@ -102,6 +106,24 @@ export class PunchAttendanceController {
       return this.attendanceService.getAdjustmentContext(user, userId.trim());
     }
     return this.attendanceService.listWeeklyAdjustments(user.teamId);
+  }
+
+  @Get('admin/network-allowlist')
+  @PunchAdminOnly()
+  getNetworkAllowlist(@PunchCurrentUser() user: PunchAuthUser) {
+    return this.attendanceService.getNetworkAllowlist(user);
+  }
+
+  @Patch('admin/network-allowlist/:userId')
+  @PunchAdminOnly()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async updateNetworkAllowlist(
+    @PunchCurrentUser() user: PunchAuthUser,
+    @Param('userId') targetUserId: string,
+    @Body() rawBody: unknown,
+  ): Promise<void> {
+    const { enabled } = NetworkAllowlistUpdateSchema.parse(rawBody);
+    await this.attendanceService.updateNetworkAllowlist(user.teamId, targetUserId, enabled);
   }
 
   @Post('admin/current-week-duration-adjustments')

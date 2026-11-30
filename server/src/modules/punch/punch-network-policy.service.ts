@@ -7,11 +7,13 @@
 import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import ipaddr from 'ipaddr.js';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import {
   PunchNetworkPolicyEntity,
+  PunchUserEntity,
   type WifiAnchorEntry,
 } from './entities/punch-core.entities.js';
+import type { PunchAuthUser } from './punch-auth.guard.js';
 import { newObjectIdHex, PUNCH_ERROR_CODES } from './punch-shared.util.js';
 
 export interface WifiScanSample {
@@ -23,6 +25,7 @@ export interface WifiScanSample {
 export interface AttendanceAccessEvaluation {
   clientIp: string;
   isAllowed: boolean;
+  isAllowlisted: boolean;
   ipAllowed: boolean;
   wifiFingerprintEnabled: boolean;
   wifiAllowed: boolean;
@@ -31,6 +34,8 @@ export interface AttendanceAccessEvaluation {
   configuredAnchorCount: number;
   reason?: string;
 }
+
+type AttendanceNetworkUser = Pick<PunchAuthUser, 'teamId' | 'userId'>;
 
 const BSSID_RE = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/;
 
@@ -69,6 +74,8 @@ export class PunchNetworkPolicyService {
   constructor(
     @InjectRepository(PunchNetworkPolicyEntity)
     private readonly policyRepo: Repository<PunchNetworkPolicyEntity>,
+    @InjectRepository(PunchUserEntity)
+    private readonly userRepo: Repository<PunchUserEntity>,
   ) {}
 
   async resolvePolicy(teamId: string) {
@@ -129,11 +136,19 @@ export class PunchNetworkPolicyService {
   }
 
   async evaluateAccess(
-    teamId: string,
+    user: AttendanceNetworkUser,
     clientIp: string,
     wifiScan?: WifiScanSample[],
   ): Promise<AttendanceAccessEvaluation> {
-    const policy = await this.resolvePolicy(teamId);
+    const [policy, isAllowlisted] = await Promise.all([
+      this.resolvePolicy(user.teamId),
+      this.userRepo.existsBy({
+        id: user.userId,
+        teamId: user.teamId,
+        status: In(['active', 'test']),
+        attendanceNetworkExempt: true,
+      }),
+    ]);
     const normIp = normalizeIp(clientIp);
 
     let ipAllowed = policy.allowAnyNetwork;
@@ -162,18 +177,19 @@ export class PunchNetworkPolicyService {
     }
 
     const wifiAllowed = !policy.wifiFingerprintEnabled || matchedCount >= requiredMatchCount;
-    const isAllowed = ipAllowed && wifiAllowed;
+    const isAllowed = isAllowlisted || (ipAllowed && wifiAllowed);
 
     let reason: string | undefined;
-    if (!ipAllowed) {
-      reason = `当前网络 IP (${normIp || '未知'}) 不在工作室考勤白名单内`;
-    } else if (!wifiAllowed) {
-      reason = `未检测到足够的工作室周边 Wi-Fi 信号（匹配 ${matchedCount}/${requiredMatchCount}）`;
+    if (!isAllowed) {
+      reason = !ipAllowed
+        ? `当前网络 IP (${normIp || '未知'}) 不在工作室考勤白名单内`
+        : `未检测到足够的工作室周边 Wi-Fi 信号（匹配 ${matchedCount}/${requiredMatchCount}）`;
     }
 
     return {
       clientIp: normIp,
       isAllowed,
+      isAllowlisted,
       ipAllowed,
       wifiFingerprintEnabled: policy.wifiFingerprintEnabled,
       wifiAllowed,
@@ -184,8 +200,8 @@ export class PunchNetworkPolicyService {
     };
   }
 
-  async assertAllowed(teamId: string, clientIp: string, wifiScan?: WifiScanSample[]) {
-    const evalRes = await this.evaluateAccess(teamId, clientIp, wifiScan);
+  async assertAllowed(user: AttendanceNetworkUser, clientIp: string, wifiScan?: WifiScanSample[]) {
+    const evalRes = await this.evaluateAccess(user, clientIp, wifiScan);
     if (!evalRes.isAllowed) {
       throw new ForbiddenException({
         code: PUNCH_ERROR_CODES.ATTENDANCE_NETWORK_NOT_ALLOWED,

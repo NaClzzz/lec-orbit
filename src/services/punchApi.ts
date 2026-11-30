@@ -21,6 +21,7 @@ import {
   type UpdateEligibilityEntryInput,
   type UpdateNetworkPolicyAdminInput,
   type UpdateTeamEventInput,
+  type AttendanceNetworkAllowlist,
   type AttendanceRecordItem,
   type AttendanceSnapshot,
   type CardGameActionInput,
@@ -119,6 +120,7 @@ export const PUNCH_ENDPOINTS = {
   adminAdjustmentContext: '/attendance/admin/current-week-adjustment-context',
   adminDurationAdjustments: '/attendance/admin/current-week-duration-adjustments',
   adminWeeklyAdjustments: '/attendance/admin/weekly-adjustments',
+  adminNetworkAllowlist: '/attendance/admin/network-allowlist',
   memberRecords: (key: string) => `/records/member/${encodeURIComponent(key)}`,
   adminRecord: (id: string) => `/records/admin/${encodeURIComponent(id)}`,
   adminRecordMark: (id: string) => `/records/admin/${encodeURIComponent(id)}/mark`,
@@ -259,6 +261,38 @@ async function collectWifiScanForApi(force: boolean): Promise<{
       error: err instanceof Error ? err.message : '读取周边 Wi-Fi 信号失败。',
     };
   }
+}
+
+type NetworkStatusPayload = Pick<NetworkPolicyStatus,
+  'isAllowlisted' | 'ipAllowed' | 'clientIp' | 'reason' | 'wifiFingerprintEnabled'
+  | 'wifiAllowed' | 'matchedCount' | 'requiredMatchCount' | 'configuredAnchorCount'
+> & { isAllowed?: boolean; allowed?: boolean };
+
+function mapNetworkStatus(
+  data: NetworkStatusPayload,
+  scan?: Awaited<ReturnType<typeof collectWifiScanForApi>>,
+): NetworkPolicyStatus {
+  const allowed = Boolean(data.isAllowed ?? data.allowed);
+  const wifiFingerprintEnabled = Boolean(data.wifiFingerprintEnabled);
+  const scanFailed = !data.isAllowlisted && scan?.samples.length === 0;
+  return {
+    allowed,
+    ...(typeof data.isAllowlisted === 'boolean' ? { isAllowlisted: data.isAllowlisted } : {}),
+    ipAllowed: typeof data.ipAllowed === 'boolean' ? data.ipAllowed : allowed,
+    clientIp: data.clientIp,
+    reason: data.isAllowlisted ? undefined : data.reason || (allowed
+      ? undefined
+      : wifiFingerprintEnabled
+        ? scan?.error || '未识别到工作室周边 Wi-Fi 环境指纹。'
+        : '当前出口网络未在工作室考勤白名单中。'),
+    wifiFingerprintEnabled,
+    wifiAllowed: typeof data.wifiAllowed === 'boolean' ? data.wifiAllowed : allowed,
+    matchedCount: typeof data.matchedCount === 'number' ? data.matchedCount : 0,
+    requiredMatchCount: typeof data.requiredMatchCount === 'number' ? data.requiredMatchCount : 0,
+    configuredAnchorCount: typeof data.configuredAnchorCount === 'number' ? data.configuredAnchorCount : 0,
+    scanError: scanFailed ? scan?.error : undefined,
+    scanPermissionDenied: scanFailed ? scan?.permissionDenied : undefined,
+  };
 }
 
 function fetchAdminAdjustmentContext(userId: string): Promise<AdminAdjustmentContext>;
@@ -409,6 +443,15 @@ export const punchApi = {
     return data;
   },
 
+  async fetchAdminNetworkAllowlist(): Promise<AttendanceNetworkAllowlist> {
+    const { data } = await client.get<AttendanceNetworkAllowlist>(PUNCH_ENDPOINTS.adminNetworkAllowlist);
+    return data;
+  },
+
+  async updateAdminNetworkAllowlist(userId: string, enabled: boolean): Promise<void> {
+    await client.patch(`${PUNCH_ENDPOINTS.adminNetworkAllowlist}/${encodeURIComponent(userId)}`, { enabled });
+  },
+
   async updateAdminNetworkPolicy(input: UpdateNetworkPolicyAdminInput): Promise<NetworkPolicyAdminConfig> {
     const { data } = await client.patch<NetworkPolicyAdminConfig>(PUNCH_ENDPOINTS.adminNetworkPolicy, input);
     return data;
@@ -524,109 +567,31 @@ export const punchApi = {
     const scan = await collectWifiScanForApi(forceWifiScan);
     const { data } = await client.post<{
       elapsedSeconds?: number;
-      environment?: {
-        isAllowed?: boolean;
-        allowed?: boolean;
-        ipAllowed?: boolean;
-        clientIp?: string;
-        reason?: string;
-        wifiFingerprintEnabled?: boolean;
-        wifiAllowed?: boolean;
-        matchedCount?: number;
-        requiredMatchCount?: number;
-        configuredAnchorCount?: number;
-      };
+      environment?: NetworkStatusPayload;
     }>(
       PUNCH_ENDPOINTS.keepAlive,
       scan.samples.length > 0 ? { wifiScan: scan.samples } : {},
     );
 
-    let environment: NetworkPolicyStatus | undefined;
-    if (data.environment) {
-      const env = data.environment;
-      const allowed = Boolean(env.isAllowed ?? env.allowed);
-      const wifiFingerprintEnabled = Boolean(env.wifiFingerprintEnabled);
-      environment = {
-        allowed,
-        ipAllowed: typeof env.ipAllowed === 'boolean' ? env.ipAllowed : allowed,
-        clientIp: env.clientIp,
-        reason:
-          env.reason ||
-          (allowed
-            ? undefined
-            : wifiFingerprintEnabled
-              ? scan.error || '未识别到工作室周边 Wi-Fi 环境指纹。'
-              : '当前出口网络未在工作室考勤白名单中。'),
-        wifiFingerprintEnabled,
-        wifiAllowed: typeof env.wifiAllowed === 'boolean' ? env.wifiAllowed : allowed,
-        matchedCount: typeof env.matchedCount === 'number' ? env.matchedCount : 0,
-        requiredMatchCount: typeof env.requiredMatchCount === 'number' ? env.requiredMatchCount : 0,
-        configuredAnchorCount:
-          typeof env.configuredAnchorCount === 'number' ? env.configuredAnchorCount : 0,
-        scanError: scan.samples.length === 0 ? scan.error : undefined,
-        scanPermissionDenied: scan.samples.length === 0 ? scan.permissionDenied : undefined,
-      };
-    }
-
     return {
       elapsedSeconds: Number(data.elapsedSeconds ?? 0),
-      environment,
+      environment: data.environment ? mapNetworkStatus(data.environment, scan) : undefined,
     };
   },
 
   async fetchNetworkStatus(forceWifiScan = false): Promise<NetworkPolicyStatus> {
     const scan = await collectWifiScanForApi(forceWifiScan);
     try {
-      const { data } = await client.post<{
-        isAllowed?: boolean;
-        allowed?: boolean;
-        ipAllowed?: boolean;
-        clientIp?: string;
-        reason?: string;
-        wifiFingerprintEnabled?: boolean;
-        wifiAllowed?: boolean;
-        matchedCount?: number;
-        requiredMatchCount?: number;
-        configuredAnchorCount?: number;
-      }>(
+      const { data } = await client.post<NetworkStatusPayload>(
         PUNCH_ENDPOINTS.networkStatus,
         scan.samples.length > 0 ? { wifiScan: scan.samples } : {},
       );
-      const allowed = Boolean(data.isAllowed ?? data.allowed);
-      const wifiFingerprintEnabled = Boolean(data.wifiFingerprintEnabled);
-      const wifiAllowed =
-        typeof data.wifiAllowed === 'boolean' ? data.wifiAllowed : allowed;
-      const reason =
-        data.reason ||
-        (allowed
-          ? undefined
-          : wifiFingerprintEnabled
-            ? scan.error || '未识别到工作室周边 Wi-Fi 环境指纹。'
-            : '当前出口网络未在工作室考勤白名单中。');
-      return {
-        allowed,
-        ipAllowed: typeof data.ipAllowed === 'boolean' ? data.ipAllowed : allowed,
-        clientIp: data.clientIp,
-        reason,
-        wifiFingerprintEnabled,
-        wifiAllowed,
-        matchedCount: typeof data.matchedCount === 'number' ? data.matchedCount : 0,
-        requiredMatchCount:
-          typeof data.requiredMatchCount === 'number' ? data.requiredMatchCount : 0,
-        configuredAnchorCount:
-          typeof data.configuredAnchorCount === 'number' ? data.configuredAnchorCount : 0,
-        scanError: scan.samples.length === 0 ? scan.error : undefined,
-        scanPermissionDenied: scan.samples.length === 0 ? scan.permissionDenied : undefined,
-      };
+      return mapNetworkStatus(data, scan);
     } catch (err) {
       // 兼容尚未部署 POST /network-policy/current-status 的旧版后端
       if (err instanceof PunchApiError && (err.status === 404 || err.status === 405)) {
-        const { data } = await client.get<{
-          isAllowed?: boolean;
-          allowed?: boolean;
-          clientIp?: string;
-          reason?: string;
-        }>(PUNCH_ENDPOINTS.networkStatus);
+        const { data } = await client.get<NetworkStatusPayload>(PUNCH_ENDPOINTS.networkStatus);
+        if (typeof data.isAllowlisted === 'boolean') return mapNetworkStatus(data);
         const allowed = Boolean(data.isAllowed ?? data.allowed);
         return {
           allowed,

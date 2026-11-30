@@ -5,6 +5,7 @@ import type { NetworkPolicyAdminConfig } from '@shared/punch';
 import { WifiFingerprintCard } from '@/pages/settings/WifiFingerprintCard';
 import { punchApi } from '@/services/punchApi';
 import { useOrbitStore } from '@/stores/useOrbitStore';
+import { AttendanceNetworkAllowlistPanel } from './AttendanceNetworkAllowlistPanel';
 import { AdminConfirm, AdminQueryState, useAdminAction, useAdminQuery } from './adminPanelShared';
 import styles from './CaptainAdmin.module.css';
 import surfaceStyles from '@/components/AdminSurface.module.css';
@@ -12,6 +13,7 @@ import surfaceStyles from '@/components/AdminSurface.module.css';
 const sections = [
   { value: 'wifi', label: 'Wi-Fi 环境指纹' },
   { value: 'policy', label: 'IP 白名单策略' },
+  { value: 'allowlist', label: '打卡白名单' },
   { value: 'diagnostics', label: '网络诊断' },
 ];
 const ipSchema = z.string().ip();
@@ -21,9 +23,10 @@ export function NetworkPolicyAdminPanel() {
   const [section, setSection] = useState('wifi');
   return (
     <div className={surfaceStyles.adminStack}>
-      <div className={surfaceStyles.adminToolbar}><SegmentedControl items={sections} value={section} onValueChange={setSection} /></div>
+      <div className={styles.networkSections}><SegmentedControl items={sections} value={section} onValueChange={setSection} /></div>
       {section === 'wifi' && <WifiFingerprintCard />}
       {section === 'policy' && <NetworkPolicySettings />}
+      {section === 'allowlist' && <AttendanceNetworkAllowlistPanel />}
       {section === 'diagnostics' && <NetworkDiagnostics />}
     </div>
   );

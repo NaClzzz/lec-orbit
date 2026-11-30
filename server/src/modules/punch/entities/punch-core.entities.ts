@@ -51,6 +51,10 @@ export class PunchUserEntity {
   @Column({ name: 'status', type: 'text', default: 'active' })
   status: 'active' | 'disabled' | 'test';
 
+  // 仅由考勤白名单修改，避免普通成员资料保存时带回旧值。
+  @Column({ name: 'attendance_network_exempt', type: 'boolean', default: false, select: false })
+  attendanceNetworkExempt: boolean;
+
   @Column({ name: 'enroll_year', type: 'int' })
   enrollYear: number;
 

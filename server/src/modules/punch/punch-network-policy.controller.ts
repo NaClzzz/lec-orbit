@@ -58,7 +58,7 @@ export class PunchNetworkPolicyController {
     @Req() req: { headers?: Record<string, string | string[] | undefined>; socket?: { remoteAddress?: string } },
   ) {
     const ip = await this.service.extractClientIp(user.teamId, req);
-    return this.service.evaluateAccess(user.teamId, ip);
+    return this.service.evaluateAccess(user, ip);
   }
 
   @Post('current-status')
@@ -69,7 +69,7 @@ export class PunchNetworkPolicyController {
   ) {
     const parsed = WifiScanSchema.parse(rawBody ?? {});
     const ip = await this.service.extractClientIp(user.teamId, req);
-    return this.service.evaluateAccess(user.teamId, ip, parsed.wifiScan as WifiScanSample[]);
+    return this.service.evaluateAccess(user, ip, parsed.wifiScan as WifiScanSample[]);
   }
 
   @Get('admin/current')

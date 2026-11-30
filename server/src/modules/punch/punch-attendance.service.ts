@@ -1,6 +1,6 @@
 /**
  * 考勤打卡核心服务（PostgreSQL TypeORM 版）：
- * - 上卡/签退严格受网络白名单与工作室 Wi-Fi 指纹保护；
+ * - 签到、心跳与签退结算使用同一套考勤网络判定；
  * - 依赖 PostgreSQL 部分唯一索引 (user_id) WHERE status = 'active' 杜绝并发双开；
  * - 单次打卡达到 5 小时自动判为 invalidated（overtime_5h）；
  * - 签退实时触发狂热 +10% 乐币铸币，并支持管理员手动调时（带幂等 requestKey）。
@@ -14,7 +14,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, In, Repository } from 'typeorm';
 import { getShanghaiWeekKey } from '../../common/utils/week-key.js';
 import {
   PunchAdjustmentBucketEntity,
@@ -57,6 +57,33 @@ export class PunchAttendanceService {
     private readonly usersService: PunchUsersService,
     private readonly titlesService: PunchTitlesService,
   ) {}
+
+  async getNetworkAllowlist(user: PunchAuthUser) {
+    const { teamId } = user;
+    const members = await this.userRepo.find({
+      where: [
+        { teamId, status: In(['active', 'test']) },
+        { teamId, status: 'disabled', attendanceNetworkExempt: true },
+      ],
+      select: { id: true, displayName: true, username: true, status: true, attendanceNetworkExempt: true },
+      order: { displayName: 'ASC', id: 'ASC' },
+    });
+    return {
+      items: members.map(({ id, displayName, username, status, attendanceNetworkExempt }) => ({
+        id, displayName, username, status, enabled: attendanceNetworkExempt,
+      })),
+      readOnly: user.isTestAccount === true,
+    };
+  }
+
+  async updateNetworkAllowlist(teamId: string, targetUserId: string, enabled: boolean): Promise<void> {
+    // 禁用成员只能移出白名单；重复移出仍成功。
+    const { affected } = await this.userRepo.update(
+      { id: targetUserId, teamId, status: In(enabled ? ['active', 'test'] : ['active', 'test', 'disabled']) },
+      { attendanceNetworkExempt: enabled },
+    );
+    if (!affected) throw new NotFoundException('无法更新所选成员的打卡白名单状态，请刷新名单。');
+  }
 
   private getElapsedSeconds(session: PunchAttendanceSessionEntity, now: Date): number {
     return Math.max(0, Math.floor((now.getTime() - session.checkInAt.getTime()) / 1000));
@@ -146,7 +173,7 @@ export class PunchAttendanceService {
   }
 
   async checkIn(user: PunchAuthUser, clientIp: string, wifiScan?: WifiScanSample[]) {
-    await this.networkPolicy.assertAllowed(user.teamId, clientIp, wifiScan);
+    await this.networkPolicy.assertAllowed(user, clientIp, wifiScan);
 
     const existing = await this.sessionRepo.findOne({
       where: { userId: user.userId, status: 'active' },
@@ -217,9 +244,9 @@ export class PunchAttendanceService {
     }
 
     // 签退不再因离开工作室环境而 403 拒绝（避免卡死无法退卡与心跳循环骚扰）：
-    // - 在工作室内：按当前时间正常结算；
-    // - 已离开工作室：允许立即远程签退，但将结算截止时间截断至最后一次确认在工作室内时间（lastCreditedAt），防止离场继续挂机刷时长。
-    const environment = await this.networkPolicy.evaluateAccess(user.teamId, clientIp, wifiScan);
+    // - 通过考勤网络判定：按当前时间正常结算；
+    // - 未通过：允许立即远程签退，按最后一次确认有效的时间（lastCreditedAt）结算。
+    const environment = await this.networkPolicy.evaluateAccess(user, clientIp, wifiScan);
     const remoteCheckOut = !environment.isAllowed;
     const rawCredited = session.lastCreditedAt ?? session.checkInAt;
     const effectiveEnd = remoteCheckOut
@@ -259,7 +286,7 @@ export class PunchAttendanceService {
       remoteCheckOut,
       settledAt: effectiveEnd.toISOString(),
       checkOutNotice: remoteCheckOut
-        ? '已远程签退，本次专注时长已按最后一次确认在工作室内的时间结算。'
+        ? '已远程签退，本次专注时长按最后一个有效计时点结算。'
         : undefined,
     };
   }
@@ -284,11 +311,11 @@ export class PunchAttendanceService {
 
     const environment =
       clientIp !== undefined
-        ? await this.networkPolicy.evaluateAccess(user.teamId, clientIp, wifiScan)
+        ? await this.networkPolicy.evaluateAccess(user, clientIp, wifiScan)
         : undefined;
 
     session.lastKeepaliveAt = now;
-    // 仅在明确确认处于工作室环境内时推进 lastCreditedAt，防止离场或环境缺失时误计有效时长
+    // 仅在通过考勤网络判定时推进 lastCreditedAt。
     if (environment?.isAllowed) {
       session.lastCreditedAt = now;
     }

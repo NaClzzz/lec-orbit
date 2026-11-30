@@ -125,10 +125,10 @@ export function HomeWidgetContent({ placement, ctx }: WidgetProps): JSX.Element 
 function PunchTimerWidget({ placement, ctx }: WidgetProps): JSX.Element {
   const compact = placement.w <= 2;
   const spacious = placement.w >= 4 || placement.h >= 3;
-  const showEnvHint =
-    ctx.authenticated &&
-    Boolean(ctx.networkStatus?.wifiFingerprintEnabled) &&
-    ctx.networkStatus?.allowed === false;
+  const networkDenied = ctx.networkStatus?.allowed === false;
+  const checksWifi = Boolean(ctx.networkStatus?.wifiFingerprintEnabled);
+  const legacyNetworkBlock = ctx.networkStatus?.isAllowlisted === undefined && networkDenied && !checksWifi;
+  const showEnvHint = ctx.authenticated && networkDenied && checksWifi;
   const hintText =
     ctx.networkStatus?.scanError ||
     ctx.networkStatus?.reason ||
@@ -184,11 +184,7 @@ function PunchTimerWidget({ placement, ctx }: WidgetProps): JSX.Element {
           onClick={ctx.onTogglePunch}
           disabled={
             ctx.editMode ||
-            (!ctx.authenticated
-              ? false
-              : !ctx.attendance?.isCheckedIn &&
-                ctx.networkStatus?.allowed === false &&
-                !ctx.networkStatus?.wifiFingerprintEnabled)
+            (ctx.authenticated && !ctx.attendance?.isCheckedIn && legacyNetworkBlock)
           }
         >
           {!ctx.authenticated

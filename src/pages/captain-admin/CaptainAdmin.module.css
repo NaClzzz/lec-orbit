@@ -3796,6 +3796,17 @@
 }
 
 /* 队长工作区的表格与独有布局。 */
+.networkSections {
+  min-width: 0;
+  overflow-x: auto;
+  padding: 2px;
+}
+
+.networkSections > * {
+  min-width: max-content;
+  white-space: nowrap;
+}
+
 .adminTable {
   width: 100%;
   table-layout: fixed;

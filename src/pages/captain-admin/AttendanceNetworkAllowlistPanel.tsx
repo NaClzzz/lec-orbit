@@ -1,0 +1,105 @@
+import { useState } from 'react';
+import { Button, Message, Tag } from '@lec-space/liquidglass';
+import { formatMemberDisplayName, type AttendanceNetworkAllowlistItem } from '@shared/punch';
+import { MemberCombobox } from '@/components/MemberCombobox';
+import surfaceStyles from '@/components/AdminSurface.module.css';
+import { punchApi } from '@/services/punchApi';
+import { useOrbitStore } from '@/stores/useOrbitStore';
+import { AdminConfirm, AdminEmpty, AdminQueryState, useAdminAction, useAdminQuery } from './adminPanelShared';
+import styles from './AttendanceNetworkAllowlistPanel.module.css';
+
+export function AttendanceNetworkAllowlistPanel() {
+  const list = useAdminQuery(punchApi.fetchAdminNetworkAllowlist, '加载打卡白名单失败');
+  const action = useAdminAction();
+  const refreshNetworkStatus = useOrbitStore((state) => state.refreshNetworkStatus);
+  const [selectedId, setSelectedId] = useState('');
+  const [change, setChange] = useState<{ member: AttendanceNetworkAllowlistItem; enabled: boolean } | null>(null);
+  const rows = list.data?.items.filter((member) => member.enabled) ?? [];
+  const candidates = list.data?.items.filter((member) => !member.enabled && member.status !== 'disabled') ?? [];
+  const selected = candidates.find((member) => member.id === selectedId);
+  const changeName = change ? formatMemberDisplayName(change.member) : '';
+  const changeHandle = change?.member.username.trim();
+  const changeLabel = changeHandle && changeHandle !== changeName ? `${changeName}（@${changeHandle}）` : changeName;
+
+  return (
+    <section className={surfaceStyles.adminSurface} aria-labelledby="attendance-allowlist-heading">
+      <header className={styles.intro}>
+        <h2 id="attendance-allowlist-heading">打卡白名单</h2>
+        <p className={surfaceStyles.adminHint}>此名单用于异地打卡测试。名单内未停用的成员无需通过 IP 和 Wi-Fi 检查即可签到、签退，打卡时长照常记录。</p>
+      </header>
+      <AdminQueryState {...list}>
+        {list.data?.readOnly ? (
+          <Message tone="info">当前测试管理账号只能查看打卡白名单。</Message>
+        ) : candidates.length > 0 ? (
+          <div className={styles.addMember}>
+            <MemberCombobox
+              label="添加成员"
+              placeholder="搜索成员名称或用户名…"
+              value={selectedId}
+              options={candidates.map((member) => {
+                const name = formatMemberDisplayName(member);
+                const handle = member.username.trim();
+                return {
+                  id: member.id,
+                  name: `${name}${member.status === 'test' ? ' · 测试账号' : ''}`,
+                  username: handle !== name ? handle : undefined,
+                };
+              })}
+              disabled={action.busy}
+              onChange={setSelectedId}
+            />
+            <Button variant="filled" disabled={!selected || action.busy} onClick={() => {
+              if (selected) setChange({ member: selected, enabled: true });
+            }}>加入白名单</Button>
+          </div>
+        ) : (
+          <p className={surfaceStyles.adminHint}>没有可添加的成员。</p>
+        )}
+        {rows.length > 0 ? (
+          <ul className={surfaceStyles.adminDetailList} aria-label="白名单成员">
+            {rows.map((member) => {
+              const name = formatMemberDisplayName(member);
+              const handle = member.username.trim();
+              return (
+                <li key={member.id} className={styles.memberRow}>
+                  <div className={surfaceStyles.adminToolbar}>
+                    <strong>{name}</strong>
+                    {handle && handle !== name && <span className={surfaceStyles.adminHint}>@{handle}</span>}
+                    {member.status === 'test' && <Tag tone="info">测试账号</Tag>}
+                    {member.status === 'disabled' && <Tag tone="warning">已停用</Tag>}
+                  </div>
+                  {!list.data?.readOnly && (
+                    <Button size="small" destructive disabled={action.busy}
+                      aria-label={`将${name}${handle && handle !== name ? `（@${handle}）` : ''}移出白名单`}
+                      onClick={() => setChange({ member, enabled: false })}>
+                      移出
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : <AdminEmpty title="暂无白名单成员" />}
+      </AdminQueryState>
+      {change && <AdminConfirm
+        title={change.enabled ? '加入打卡白名单' : '移出打卡白名单'}
+        description={change.enabled
+          ? `加入后，${changeLabel}无需通过 IP 和 Wi-Fi 检查即可签到、签退，打卡时长照常记录。`
+          : change.member.status === 'disabled'
+            ? `移出后，${changeLabel}的账号仍为停用状态。`
+            : `移出后，${changeLabel}下次打卡或同步计时时，系统将按当前规则检查 IP 和 Wi-Fi。若签退时未通过检查，时长按最后一个有效计时点结算（可能来自异地签到或计时同步）。`}
+        confirmLabel={change.enabled ? '确认加入' : '确认移出'}
+        destructive={!change.enabled}
+        busy={action.busy}
+        onClose={() => setChange(null)}
+        onConfirm={() => void action.run(async () => {
+          await punchApi.updateAdminNetworkAllowlist(change.member.id, change.enabled);
+          setChange(null);
+          if (change.enabled) setSelectedId('');
+          list.reload();
+          void refreshNetworkStatus();
+        }, change.enabled ? '加入打卡白名单失败' : '移出打卡白名单失败', change.enabled ? '已加入打卡白名单' : '已移出打卡白名单')}
+      />}
+    </section>
+  );
+}
