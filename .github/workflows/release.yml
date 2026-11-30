@@ -133,11 +133,13 @@ jobs:
           bun run typecheck
           bun run test
           bun run build
-      - name: Electron 邀请码回归测试
+      - name: Electron 邀请码与融拆卡回归测试
         working-directory: apps/lec-orbit
         env:
           ORBIT_E2E_NO_SANDBOX: '1'
-        run: xvfb-run -a bun run test:e2e:invites
+        run: |
+          xvfb-run -a bun run test:e2e:invites
+          xvfb-run -a bun run test:e2e:card-conversion
       - name: NestJS 12 服务端类型检查、PostgreSQL 回归与编译
         working-directory: apps/lec-orbit/server
         env:
