@@ -811,6 +811,15 @@ function escapeCsvField(value: unknown): string {
   return text;
 }
 
+/** 判断考勤导出 CSV 是否缺少成员姓名列（旧版服务端纯 userId 格式）。 */
+export function needsAttendanceCsvMemberEnrichment(csv: string): boolean {
+  const normalized = csv.startsWith('\ufeff') ? csv.slice(1) : csv;
+  const firstLine = normalized.split(/\r?\n/, 1)[0];
+  if (!firstLine) return false;
+  const headerCols = firstLine.split(',').map((col) => col.trim());
+  return headerCols.includes('userId') && !headerCols.includes('displayName');
+}
+
 /**
  * 兜底补齐考勤导出 CSV 的成员姓名与基础信息列：
  * - 新版服务端已直接返回 displayName 列时原样保留（去掉重复前导 BOM）；
@@ -821,13 +830,12 @@ export function enrichAttendanceExportCsv(
   members: readonly Pick<AdminMemberItem, 'id' | 'displayName' | 'realName' | 'username' | 'studentId' | 'enrollYear'>[],
 ): string {
   const normalized = csv.startsWith('\ufeff') ? csv.slice(1) : csv;
-  const lines = normalized.split(/\r?\n/);
-  if (lines.length === 0 || !lines[0]) return normalized;
-  const headerCols = lines[0].split(',').map((col) => col.trim());
-  const userIdIndex = headerCols.indexOf('userId');
-  if (userIdIndex === -1 || headerCols.includes('displayName')) {
+  if (!needsAttendanceCsvMemberEnrichment(normalized)) {
     return normalized;
   }
+  const lines = normalized.split(/\r?\n/);
+  const headerCols = lines[0]!.split(',').map((col) => col.trim());
+  const userIdIndex = headerCols.indexOf('userId');
 
   const memberById = new Map(members.map((m) => [m.id, m]));
   const nextHeader = [
