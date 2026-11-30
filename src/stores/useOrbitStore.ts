@@ -795,7 +795,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
         checkOutNotice?: string;
       };
       const remoteNotice = remoteMeta.remoteCheckOut
-        ? remoteMeta.checkOutNotice || '已远程签退，本次专注时长已按最后一次在工作室内的时间结算。'
+        ? remoteMeta.checkOutNotice || '已远程签退，本次专注时长按最后一个有效计时点结算。'
         : null;
       return {
         ok: true,
@@ -819,7 +819,8 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     if (isCheckedIn) {
       return get().checkOut();
     }
-    if (networkStatus && !networkStatus.allowed && !networkStatus.wifiFingerprintEnabled) {
+    // 新服务每次签到都会重新核对白名单，缓存的网络结果只用于提示。
+    if (networkStatus && networkStatus.isAllowlisted === undefined && !networkStatus.allowed && !networkStatus.wifiFingerprintEnabled) {
       return {
         ok: false,
         message: networkStatus.reason || '当前网络不在工作室允许签到的白名单范围内。',
@@ -951,9 +952,9 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
           ) {
             lastEnvLeaveNotifiedAt = now;
             envLeaveNotifiedCount += 1;
-            const title = '检测到已离开工作室环境';
+            const title = '当前网络未通过考勤检查';
             const body =
-              '若已离开工作室可点击「立即签退」（将按最后一次确认在工作室内的时间结算，无需返回打卡区）。';
+              '可以直接签退。若签退时仍未通过检查，时长按最后一个有效计时点结算。';
             void getOrbitClient().system.notify(title, body);
             notifyToast({
               tone: 'info',

@@ -89,10 +89,11 @@ export function AdminEmpty({ title }: { title: string }) {
   return <Empty title={title} />;
 }
 
-export function AdminConfirm({ title, description, confirmLabel, busy, onClose, onConfirm }: {
+export function AdminConfirm({ title, description, confirmLabel, destructive = true, busy, onClose, onConfirm }: {
   title: string;
   description: string;
   confirmLabel: string;
+  destructive?: boolean;
   busy: boolean;
   onClose: () => void;
   onConfirm: () => void;
@@ -103,7 +104,7 @@ export function AdminConfirm({ title, description, confirmLabel, busy, onClose, 
       onOpenChange={(open) => { if (!open) onClose(); }}
       footer={<>
         <Button disabled={busy} onClick={onClose}>取消</Button>
-        <Button destructive variant="filled" loading={busy} onClick={onConfirm}>{confirmLabel}</Button>
+        <Button destructive={destructive} variant="filled" loading={busy} disabled={busy} onClick={onConfirm}>{confirmLabel}</Button>
       </>}
     />
   );

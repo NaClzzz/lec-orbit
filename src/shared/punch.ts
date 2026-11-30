@@ -23,6 +23,7 @@ export interface AttendanceSnapshot {
 
 export interface NetworkPolicyStatus {
   allowed: boolean;
+  isAllowlisted?: boolean;
   clientIp?: string;
   reason?: string;
   policyMode?: string;
@@ -474,6 +475,19 @@ export interface NetworkPolicyAdminConfig {
 
 export type UpdateNetworkPolicyAdminInput = Pick<NetworkPolicyAdminConfig, 'allowAnyNetwork'>
   & Partial<Omit<NetworkPolicyAdminConfig, 'allowAnyNetwork'>>;
+
+export interface AttendanceNetworkAllowlistItem {
+  id: string;
+  displayName: string;
+  username: string;
+  status: 'active' | 'test' | 'disabled';
+  enabled: boolean;
+}
+
+export interface AttendanceNetworkAllowlist {
+  items: AttendanceNetworkAllowlistItem[];
+  readOnly: boolean;
+}
 
 export interface NetworkPolicyDebugInfo {
   clientIp: string;

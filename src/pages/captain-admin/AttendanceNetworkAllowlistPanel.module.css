@@ -1,0 +1,27 @@
+.intro {
+  display: grid;
+  gap: 6px;
+}
+
+.addMember {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  max-width: 480px;
+}
+
+.memberRow {
+  justify-content: space-between;
+}
+
+@media (max-width: 480px) {
+  .addMember {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: stretch;
+  }
+
+  .addMember > button {
+    justify-self: start;
+  }
+}
