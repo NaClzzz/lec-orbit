@@ -40,6 +40,18 @@ const MarkRecordSchema = z.object({
   isMarked: z.boolean(),
 });
 
+function escapeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  let text = String(value);
+  if (/^[=+\-@\t\r]/.test(text)) {
+    text = `'${text}`;
+  }
+  if (/[",\r\n]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+}
+
 @Controller('records')
 @UseGuards(PunchAuthGuard)
 export class PunchRecordsController {
@@ -198,22 +210,36 @@ export class PunchRecordsController {
     if (week?.trim()) {
       qb.andWhere('s.week_key = :week', { week: week.trim() });
     }
-    const rows = await qb.getMany();
-    const lines = ['id,userId,weekKey,status,durationSeconds,checkInAt,checkOutAt,isMarked'];
+    const [rows, members] = await Promise.all([
+      qb.getMany(),
+      this.usersService.listTeamMembers(user.teamId),
+    ]);
+    const memberById = new Map(members.map((m) => [m.id, m]));
+    const lines = [
+      'id,userId,displayName,realName,username,studentId,enrollYear,weekKey,status,durationSeconds,checkInAt,checkOutAt,isMarked',
+    ];
     for (const r of rows) {
+      const m = memberById.get(r.userId);
       lines.push(
         [
           r.id,
           r.userId,
+          m?.displayName ?? '',
+          m?.realName ?? '',
+          m?.username ?? '',
+          m?.studentId ?? '',
+          m?.enrollYear ?? '',
           r.weekKey,
           r.status,
           r.durationSeconds ?? 0,
           r.checkInAt.toISOString(),
           r.checkOutAt?.toISOString() ?? '',
           r.isMarked,
-        ].join(','),
+        ]
+          .map(escapeCsvCell)
+          .join(','),
       );
     }
-    return lines.join('\n');
+    return `\ufeff${lines.join('\n')}`;
   }
 }
