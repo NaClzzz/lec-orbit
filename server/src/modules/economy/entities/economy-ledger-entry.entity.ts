@@ -11,6 +11,7 @@ export type EconomyLedgerReason =
   | 'bounty_in'
   | 'bounty_out'
   | 'card_draw'
+  | 'card_conversion'
   | 'shop_spend'
   | 'burn_fee'
   | 'admin_grant'
