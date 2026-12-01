@@ -1,8 +1,11 @@
 import { OrbitDialog } from '@/components/OrbitDialog';
-import { useCallback, useRef, useState } from 'react';
-import { Button, Input, Message, SegmentedControl, Select, Tag, TextArea } from '@lec-space/liquidglass';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  buildAdminWeeklyDurationsCsv, enrichAttendanceExportCsv, formatMemberDisplayName,
+  Button, Flex, Input, Message, Pagination, SegmentedControl, Select, Table, Tag, TextArea,
+  type TableColumn,
+} from '@lec-space/liquidglass';
+import {
+  buildAdminWeeklyDurationsCsv, enrichAttendanceExportCsv, formatAdminTimeRange, formatMemberDisplayName,
   formatReadableDuration, getCurrentPunchIsoWeek, needsAttendanceCsvMemberEnrichment,
   type AdminAdjustDurationInput, type AdminAttendanceRecord, type AdminMemberItem,
   type AdminWeeklyDurationMemberItem,
@@ -357,41 +360,73 @@ function MemberRecords({ member }: { member: AdminMemberItem }) {
 
   const data = records.data;
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+  useEffect(() => {
+    if (data && page > pages) {
+      setPage(pages);
+    }
+  }, [data, page, pages]);
+  const columns: TableColumn<AdminAttendanceRecord>[] = [
+    {
+      key: 'time',
+      title: '签到至签退',
+      render: (record) => (
+        <span className={styles.recordTimeRange}>{formatAdminTimeRange(record.checkInAt, record.checkOutAt)}</span>
+      ),
+    },
+    {
+      key: 'duration',
+      title: '时长',
+      render: (record) => record.durationSeconds == null ? '—' : formatReadableDuration(record.durationSeconds),
+    },
+    {
+      key: 'status',
+      title: '状态',
+      render: (record) => (
+        <Flex inline align="center" gap="1" wrap="nowrap" className={styles.recordStatusGroup}>
+          <Tag tone={record.status === 'active' ? 'info' : 'neutral'}>{recordStatuses[record.status]}</Tag>
+          {record.isMarked && <Tag tone="warning">异常</Tag>}
+        </Flex>
+      ),
+    },
+    {
+      key: 'actions',
+      title: '操作',
+      render: (record) => (
+        <Flex inline align="center" gap="2" wrap="nowrap" className={styles.recordActions}>
+          <Button size="small" disabled={action.busy} onClick={() => {
+            if (record.isMarked) void mark(record, false);
+            else setConfirm({ kind: 'mark', record });
+          }}>{record.isMarked ? '取消标记' : '标记异常'}</Button>
+          <Button size="small" destructive disabled={record.status === 'active' || action.busy}
+            onClick={() => setConfirm({ kind: 'delete', record })}>删除</Button>
+        </Flex>
+      ),
+    },
+  ];
 
   return (
     <AdminQueryState {...records}>
-      {data?.items.length ? (
-        <table className={styles.adminTable} aria-label="成员打卡记录">
-          <thead><tr><th>签到至签退</th><th>时长</th><th>状态</th><th className={styles.adminActionsCol}>操作</th></tr></thead>
-          <tbody>{data.items.map((record) => (
-            <tr key={record.id}>
-              <td data-label="签到至签退"><span>{formatAdminTime(record.checkInAt)}<br />{formatAdminTime(record.checkOutAt)}</span></td>
-              <td data-label="时长">{record.durationSeconds == null ? '—' : formatReadableDuration(record.durationSeconds)}</td>
-              <td data-label="状态">
-                <div className={surfaceStyles.adminToolbar}>
-                  <Tag tone={record.status === 'active' ? 'info' : 'neutral'}>{recordStatuses[record.status]}</Tag>
-                  {record.isMarked && <Tag tone="warning">异常</Tag>}
-                </div>
-              </td>
-              <td data-label="操作"><div className={surfaceStyles.adminToolbar}>
-                <Button size="small" disabled={action.busy} onClick={() => {
-                  if (record.isMarked) void mark(record, false);
-                  else setConfirm({ kind: 'mark', record });
-                }}>{record.isMarked ? '取消标记' : '标记异常'}</Button>
-                <Button size="small" destructive disabled={record.status === 'active' || action.busy}
-                  onClick={() => setConfirm({ kind: 'delete', record })}>删除</Button>
-              </div></td>
-            </tr>
-          ))}</tbody>
-        </table>
-      ) : <AdminEmpty title="暂无打卡记录" />}
-      {data && (pages > 1 || page > 1) && (
-        <div className={surfaceStyles.adminToolbar} aria-label="打卡记录分页">
-          <Button size="small" disabled={page <= 1 || action.busy} onClick={() => setPage(page - 1)}>上一页</Button>
-          <span>第 {page} / {pages} 页，共 {data.total} 条</span>
-          <Button size="small" disabled={page >= pages || action.busy} onClick={() => setPage(page + 1)}>下一页</Button>
-        </div>
-      )}
+      <div data-lg-density="compact" className={styles.compactRecordsWrap}>
+        {data?.items.length ? (
+          <Table<AdminAttendanceRecord>
+            caption="成员打卡记录"
+            columns={columns}
+            data={data.items}
+            rowKey={(record) => record.id}
+            className={styles.compactRecordsTable}
+          />
+        ) : <AdminEmpty title="暂无打卡记录" />}
+        {data && (pages > 1 || page > 1) && (
+          <Pagination
+            total={data.total}
+            page={page}
+            pageSize={data.pageSize}
+            onPageChange={setPage}
+            disabled={action.busy}
+            aria-label="打卡记录分页"
+          />
+        )}
+      </div>
       {confirm?.kind === 'mark' && (
         <OrbitDialog open title="标记异常打卡" description="首次标记会向该成员发送站内通知。" dismissible={!action.busy}
           onOpenChange={(open) => { if (!open) setConfirm(null); }}
