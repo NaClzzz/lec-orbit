@@ -814,6 +814,31 @@ export function formatReadableDuration(totalSeconds: number): string {
   return `${m} 分钟`;
 }
 
+function getAdminTimeParts(value?: string | null): { date: string; time: string } | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+
+  const twoDigits = (part: number) => String(part).padStart(2, '0');
+  const year = String(date.getFullYear()).padStart(4, '0');
+  const month = twoDigits(date.getMonth() + 1);
+  const day = twoDigits(date.getDate());
+  const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(twoDigits).join(':');
+  return { date: `${year}/${month}/${day}`, time };
+}
+
+export function formatAdminTimeRange(checkInAt?: string | null, checkOutAt?: string | null): string {
+  const checkIn = getAdminTimeParts(checkInAt);
+  const checkOut = getAdminTimeParts(checkOutAt);
+  if (!checkIn && !checkOut) return '—';
+
+  const start = checkIn ? `${checkIn.date} ${checkIn.time}` : '—';
+  if (!checkOut) return `${start} - —`;
+
+  const end = checkOut.date === checkIn?.date ? checkOut.time : `${checkOut.date} ${checkOut.time}`;
+  return `${start} - ${end}`;
+}
+
 /**
  * 统一成员展示名称：优先展示真实姓名，不再拼接 LecPunch 历史昵称；
  * 缺少真名时依次回退昵称、用户名与默认称呼。
