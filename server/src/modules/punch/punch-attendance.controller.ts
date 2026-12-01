@@ -11,6 +11,8 @@ import {
   PunchNetworkPolicyService,
   type WifiScanSample,
 } from './punch-network-policy.service.js';
+import { comprehensiveDurationSeconds } from './punch-shared.util.js';
+import { PunchStatsAssessmentService } from './punch-stats-assessment.service.js';
 
 const CheckBodySchema = z.object({
   wifiScan: z
@@ -42,6 +44,7 @@ export class PunchAttendanceController {
   constructor(
     private readonly attendanceService: PunchAttendanceService,
     private readonly networkPolicy: PunchNetworkPolicyService,
+    private readonly statsService: PunchStatsAssessmentService,
   ) {}
 
   @Get('current')
@@ -98,12 +101,23 @@ export class PunchAttendanceController {
 
   @Get('admin/current-week-adjustment-context')
   @PunchAdminOnly()
-  getAdjustmentContext(
+  async getAdjustmentContext(
     @PunchCurrentUser() user: PunchAuthUser,
     @Query('userId') userId?: string,
   ) {
     if (userId?.trim()) {
-      return this.attendanceService.getAdjustmentContext(user, userId.trim());
+      const { context, logtoUserId, validRecordedDurationSeconds } =
+        await this.attendanceService.getAdjustmentContext(user, userId.trim());
+      const effects = await this.statsService.getMemberWeeklyEntertainment(
+        user.teamId, context.weekKey, context.userId, logtoUserId,
+      );
+      return {
+        ...context,
+        ...effects,
+        comprehensiveDurationSeconds: comprehensiveDurationSeconds(
+          validRecordedDurationSeconds, context.manualAdjustmentSeconds, effects.entertainmentSeconds,
+        ),
+      };
     }
     return this.attendanceService.listWeeklyAdjustments(user.teamId);
   }

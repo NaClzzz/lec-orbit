@@ -402,30 +402,36 @@ export class PunchAttendanceService {
 
     const now = new Date();
     const weekKey = getShanghaiWeekKey(now);
-    const [[recRow], [adjRow]] = await Promise.all([
-      this.sessionRepo.query(
-        `SELECT COALESCE(SUM(duration_seconds), 0)::int AS secs
-         FROM punch_attendance_sessions
-         WHERE team_id = $1 AND user_id = $2 AND week_key = $3 AND status <> 'active'`,
-        [admin.teamId, target.id, weekKey],
-      ) as Promise<[{ secs: number }]>,
-      this.adjRepo.query(
-        `SELECT COALESCE(SUM(signed_duration_seconds), 0)::int AS secs
-         FROM punch_attendance_duration_adjustments
-         WHERE team_id = $1 AND user_id = $2 AND week_key = $3`,
-        [admin.teamId, target.id, weekKey],
-      ) as Promise<[{ secs: number }]>,
+    const [recRow, adjRow] = await Promise.all([
+      this.sessionRepo.createQueryBuilder('s')
+        .select('SUM(s.durationSeconds)', 'secs')
+        .addSelect('SUM(CASE WHEN s.status = :completed AND s.durationSeconds >= 0 AND s.durationSeconds < :maxSeconds THEN s.durationSeconds ELSE 0 END)', 'validSecs')
+        .where('s.teamId = :teamId AND s.userId = :userId AND s.weekKey = :weekKey AND s.status <> :active', {
+          teamId: admin.teamId, userId: target.id, weekKey, active: 'active',
+        })
+        .setParameters({ completed: 'completed', maxSeconds: ATTENDANCE_MAX_SECONDS })
+        .getRawOne<{ secs: string | null; validSecs: string | null }>(),
+      this.adjRepo.createQueryBuilder('a')
+        .select('SUM(a.signedDurationSeconds)', 'secs')
+        .where('a.teamId = :teamId AND a.userId = :userId AND a.weekKey = :weekKey', {
+          teamId: admin.teamId, userId: target.id, weekKey,
+        })
+        .getRawOne<{ secs: string | null }>(),
     ]);
 
     const recordedDurationSeconds = Number(recRow?.secs ?? 0);
     const manualAdjustmentSeconds = Number(adjRow?.secs ?? 0);
     return {
-      userId: target.id,
-      weekKey,
-      isoWeek: mondayKeyToIsoWeek(weekKey),
-      recordedDurationSeconds,
-      manualAdjustmentSeconds,
-      totalDurationSeconds: recordedDurationSeconds + manualAdjustmentSeconds,
+      context: {
+        userId: target.id,
+        weekKey,
+        isoWeek: mondayKeyToIsoWeek(weekKey),
+        recordedDurationSeconds,
+        manualAdjustmentSeconds,
+        totalDurationSeconds: recordedDurationSeconds + manualAdjustmentSeconds,
+      },
+      logtoUserId: target.logtoUserId,
+      validRecordedDurationSeconds: Number(recRow?.validSecs ?? 0),
     };
   }
 

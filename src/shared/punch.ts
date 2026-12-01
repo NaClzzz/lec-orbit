@@ -393,6 +393,49 @@ export interface AdminAdjustmentContext {
   recordedDurationSeconds: number;
   manualAdjustmentSeconds: number;
   totalDurationSeconds: number;
+  cardEntertainmentSeconds?: number;
+  tradeMinutes?: number;
+  entertainmentSeconds?: number;
+  comprehensiveDurationSeconds?: number;
+}
+
+export interface AdminWeeklyDurationMemberItem {
+  userId: string;
+  displayName: string;
+  realName: string | null;
+  username: string;
+  studentId: string | null;
+  enrollYear: number;
+  sessionsCount: number;
+  adjustmentsCount: number;
+  recordedDurationSeconds: number;
+  cardEntertainmentSeconds: number;
+  tradeMinutes: number;
+  entertainmentSeconds: number;
+  manualAdjustmentSeconds: number;
+  totalDurationSeconds: number;
+  weeklyGoalSeconds: number;
+  assessmentComplete: boolean;
+  isAssessmentRequired: boolean;
+}
+
+export interface AdminWeeklyDurationsSummary {
+  memberCount: number;
+  recordedDurationSeconds: number;
+  cardEntertainmentSeconds: number;
+  entertainmentSeconds: number;
+  manualAdjustmentSeconds: number;
+  totalDurationSeconds: number;
+  qualifiedCount: number;
+  requiredCount: number;
+}
+
+export interface AdminWeeklyDurationsResponse {
+  week: string;
+  weekKey: string;
+  affectsAssessmentByTrade: boolean;
+  summary: AdminWeeklyDurationsSummary;
+  items: AdminWeeklyDurationMemberItem[];
 }
 
 export interface AdminWeeklyAdjustmentItem {
@@ -826,6 +869,13 @@ export function formatReadableDuration(totalSeconds: number): string {
   return `${m} 分钟`;
 }
 
+export function formatAdminAdjustment(seconds: number): string {
+  if (!seconds) return '0 分钟';
+  const magnitude = Math.abs(seconds);
+  const display = magnitude < 60 ? `${magnitude} 秒` : formatReadableDuration(magnitude);
+  return `${seconds > 0 ? '+' : '−'}${display}`;
+}
+
 /**
  * 统一成员展示名称：优先展示真实姓名，不再拼接 LecPunch 历史昵称；
  * 缺少真名时依次回退昵称、用户名与默认称呼。
@@ -850,6 +900,32 @@ function escapeCsvField(value: unknown): string {
   }
   if (/[",\r\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
   return text;
+}
+
+export function buildAdminWeeklyDurationsCsv(data: AdminWeeklyDurationsResponse): string {
+  const header = 'displayName,realName,username,studentId,enrollYear,week,sessionsCount,recordedDurationSeconds,recordedReadable,entertainmentSeconds,entertainmentReadable,cardEntertainmentSeconds,tradeMinutes,manualAdjustmentSeconds,totalDurationSeconds,totalReadable,assessmentComplete,isAssessmentRequired,assessmentStatus';
+  const rows = data.items.map((item) => [
+    escapeCsvField(item.displayName),
+    escapeCsvField(item.realName),
+    escapeCsvField(item.username),
+    escapeCsvField(item.studentId),
+    item.enrollYear,
+    escapeCsvField(data.week),
+    item.sessionsCount,
+    item.recordedDurationSeconds,
+    formatReadableDuration(item.recordedDurationSeconds),
+    item.entertainmentSeconds,
+    escapeCsvField(formatAdminAdjustment(item.entertainmentSeconds)),
+    item.cardEntertainmentSeconds,
+    item.tradeMinutes,
+    item.manualAdjustmentSeconds,
+    item.totalDurationSeconds,
+    escapeCsvField(item.totalDurationSeconds < 0 ? formatAdminAdjustment(item.totalDurationSeconds) : formatReadableDuration(item.totalDurationSeconds)),
+    item.assessmentComplete,
+    item.isAssessmentRequired,
+    !item.isAssessmentRequired ? '免考' : item.assessmentComplete ? '达标' : '未达标',
+  ].join(','));
+  return [header, ...rows].join('\r\n');
 }
 
 /** 判断考勤导出 CSV 是否缺少成员姓名列（旧版服务端纯 userId 格式）。 */

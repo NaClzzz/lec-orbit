@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Dialog, Empty, Input, Message } from '@lec-space/liquidglass';
-import { getCurrentIsoWeek, getCurrentPunchIsoWeek, isoWeekToMondayKey, formatReadableDuration } from '@shared/punch';
+import { getCurrentIsoWeek, getCurrentPunchIsoWeek, isoWeekToMondayKey } from '@shared/punch';
 import { notifyToast } from '@/services/orbitToast';
 import { PunchApiError } from '@/services/punchApi';
 import { OrbitHttpError } from '@/services/dutySync';
 import { useOrbitOverlay } from '@/components/OrbitDialog';
 
 export { useOrbitOverlay };
+export { formatAdminAdjustment } from '@shared/punch';
 import styles from '@/components/AdminSurface.module.css';
 
 export function notifyAdminError(title: string, error: unknown): string {
@@ -134,11 +135,4 @@ export function AdminWeekPicker({ week, onChange, label = '周次' }: {
 
 export function formatAdminTime(value?: string | null) {
   return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—';
-}
-
-export function formatAdminAdjustment(seconds: number) {
-  if (!seconds) return '0 分钟';
-  const magnitude = Math.abs(seconds);
-  const display = magnitude < 60 ? `${magnitude} 秒` : formatReadableDuration(magnitude);
-  return `${seconds > 0 ? '+' : '−'}${display}`;
 }
