@@ -1,7 +1,8 @@
 /**
- * 卡牌工坊服务（PostgreSQL TypeORM 版 + 完整 21 张卡牌引擎 + 统一 coin 乐币原子账本）：
- * - 100% 对齐 LecPunch 21 张卡效果引擎、加速卡签退自动结算、跨周归档、防御/赠卡/互动回执与已读确认；
- * - 付费抽卡对接新版统一 coin 乐币（6 乐币/抽，每周免费 2 抽 + 赠礼抽优先，每周最多付费 20 抽），
+ * 卡牌工坊服务（PostgreSQL TypeORM 版 + 完整 27 张卡牌引擎 + 统一 coin 乐币原子账本）：
+ * - 完整覆盖 27 张卡效果引擎、加速卡签退自动结算、跨周归档、防御/赠卡/互动回执与已读确认、三档融拆卡；
+ * - 付费抽卡对接新版统一 coin 乐币（60 乐币/抽、十连 600 乐币，每周免费 2 抽 + 赠礼抽优先，
+ *   基础每周付费上限 20 抽，叠加当周达标超额打卡与达标后加时卡上限），
  *   与游戏状态更新在同一 PostgreSQL 事务内原子提交；
  * - GET /cards/me 返回前端兼容的 points 对象（balance = 统一乐币余额，earned/spent = 本周乐币流水）。
  */
@@ -56,13 +57,15 @@ import {
   createGameState,
   getCardTargetMode,
   getPlayerWeek,
+  getWeeklyPaidDrawLimitBreakdown,
   isCardCopyable,
   normalizeGameState,
+  resolveConversionBoostTier,
   resolveInternalCardId,
   seededCardRandom,
   toPublicCardId,
   WEEKLY_FREE_DRAWS,
-  WEEKLY_MAX_PAID_DRAWS,
+  type CardConversionBoostTier,
   type CardDefinition,
   type CardRarity,
   type GameContext,
@@ -87,6 +90,7 @@ const CardActionSchema = z.object({
   cardId: z.string().optional(),
   secondCardId: z.string().min(1).optional(),
   boost: z.boolean().optional(),
+  boostTier: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).optional(),
   conversionScope: z.string().length(64).optional(),
   targetId: z.string().optional(),
   secondTargetId: z.string().optional(),
@@ -98,7 +102,14 @@ const CardActionSchema = z.object({
   '融卡需要第二张材料卡，其他操作无需指定第二张材料',
 ).refine((input) => {
   if (input.action !== 'fuse' && input.action !== 'split') {
-    return input.boost === undefined && input.conversionScope === undefined;
+    return (
+      input.boost === undefined &&
+      input.boostTier === undefined &&
+      input.conversionScope === undefined
+    );
+  }
+  if (input.boost !== undefined && input.boostTier !== undefined && input.boost !== (input.boostTier > 0)) {
+    return false;
   }
   return Boolean(input.cardId && input.requestKey && input.conversionScope) &&
     input.count === undefined && input.targetId === undefined &&
@@ -187,11 +198,13 @@ function cardActionHash(input: {
   cardId?: string;
   secondCardId?: string;
   boost?: boolean;
+  boostTier?: CardConversionBoostTier;
   targetId?: string;
   secondTargetId?: string;
   copyCardId?: string;
   count?: number;
 }): string {
+  const boostTier = resolveConversionBoostTier(input);
   return sha256Hex(
     JSON.stringify({
       action: input.action,
@@ -201,7 +214,7 @@ function cardActionHash(input: {
       ...(input.copyCardId ? { copyCardId: input.copyCardId } : {}),
       ...(input.count !== undefined && input.count !== 1 ? { count: input.count } : {}),
       ...(input.secondCardId ? { secondCardId: input.secondCardId } : {}),
-      ...(input.boost ? { boost: true } : {}),
+      ...(boostTier === 1 ? { boost: true } : boostTier > 1 ? { boostTier } : {}),
     }),
   );
 }
@@ -742,6 +755,8 @@ export class PunchCardsService {
       };
     });
 
+    const paidLimit = getWeeklyPaidDrawLimitBreakdown(state, ctx, user.userId);
+
     return {
       capacityLimited: false,
       week: ctx.week,
@@ -760,7 +775,10 @@ export class PunchCardsService {
       freeDrawsRemaining: freeRemaining,
       bonusDrawsRemaining: giftDraws,
       weeklyPaidDrawsUsed: week.paidDrawsUsed ?? 0,
-      weeklyPaidDrawsLimit: WEEKLY_MAX_PAID_DRAWS,
+      weeklyPaidDrawsLimit: paidLimit.totalLimit,
+      weeklyPaidDrawsBaseLimit: paidLimit.baseLimit,
+      weeklyPaidDrawsOvertimeBonus: paidLimit.overtimeBonus,
+      weeklyPaidDrawsCardBonus: paidLimit.cardBonus,
       coinCostPerDraw: COIN_COST_PER_DRAW,
       conversionRules: CARD_CONVERSION_RULES,
       conversionViewer: { subject: user.ssoSub, scope: cardConversionScope(user) },
@@ -941,11 +959,13 @@ export class PunchCardsService {
       : undefined;
 
     const conversionLabel = input.action === 'fuse' ? '融卡' : input.action === 'split' ? '拆卡' : undefined;
+    const conversionBoostTier = resolveConversionBoostTier(input);
     const hashInput = {
       action: input.action,
       cardId: input.cardId,
       secondCardId: input.secondCardId,
       boost: input.boost,
+      boostTier: input.boostTier,
       targetId: resolvedTargetId,
       secondTargetId: resolvedSecondTargetId,
       copyCardId: input.copyCardId,
@@ -1027,6 +1047,7 @@ export class PunchCardsService {
               cardId: internalCardId,
               secondCardId: internalSecondCardId,
               boost: input.boost,
+              boostTier: input.boostTier,
               targetId: resolvedTargetId,
               secondTargetId: resolvedSecondTargetId,
               copyCardId: internalCopyCardId,
@@ -1046,7 +1067,7 @@ export class PunchCardsService {
               amount: spentCoins,
               reason: conversionLabel ? 'card_conversion' : 'card_draw',
               title: conversionLabel
-                ? `卡牌工坊${conversionLabel}加成`
+                ? `卡牌工坊${conversionLabel}（${conversionBoostTier}档加成）`
                 : `卡牌工坊${input.count === 10 ? '十连抽' : '单抽'}（付费 ${engineRes.paidDraws} 抽）`,
               idempotencyKey: `punch:card-${conversionLabel ? 'conversion' : 'draw'}:${user.teamId}:${receiptKey}`,
               appId: 'lec-punch-cards',

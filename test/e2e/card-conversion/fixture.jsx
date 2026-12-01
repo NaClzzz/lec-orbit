@@ -59,7 +59,19 @@ const fixture = window.cardConversion = {
       })),
       conversionRules: {
         fuse: {},
-        split: { R: { outputRarity: 'N', baseRate: 85, boostedRate: 95, boostCost: 3 } },
+        split: {
+          R: {
+            outputRarity: 'N',
+            baseRate: 85,
+            boostedRate: 95,
+            boostCost: 3,
+            boostTiers: [
+              { tier: 1, cost: 3, rate: 95 },
+              { tier: 2, cost: 4, rate: 97 },
+              { tier: 3, cost: 5, rate: 99 },
+            ],
+          },
+        },
       },
     });
     root.render(<ConfigProvider locale={zhCN} theme="light"><PunchCardsPage /></ConfigProvider>);

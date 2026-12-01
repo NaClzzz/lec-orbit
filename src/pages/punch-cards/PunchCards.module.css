@@ -456,8 +456,7 @@
 }
 
 .conversionSummary dt,
-.conversionNote,
-.conversionBoost small {
+.conversionNote {
   color: var(--orbit-text-muted);
   font-size: 12px;
   line-height: 1.5;
@@ -468,23 +467,77 @@
   font-weight: 600;
 }
 
-.conversionBoost {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--orbit-border);
-  border-radius: 12px;
+.conversionTierSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
-.conversionBoost > svg {
+.conversionTierHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.conversionTierHeader > svg {
   color: var(--orbit-accent);
 }
 
-.conversionBoost strong,
-.conversionBoost small {
-  display: block;
+.conversionTierHeader small {
+  margin-left: auto;
+  color: var(--orbit-text-muted);
+  font-size: 12px;
+}
+
+.conversionTierGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.conversionTierBtn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface);
+  color: var(--orbit-text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.conversionTierBtn:hover:not(:disabled) {
+  border-color: var(--orbit-accent);
+}
+
+.conversionTierBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.conversionTierBtnActive {
+  border-color: var(--orbit-accent);
+  background: color-mix(in srgb, var(--orbit-accent) 12%, var(--orbit-surface));
+}
+
+.conversionTierName {
+  font-size: 11.5px;
+  color: var(--orbit-text-muted);
+}
+
+.conversionTierRate {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.conversionTierCost {
+  font-size: 11px;
+  color: var(--orbit-text-muted);
 }
 
 .conversionNote {

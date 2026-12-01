@@ -32,32 +32,36 @@ function makeCtx(overrides: Partial<GameContext> = {}): GameContext {
     now: Date.parse('2026-11-26T10:00:00+08:00'),
     players: PLAYERS,
     baseSeconds: { u1: 36_000, u2: 36_000, u3: 36_000, u4: 36_000 },
-    actorCoinBalance: 500,
+    actorCoinBalance: 1000,
     random: () => 0.1,
     assessmentYears: [2025, 2024],
     ...overrides,
   };
 }
 
-describe('卡牌工坊背包融卡与拆卡', () => {
+describe('卡牌工坊背包融卡与拆卡（三档乐币加成）', () => {
   const cases = [
-    ['fuse', 'n-shield', 'R', 45, 65, 6],
-    ['fuse', 'r-add', 'SR', 25, 45, 12],
-    ['fuse', 'sr-angel', 'SSR', 10, 20, 24],
-    ['split', 'r-add', 'N', 85, 95, 3],
-    ['split', 'sr-angel', 'R', 80, 90, 6],
-    ['split', 'ssr-invincible', 'SR', 75, 90, 12],
+    ['fuse', 'n-shield', 'R', 45, [[1, 6, 65], [2, 12, 75], [3, 18, 85]]],
+    ['fuse', 'r-add', 'SR', 25, [[1, 12, 45], [2, 24, 55], [3, 36, 65]]],
+    ['fuse', 'sr-angel', 'SSR', 10, [[1, 24, 20], [2, 48, 30], [3, 72, 40]]],
+    ['split', 'r-add', 'N', 85, [[1, 3, 95], [2, 4, 97], [3, 5, 99]]],
+    ['split', 'sr-angel', 'R', 80, [[1, 6, 90], [2, 8, 95], [3, 10, 98]]],
+    ['split', 'ssr-invincible', 'SR', 75, [[1, 12, 90], [2, 16, 95], [3, 20, 98]]],
   ] as const;
 
-  for (const [action, cardId, rarity, baseRate, boostedRate, boostCost] of cases) {
-    it(`${action} ${cardId} 按指定概率结算，付费判定失败也收取加成费用`, () => {
+  for (const [action, cardId, rarity, baseRate, tiers] of cases) {
+    it(`${action} ${cardId} 按免费与三档概率结算，付费判定失败也收取对应档位费用`, () => {
       // 融拆引擎只产出费用，服务层以事务内锁定的乐币余额结算。
       const context = makeCtx({ actorCoinBalance: 0 });
       const materialCount = action === 'fuse' ? 2 : 1;
       const rewardCount = action === 'fuse' ? 1 : 2;
       const input = { action, cardId, secondCardId: action === 'fuse' ? cardId : undefined };
-      for (const boost of [false, true]) {
-        const rate = boost ? boostedRate : baseRate;
+      const modes: Array<{ boost?: boolean; boostTier?: 0 | 1 | 2 | 3; rate: number; cost: number }> = [
+        { boost: false, boostTier: 0, rate: baseRate, cost: 0 },
+        { boost: true, rate: tiers[0][2], cost: tiers[0][1] },
+        ...tiers.map(([tier, cost, rate]) => ({ boostTier: tier, rate, cost })),
+      ];
+      for (const mode of modes) {
         for (const success of [true, false]) {
           const state = createGameState();
           const week = getPlayerWeek(state, 'u1', context.week);
@@ -67,15 +71,20 @@ describe('卡牌工坊背包融卡与拆卡', () => {
           state.members.u1.inventory[cardId] = materialCount;
           state.members.u1.pitySR = 12;
           state.members.u1.pitySSR = 30;
-          const result = applyGameAction(state, 'u1', { ...input, boost }, {
-            ...context,
-            random: () => (rate + (success ? -0.01 : 0.01)) / 100,
-          });
+          const result = applyGameAction(
+            state,
+            'u1',
+            { ...input, ...(mode.boost !== undefined ? { boost: mode.boost } : {}), ...(mode.boostTier !== undefined ? { boostTier: mode.boostTier } : {}) },
+            {
+              ...context,
+              random: () => (mode.rate + (success ? -0.01 : 0.01)) / 100,
+            },
+          );
           const member = state.members.u1;
-          expect(result.spentCoins).toBe(boost ? boostCost : 0);
+          expect(result.spentCoins).toBe(mode.cost);
           expect(result.conversion).toEqual({
             success,
-            successRate: rate,
+            successRate: mode.rate,
             consumedCardIds: Array(success ? materialCount : materialCount - 1).fill(cardId),
             ...(success ? {} : { retainedCardId: cardId }),
           });
@@ -142,21 +151,22 @@ describe('卡牌工坊背包融卡与拆卡', () => {
   });
 });
 
-describe('卡牌工坊 21 张卡完整引擎（对接新版 coin 乐币）', () => {
-  it('免费 2 抽 + 赠礼抽优先，之后按 6 乐币/抽计费且校验余额与周上限 20 抽', () => {
+describe('卡牌工坊 27 张卡完整引擎（对接新版 coin 乐币）', () => {
+  it('免费 2 抽 + 赠礼抽优先，之后按 60 乐币/抽（十连 600 乐币）计费且校验余额与周上限 20 抽', () => {
     const state = createGameState();
     const w = getPlayerWeek(state, 'u1', '2026-11-23');
     w.bonusDraws = 1;
 
-    // 10 连抽：消耗 2 免费 + 1 赠礼 + 7 付费 = 42 乐币
+    // 10 连抽：消耗 2 免费 + 1 赠礼 + 7 付费 = 420 乐币
     const res = applyGameAction(
       state,
       'u1',
       { action: 'draw', count: 10 },
-      makeCtx({ actorCoinBalance: 42 }),
+      makeCtx({ actorCoinBalance: 420 }),
     );
     expect(res.gainedCardIds).toHaveLength(10);
     expect(res.paidDraws).toBe(7);
+    expect(COIN_COST_PER_DRAW).toBe(60);
     expect(res.spentCoins).toBe(7 * COIN_COST_PER_DRAW);
     const updatedW = state.members.u1.weeks['2026-11-23'];
     expect(updatedW.freeUsed).toBe(2);
@@ -165,7 +175,7 @@ describe('卡牌工坊 21 张卡完整引擎（对接新版 coin 乐币）', () 
 
     // 余额不足拦截且不扣次数
     expect(() =>
-      applyGameAction(state, 'u1', { action: 'draw', count: 1 }, makeCtx({ actorCoinBalance: 5 })),
+      applyGameAction(state, 'u1', { action: 'draw', count: 1 }, makeCtx({ actorCoinBalance: 59 })),
     ).toThrow('可用乐币不足');
     expect(state.members.u1.weeks['2026-11-23'].paidDrawsUsed).toBe(7);
 
@@ -213,10 +223,10 @@ describe('卡牌工坊 21 张卡完整引擎（对接新版 coin 乐币）', () 
     const redRes = applyGameAction(state, 'u1', { action: 'use', cardId: 'n-reduce' }, makeCtx({ random: () => 0 }));
     expect(redRes.defenses?.[0]?.defenseCardId).toBe('n-shield');
 
-    // 4. 赌枪（random >= 0.5 幸运 +30min）
+    // 4. 赌枪（R 级：random < 0.3 幸运 +1h = 3600s）
     state.members.u1.inventory['n-gamble'] = 1;
-    applyGameAction(state, 'u1', { action: 'use', cardId: 'n-gamble' }, makeCtx({ random: () => 0.8 }));
-    expect(state.members.u1.weeks[week].entertainmentSeconds).toBe(1800);
+    applyGameAction(state, 'u1', { action: 'use', cardId: 'n-gamble' }, makeCtx({ random: () => 0.1 }));
+    expect(state.members.u1.weeks[week].entertainmentSeconds).toBe(3600);
 
     // 5. 神偷奶爸（从随机他人偷 30min 给指定接收方）
     state.members.u1.inventory['r-thief'] = 1;
@@ -227,7 +237,7 @@ describe('卡牌工坊 21 张卡完整引擎（对接新版 coin 乐币）', () 
     // 6. 天使卡（同年级全员 +30min）
     state.members.u1.inventory['sr-angel'] = 1;
     applyGameAction(state, 'u1', { action: 'use', cardId: 'sr-angel' }, makeCtx());
-    expect(state.members.u1.weeks[week].entertainmentSeconds).toBe(3600);
+    expect(state.members.u1.weeks[week].entertainmentSeconds).toBe(5400);
     expect(state.members.u2.weeks[week].entertainmentSeconds).toBe(3600);
     expect(state.members.u3.weeks[week].entertainmentSeconds).toBe(0);
 
@@ -237,11 +247,11 @@ describe('卡牌工坊 21 张卡完整引擎（对接新版 coin 乐币）', () 
     expect(state.members.u2.weeks[week].entertainmentSeconds).toBe(0);
     expect(state.members.u3.weeks[week].entertainmentSeconds).toBe(0);
 
-    // 8. 南蛮入侵（有 N 卡随机弃 1 张，无 N 卡扣 15min）
+    // 8. 南蛮入侵（有 N 卡随机弃 1 张，无 N 卡扣 15min；乐不思蜀已调整为 N 卡）
     state.members.u1.inventory['sr-invasion'] = 1;
-    state.members.u2.inventory['n-gamble'] = 1;
+    state.members.u2.inventory['r-skip'] = 1;
     applyGameAction(state, 'u1', { action: 'use', cardId: 'sr-invasion' }, makeCtx());
-    expect(state.members.u2.inventory['n-gamble']).toBe(0);
+    expect(state.members.u2.inventory['r-skip']).toBe(0);
     expect(state.members.u2.weeks[week].entertainmentSeconds).toBe(0);
     expect(state.members.u3.weeks[week].entertainmentSeconds).toBe(-900);
 
@@ -385,11 +395,12 @@ describe('卡牌工坊 21 张卡完整引擎（对接新版 coin 乐币）', () 
     expect(state.members.u1.weeks[week].accelerationAt).toBeUndefined();
     expect(state.members.u1.weeks[week].entertainmentSeconds).toBe(1800);
 
-    // 乐不思蜀禁止目标 1h 主动用卡；兵粮寸断禁止目标 3h 抽卡与收赠卡
+    // 乐不思蜀（N 级）禁止目标 30 分钟主动用卡；兵粮寸断禁止目标 3h 抽卡与收赠卡
     state.members.u1.inventory['r-skip'] = 1;
     state.members.u1.inventory['sr-famine'] = 1;
     state.members.u2.inventory['r-add'] = 1;
     applyGameAction(state, 'u1', { action: 'use', cardId: 'r-skip', targetId: 'u2' }, makeCtx({ now: t0 }));
+    expect(state.members.u2.weeks[week].lockedUntil).toBe(t0 + 30 * 60_000);
     expect(() =>
       applyGameAction(state, 'u2', { action: 'use', cardId: 'r-add', targetId: 'u2' }, makeCtx({ now: t0 + 1000 })),
     ).toThrow('乐不思蜀期间不能主动使用卡牌');

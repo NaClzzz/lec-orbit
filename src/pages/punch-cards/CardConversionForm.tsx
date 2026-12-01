@@ -1,7 +1,12 @@
 import { useState } from 'react';
-import { Button, Message, Select, Switch } from '@lec-space/liquidglass';
+import { Button, Message, Select } from '@lec-space/liquidglass';
 import { Coins } from 'lucide-react';
-import type { CardCollectionItem, CardConversionAction, CardConversionRule } from '@shared/punch';
+import type {
+  CardCollectionItem,
+  CardConversionAction,
+  CardConversionBoostTier,
+  CardConversionRule,
+} from '@shared/punch';
 import type { CardConversionDraft } from './useCardConversion';
 import styles from './PunchCards.module.css';
 
@@ -18,6 +23,13 @@ interface CardConversionFormProps {
   onSubmit: (input: CardConversionDraft) => void;
 }
 
+const TIER_LABELS: Record<CardConversionBoostTier, string> = {
+  0: '免费',
+  1: '一档',
+  2: '二档',
+  3: '三档',
+};
+
 export function CardConversionForm({
   mode,
   card,
@@ -31,7 +43,7 @@ export function CardConversionForm({
   onSubmit,
 }: CardConversionFormProps) {
   const [secondCardId, setSecondCardId] = useState('');
-  const [boost, setBoost] = useState(false);
+  const [boostTier, setBoostTier] = useState<CardConversionBoostTier>(0);
   const fuse = mode === 'fuse';
   const label = fuse ? '融卡' : '拆卡';
   const materials = fuse
@@ -42,9 +54,20 @@ export function CardConversionForm({
           label: `${item.name} ×${item.quantity - Number(item.id === card.id)}`,
         }))
     : [];
-  const insufficientBalance = balance < rule.boostCost;
+
+  const paidTiers = rule.boostTiers?.length
+    ? rule.boostTiers
+    : [{ tier: 1 as const, cost: rule.boostCost, rate: rule.boostedRate }];
+  const tierOptions: Array<{ tier: CardConversionBoostTier; cost: number; rate: number }> = [
+    { tier: 0, cost: 0, rate: rule.baseRate },
+    ...paidTiers,
+  ];
+  const activeOption = tierOptions.find((item) => item.tier === boostTier) ?? tierOptions[0];
+  const selectedCost = activeOption.cost;
+  const selectedRate = activeOption.rate;
+  const insufficientBalance = selectedCost > 0 && balance < selectedCost;
   const canSubmit = !starved && (!fuse || materials.some((item) => item.value === secondCardId)) &&
-    (!boost || !insufficientBalance);
+    !insufficientBalance;
 
   return (
     <div className={styles.conversionForm}>
@@ -69,28 +92,47 @@ export function CardConversionForm({
         </div>
         <div>
           <dt>本次成功率</dt>
-          <dd>{boost ? rule.boostedRate : rule.baseRate}%</dd>
+          <dd>{selectedRate}%</dd>
         </div>
       </dl>
 
-      <label className={styles.conversionBoost}>
-        <Coins size={17} aria-hidden="true" />
-        <span>
-          <strong>乐币加成</strong>
-          <small>{rule.boostCost} 乐币 · 成功率提升至 {rule.boostedRate}%</small>
-        </span>
-        <Switch
-          checked={boost}
-          onCheckedChange={setBoost}
-          disabled={busy || (insufficientBalance && !boost)}
-        />
-      </label>
+      <div className={styles.conversionTierSection}>
+        <div className={styles.conversionTierHeader}>
+          <Coins size={16} aria-hidden="true" />
+          <strong>乐币加成档位</strong>
+          <small>可用 {balance} 乐币</small>
+        </div>
+        <div className={styles.conversionTierGrid} role="radiogroup" aria-label="乐币加成档位">
+          {tierOptions.map((option) => {
+            const selected = option.tier === activeOption.tier;
+            const unaffordable = option.cost > 0 && balance < option.cost;
+            return (
+              <button
+                key={option.tier}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                className={`${styles.conversionTierBtn} ${selected ? styles.conversionTierBtnActive : ''}`}
+                disabled={busy || (unaffordable && !selected)}
+                onClick={() => setBoostTier(option.tier)}
+              >
+                <span className={styles.conversionTierName}>{TIER_LABELS[option.tier]}</span>
+                <strong className={styles.conversionTierRate}>{option.rate}%</strong>
+                <small className={styles.conversionTierCost}>
+                  {option.cost === 0 ? '免费' : `${option.cost} 乐币`}
+                </small>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       <p className={styles.conversionNote}>
         {fuse ? '失败时随机保留一张材料，消耗另一张。' : '失败时保留原卡。'}
-        {boost ? '完成判定后，无论成功或失败都会扣除加成费用。' : '本次免费。'}
+        {selectedCost > 0 ? '完成判定后，无论成功或失败都会扣除所选档位加成费用。' : '本次免费。'}
       </p>
       {insufficientBalance && (
-        <Message tone="info">可用乐币 {balance}，加成需要 {rule.boostCost} 乐币。</Message>
+        <Message tone="info">可用乐币 {balance}，{TIER_LABELS[activeOption.tier]}加成需要 {selectedCost} 乐币。</Message>
       )}
       {starved && <Message tone="info">兵粮寸断期间无法融卡或拆卡。</Message>}
       {error && <Message tone="error">{error}</Message>}
@@ -106,10 +148,11 @@ export function CardConversionForm({
             action: mode,
             cardId: card.id,
             ...(fuse ? { secondCardId } : {}),
-            boost,
+            boost: activeOption.tier > 0,
+            boostTier: activeOption.tier,
           })}
         >
-          {`确认${label}${boost ? ` · ${rule.boostCost} 乐币` : ''}`}
+          {`确认${label}${selectedCost > 0 ? ` · ${selectedCost} 乐币` : ''}`}
         </Button>
       </div>
     </div>

@@ -10,7 +10,8 @@ const requestSchema = z.object({
   requestKey: z.string().uuid(),
   cardId: z.string().min(1),
   secondCardId: z.string().min(1).optional(),
-  boost: z.boolean(),
+  boost: z.boolean().optional(),
+  boostTier: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).optional(),
 }).refine((request) => (request.action === 'fuse') === (request.secondCardId !== undefined));
 
 type PendingRequest = z.infer<typeof requestSchema>;
