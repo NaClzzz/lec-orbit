@@ -95,13 +95,13 @@ it('队长时长统计传递周次和届别，且可省略筛选参数', async (
   expect(request.params).toBeUndefined();
 });
 
-it('时长 CSV 保留负数列，格式化娱乐时长并转义成员信息中的公式与引号', () => {
+it('时长 CSV 导出考核状态，保留负数列并正确格式化和转义', () => {
   const data: AdminWeeklyDurationsResponse = {
     week: '2026-W01', weekKey: '2025-12-29', affectsAssessmentByTrade: true,
     summary: {
-      memberCount: 2, recordedDurationSeconds: 3660, cardEntertainmentSeconds: -10800,
-      entertainmentSeconds: -3600, manualAdjustmentSeconds: -120, totalDurationSeconds: -60,
-      qualifiedCount: 0, requiredCount: 2,
+      memberCount: 3, recordedDurationSeconds: 104460, cardEntertainmentSeconds: -10800,
+      entertainmentSeconds: -3600, manualAdjustmentSeconds: -120, totalDurationSeconds: 100740,
+      qualifiedCount: 1, requiredCount: 2,
     },
     items: [{
       userId: 'u1', displayName: '\t林, "清扬"', realName: '  =公式', username: '＠用户名', studentId: '－123',
@@ -111,16 +111,23 @@ it('时长 CSV 保留负数列，格式化娱乐时长并转义成员信息中�
       assessmentComplete: false, isAssessmentRequired: true,
     }, {
       userId: 'u2', displayName: '王同学', realName: null, username: 'wang', studentId: '0021',
-      enrollYear: 2025, sessionsCount: 1, adjustmentsCount: 0, recordedDurationSeconds: 60,
+      enrollYear: 2022, sessionsCount: 1, adjustmentsCount: 0, recordedDurationSeconds: 60,
       cardEntertainmentSeconds: 1200, tradeMinutes: 20, entertainmentSeconds: 2400,
-      manualAdjustmentSeconds: 0, totalDurationSeconds: 2460, weeklyGoalSeconds: 100800,
-      assessmentComplete: false, isAssessmentRequired: true,
+      manualAdjustmentSeconds: 0, totalDurationSeconds: 2460, weeklyGoalSeconds: 0,
+      assessmentComplete: false, isAssessmentRequired: false,
+    }, {
+      userId: 'u3', displayName: '陈同学', realName: null, username: 'chen', studentId: '0022',
+      enrollYear: 2025, sessionsCount: 7, adjustmentsCount: 0, recordedDurationSeconds: 100800,
+      cardEntertainmentSeconds: 0, tradeMinutes: 0, entertainmentSeconds: 0,
+      manualAdjustmentSeconds: 0, totalDurationSeconds: 100800, weeklyGoalSeconds: 100800,
+      assessmentComplete: true, isAssessmentRequired: true,
     }],
   };
   expect(buildAdminWeeklyDurationsCsv(data)).toBe([
-    'displayName,realName,username,studentId,enrollYear,week,sessionsCount,recordedDurationSeconds,recordedReadable,entertainmentSeconds,entertainmentReadable,cardEntertainmentSeconds,tradeMinutes,manualAdjustmentSeconds,totalDurationSeconds,totalReadable,assessmentComplete',
-    `"'\t林, ""清扬""",'  =公式,'＠用户名,'－123,2025,2026-W01,2,3600,1 小时 0 分,-6000,−1 小时 40 分,-12000,100,-120,-2520,−42 分钟,false`,
-    `王同学,,wang,0021,2025,2026-W01,1,60,1 分钟,2400,'+40 分钟,1200,20,0,2460,41 分钟,false`,
+    'displayName,realName,username,studentId,enrollYear,week,sessionsCount,recordedDurationSeconds,recordedReadable,entertainmentSeconds,entertainmentReadable,cardEntertainmentSeconds,tradeMinutes,manualAdjustmentSeconds,totalDurationSeconds,totalReadable,assessmentComplete,isAssessmentRequired,assessmentStatus',
+    `"'\t林, ""清扬""",'  =公式,'＠用户名,'－123,2025,2026-W01,2,3600,1 小时 0 分,-6000,−1 小时 40 分,-12000,100,-120,-2520,−42 分钟,false,true,未达标`,
+    `王同学,,wang,0021,2022,2026-W01,1,60,1 分钟,2400,'+40 分钟,1200,20,0,2460,41 分钟,false,false,免考`,
+    '陈同学,,chen,0022,2025,2026-W01,7,100800,28 小时 0 分,0,0 分钟,0,0,0,100800,28 小时 0 分,true,true,达标',
   ].join('\r\n'));
 });
 

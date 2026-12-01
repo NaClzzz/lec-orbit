@@ -3,6 +3,7 @@ import { expect, it, mock, spyOn } from 'bun:test';
 import { BadRequestException } from '@nestjs/common';
 import { DataSource, IsNull, Not } from 'typeorm';
 import { loadAppConfig } from '../src/config/env.config.js';
+import { PunchAssessmentWeekEntity } from '../src/modules/punch/entities/punch-assessment.entities.js';
 import { PunchAttendanceSessionEntity, PunchDurationAdjustmentEntity } from '../src/modules/punch/entities/punch-attendance.entities.js';
 import { PunchUserEntity } from '../src/modules/punch/entities/punch-core.entities.js';
 import { PunchAttendanceController } from '../src/modules/punch/punch-attendance.controller.js';
@@ -22,12 +23,14 @@ async function setup(affectsAssessment = true) {
     }
   }
   const ds = new MetadataDataSource({
-    type: 'postgres', entities: [PunchAttendanceSessionEntity, PunchDurationAdjustmentEntity, PunchUserEntity],
+    type: 'postgres', entities: [PunchAttendanceSessionEntity, PunchDurationAdjustmentEntity, PunchUserEntity, PunchAssessmentWeekEntity],
   });
   await ds.loadMetadata();
   const sessionRepo = ds.getRepository(PunchAttendanceSessionEntity);
   const adjustmentRepo = ds.getRepository(PunchDurationAdjustmentEntity);
   const userRepo = ds.getRepository(PunchUserEntity);
+  const assessmentWeekRepo = ds.getRepository(PunchAssessmentWeekEntity);
+  const findAssessmentWeek = spyOn(assessmentWeekRepo, 'findOne').mockResolvedValue(null);
   const sessions = sessionRepo.createQueryBuilder('s');
   const adjustments = adjustmentRepo.createQueryBuilder('a');
   spyOn(sessionRepo, 'createQueryBuilder').mockReturnValue(sessions);
@@ -60,12 +63,12 @@ async function setup(affectsAssessment = true) {
     ],
   }));
   const service = new PunchStatsAssessmentService(
-    sessionRepo, adjustmentRepo, userRepo, {} as never, {} as never, {} as never, {} as never,
+    sessionRepo, adjustmentRepo, userRepo, {} as never, assessmentWeekRepo, {} as never, {} as never,
     { getWeeklyTradeMinutesSummary } as never, {} as never, { getTeamWeekEntertainment } as never,
     loadAppConfig({ NODE_ENV: 'test' }),
   );
   const controller = new PunchStatsAssessmentController(service, {} as never);
-  return { service, controller, sessions, adjustments, findMembers, getTeamWeekEntertainment, getWeeklyTradeMinutesSummary };
+  return { service, controller, sessions, adjustments, userRepo, findMembers, findAssessmentWeek, getTeamWeekEntertainment, getWeeklyTradeMinutesSummary };
 }
 
 it('分别汇总历史周实际、调时和正负娱乐时长，按全队届别判定考核', async () => {
@@ -101,6 +104,24 @@ it('分别汇总历史周实际、调时和正负娱乐时长，按全队届别�
   const filtered = await controller.adminTeamWeeklyDurations(captain, weekKey, '2022');
   expect(filtered.items.map(({ userId }) => userId)).toEqual(['exempt']);
   expect(filtered.summary).toMatchObject({ memberCount: 1, qualifiedCount: 0, requiredCount: 0 });
+});
+
+it('历史周沿用已保存的必考届别，且应考人数不受新届成员影响', async () => {
+  const { service, userRepo, findMembers, findAssessmentWeek } = await setup();
+  const historicalWeekKey = '2025-06-30';
+  findAssessmentWeek.mockResolvedValue(Object.assign(new PunchAssessmentWeekEntity(), {
+    teamId: 'team', weekKey: historicalWeekKey, state: { requiredEnrollYears: [2023, 2024, 2025] },
+  }));
+  findMembers.mockResolvedValue([2023, 2023, 2024, 2025, 2026].map((enrollYear, index) => userRepo.create({
+    id: `member-${index}`, logtoUserId: `sso-member-${index}`, enrollYear,
+  })));
+
+  const result = await service.getAdminTeamWeeklyDurations('team', '2025-W27');
+
+  expect(findAssessmentWeek).toHaveBeenCalledWith({ where: { teamId: 'team', weekKey: historicalWeekKey } });
+  expect(result.items.filter((row) => row.enrollYear === 2023).map((row) => row.isAssessmentRequired)).toEqual([true, true]);
+  expect(result.items.find((row) => row.enrollYear === 2026)).toMatchObject({ isAssessmentRequired: false });
+  expect(result.summary).toMatchObject({ memberCount: 5, requiredCount: 4 });
 });
 
 it('交易关闭考核计入时仍返回交易分钟，娱乐时长仅取卡牌值', async () => {

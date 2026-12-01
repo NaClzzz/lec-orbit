@@ -891,7 +891,7 @@ function escapeCsvField(value: unknown): string {
 }
 
 export function buildAdminWeeklyDurationsCsv(data: AdminWeeklyDurationsResponse): string {
-  const header = 'displayName,realName,username,studentId,enrollYear,week,sessionsCount,recordedDurationSeconds,recordedReadable,entertainmentSeconds,entertainmentReadable,cardEntertainmentSeconds,tradeMinutes,manualAdjustmentSeconds,totalDurationSeconds,totalReadable,assessmentComplete';
+  const header = 'displayName,realName,username,studentId,enrollYear,week,sessionsCount,recordedDurationSeconds,recordedReadable,entertainmentSeconds,entertainmentReadable,cardEntertainmentSeconds,tradeMinutes,manualAdjustmentSeconds,totalDurationSeconds,totalReadable,assessmentComplete,isAssessmentRequired,assessmentStatus';
   const rows = data.items.map((item) => [
     escapeCsvField(item.displayName),
     escapeCsvField(item.realName),
@@ -910,6 +910,8 @@ export function buildAdminWeeklyDurationsCsv(data: AdminWeeklyDurationsResponse)
     item.totalDurationSeconds,
     escapeCsvField(item.totalDurationSeconds < 0 ? formatAdminAdjustment(item.totalDurationSeconds) : formatReadableDuration(item.totalDurationSeconds)),
     item.assessmentComplete,
+    item.isAssessmentRequired,
+    !item.isAssessmentRequired ? '免考' : item.assessmentComplete ? '达标' : '未达标',
   ].join(','));
   return [header, ...rows].join('\r\n');
 }

@@ -600,7 +600,7 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
       throw new BadRequestException('无效的周标识');
     }
 
-    const [activeMembers, records, adjustments, entertainment] = await Promise.all([
+    const [activeMembers, records, adjustments, entertainment, assessmentWeek] = await Promise.all([
       this.userRepo.find({
         where: { teamId, status: 'active', logtoUserId: Not(IsNull()) },
         select: { id: true, logtoUserId: true, displayName: true, realName: true, username: true, studentId: true, enrollYear: true },
@@ -621,10 +621,18 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
         .groupBy('a.userId')
         .getRawMany<{ userId: string; manualSeconds: string; adjustmentsCount: string }>(),
       this.loadWeeklyEntertainment(teamId, weekKey),
+      this.assessWeekRepo.findOne({ where: { teamId, weekKey } }),
     ]);
     const members = activeMembers.filter((member) => Boolean(member.logtoUserId));
+    const refYear = Number(week.slice(0, 4));
+    const savedYears = assessmentWeek?.state?.requiredEnrollYears;
+    const validSavedYears = Array.isArray(savedYears)
+      ? savedYears.filter((year): year is number => isValidEnrollmentYear(year, refYear))
+      : [];
     // 先取全队必考届别，筛选年级时保留该届的考核资格。
-    const requiredYears = assessmentEnrollYears(members.map((member) => member.enrollYear), [], Number(week.slice(0, 4)));
+    const requiredYears = validSavedYears.length > 0
+      ? [...new Set(validSavedYears)].sort((a, b) => a - b)
+      : assessmentEnrollYears(members.map((member) => member.enrollYear), [], refYear);
     const recordsByUser = new Map(records.map((row) => [row.userId, row]));
     const adjustmentsByUser = new Map(adjustments.map((row) => [row.userId, row]));
     const items = members
