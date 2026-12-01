@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.electron.json --noEmit && tsc -p tsconfig.json --noEmit",
     "test": "bun test --isolate test/",
     "test:e2e:invites": "node test/e2e/run-studio-invites.mjs",
+    "test:e2e:panels": "node test/e2e/run-studio-invites.mjs responsive-panels",
     "bundle:doc": "node scripts/bundle-lec-doc.mjs",
     "build:mac-wifi": "node scripts/build-mac-wifi-addon.mjs",
     "pack:dir": "bun run bundle:doc && bun run build:mac-wifi && bun run build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --dir",

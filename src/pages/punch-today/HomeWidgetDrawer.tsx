@@ -2,7 +2,8 @@
  * 首页小组件库 & 官方预设排版右侧抽屉：
  * 仅在编辑布局态打开，支持一键套用预设排版、向画布添加新小组件，并清晰标注必选核心组件。
  */
-import { useEffect, type JSX } from 'react';
+import { useEffect, useLayoutEffect, useRef, type JSX } from 'react';
+import { createPortal } from 'react-dom';
 import { Button, Tag } from '@lec-space/liquidglass';
 import { LayoutGrid, Lock, Plus, Sparkles, X } from 'lucide-react';
 import {
@@ -41,6 +42,20 @@ export function HomeWidgetDrawer({
 }: HomeWidgetDrawerProps): JSX.Element | null {
   const pushOverlay = useOrbitStore((s) => s.pushOverlay);
   const popOverlay = useOrbitStore((s) => s.popOverlay);
+  const panelRef = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open || !panelRef.current) return;
+    const trigger = document.activeElement;
+    const root = document.getElementById('root');
+    const wasInert = root?.inert ?? false;
+    if (root) root.inert = true;
+    panelRef.current.querySelector('button')?.focus({ preventScroll: true });
+    return () => {
+      if (root) root.inert = wasInert;
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, [open]);
 
   // 将 overlay 避让与 Esc 监听拆分为独立 Effect，防止父组件每秒计时传入新 onClose 导致伴随栏反复闪动与 IPC 风暴
   useEffect(() => {
@@ -60,14 +75,27 @@ export function HomeWidgetDrawer({
     };
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!open || typeof document === 'undefined') return null;
 
-  return (
+  // 伴随栏打开时主内容区有 layout containment，抽屉须相对整窗定位。
+  return createPortal(
     <div className={styles.drawerBackdrop} onMouseDown={onClose}>
       <aside
+        ref={panelRef}
         className={styles.drawerPanel}
         role="dialog"
+        aria-modal="true"
         aria-label="小组件库与预设排版"
+        onKeyDown={(e) => {
+          if (e.key !== 'Tab') return;
+          const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled');
+          const first = buttons[0];
+          const last = buttons[buttons.length - 1];
+          if (document.activeElement === (e.shiftKey ? first : last)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first)?.focus();
+          }
+        }}
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className={styles.drawerHeader}>
@@ -146,6 +174,7 @@ export function HomeWidgetDrawer({
           </section>
         </div>
       </aside>
-    </div>
+    </div>,
+    document.body,
   );
 }

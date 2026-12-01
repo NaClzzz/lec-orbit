@@ -1,5 +1,5 @@
 /** 队长专属：工作室周边 Wi-Fi 环境指纹（BSSID + RSSI）采集、合并与阈值管理卡片。 */
-import { useCallback, useEffect, useMemo, useState, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import {
   Button,
   Card,
@@ -39,6 +39,7 @@ export function WifiFingerprintCard(): JSX.Element {
   const [scanned, setScanned] = useState<ScannedWifiNetwork[]>([]);
   const [selectedBssids, setSelectedBssids] = useState<Set<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
+  const savePending = useRef(false);
   const [showSavedAnchors, setShowSavedAnchors] = useState(false);
 
   const loadConfig = useCallback(async () => {
@@ -82,6 +83,8 @@ export function WifiFingerprintCard(): JSX.Element {
     successTitle: string,
     successDesc?: string,
   ) => {
+    if (savePending.current) return false;
+    savePending.current = true;
     setSaving(true);
     try {
       const updated = await punchApi.updateWifiFingerprintConfig(next);
@@ -101,6 +104,7 @@ export function WifiFingerprintCard(): JSX.Element {
       });
       return false;
     } finally {
+      savePending.current = false;
       setSaving(false);
     }
   };
@@ -307,9 +311,9 @@ export function WifiFingerprintCard(): JSX.Element {
                 value={String(Math.min(3, Math.max(1, config.minMatchCount)))}
                 onValueChange={(v) => void handleThresholdChange({ minMatchCount: Number(v) })}
                 items={[
-                  { value: '1', label: '1 个' },
-                  { value: '2', label: '2 个（推荐）' },
-                  { value: '3', label: '3 个' },
+                  { value: '1', label: '1 个', disabled: saving },
+                  { value: '2', label: '2 个（推荐）', disabled: saving },
+                  { value: '3', label: '3 个', disabled: saving },
                 ]}
               />
             </div>
@@ -329,9 +333,9 @@ export function WifiFingerprintCard(): JSX.Element {
                 }
                 onValueChange={(v) => void handleThresholdChange({ minRssi: Number(v) })}
                 items={[
-                  { value: '-75', label: '严格 -75dBm' },
-                  { value: '-82', label: '标准 -82dBm' },
-                  { value: '-88', label: '宽松 -88dBm' },
+                  { value: '-75', label: '严格 -75dBm', disabled: saving },
+                  { value: '-82', label: '标准 -82dBm', disabled: saving },
+                  { value: '-88', label: '宽松 -88dBm', disabled: saving },
                 ]}
               />
             </div>
