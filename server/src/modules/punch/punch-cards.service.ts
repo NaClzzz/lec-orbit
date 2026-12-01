@@ -940,7 +940,8 @@ export class PunchCardsService {
       ? (this.usersService.resolveMemberKey(input.secondTargetId.trim()) ?? input.secondTargetId.trim())
       : undefined;
 
-    const reqHash = cardActionHash({
+    const conversionLabel = input.action === 'fuse' ? '融卡' : input.action === 'split' ? '拆卡' : undefined;
+    const hashInput = {
       action: input.action,
       cardId: input.cardId,
       secondCardId: input.secondCardId,
@@ -949,13 +950,18 @@ export class PunchCardsService {
       secondTargetId: resolvedSecondTargetId,
       copyCardId: input.copyCardId,
       count: input.count,
-    });
+    };
+    // 以公开编号统一融拆材料的两种写法，同时保留已归档的公开编号摘要。
+    const reqHash = cardActionHash(conversionLabel ? {
+      ...hashInput,
+      cardId: internalCardId && toPublicCardId(internalCardId),
+      secondCardId: internalSecondCardId && toPublicCardId(internalSecondCardId),
+    } : hashInput);
 
     const economyUserId = user.ssoSub || user.userId;
     const drawBalance = input.action === 'draw'
       ? (await this.economyLedger.getWalletSummary(economyUserId)).coinBalance
       : undefined;
-    const conversionLabel = input.action === 'fuse' ? '融卡' : input.action === 'split' ? '拆卡' : undefined;
     const random = conversionLabel
       ? () => randomInt(0x1_0000_0000) / 0x1_0000_0000
       : seededCardRandom(
@@ -979,7 +985,7 @@ export class PunchCardsService {
           where: { teamId: user.teamId, receiptKey },
         });
         if (receipt) {
-          if (receipt.hash !== reqHash) {
+          if (receipt.hash !== reqHash && (!conversionLabel || receipt.hash !== cardActionHash(hashInput))) {
             throw new ConflictException('同一操作编号不能用于不同请求');
           }
           return { receipt };

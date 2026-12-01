@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { expect, spyOn, test } from 'bun:test';
 import { DataSource } from 'typeorm';
 import { getShanghaiWeekKey } from '../src/common/utils/week-key.js';
@@ -96,8 +96,24 @@ test.skipIf(!dsn)('融卡回执隔离账号和团队，付费按事务余额结�
     expect(await receipts.countBy({ actorId: actor.userId })).toBe(1);
     expect(await controller.actionStatus(actor, receipt.requestKey, input.conversionScope))
       .toMatchObject({ result: winner.value.result });
-    const replay = await controller.performAction(actor, { ...input, requestKey: receipt.requestKey });
+    const replay = await controller.performAction(actor, {
+      ...input, cardId: 'n-shield', requestKey: receipt.requestKey,
+    });
     expect(replay.result).toEqual(winner.value.result);
+    await expect(controller.performAction(actor, {
+      ...input, secondCardId: 'n-shield', requestKey: receipt.requestKey,
+    })).resolves.toMatchObject({ result: winner.value.result });
+    await expect(controller.performAction(actor, {
+      ...input, secondCardId: 'n-acceleration', requestKey: receipt.requestKey,
+    })).rejects.toMatchObject({ status: 409 });
+    const legacyHash = createHash('sha256').update(JSON.stringify({
+      action: 'fuse', cardId: 'n-shield', targetId: null, secondTargetId: null,
+      secondCardId: cardId, boost: true,
+    })).digest('hex');
+    await receipts.update(receipt.id, { hash: legacyHash });
+    await expect(controller.performAction(actor, {
+      ...input, cardId: 'n-shield', requestKey: receipt.requestKey,
+    })).resolves.toMatchObject({ result: winner.value.result });
     expect(replay.state.collection.find((card) => card.id === cardId)?.quantity)
       .toBe(winner.value.state.collection.find((card) => card.id === cardId)?.quantity);
     expect(await db.getRepository(EconomyLedgerEntryEntity).countBy({

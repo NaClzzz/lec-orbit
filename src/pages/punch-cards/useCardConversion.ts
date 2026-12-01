@@ -43,17 +43,27 @@ export function getCardConversionScope(auth: AuthState, game: CardGameView | nul
   return auth.authenticated && viewer && viewer.subject === auth.profile?.subject ? viewer.scope : undefined;
 }
 
+function readStoredJson(storage: Storage, key: string): unknown {
+  const raw = storage.getItem(key);
+  if (raw === null) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    storage.removeItem(key);
+    return undefined;
+  }
+}
+
 function loadPending(storageKey: string): PendingRecord | null {
-  const stored = localStorage.getItem(storageKey);
-  if (stored) {
-    const decoded = recordSchema.safeParse(JSON.parse(stored));
+  const stored = readStoredJson(localStorage, storageKey);
+  if (stored !== undefined) {
+    const decoded = recordSchema.safeParse(stored);
     return decoded.success ? decoded.data : null;
   }
 
   // Migrate requests saved by the previous version when the original window is still open.
-  const previous = sessionStorage.getItem(storageKey);
-  if (!previous) return null;
-  const decoded = requestSchema.safeParse(JSON.parse(previous));
+  const decoded = requestSchema.safeParse(readStoredJson(sessionStorage, storageKey));
   if (!decoded.success) return null;
   const record = { request: decoded.data, expiresAt: Date.now() + RETRY_WINDOW_MS };
   localStorage.setItem(storageKey, JSON.stringify(record));
@@ -84,7 +94,7 @@ export function useCardConversion(
     update(session, { pending: null, missing: false });
   }, [update]);
 
-  const run = useCallback(async (session: RecoverySession, task: () => Promise<void>) => {
+  const run = useCallback(async (session: RecoverySession, task: () => Promise<unknown>) => {
     if (session.inFlight || !isCurrent(session)) return;
     session.inFlight = true;
     update(session, { busy: true, error: '' });
@@ -116,11 +126,12 @@ export function useCardConversion(
       if (!isCurrent(session)) return;
       if (err instanceof PunchApiError && err.status === 404) {
         update(session, { missing: true });
-        return;
+        return false;
       }
       throw err;
     }
     finish(session, response);
+    return true;
   }, [finish, isCurrent, update]);
 
   useEffect(() => {
@@ -160,9 +171,9 @@ export function useCardConversion(
         clear(session);
         throw err;
       }
-      await lookup(session, request);
-      if (isCurrent(session) && isRetry && err instanceof PunchApiError && status === 400) {
-        update(session, { error: err.message });
+      const found = await lookup(session, request);
+      if (found === false && isCurrent(session)) {
+        update(session, { error: err instanceof Error ? err.message : '暂时无法确认融拆结果。' });
       }
       return;
     }
@@ -201,6 +212,12 @@ export function useCardConversion(
     void run(session, async () => clear(session));
   }
 
+  function clearError() {
+    if (recovery?.ready && !pending && recovery.error) {
+      update(recovery.session, { error: '' });
+    }
+  }
+
   return {
     pending: pending?.request,
     expired: Boolean(pending && pending.expiresAt <= Date.now()),
@@ -208,6 +225,6 @@ export function useCardConversion(
     busy: recovery?.busy ?? false,
     missing: recovery?.missing ?? false,
     error: recovery?.error ?? '',
-    check, submit, retry, abandon,
+    check, submit, retry, abandon, clearError,
   };
 }

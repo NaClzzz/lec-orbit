@@ -7,7 +7,7 @@ app.whenReady().then(async () => {
   const js = code => win.webContents.executeJavaScript(code);
   async function wait(condition) {
     for (let attempt = 0; attempt < 100; attempt += 1) {
-      if (await js(condition)) return;
+      if (await js(`Boolean(${condition})`)) return;
       await delay(25);
     }
     throw new Error(`融拆卡状态未就绪: ${condition}`);
@@ -96,7 +96,78 @@ app.whenReady().then(async () => {
   await wait('cardConversion.settled.length === 3 && !cardConversion.recovery.busy');
   assert.equal(await js("cardConversion.readPending('dora')"), null);
 
-  console.log('PASS Electron card conversion: lost response, account switch, expired recovery');
+  await js("cardConversion.corruptPending('corrupt'); cardConversion.switchAccount('corrupt')");
+  await wait("cardConversion.scope === 'corrupt' && cardConversion.recovery.ready");
+  assert.equal(await js("cardConversion.hasPendingData('corrupt')"), false);
+  assert.equal(await js('cardConversion.requests.length'), 7);
+  await js("cardConversion.blockPendingRead('blocked'); cardConversion.switchAccount('blocked')");
+  await wait("cardConversion.scope === 'blocked' && cardConversion.recovery.error.includes('无法读取')");
+  await js('cardConversion.recovery.clearError()');
+  assert.equal(await js('cardConversion.recovery.ready'), false);
+  assert.match(await js('cardConversion.recovery.error'), /无法读取/);
+  await js("cardConversion.restoreStorage(); cardConversion.switchAccount('feedback')");
+  await wait("cardConversion.scope === 'feedback' && cardConversion.recovery.ready");
+
+  await js(submit);
+  for (const [index, status, message] of [[7, 503, '服务暂不可用'], [9, 408, '请求超时']]) {
+    await wait(`cardConversion.requests.length === ${index + 1}`);
+    await js(`cardConversion.reject(${index}, ${status}, ${JSON.stringify(message)})`);
+    await wait(`cardConversion.requests.length === ${index + 2}`);
+    await js(`cardConversion.reject(${index + 1}, 404)`);
+    await wait('cardConversion.recovery.missing && !cardConversion.recovery.busy');
+    assert.equal(await js('cardConversion.recovery.error'), message);
+    assert.ok(await js("cardConversion.readPending('feedback')"));
+    await js('cardConversion.recovery.retry()');
+  }
+  await wait('cardConversion.requests.length === 12');
+  await js("cardConversion.reject(11, 400, '并发请求期间的错误')");
+  await wait('cardConversion.requests.length === 13');
+  await js("cardConversion.resolve(12, '回查找回回执')");
+  await wait('cardConversion.settled.length === 4 && !cardConversion.recovery.busy');
+  assert.equal(await js('cardConversion.recovery.error'), '');
+  assert.equal(await js("cardConversion.readPending('feedback')"), null);
+
+  await js(`cardConversion.mountWorkshop();
+    window.workshopButton = (label, exact = true) => [...document.querySelectorAll('button')]
+      .find(button => exact ? button.textContent.trim() === label : button.textContent.includes(label));
+    void 0;`);
+  await wait("workshopButton('第一张卡', false)");
+  await js("workshopButton('第一张卡', false).click()");
+  await wait("workshopButton('拆卡')");
+  await js("workshopButton('拆卡').click()");
+  await wait("workshopButton('确认拆卡')");
+  await js("workshopButton('确认拆卡').click()");
+  await wait('cardConversion.requests.length === 14');
+  await js("cardConversion.reject(13, 400, '第一张卡拆卡失败')");
+  await wait("document.querySelector('dialog[open]')?.textContent.includes('第一张卡拆卡失败')");
+  await js("workshopButton('使用卡牌').click();");
+  await wait("workshopButton('发动卡牌')");
+  await js("workshopButton('拆卡').click()");
+  await wait("workshopButton('确认拆卡')");
+  assert.equal(await js("document.body.textContent.includes('第一张卡拆卡失败')"), false);
+
+  await js("workshopButton('确认拆卡').click()");
+  await wait('cardConversion.requests.length === 15');
+  await js("cardConversion.reject(14, 400, '关闭后不应显示的报错')");
+  await wait("document.querySelector('dialog[open]')?.textContent.includes('关闭后不应显示的报错')");
+  await js("workshopButton('关闭').click()");
+  await wait("!document.querySelector('dialog[open]')");
+  assert.equal(await js("document.body.textContent.includes('关闭后不应显示的报错')"), false);
+  await js("workshopButton('第二张卡', false).click()");
+  await wait("workshopButton('发动卡牌')");
+  await js("workshopButton('发动卡牌').click()");
+  await wait('cardConversion.requests.length === 16');
+  assert.equal(await js("workshopButton('关闭').disabled"), true);
+  assert.equal(await js("Boolean(document.querySelector('dialog[open] header button'))"), false);
+  await js("workshopButton('关闭').click()");
+  assert.equal(await js("Boolean(document.querySelector('dialog[open]'))"), true);
+  await js("cardConversion.reject(15, 400)");
+  await wait("!workshopButton('关闭').disabled");
+  await js("workshopButton('拆卡').click()");
+  await wait("workshopButton('确认拆卡')");
+  assert.equal(await js("document.querySelector('dialog[open]').textContent.includes('关闭后不应显示的报错')"), false);
+
+  console.log('PASS Electron card conversion: receipts, account isolation, expiry, storage recovery, error feedback and dialog');
   app.exit(0);
 }).catch(error => {
   console.error(error);

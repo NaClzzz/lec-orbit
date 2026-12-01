@@ -246,12 +246,19 @@ export function PunchCardsPage(): JSX.Element {
   };
 
   const openCardModal = (card: CardCollectionItem) => {
+    conversion.clearError();
     setSelectedCardId(card.id);
     setActionMode(card.usable !== false ? 'use' : 'gift');
     setTargetId('');
     setSecondTargetId('');
     setCopyCardId('');
     conversion.check();
+  };
+
+  const closeCardModal = () => {
+    if (busyAction) return;
+    conversion.clearError();
+    setSelectedCardId(null);
   };
 
   const isCopyCardUse = actionMode === 'use' && Boolean(selectedCard?.requiresCopyCard);
@@ -416,7 +423,7 @@ export function PunchCardsPage(): JSX.Element {
 
       {error && <Message tone="error">{error}</Message>}
       {!selectedCard && pendingRecovery && <Card>{pendingRecovery}</Card>}
-      {!selectedCard && !conversion.pending && conversion.error && (
+      {!selectedCard && !conversion.ready && conversion.error && (
         <Message tone="error">{conversion.error}</Message>
       )}
 
@@ -659,7 +666,8 @@ export function PunchCardsPage(): JSX.Element {
       {/* 卡牌详情与背包操作 */}
       <OrbitDialog
         open={Boolean(selectedCard)}
-        onOpenChange={(open) => !open && !busyAction && setSelectedCardId(null)}
+        onOpenChange={(open) => { if (!open) closeCardModal(); }}
+        dismissible={!busyAction}
         size="regular"
         title={selectedCard ? `${selectedCard.name ?? selectedCard.id} · ${RARITY_LABEL[selectedCard.rarity]}` : '卡牌详情'}
         description={selectedCard?.type ? `类型：${selectedCard.type} · 当前持有 ×${selectedCard.quantity}` : undefined}
@@ -689,7 +697,8 @@ export function PunchCardsPage(): JSX.Element {
                 <SegmentedControl
                   value={actionMode}
                   onValueChange={(v) => {
-                    if (busyAction) return;
+                    if (busyAction || v === actionMode) return;
+                    conversion.clearError();
                     setActionMode(v as typeof actionMode);
                     setTargetId('');
                     setSecondTargetId('');
@@ -716,7 +725,7 @@ export function PunchCardsPage(): JSX.Element {
                     starved={Boolean(game.statuses.starvedUntil && Date.parse(game.statuses.starvedUntil) > Date.now())}
                     busy={Boolean(busyAction)}
                     error={conversion.error}
-                    onClose={() => setSelectedCardId(null)}
+                    onClose={closeCardModal}
                     onSubmit={conversion.submit}
                   />
                 )}
@@ -777,7 +786,7 @@ export function PunchCardsPage(): JSX.Element {
 
                 {!conversionMode && (
                   <div className={styles.detailFooter}>
-                    <Button variant="glass" size="small" onClick={() => setSelectedCardId(null)}>
+                    <Button variant="glass" size="small" disabled={Boolean(busyAction)} onClick={closeCardModal}>
                       关闭
                     </Button>
                     <Button

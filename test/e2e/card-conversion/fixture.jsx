@@ -1,7 +1,11 @@
 import React, { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ConfigProvider, zhCN } from '@lec-space/liquidglass';
+import '@lec-space/liquidglass/styles.css';
+import '../../../src/styles/global.css';
 import { PunchApiError, punchApi } from '../../../src/services/punchApi';
 import { useOrbitStore } from '../../../src/stores/useOrbitStore';
+import { PunchCardsPage } from '../../../src/pages/punch-cards';
 import { getCardConversionScope, useCardConversion } from '../../../src/pages/punch-cards/useCardConversion';
 
 const recordKey = scope => `orbit:punch:card-conversion:${scope}`;
@@ -14,17 +18,51 @@ const fixture = window.cardConversion = {
   seedPending(scope, record) {
     localStorage.setItem(recordKey(scope), JSON.stringify(record));
   },
-  switchAccount(subject) {
+  corruptPending(scope) {
+    for (const storage of [localStorage, sessionStorage]) storage.setItem(recordKey(scope), '{"request":');
+  },
+  hasPendingData(scope) {
+    return [localStorage, sessionStorage].some(storage => storage.getItem(recordKey(scope)) !== null);
+  },
+  blockPendingRead(scope) {
+    const getItem = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      if (key === recordKey(scope)) throw new DOMException('Storage unavailable', 'SecurityError');
+      return getItem.call(this, key);
+    };
+    fixture.restoreStorage = () => { Storage.prototype.getItem = getItem; };
+  },
+  switchAccount(subject, game) {
     useOrbitStore.setState({
       auth: { authenticated: true, profile: { subject }, isStudioMember: true, isAdmin: false },
-      cardGame: { conversionViewer: { subject, scope: subject } },
+      cardGame: { ...game, conversionViewer: { subject, scope: subject } },
     });
   },
   resolve(index, message) {
     responses[index].resolve({ result: { message } });
   },
-  reject(index, status) {
-    responses[index].reject(new PunchApiError(status === 404 ? '暂无回执' : '网络断开', status));
+  reject(index, status, message = status === 404 ? '暂无回执' : '网络断开') {
+    responses[index].reject(new PunchApiError(message, status));
+  },
+  mountWorkshop() {
+    fixture.switchAccount('workshop', {
+      week: '2026-12-01',
+      points: { balance: 12, earned: 12, spent: 0, rule: 'unified-coin-v2' },
+      freeRemaining: 2,
+      giftDraws: 0,
+      pity: { srRemaining: 30, ssrRemaining: 70 },
+      statuses: {},
+      players: [],
+      events: [],
+      collection: ['第一张卡', '第二张卡'].map((name, index) => ({
+        id: `r-${index}`, name, rarity: 'R', quantity: 1, unlocked: true, usable: true,
+      })),
+      conversionRules: {
+        fuse: {},
+        split: { R: { outputRarity: 'N', baseRate: 85, boostedRate: 95, boostCost: 3 } },
+      },
+    });
+    root.render(<ConfigProvider locale={zhCN} theme="light"><PunchCardsPage /></ConfigProvider>);
   },
 };
 const responses = [];
@@ -36,6 +74,7 @@ function deferRequest(request) {
 
 punchApi.performCardAction = input => deferRequest({ method: 'POST', scope: input.conversionScope, input });
 punchApi.getCardActionStatus = (requestKey, scope) => deferRequest({ method: 'GET', scope, requestKey });
+punchApi.fetchCardArtUrl = async () => null;
 
 function onSettled(response) {
   fixture.settled.push(response.result.message);
@@ -52,4 +91,5 @@ function RecoveryProbe() {
 }
 
 fixture.switchAccount('alice');
-createRoot(document.querySelector('#root')).render(<RecoveryProbe />);
+const root = createRoot(document.querySelector('#root'));
+root.render(<RecoveryProbe />);
