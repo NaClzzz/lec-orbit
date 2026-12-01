@@ -1,7 +1,7 @@
 /** 工作室产品导航页：聚合日常协作、研发部署与管理后台全部入口，支持搜索、分类筛选、内嵌直达与一键复制链接。 */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type MouseEvent } from 'react';
 import { Button, Empty, Input, SegmentedControl, Tag } from '@lec-space/liquidglass';
-import { BookOpen, Check, Clock3, Copy, ExternalLink, Search } from '@lec-space/icons';
+import { Check, Clock3, Copy, ExternalLink, Search } from '@lec-space/icons';
 import {
   ArrowUpRight,
   Code2,
@@ -9,10 +9,7 @@ import {
   GitBranch,
   Globe,
   HardDrive,
-  KeyRound,
-  Layers,
   Palette,
-  Rocket,
   ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -45,7 +42,10 @@ function renderProductIcon(icon: ProductIconKey): { node: JSX.Element; isBrandIm
     case 'website':
       return { node: <Globe size={20} /> };
     case 'doc':
-      return { node: <BookOpen size={20} /> };
+      return {
+        node: <img src="./doc-icon.png" alt="" className={styles.brandImg} />,
+        isBrandImg: true,
+      };
     case 'oj':
       return { node: <Code2 size={20} /> };
     case 'drive':
@@ -53,17 +53,26 @@ function renderProductIcon(icon: ProductIconKey): { node: JSX.Element; isBrandIm
     case 'punch':
       return { node: <Clock3 size={20} /> };
     case 'devtron':
-      return { node: <Rocket size={20} /> };
+      return {
+        node: <img src="./devtron-icon.png" alt="" className={styles.brandImg} />,
+        isBrandImg: true,
+      };
     case 'github':
       return { node: <GitBranch size={20} /> };
     case 'liquidglass':
-      return { node: <Layers size={20} /> };
+      return {
+        node: <img src="./ui-icon.png" alt="" className={styles.brandImg} />,
+        isBrandImg: true,
+      };
     case 'icons':
       return { node: <Palette size={20} /> };
     case 'hub-docs':
       return { node: <Gamepad2 size={20} /> };
     case 'logto':
-      return { node: <KeyRound size={20} /> };
+      return {
+        node: <img src="./sso-icon.png" alt="" className={styles.brandImg} />,
+        isBrandImg: true,
+      };
     case 'logto-admin':
       return { node: <ShieldCheck size={20} /> };
     case 'punch-admin':

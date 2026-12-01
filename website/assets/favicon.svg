@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <style>
+    .bg-start { stop-color: #F2F7FC; }
+    .bg-end { stop-color: #CCDFEF; }
+    .arc { fill: #1A5E9A; }
+    .star { fill: #428BCD; }
+    @media (prefers-color-scheme: dark) {
+      .bg-start { stop-color: #162E48; }
+      .bg-end { stop-color: #0E1F33; }
+      .arc { fill: #DCEEFF; }
+      .star { fill: #82C7FF; }
+    }
+  </style>
+  <defs>
+    <linearGradient id="orbit-bg" x1="512" y1="0" x2="512" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0" class="bg-start"/>
+      <stop offset="1" class="bg-end"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="228" fill="url(#orbit-bg)"/>
+  <rect x="3" y="3" width="1018" height="1018" rx="225" stroke="#1A5E9A" stroke-opacity="0.12" stroke-width="6"/>
+  <g class="arc"><path d="M671 285 C613 282 533 304 444 351 C299 427 187 537 171 628 C153 725 243 785 370 773 C521 760 690 654 793 527 C833 477 856 429 859 397 C859 388 853 389 849 395 C810 454 756 512 689 565 C573 656 434 715 325 714 C258 713 229 688 236 649 C250 579 346 480 467 413 C531 377 599 350 659 343 C688 340 698 286 671 285Z"/></g>
+  <g class="star"><circle cx="778" cy="304" r="63"/></g>
+</svg>
