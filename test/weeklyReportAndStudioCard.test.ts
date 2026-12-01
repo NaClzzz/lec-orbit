@@ -115,5 +115,8 @@ describe('周报客户端契约与工作室名片横向滚动回归', () => {
 
     expect(tsx).toContain('function MemberSocialStrip');
     expect(tsx).toContain('<MemberSocialStrip>');
+    expect(tsx).toContain('(e.buttons & 1) === 0');
+    expect(tsx).toContain("window.addEventListener('pointerup', onWindowRelease, true)");
+    expect(tsx).toContain("window.removeEventListener('pointerup', onWindowRelease, true)");
   });
 });

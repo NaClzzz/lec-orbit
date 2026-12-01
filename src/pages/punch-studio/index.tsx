@@ -82,6 +82,42 @@ function MemberSocialStrip({ children }: { children: ReactNode }): JSX.Element {
     dragging: boolean;
   } | null>(null);
   const suppressClickRef = useRef(false);
+  const cleanupListenersRef = useRef<(() => void) | null>(null);
+
+  const finishDrag = (pointerId?: number) => {
+    const state = dragRef.current;
+    if (!state) return;
+    if (pointerId !== undefined && state.pointerId !== pointerId) return;
+    const el = stripRef.current;
+    const wasDragging = state.dragging;
+    const capturedPointerId = state.pointerId;
+    dragRef.current = null;
+    cleanupListenersRef.current?.();
+    cleanupListenersRef.current = null;
+    if (wasDragging) {
+      if (el) {
+        try {
+          if (el.hasPointerCapture(capturedPointerId)) {
+            el.releasePointerCapture(capturedPointerId);
+          }
+        } catch {
+          // 忽略已释放的指针捕获
+        }
+      }
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 0);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      cleanupListenersRef.current?.();
+      cleanupListenersRef.current = null;
+      dragRef.current = null;
+      suppressClickRef.current = false;
+    };
+  }, []);
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerType !== 'mouse' || e.button !== 0) return;
@@ -90,11 +126,22 @@ function MemberSocialStrip({ children }: { children: ReactNode }): JSX.Element {
     // 若点击落在原生滚动条轨道/滑块区域，交由浏览器原生拖动，避免反向抢占
     const rect = el.getBoundingClientRect();
     if (e.clientY - rect.top > el.clientHeight || e.clientX - rect.left > el.clientWidth) return;
+    cleanupListenersRef.current?.();
     dragRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
       startScrollLeft: el.scrollLeft,
       dragging: false,
+    };
+    const onWindowRelease = (ev: PointerEvent) => finishDrag(ev.pointerId);
+    const onWindowBlur = () => finishDrag();
+    window.addEventListener('pointerup', onWindowRelease, true);
+    window.addEventListener('pointercancel', onWindowRelease, true);
+    window.addEventListener('blur', onWindowBlur);
+    cleanupListenersRef.current = () => {
+      window.removeEventListener('pointerup', onWindowRelease, true);
+      window.removeEventListener('pointercancel', onWindowRelease, true);
+      window.removeEventListener('blur', onWindowBlur);
     };
   };
 
@@ -102,6 +149,11 @@ function MemberSocialStrip({ children }: { children: ReactNode }): JSX.Element {
     const state = dragRef.current;
     const el = stripRef.current;
     if (!state || !el || state.pointerId !== e.pointerId) return;
+    // 若鼠标已在标签栏或窗口外松开左键，立即清理残留拖动状态，避免回移误触发横滚或吞掉点击
+    if ((e.buttons & 1) === 0) {
+      finishDrag(e.pointerId);
+      return;
+    }
     const dx = e.clientX - state.startX;
     if (!state.dragging && Math.abs(dx) > 4) {
       state.dragging = true;
@@ -118,26 +170,7 @@ function MemberSocialStrip({ children }: { children: ReactNode }): JSX.Element {
   };
 
   const endDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const state = dragRef.current;
-    const el = stripRef.current;
-    if (!state || state.pointerId !== e.pointerId) return;
-    const wasDragging = state.dragging;
-    const capturedPointerId = state.pointerId;
-    dragRef.current = null;
-    if (wasDragging) {
-      if (el) {
-        try {
-          if (el.hasPointerCapture(capturedPointerId)) {
-            el.releasePointerCapture(capturedPointerId);
-          }
-        } catch {
-          // 忽略已释放的指针捕获
-        }
-      }
-      window.setTimeout(() => {
-        suppressClickRef.current = false;
-      }, 0);
-    }
+    finishDrag(e.pointerId);
   };
 
   return (
