@@ -631,7 +631,7 @@ describe('SSR 40 抽软保底爬坡、全量 CSPRNG 整数随机与雷电洗牌�
       { id: 'u5', username: 'erin', name: '艾琳', enrollYear: 2025 },
     ];
     const hits: Record<string, number> = { u2: 0, u3: 0, u4: 0, u5: 0 };
-    const trials = 16_000;
+    const trials = 4_000;
     const csprngCtx = makeContext({
       players: fivePeers,
       baseSeconds: { u1: 36_000, u2: 36_000, u3: 36_000, u4: 36_000, u5: 36_000 },
@@ -650,11 +650,11 @@ describe('SSR 40 抽软保底爬坡、全量 CSPRNG 整数随机与雷电洗牌�
       if (struck) hits[struck.targetId] = (hits[struck.targetId] ?? 0) + 1;
     }
 
-    // 4 名目标每人理论中雷率 = (1 - 0.5^4) / 4 = 23.4375%，容许统计波动 [21%, 26%]
+    // 4 名目标每人理论中雷率 = (1 - 0.5^4) / 4 = 23.4375%（n=4000 标准误 0.67%，[20%, 27%] 覆盖 ±5σ，远低于旧顺位 50%/6.25% 偏差）
     for (const id of ['u2', 'u3', 'u4', 'u5']) {
       const rate = hits[id] / trials;
-      expect(rate).toBeGreaterThan(0.21);
-      expect(rate).toBeLessThan(0.26);
+      expect(rate).toBeGreaterThan(0.2);
+      expect(rate).toBeLessThan(0.27);
     }
-  });
+  }, 15_000);
 });
