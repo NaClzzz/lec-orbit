@@ -119,6 +119,27 @@ it('enrichAttendanceExportCsv 兼容旧服务端纯 userId 导出并在新版服
   expect(enrichAttendanceExportCsv(modernCsv, members)).toBe(enriched);
 });
 
+it('enrichAttendanceExportCsv 转义公式变体，兼容 CRLF 并留空缺失成员字段', () => {
+  const members = [
+    { id: 'u1', displayName: '\n换行', realName: '  =HYPERLINK("about:blank")', username: '＝公式', studentId: '＋123', enrollYear: 2024 },
+    { id: 'u2', displayName: '＠开头', realName: null, username: '－开头', studentId: null, enrollYear: 2024 },
+  ];
+  const legacyCsv = [
+    'id,userId,weekKey,status,durationSeconds,checkInAt,checkOutAt,isMarked',
+    'r1,u1,2026-11-30,completed,3600,2026-11-30T01:00:00Z,2026-11-30T02:00:00Z,false',
+    'r2,u2,2026-11-30,active,0,2026-11-30T02:00:00Z,,false',
+    'r3,missing,2026-11-30,active,0,2026-11-30T02:00:00Z,,false',
+    '',
+  ].join('\r\n');
+
+  expect(enrichAttendanceExportCsv(legacyCsv, members)).toBe([
+    'id,userId,displayName,realName,username,studentId,enrollYear,weekKey,status,durationSeconds,checkInAt,checkOutAt,isMarked',
+    `r1,u1,"'\n换行","'  =HYPERLINK(""about:blank"")",'＝公式,'＋123,2024,2026-11-30,completed,3600,2026-11-30T01:00:00Z,2026-11-30T02:00:00Z,false`,
+    `r2,u2,'＠开头,,'－开头,,2024,2026-11-30,active,0,2026-11-30T02:00:00Z,,false`,
+    'r3,missing,,,,,,2026-11-30,active,0,2026-11-30T02:00:00Z,,false',
+  ].join('\n'));
+});
+
 it('白名单读取成员和只读状态，更新只提交该成员的 enabled 字段', async () => {
   response = { readOnly: true, items: [{ id: 'test/a+b', displayName: '林岚', username: 'lan', status: 'test', enabled: true }] };
   expect(await punchApi.fetchAdminNetworkAllowlist()).toEqual(response as object);

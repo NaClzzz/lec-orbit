@@ -3,7 +3,7 @@ import { useCallback, useRef, useState } from 'react';
 import { Button, Input, Message, SegmentedControl, Select, Tag, TextArea } from '@lec-space/liquidglass';
 import { enrichAttendanceExportCsv, formatMemberDisplayName, formatReadableDuration, getCurrentPunchIsoWeek, needsAttendanceCsvMemberEnrichment, type AdminAdjustDurationInput, type AdminAttendanceRecord, type AdminMemberItem } from '@shared/punch';
 import { MemberCombobox } from '@/components/MemberCombobox';
-import { punchApi } from '@/services/punchApi';
+import { punchApi, PunchApiError } from '@/services/punchApi';
 import { notifyToast } from '@/services/orbitToast';
 import {
   AdminConfirm, AdminEmpty, AdminQueryState, AdminWeekPicker,
@@ -33,7 +33,9 @@ export function AttendanceAdminPanel() {
   const [exportWeek, setExportWeek] = useState(getCurrentPunchIsoWeek);
   const exporting = useAdminAction();
   const membersRef = useRef<AdminMemberItem[] | undefined>(members.data);
-  membersRef.current = members.data;
+  if (members.data !== undefined) {
+    membersRef.current = members.data;
+  }
   const options = (members.data ?? []).map((member) => ({
     id: member.id,
     status: member.status,
@@ -53,10 +55,14 @@ export function AttendanceAdminPanel() {
       if (!memberList) {
         try {
           memberList = await punchApi.fetchAdminMembers();
-          membersRef.current = memberList;
-        } catch {
+        } catch (err) {
+          if (err instanceof PunchApiError && (err.status === 401 || err.status === 403)) {
+            throw err;
+          }
           throw new Error('成员名单尚未加载成功，无法补齐姓名列，请重试后再导出。');
         }
+        membersRef.current = memberList;
+        members.reload();
       }
       enriched = enrichAttendanceExportCsv(content, memberList);
     }

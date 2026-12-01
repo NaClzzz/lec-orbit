@@ -806,7 +806,9 @@ export function formatMemberDisplayName(member: {
 function escapeCsvField(value: unknown): string {
   if (value === null || value === undefined) return '';
   let text = String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (/^[\t\r\n]|^\s*[=+\-@＝＋－＠]/u.test(text)) {
+    text = `'${text}`;
+  }
   if (/[",\r\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
   return text;
 }
@@ -852,6 +854,7 @@ export function enrichAttendanceExportCsv(
   for (let i = 1; i < lines.length; i += 1) {
     const line = lines[i]!;
     if (!line.trim()) continue;
+    // 仅用于旧版服务端的纯 ID CSV 兜底，原始字段不含逗号或引号。
     const cols = line.split(',');
     const uid = (cols[userIdIndex] ?? '').trim();
     const m = memberById.get(uid);
