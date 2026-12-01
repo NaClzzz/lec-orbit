@@ -1,9 +1,9 @@
 import { OrbitDialog } from '@/components/OrbitDialog';
 import { useCallback, useRef, useState } from 'react';
 import { Button, Input, Message, SegmentedControl, Select, Tag, TextArea } from '@lec-space/liquidglass';
-import { formatMemberDisplayName, formatReadableDuration, getCurrentPunchIsoWeek, type AdminAdjustDurationInput, type AdminAttendanceRecord, type AdminMemberItem } from '@shared/punch';
+import { enrichAttendanceExportCsv, formatMemberDisplayName, formatReadableDuration, getCurrentPunchIsoWeek, needsAttendanceCsvMemberEnrichment, type AdminAdjustDurationInput, type AdminAttendanceRecord, type AdminMemberItem } from '@shared/punch';
 import { MemberCombobox } from '@/components/MemberCombobox';
-import { punchApi } from '@/services/punchApi';
+import { punchApi, PunchApiError } from '@/services/punchApi';
 import { notifyToast } from '@/services/orbitToast';
 import {
   AdminConfirm, AdminEmpty, AdminQueryState, AdminWeekPicker,
@@ -32,6 +32,10 @@ export function AttendanceAdminPanel() {
   const [exportAll, setExportAll] = useState(false);
   const [exportWeek, setExportWeek] = useState(getCurrentPunchIsoWeek);
   const exporting = useAdminAction();
+  const membersRef = useRef<AdminMemberItem[] | undefined>(members.data);
+  if (members.data !== undefined) {
+    membersRef.current = members.data;
+  }
   const options = (members.data ?? []).map((member) => ({
     id: member.id,
     status: member.status,
@@ -45,7 +49,24 @@ export function AttendanceAdminPanel() {
   const downloadCsv = () => exporting.run(async () => {
     const week = exportAll ? undefined : exportWeek;
     const content = await punchApi.exportAdminRecordsCsv(week);
-    const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
+    let enriched = content.startsWith('\ufeff') ? content.slice(1) : content;
+    if (needsAttendanceCsvMemberEnrichment(content)) {
+      let memberList = membersRef.current;
+      if (!memberList) {
+        try {
+          memberList = await punchApi.fetchAdminMembers();
+        } catch (err) {
+          if (err instanceof PunchApiError && (err.status === 401 || err.status === 403)) {
+            throw err;
+          }
+          throw new Error('成员名单尚未加载成功，无法补齐姓名列，请重试后再导出。');
+        }
+        membersRef.current = memberList;
+        members.reload();
+      }
+      enriched = enrichAttendanceExportCsv(content, memberList);
+    }
+    const url = URL.createObjectURL(new Blob(['\ufeff', enriched], { type: 'text/csv;charset=utf-8' }));
     const anchor = document.createElement('a');
     anchor.href = url;
     anchor.download = `attendance-records-${week ?? 'all'}.csv`;

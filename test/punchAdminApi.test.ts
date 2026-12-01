@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from 'bun:test';
 import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
-import { getCurrentIsoWeek, getCurrentPunchIsoWeek, isoWeekToMondayKey } from '../src/shared/punch';
+import { enrichAttendanceExportCsv, getCurrentIsoWeek, getCurrentPunchIsoWeek, isoWeekToMondayKey, needsAttendanceCsvMemberEnrichment } from '../src/shared/punch';
 
 let punchApi: typeof import('../src/services/punchApi').punchApi;
 let PunchApiError: typeof import('../src/services/punchApi').PunchApiError;
@@ -100,6 +100,44 @@ it('队长接口继续将 401 和 403 归一化为 PunchApiError', async () => {
   } finally {
     errorStatus = undefined;
   }
+});
+
+it('enrichAttendanceExportCsv 兼容旧服务端纯 userId 导出并在新版服务端已含姓名时不重复插入', () => {
+  const members = [
+    { id: 'u1', displayName: '林, 清扬', realName: '林清扬', username: 'linqy', studentId: '2024001', enrollYear: 2024 },
+  ];
+  const legacyCsv = 'id,userId,weekKey,status,durationSeconds,checkInAt,checkOutAt,isMarked\nr1,u1,2026-11-30,completed,3600,2026-11-30T01:00:00Z,2026-11-30T02:00:00Z,false';
+  expect(needsAttendanceCsvMemberEnrichment(legacyCsv)).toBe(true);
+  const enriched = enrichAttendanceExportCsv(legacyCsv, members);
+  expect(enriched).toBe(
+    'id,userId,displayName,realName,username,studentId,enrollYear,weekKey,status,durationSeconds,checkInAt,checkOutAt,isMarked\n'
+    + 'r1,u1,"林, 清扬",林清扬,linqy,2024001,2024,2026-11-30,completed,3600,2026-11-30T01:00:00Z,2026-11-30T02:00:00Z,false',
+  );
+
+  const modernCsv = '\ufeff' + enriched;
+  expect(needsAttendanceCsvMemberEnrichment(modernCsv)).toBe(false);
+  expect(enrichAttendanceExportCsv(modernCsv, members)).toBe(enriched);
+});
+
+it('enrichAttendanceExportCsv 转义公式变体，兼容 CRLF 并留空缺失成员字段', () => {
+  const members = [
+    { id: 'u1', displayName: '\n换行', realName: '  =HYPERLINK("about:blank")', username: '＝公式', studentId: '＋123', enrollYear: 2024 },
+    { id: 'u2', displayName: '＠开头', realName: null, username: '－开头', studentId: null, enrollYear: 2024 },
+  ];
+  const legacyCsv = [
+    'id,userId,weekKey,status,durationSeconds,checkInAt,checkOutAt,isMarked',
+    'r1,u1,2026-11-30,completed,3600,2026-11-30T01:00:00Z,2026-11-30T02:00:00Z,false',
+    'r2,u2,2026-11-30,active,0,2026-11-30T02:00:00Z,,false',
+    'r3,missing,2026-11-30,active,0,2026-11-30T02:00:00Z,,false',
+    '',
+  ].join('\r\n');
+
+  expect(enrichAttendanceExportCsv(legacyCsv, members)).toBe([
+    'id,userId,displayName,realName,username,studentId,enrollYear,weekKey,status,durationSeconds,checkInAt,checkOutAt,isMarked',
+    `r1,u1,"'\n换行","'  =HYPERLINK(""about:blank"")",'＝公式,'＋123,2024,2026-11-30,completed,3600,2026-11-30T01:00:00Z,2026-11-30T02:00:00Z,false`,
+    `r2,u2,'＠开头,,'－开头,,2024,2026-11-30,active,0,2026-11-30T02:00:00Z,,false`,
+    'r3,missing,,,,,,2026-11-30,active,0,2026-11-30T02:00:00Z,,false',
+  ].join('\n'));
 });
 
 it('白名单读取成员和只读状态，更新只提交该成员的 enabled 字段', async () => {
