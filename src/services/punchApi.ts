@@ -962,6 +962,14 @@ export const punchApi = {
     return data;
   },
 
+  async getCardActionStatus(requestKey: string, conversionScope: string): Promise<CardGameActionResponse> {
+    const { data } = await client.get<CardGameActionResponse>(
+      `${PUNCH_ENDPOINTS.cardsActions}/${encodeURIComponent(requestKey)}`,
+      { params: { conversionScope } },
+    );
+    return data;
+  },
+
   async acknowledgeCardGifts(ids: string[]): Promise<void> {
     if (ids.length === 0) return;
     await client.post(PUNCH_ENDPOINTS.cardsGiftsAck, { ids });

@@ -39,6 +39,109 @@ function makeCtx(overrides: Partial<GameContext> = {}): GameContext {
   };
 }
 
+describe('卡牌工坊背包融卡与拆卡', () => {
+  const cases = [
+    ['fuse', 'n-shield', 'R', 45, 65, 6],
+    ['fuse', 'r-add', 'SR', 25, 45, 12],
+    ['fuse', 'sr-angel', 'SSR', 10, 20, 24],
+    ['split', 'r-add', 'N', 85, 95, 3],
+    ['split', 'sr-angel', 'R', 80, 90, 6],
+    ['split', 'ssr-invincible', 'SR', 75, 90, 12],
+  ] as const;
+
+  for (const [action, cardId, rarity, baseRate, boostedRate, boostCost] of cases) {
+    it(`${action} ${cardId} 按指定概率结算，付费判定失败也收取加成费用`, () => {
+      // 融拆引擎只产出费用，服务层以事务内锁定的乐币余额结算。
+      const context = makeCtx({ actorCoinBalance: 0 });
+      const materialCount = action === 'fuse' ? 2 : 1;
+      const rewardCount = action === 'fuse' ? 1 : 2;
+      const input = { action, cardId, secondCardId: action === 'fuse' ? cardId : undefined };
+      for (const boost of [false, true]) {
+        const rate = boost ? boostedRate : baseRate;
+        for (const success of [true, false]) {
+          const state = createGameState();
+          const week = getPlayerWeek(state, 'u1', context.week);
+          week.freeUsed = 1;
+          week.bonusDraws = 4;
+          week.paidDrawsUsed = 20;
+          state.members.u1.inventory[cardId] = materialCount;
+          state.members.u1.pitySR = 12;
+          state.members.u1.pitySSR = 30;
+          const result = applyGameAction(state, 'u1', { ...input, boost }, {
+            ...context,
+            random: () => (rate + (success ? -0.01 : 0.01)) / 100,
+          });
+          const member = state.members.u1;
+          expect(result.spentCoins).toBe(boost ? boostCost : 0);
+          expect(result.conversion).toEqual({
+            success,
+            successRate: rate,
+            consumedCardIds: Array(success ? materialCount : materialCount - 1).fill(cardId),
+            ...(success ? {} : { retainedCardId: cardId }),
+          });
+          expect(member.inventory[cardId]).toBe(success ? 0 : 1);
+          expect(result.gainedCardIds).toHaveLength(success ? rewardCount : 0);
+          for (const id of result.gainedCardIds ?? []) {
+            expect(CARD_CATALOG.find((card) => card.id === id)?.rarity).toBe(rarity);
+            expect(member.discovered).toContain(id);
+            expect(member.inventory[id]).toBe(rewardCount);
+          }
+          expect(member.weeks[context.week]).toMatchObject({ freeUsed: 1, bonusDraws: 4, paidDrawsUsed: 20 });
+          expect([member.pitySR, member.pitySSR]).toEqual([12, 30]);
+        }
+      }
+    });
+  }
+
+  it('拒绝无效材料和兵粮寸断，拒绝的请求保留背包', () => {
+    const state = createGameState();
+    const context = makeCtx();
+    const week = getPlayerWeek(state, 'u1', context.week);
+    const inventory = { 'n-shield': 1, 'n-acceleration': 1, 'r-add': 1 };
+    state.members.u1.inventory = { ...inventory };
+    expect(() => applyGameAction(state, 'u1', {
+      action: 'fuse', cardId: 'n-shield', secondCardId: 'n-shield',
+    }, context)).toThrow('没有这张卡片');
+    expect(() => applyGameAction(state, 'u1', {
+      action: 'fuse', cardId: 'n-shield', secondCardId: 'r-add',
+    }, context)).toThrow('同品质');
+    expect(() => applyGameAction(state, 'u1', {
+      action: 'split', cardId: 'n-shield',
+    }, context)).toThrow('不能拆卡');
+    week.starvedUntil = context.now + 1000;
+    expect(() => applyGameAction(state, 'u1', {
+      action: 'split', cardId: 'r-add',
+    }, context)).toThrow('兵粮寸断');
+    expect(state.members.u1.inventory).toEqual(inventory);
+  });
+
+  it('异名融卡失败只随机消耗一张，且融 SSR 与拆卡可连续操作', () => {
+    const state = createGameState();
+    const context = makeCtx();
+    getPlayerWeek(state, 'u1', context.week);
+    state.members.u1.inventory = { 'n-shield': 1, 'n-acceleration': 1, 'sr-angel': 24 };
+    const failed = applyGameAction(state, 'u1', {
+      action: 'fuse', cardId: 'n-shield', secondCardId: 'n-acceleration',
+    }, { ...context, random: () => 0.9 });
+    expect(failed.conversion?.retainedCardId).toBe('n-acceleration');
+    expect(state.members.u1.inventory['n-shield']).toBe(0);
+    expect(state.members.u1.inventory['n-acceleration']).toBe(1);
+
+    const firstCard = { ...context, random: () => 0 };
+    for (let index = 0; index < 12; index++) {
+      const fused = applyGameAction(state, 'u1', {
+        action: 'fuse', cardId: 'sr-angel', secondCardId: 'sr-angel',
+      }, firstCard);
+      expect(fused.conversion?.success).toBe(true);
+      const split = applyGameAction(state, 'u1', {
+        action: 'split', cardId: fused.gainedCardIds![0],
+      }, firstCard);
+      expect(split.conversion?.success).toBe(true);
+    }
+    expect(state.members.u1.inventory['sr-angel']).toBe(24);
+  });
+});
+
 describe('卡牌工坊 21 张卡完整引擎（对接新版 coin 乐币）', () => {
   it('免费 2 抽 + 赠礼抽优先，之后按 6 乐币/抽计费且校验余额与周上限 20 抽', () => {
     const state = createGameState();

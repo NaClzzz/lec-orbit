@@ -432,6 +432,65 @@
   gap: 10px;
 }
 
+.conversionForm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.conversionRecoveryActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.conversionSummary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--orbit-border);
+  border-radius: 12px;
+  background: var(--orbit-surface);
+}
+
+.conversionSummary dt,
+.conversionNote,
+.conversionBoost small {
+  color: var(--orbit-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.conversionSummary dd {
+  margin: 4px 0 0;
+  font-weight: 600;
+}
+
+.conversionBoost {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--orbit-border);
+  border-radius: 12px;
+}
+
+.conversionBoost > svg {
+  color: var(--orbit-accent);
+}
+
+.conversionBoost strong,
+.conversionBoost small {
+  display: block;
+}
+
+.conversionNote {
+  margin: 0;
+}
+
 .resultBody {
   display: flex;
   flex-direction: column;
@@ -446,6 +505,13 @@
 .resultGridTen {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.resultGridPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 180px));
+  justify-content: center;
   gap: 10px;
 }
 

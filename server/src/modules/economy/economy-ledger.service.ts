@@ -566,7 +566,7 @@ export class EconomyLedgerService {
   /** 事务内原子扣减乐币（供卡牌工坊等模块与自身状态表在同一 PG 事务内强一致提交）。 */
   async spendCoinsTx(
     manager: EntityManager,
-    input: InternalSpendInput,
+    input: Omit<InternalSpendInput, 'reason'> & { reason: InternalSpendInput['reason'] | 'card_conversion' },
     now = new Date(),
   ): Promise<{ alreadyProcessed: boolean; coinBalance: number }> {
     const weekKey = getShanghaiWeekKey(now);

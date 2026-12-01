@@ -676,6 +676,8 @@ export interface CardGameView {
   weeklyPaidDrawsUsed?: number;
   weeklyPaidDrawsLimit?: number;
   coinCostPerDraw?: number;
+  conversionRules?: Record<CardConversionAction, Partial<Record<CardRarity, CardConversionRule>>>;
+  conversionViewer?: { subject: string; scope: string };
   pity: { sinceSR: number; sinceSSR: number; srRemaining: number; ssrRemaining: number };
   collection: CardCollectionItem[];
   players: CardGamePlayer[];
@@ -704,11 +706,23 @@ export interface CardGameView {
   incomingInteractions?: CardInteractionNotice[];
 }
 
+export type CardConversionAction = 'fuse' | 'split';
+
+export interface CardConversionRule {
+  outputRarity: CardRarity;
+  baseRate: number;
+  boostedRate: number;
+  boostCost: number;
+}
+
 export interface CardGameActionInput {
   requestKey: string;
-  action: 'draw' | 'use' | 'gift';
+  action: 'draw' | 'use' | 'gift' | CardConversionAction;
   count?: 1 | 10;
   cardId?: string;
+  secondCardId?: string;
+  boost?: boolean;
+  conversionScope?: string;
   targetId?: string;
   secondTargetId?: string;
   copyCardId?: string;
@@ -716,7 +730,7 @@ export interface CardGameActionInput {
 
 export interface CardGameActionResult {
   message: string;
-  action?: 'draw' | 'use' | 'gift';
+  action?: CardGameActionInput['action'];
   actionCard?: { id: string; name: string; rarity: CardRarity };
   effects?: CardActionEffect[];
   gainedCardId?: string;
@@ -725,6 +739,12 @@ export interface CardGameActionResult {
   ssrPity?: boolean;
   drawCount?: 10;
   radianceCount?: number;
+  spentCoins?: number;
+  conversion?: {
+    success: boolean;
+    successRate: number;
+    consumedCards: { id: string; name: string; rarity: CardRarity }[];
+  };
 }
 
 export interface CardGameActionResponse {

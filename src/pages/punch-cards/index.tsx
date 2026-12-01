@@ -1,7 +1,7 @@
-/** 卡牌工坊：完整对接 LecPunch /cards/* 接口（单抽/十连、保底进度、卡池图鉴、背包使用与赠送、互动收件箱）。 */
+/** 卡牌工坊：抽卡、卡池图鉴、背包操作与互动收件箱。 */
 import { OrbitDialog } from '@/components/OrbitDialog';
 import { EconomyWalletDialog } from '@/components/EconomyWalletDialog';
-import { useEffect, useMemo, useState, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import {
   Button,
   Card,
@@ -13,6 +13,7 @@ import {
 import { Gift, Shield, Sparkles, Wand2 } from 'lucide-react';
 import type {
   CardCollectionItem,
+  CardGameActionResponse,
   CardGameActionResult,
   CardRarity,
 } from '@shared/punch';
@@ -21,6 +22,8 @@ import { MemberCombobox, type MemberComboboxOption } from '@/components/MemberCo
 import { notifyToast } from '@/services/orbitToast';
 import { punchApi } from '@/services/punchApi';
 import { useOrbitStore } from '@/stores/useOrbitStore';
+import { CardConversionForm, CardConversionPending } from './CardConversionForm';
+import { getCardConversionScope, useCardConversion } from './useCardConversion';
 import styles from './PunchCards.module.css';
 
 type CardsTab = 'inventory' | 'catalog' | 'events';
@@ -112,24 +115,44 @@ function CardArtwork({
 export function PunchCardsPage(): JSX.Element {
   const auth = useOrbitStore((s) => s.auth);
   const game = useOrbitStore((s) => s.cardGame);
+  const conversionScope = getCardConversionScope(auth, game);
   const error = useOrbitStore((s) => s.cardGameError);
   const studioMembers = useOrbitStore((s) => s.studioMembers);
   const setGame = useOrbitStore((s) => s.setCardGame);
   const refreshCardGame = useOrbitStore((s) => s.refreshCardGame);
   const setLoginModalOpen = useOrbitStore((s) => s.setLoginModalOpen);
 
-  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [otherBusyAction, setBusyAction] = useState<string | null>(null);
 
   const [tab, setTab] = useState<CardsTab>('inventory');
   const [rarityFilter, setRarityFilter] = useState<RarityFilter>('ALL');
 
-  const [selectedCard, setSelectedCard] = useState<CardCollectionItem | null>(null);
-  const [actionMode, setActionMode] = useState<'use' | 'gift'>('use');
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [actionMode, setActionMode] = useState<'use' | 'gift' | 'fuse' | 'split'>('use');
   const [targetId, setTargetId] = useState('');
   const [secondTargetId, setSecondTargetId] = useState('');
   const [copyCardId, setCopyCardId] = useState('');
 
   const [actionResult, setActionResult] = useState<CardGameActionResult | null>(null);
+  const subject = auth.profile?.subject;
+  const lastViewer = useRef({ subject, scope: conversionScope });
+  useEffect(() => {
+    const previous = lastViewer.current;
+    const switchedAccount = previous.subject !== subject;
+    if (switchedAccount || (previous.scope && conversionScope && previous.scope !== conversionScope)) {
+      setSelectedCardId(null);
+      setActionResult(null);
+    }
+    lastViewer.current = { subject, scope: conversionScope ?? (switchedAccount ? undefined : previous.scope) };
+  }, [subject, conversionScope]);
+
+  const showConversionResult = useCallback((response: CardGameActionResponse) => {
+    setGame(response.state);
+    setSelectedCardId(null);
+    setActionResult(response.result);
+  }, [setGame]);
+  const conversion = useCardConversion(conversionScope, showConversionResult);
+  const busyAction = otherBusyAction || (conversion.busy ? 'conversion' : null);
 
   useEffect(() => {
     if (!auth.authenticated) return;
@@ -145,6 +168,12 @@ export function PunchCardsPage(): JSX.Element {
     }
     return map;
   }, [game]);
+  const selectedCard = selectedCardId ? cardById.get(selectedCardId) : undefined;
+  const conversionMode = actionMode === 'fuse' || actionMode === 'split' ? actionMode : undefined;
+  const conversionRules = tab === 'inventory' && conversion.ready ? game?.conversionRules : undefined;
+  const conversionRule = selectedCard && conversionMode
+    ? conversionRules?.[conversionMode][selectedCard.rarity]
+    : undefined;
 
   /** 将卡牌玩家列表与 LecSSO 成员目录聚合，补充头像并确保优先展示真实姓名。 */
   const memberOptions = useMemo<MemberComboboxOption[]>(() => {
@@ -217,11 +246,19 @@ export function PunchCardsPage(): JSX.Element {
   };
 
   const openCardModal = (card: CardCollectionItem) => {
-    setSelectedCard(card);
+    conversion.clearError();
+    setSelectedCardId(card.id);
     setActionMode(card.usable !== false ? 'use' : 'gift');
     setTargetId('');
     setSecondTargetId('');
     setCopyCardId('');
+    conversion.check();
+  };
+
+  const closeCardModal = () => {
+    if (busyAction) return;
+    conversion.clearError();
+    setSelectedCardId(null);
   };
 
   const isCopyCardUse = actionMode === 'use' && Boolean(selectedCard?.requiresCopyCard);
@@ -234,7 +271,7 @@ export function PunchCardsPage(): JSX.Element {
     : selectedCard?.targetMode;
 
   const handleExecuteCardAction = async () => {
-    if (!selectedCard || busyAction) return;
+    if (!selectedCard || busyAction || conversionMode) return;
     if (actionMode === 'gift' && !targetId) {
       notifyToast({ tone: 'error', title: '请选择受赠队友' });
       return;
@@ -269,7 +306,7 @@ export function PunchCardsPage(): JSX.Element {
         copyCardId: isCopyCardUse ? copyCardId : undefined,
       });
       setGame(res.state);
-      setSelectedCard(null);
+      setSelectedCardId(null);
       setActionResult(res.result);
       notifyToast({
         tone: 'success',
@@ -346,7 +383,7 @@ export function PunchCardsPage(): JSX.Element {
 
   const needsTarget =
     actionMode === 'gift' ||
-    (effectiveTargetMode !== undefined && effectiveTargetMode !== 'none');
+    (actionMode === 'use' && effectiveTargetMode !== undefined && effectiveTargetMode !== 'none');
 
   const costPerDraw = game?.coinCostPerDraw ?? 6;
   const currency = game?.points.rule === 'unified-coin-v2' ? '乐币' : '积分';
@@ -358,6 +395,18 @@ export function PunchCardsPage(): JSX.Element {
   const weeklyPaidUsed = game?.weeklyPaidDrawsUsed ?? 0;
   const weeklyPaidLimit = game?.weeklyPaidDrawsLimit ?? 20;
   const paidQuotaFull = weeklyPaidUsed >= weeklyPaidLimit;
+  const pendingRecovery = conversion.pending && (
+    <CardConversionPending
+      label={conversion.pending.action === 'fuse' ? '融卡' : '拆卡'}
+      busy={Boolean(busyAction)}
+      missing={conversion.missing}
+      expired={conversion.expired}
+      error={conversion.error}
+      onCheck={conversion.check}
+      onRetry={conversion.retry}
+      onAbandon={conversion.abandon}
+    />
+  );
 
   return (
     <div className={styles.page}>
@@ -373,6 +422,10 @@ export function PunchCardsPage(): JSX.Element {
       </header>
 
       {error && <Message tone="error">{error}</Message>}
+      {!selectedCard && pendingRecovery && <Card>{pendingRecovery}</Card>}
+      {!selectedCard && !conversion.ready && conversion.error && (
+        <Message tone="error">{conversion.error}</Message>
+      )}
 
       {!game && !error && (
         <div className={styles.skeletonWrap} aria-busy="true">
@@ -610,10 +663,11 @@ export function PunchCardsPage(): JSX.Element {
         </>
       )}
 
-      {/* 卡牌详情与使用/赠送弹窗 */}
+      {/* 卡牌详情与背包操作 */}
       <OrbitDialog
         open={Boolean(selectedCard)}
-        onOpenChange={(open) => !open && setSelectedCard(null)}
+        onOpenChange={(open) => { if (!open) closeCardModal(); }}
+        dismissible={!busyAction}
         size="regular"
         title={selectedCard ? `${selectedCard.name ?? selectedCard.id} · ${RARITY_LABEL[selectedCard.rarity]}` : '卡牌详情'}
         description={selectedCard?.type ? `类型：${selectedCard.type} · 当前持有 ×${selectedCard.quantity}` : undefined}
@@ -636,12 +690,16 @@ export function PunchCardsPage(): JSX.Element {
               </div>
             </div>
 
+            {pendingRecovery}
+
             {selectedCard.quantity > 0 && (
               <div className={styles.detailActionsBox}>
                 <SegmentedControl
                   value={actionMode}
                   onValueChange={(v) => {
-                    setActionMode(v as 'use' | 'gift');
+                    if (busyAction || v === actionMode) return;
+                    conversion.clearError();
+                    setActionMode(v as typeof actionMode);
                     setTargetId('');
                     setSecondTargetId('');
                     setCopyCardId('');
@@ -651,8 +709,26 @@ export function PunchCardsPage(): JSX.Element {
                       ? [{ value: 'use', label: '使用卡牌' }]
                       : []),
                     { value: 'gift', label: '赠送给队友' },
+                    ...(conversionRules?.fuse[selectedCard.rarity] ? [{ value: 'fuse', label: '融卡' }] : []),
+                    ...(conversionRules?.split[selectedCard.rarity] ? [{ value: 'split', label: '拆卡' }] : []),
                   ]}
                 />
+
+                {conversionMode && conversionRule && game && !conversion.pending && (
+                  <CardConversionForm
+                    key={`${selectedCard.id}:${conversionMode}`}
+                    mode={conversionMode}
+                    card={selectedCard}
+                    rule={conversionRule}
+                    collection={sortedCollection}
+                    balance={game.points.balance}
+                    starved={Boolean(game.statuses.starvedUntil && Date.parse(game.statuses.starvedUntil) > Date.now())}
+                    busy={Boolean(busyAction)}
+                    error={conversion.error}
+                    onClose={closeCardModal}
+                    onSubmit={conversion.submit}
+                  />
+                )}
 
                 {isCopyCardUse && (
                   <div className={styles.selectRow}>
@@ -708,20 +784,22 @@ export function PunchCardsPage(): JSX.Element {
                   </div>
                 )}
 
-                <div className={styles.detailFooter}>
-                  <Button variant="glass" size="small" onClick={() => setSelectedCard(null)}>
-                    关闭
-                  </Button>
-                  <Button
-                    variant="filled"
-                    size="small"
-                    icon={actionMode === 'gift' ? <Gift size={14} /> : <Wand2 size={14} />}
-                    loading={Boolean(busyAction)}
-                    onClick={() => void handleExecuteCardAction()}
-                  >
-                    {actionMode === 'gift' ? '确认赠送' : '发动卡牌'}
-                  </Button>
-                </div>
+                {!conversionMode && (
+                  <div className={styles.detailFooter}>
+                    <Button variant="glass" size="small" disabled={Boolean(busyAction)} onClick={closeCardModal}>
+                      关闭
+                    </Button>
+                    <Button
+                      variant="filled"
+                      size="small"
+                      icon={actionMode === 'gift' ? <Gift size={14} /> : <Wand2 size={14} />}
+                      loading={Boolean(busyAction)}
+                      onClick={() => void handleExecuteCardAction()}
+                    >
+                      {actionMode === 'gift' ? '确认赠送' : '发动卡牌'}
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -732,8 +810,8 @@ export function PunchCardsPage(): JSX.Element {
       <OrbitDialog
         open={Boolean(actionResult)}
         onOpenChange={(open) => !open && setActionResult(null)}
-        size={gainedCards.length > 1 ? 'large' : 'small'}
-        title={actionResult?.drawCount === 10 ? '十连抽卡结果' : '操作结果'}
+        size={actionResult?.drawCount === 10 ? 'large' : gainedCards.length > 1 ? 'regular' : 'small'}
+        title={actionResult?.drawCount === 10 ? '十连抽卡结果' : actionResult?.action === 'fuse' ? '融卡结果' : actionResult?.action === 'split' ? '拆卡结果' : '操作结果'}
         description={actionResult?.message}
       >
         {actionResult && (
@@ -741,7 +819,9 @@ export function PunchCardsPage(): JSX.Element {
             {gainedCards.length > 0 && (
               <div
                 className={
-                  gainedCards.length > 1 ? styles.resultGridTen : styles.resultSingleWrap
+                  actionResult.conversion && gainedCards.length === 2
+                    ? styles.resultGridPair
+                    : gainedCards.length > 1 ? styles.resultGridTen : styles.resultSingleWrap
                 }
               >
                 {gainedCards.map((card, idx) => (
@@ -765,6 +845,18 @@ export function PunchCardsPage(): JSX.Element {
                 ))}
               </div>
             )}
+            {actionResult.conversion && (
+              <dl className={styles.conversionSummary}>
+                <div>
+                  <dt>消耗卡牌</dt>
+                  <dd>{actionResult.conversion.consumedCards.map((card) => card.name).join('、') || '无'}</dd>
+                </div>
+                <div>
+                  <dt>消耗乐币</dt>
+                  <dd>{actionResult.spentCoins ?? 0}</dd>
+                </div>
+              </dl>
+            )}
             {actionResult.effects && actionResult.effects.length > 0 && (
               <div className={styles.effectList}>
                 {actionResult.effects.map((ef, idx) => (
@@ -780,7 +872,7 @@ export function PunchCardsPage(): JSX.Element {
             )}
             <div className={styles.detailFooter}>
               <Button variant="filled" size="small" onClick={() => setActionResult(null)}>
-                太棒了
+                {actionResult.conversion ? '完成' : '太棒了'}
               </Button>
             </div>
           </div>

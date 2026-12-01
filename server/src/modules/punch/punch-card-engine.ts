@@ -37,6 +37,28 @@ export const WEEKLY_FREE_DRAWS = 2;
 export const WEEKLY_MAX_PAID_DRAWS = 20;
 export const COIN_COST_PER_DRAW = 6;
 
+export type CardConversionAction = 'fuse' | 'split';
+
+interface CardConversionRule {
+  outputRarity: CardRarity;
+  baseRate: number;
+  boostedRate: number;
+  boostCost: number;
+}
+
+export const CARD_CONVERSION_RULES: Record<CardConversionAction, Partial<Record<CardRarity, CardConversionRule>>> = {
+  fuse: {
+    N: { outputRarity: 'R', baseRate: 45, boostedRate: 65, boostCost: 6 },
+    R: { outputRarity: 'SR', baseRate: 25, boostedRate: 45, boostCost: 12 },
+    SR: { outputRarity: 'SSR', baseRate: 10, boostedRate: 20, boostCost: 24 },
+  },
+  split: {
+    R: { outputRarity: 'N', baseRate: 85, boostedRate: 95, boostCost: 3 },
+    SR: { outputRarity: 'R', baseRate: 80, boostedRate: 90, boostCost: 6 },
+    SSR: { outputRarity: 'SR', baseRate: 75, boostedRate: 90, boostCost: 12 },
+  },
+};
+
 export const ASSESSMENT_TARGET_CARDS = ['r-charity', 'sr-angel', 'ssr-harvest'] as const;
 
 /** 不可被「复制卡」复制的卡牌列表（被动防御、复制自身、随机换卡、跨周/光环/连环状态）。 */
@@ -180,9 +202,11 @@ export interface GameContext {
 }
 
 export interface GameAction {
-  action: 'draw' | 'use' | 'gift';
+  action: 'draw' | 'use' | 'gift' | CardConversionAction;
   count?: 1 | 10;
   cardId?: string;
+  secondCardId?: string;
+  boost?: boolean;
   targetId?: string;
   secondTargetId?: string;
   /** 使用「复制卡」（sr-copy）时指定要复刻的本周已结算主动卡内部 ID。 */
@@ -199,6 +223,12 @@ export interface GameActionResult {
   radianceCount?: number;
   paidDraws?: number;
   spentCoins?: number;
+  conversion?: {
+    success: boolean;
+    successRate: number;
+    consumedCardIds: string[];
+    retainedCardId?: string;
+  };
   affectedUserIds: string[];
   effects?: GameEffect[];
   defenses?: GameDefense[];
@@ -308,6 +338,57 @@ function receive(state: GameState, id: string, cardId: string): void {
 function pick<T>(items: T[], context: GameContext): T {
   if (!items.length) throw new Error('没有可选目标');
   return items[Math.min(items.length - 1, Math.floor(context.random() * items.length))];
+}
+
+function convertCards(
+  state: GameState,
+  actorId: string,
+  mode: CardConversionAction,
+  action: GameAction,
+  context: GameContext,
+): GameActionResult {
+  const card = getCard(action.cardId ?? '');
+  const rule = CARD_CONVERSION_RULES[mode][card.rarity];
+  const fuse = mode === 'fuse';
+  const label = fuse ? '融卡' : '拆卡';
+  if (!rule) throw new Error(`此品质的卡牌不能${label}`);
+
+  const materials = [card];
+  if (fuse) {
+    const second = getCard(action.secondCardId ?? '');
+    if (second.rarity !== card.rarity) throw new Error('融卡需要两张同品质卡牌');
+    materials.push(second);
+  }
+  // 先拿齐材料。同名材料也必须实际持有两张，失败时再返还应保留的卡。
+  for (const material of materials) take(state, actorId, material.id);
+
+  const spentCoins = action.boost ? rule.boostCost : 0;
+  const successRate = action.boost ? rule.boostedRate : rule.baseRate;
+  const success = context.random() * 100 < successRate;
+  const pool = CARD_CATALOG.filter((item) => item.rarity === rule.outputRarity);
+  const rewards = success ? Array.from({ length: fuse ? 1 : 2 }, () => pick(pool, context)) : [];
+  const retained = success ? undefined : fuse ? pick(materials, context) : card;
+  const consumedCardIds = materials.map((material) => material.id);
+  if (retained) {
+    state.members[actorId].inventory[retained.id] += 1;
+    consumedCardIds.splice(consumedCardIds.indexOf(retained.id), 1);
+  }
+  for (const reward of rewards) receive(state, actorId, reward.id);
+
+  return {
+    message: retained
+      ? `${label}失败，保留「${retained.name}」`
+      : `${label}成功，获得 ${rewards.map((reward) => `「${reward.name}」`).join('、')}`,
+    gainedCardIds: rewards.map((reward) => reward.id),
+    spentCoins,
+    affectedUserIds: [actorId],
+    conversion: {
+      success,
+      successRate,
+      consumedCardIds,
+      ...(retained ? { retainedCardId: retained.id } : {}),
+    },
+  };
 }
 
 function drawCard(context: GameContext, minimum: CardRarity = 'N', excludeMystery = false): CardDefinition {
@@ -589,6 +670,12 @@ export function applyGameAction(
   const actor = context.players.find((player) => player.id === actorId);
   if (!actor) throw new Error('当前成员没有卡牌访问资格');
   const week = getPlayerWeek(next, actorId, context.week);
+  if (action.action === 'fuse' || action.action === 'split') {
+    if ((week.starvedUntil ?? 0) > context.now) throw new Error('兵粮寸断期间不能获得新卡');
+    const result = convertCards(next, actorId, action.action, action, context);
+    Object.assign(state, next);
+    return result;
+  }
   const member = next.members[actorId];
   const peers = context.players.filter((player) => player.enrollYear === actor.enrollYear);
   const others = peers.filter((player) => player.id !== actorId);
