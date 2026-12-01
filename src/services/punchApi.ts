@@ -12,6 +12,7 @@ import {
   type AdminTeamEventItem,
   type AdminUpdateMemberInput,
   type AdminWeeklyAdjustmentsResponse,
+  type AdminWeeklyDurationsResponse,
   type AdminWeeklyReportsResponse,
   type CreateEligibilityEntryInput,
   type CreateTeamEventInput,
@@ -118,6 +119,7 @@ export const PUNCH_ENDPOINTS = {
   teamActive: '/attendance/team-active',
   networkStatus: '/network-policy/current-status',
   adminAdjustmentContext: '/attendance/admin/current-week-adjustment-context',
+  adminWeeklyDurations: '/stats/admin/weekly-durations',
   adminDurationAdjustments: '/attendance/admin/current-week-duration-adjustments',
   adminWeeklyAdjustments: '/attendance/admin/weekly-adjustments',
   adminNetworkAllowlist: '/attendance/admin/network-allowlist',
@@ -305,6 +307,35 @@ async function fetchAdminAdjustmentContext(userId?: string): Promise<AdminAdjust
   return data;
 }
 
+function normalizeWeeklyReportItem(
+  raw: Record<string, unknown>,
+  fallbackWeek: string,
+): WeeklyReportItem {
+  const week = String(raw.week ?? raw.weekKey ?? fallbackWeek);
+  const statusRaw = raw.status;
+  const status =
+    statusRaw === 'generated' || statusRaw === 'missing' || statusRaw === 'pending'
+      ? statusRaw
+      : undefined;
+  const generatedAt = typeof raw.generatedAt === 'string' ? raw.generatedAt : null;
+  const submittedAt =
+    typeof raw.submittedAt === 'string'
+      ? raw.submittedAt
+      : generatedAt ?? undefined;
+  return {
+    id: typeof raw.id === 'string' ? raw.id : undefined,
+    week,
+    weekKey: typeof raw.weekKey === 'string' ? raw.weekKey : week,
+    content: typeof raw.content === 'string' ? raw.content : '',
+    status,
+    githubPath: typeof raw.githubPath === 'string' ? raw.githubPath : null,
+    rawUrl: typeof raw.rawUrl === 'string' ? raw.rawUrl : null,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+    submittedAt,
+    generatedAt,
+  };
+}
+
 export const punchApi = {
   async fetchAdminLedgerEntries(params?: AdminLedgerFilters) {
     const { data } = await client.get<{ items: AdminLedgerEntry[] }>(PUNCH_ENDPOINTS.adminLedgerEntries, { params });
@@ -361,6 +392,11 @@ export const punchApi = {
     return data;
   },
   fetchAdminAdjustmentContext,
+
+  async fetchAdminWeeklyDurations(params?: { week?: string; enrollYear?: number }): Promise<AdminWeeklyDurationsResponse> {
+    const { data } = await client.get<AdminWeeklyDurationsResponse>(PUNCH_ENDPOINTS.adminWeeklyDurations, { params });
+    return data;
+  },
 
   async createAdminDurationAdjustment(input: AdminAdjustDurationInput): Promise<void> {
     await client.post(PUNCH_ENDPOINTS.adminDurationAdjustments, {
@@ -833,20 +869,24 @@ export const punchApi = {
   },
 
   async fetchWeeklyReport(week: string): Promise<WeeklyReportItem | null> {
-    const { data } = await client.get<{ item?: WeeklyReportItem | null }>(
+    const { data } = await client.get<{ week?: string; item?: Record<string, unknown> | null }>(
       PUNCH_ENDPOINTS.myWeeklyReport,
       { params: { week } },
     );
-    return data?.item ?? null;
+    if (!data?.item) return null;
+    return normalizeWeeklyReportItem(data.item, data.week ?? week);
   },
 
   async saveWeeklyReport(week: string, content: string): Promise<WeeklyReportItem> {
-    const { data } = await client.put<{ item?: WeeklyReportItem }>(
+    const trimmed = content.trim();
+    const { data } = await client.put<{ week?: string; item?: Record<string, unknown> }>(
       PUNCH_ENDPOINTS.myWeeklyReport,
-      { content },
+      { weekKey: week, content: trimmed, status: 'generated' },
       { params: { week } },
     );
-    return data?.item ?? { week, content };
+    return data?.item
+      ? normalizeWeeklyReportItem(data.item, data.week ?? week)
+      : { week, weekKey: week, content: trimmed, status: 'generated' };
   },
 
   async fetchTeamEvents(): Promise<TeamEventItem[]> {
@@ -926,6 +966,14 @@ export const punchApi = {
 
   async performCardAction(input: CardGameActionInput): Promise<CardGameActionResponse> {
     const { data } = await client.post<CardGameActionResponse>(PUNCH_ENDPOINTS.cardsActions, input);
+    return data;
+  },
+
+  async getCardActionStatus(requestKey: string, conversionScope: string): Promise<CardGameActionResponse> {
+    const { data } = await client.get<CardGameActionResponse>(
+      `${PUNCH_ENDPOINTS.cardsActions}/${encodeURIComponent(requestKey)}`,
+      { params: { conversionScope } },
+    );
     return data;
   },
 

@@ -71,7 +71,9 @@ export function WeeklyReportsAdminPanel() {
           </table>
         ) : <AdminEmpty title="没有符合条件的周报成员" />}
       </AdminQueryState>
-      {selected && (
+      {selected && (() => {
+        const reportContent = (selected.content ?? selected.report?.content ?? '').trim();
+        return (
         <Dialog open title={`${selected.displayName || selected.username} · ${week}`}
           onOpenChange={(open) => { if (!open) setSelected(null); }}
           footer={<Button onClick={() => setSelected(null)}>关闭</Button>}
@@ -86,6 +88,12 @@ export function WeeklyReportsAdminPanel() {
               const url = selected.rawUrl;
               if (url) void external.run(async () => { await getOrbitClient().system.openExternal(url); }, '打开周报失败');
             }}>在浏览器查看原文</Button></div>}
+            {reportContent && (
+              <>
+                <h2>周报正文</h2>
+                <div className={styles.weeklyReportContent}>{reportContent}</div>
+              </>
+            )}
             <h2>调时明细</h2>
             {selected.attendanceAdjustment.items.length ? (
               <ul className={surfaceStyles.adminDetailList}>
@@ -100,7 +108,8 @@ export function WeeklyReportsAdminPanel() {
             ) : <AdminEmpty title="该成员本周没有调时记录" />}
           </div>
         </Dialog>
-      )}
+        );
+      })()}
     </div>
   );
 }

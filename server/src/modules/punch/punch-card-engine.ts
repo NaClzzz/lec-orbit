@@ -1,10 +1,13 @@
 /**
- * 卡牌工坊纯规则计算引擎（完整等价迁移自 LecPunch card-engine.ts，零 luxon 依赖）：
- * - 完整覆盖全部 21 张卡牌目录、权重概率（N=9000 / R=770 / SR=200 / SSR=30）、大小保底（SR=30 / SSR=70）及十连辉光升级；
- * - 完整覆盖仁王盾 / 名刀司命 / 反弹 / 无懈可击 24h 结界 / 铁索连环 / 加速卡下次签退自动结算等全部 21 张卡交互；
- * - 付费抽卡原生对接新版统一 coin 乐币体系（6 乐币/抽，每周免费 2 抽 + 赠礼抽优先，每周最多付费 20 抽）。
+ * 卡牌工坊纯规则计算引擎（零 luxon 依赖）：
+ * - 完整覆盖全部 27 张卡牌目录、权重概率（N=9000 / R=770 / SR=200 / SSR=30）、大小保底（SR=30 / SSR=70，SSR 40 抽后软保底爬坡）及十连辉光升级；
+ * - 全量统一使用 CSPRNG 整数随机（randomInt 拒绝采样 + 整数伯努利 / 整数权重区间 / Fisher-Yates 公平洗牌）；
+ * - 完整覆盖仁王盾 / 名刀司命 / 反弹 / 无懈可击 24h 结界 / 铁索连环 / 加速卡下次签退自动结算 / 三档融拆卡等全部交互；
+ * - 付费抽卡原生对接新版统一 coin 乐币体系（60 乐币/抽、十连 600 乐币，每周免费 2 抽 + 赠礼抽优先，基础每周付费上限 20 抽，
+ *   真实打卡达标后每超 1 小时 +2 上限，达标后使用加时卡 +2 上限；上限加成仅当周有效；卡牌娱乐时长不产出乐币）。
  */
 import { createHmac } from 'node:crypto';
+import { getShanghaiDayBounds } from '../../common/utils/week-key.js';
 import {
   assessmentEnrollYears,
   comprehensiveDurationSeconds,
@@ -26,6 +29,9 @@ export interface CardDefinition {
 }
 
 export const CARD_PITY_LIMITS = { sr: 30, ssr: 70 } as const;
+/** SSR 软保底起始抽数：前 40 抽维持基础 0.30%，第 41 抽起每抽线性爬坡 +0.50%（+50/10000），第 70 抽 100% 硬保底。 */
+export const CARD_SSR_SOFT_PITY_START = 40;
+export const CARD_SSR_SOFT_PITY_STEP_WEIGHT = 50;
 export const CARD_DRAW_WEIGHTS: Record<CardRarity, number> = {
   N: 9000,
   R: 770,
@@ -35,7 +41,114 @@ export const CARD_DRAW_WEIGHTS: Record<CardRarity, number> = {
 export const CARD_DRAW_WEIGHT_TOTAL = 10_000;
 export const WEEKLY_FREE_DRAWS = 2;
 export const WEEKLY_MAX_PAID_DRAWS = 20;
-export const COIN_COST_PER_DRAW = 6;
+export const COIN_COST_PER_DRAW = 60;
+export const OVERTIME_PAID_DRAWS_PER_HOUR = 2;
+export const ADD_CARD_GOAL_BONUS_PAID_DRAWS = 2;
+export const GAMBLE_DAILY_NET_GAIN_LIMIT_SECONDS = 2 * 3600;
+
+export type CardConversionAction = 'fuse' | 'split';
+export type CardConversionBoostTier = 0 | 1 | 2 | 3;
+
+export interface CardConversionBoostOption {
+  tier: 1 | 2 | 3;
+  cost: number;
+  rate: number;
+}
+
+export interface CardConversionRule {
+  outputRarity: CardRarity;
+  baseRate: number;
+  /** 兼容旧版客户端的一档加成成功率（等同于 boostTiers[0].rate）。 */
+  boostedRate: number;
+  /** 兼容旧版客户端的一档加成费用（等同于 boostTiers[0].cost）。 */
+  boostCost: number;
+  boostTiers: readonly [
+    CardConversionBoostOption,
+    CardConversionBoostOption,
+    CardConversionBoostOption,
+  ];
+}
+
+export const CARD_CONVERSION_RULES: Record<CardConversionAction, Partial<Record<CardRarity, CardConversionRule>>> = {
+  fuse: {
+    N: {
+      outputRarity: 'R',
+      baseRate: 45,
+      boostedRate: 65,
+      boostCost: 6,
+      boostTiers: [
+        { tier: 1, cost: 6, rate: 65 },
+        { tier: 2, cost: 12, rate: 75 },
+        { tier: 3, cost: 18, rate: 85 },
+      ],
+    },
+    R: {
+      outputRarity: 'SR',
+      baseRate: 25,
+      boostedRate: 45,
+      boostCost: 12,
+      boostTiers: [
+        { tier: 1, cost: 12, rate: 45 },
+        { tier: 2, cost: 24, rate: 55 },
+        { tier: 3, cost: 36, rate: 65 },
+      ],
+    },
+    SR: {
+      outputRarity: 'SSR',
+      baseRate: 10,
+      boostedRate: 20,
+      boostCost: 24,
+      boostTiers: [
+        { tier: 1, cost: 24, rate: 20 },
+        { tier: 2, cost: 48, rate: 30 },
+        { tier: 3, cost: 72, rate: 40 },
+      ],
+    },
+  },
+  split: {
+    R: {
+      outputRarity: 'N',
+      baseRate: 85,
+      boostedRate: 95,
+      boostCost: 3,
+      boostTiers: [
+        { tier: 1, cost: 3, rate: 95 },
+        { tier: 2, cost: 4, rate: 97 },
+        { tier: 3, cost: 5, rate: 99 },
+      ],
+    },
+    SR: {
+      outputRarity: 'R',
+      baseRate: 80,
+      boostedRate: 90,
+      boostCost: 6,
+      boostTiers: [
+        { tier: 1, cost: 6, rate: 90 },
+        { tier: 2, cost: 8, rate: 95 },
+        { tier: 3, cost: 10, rate: 98 },
+      ],
+    },
+    SSR: {
+      outputRarity: 'SR',
+      baseRate: 75,
+      boostedRate: 90,
+      boostCost: 12,
+      boostTiers: [
+        { tier: 1, cost: 12, rate: 90 },
+        { tier: 2, cost: 16, rate: 95 },
+        { tier: 3, cost: 20, rate: 98 },
+      ],
+    },
+  },
+};
+
+export function resolveConversionBoostTier(input: {
+  boost?: boolean;
+  boostTier?: CardConversionBoostTier;
+}): CardConversionBoostTier {
+  if (input.boostTier !== undefined) return input.boostTier;
+  return input.boost ? 1 : 0;
+}
 
 export const ASSESSMENT_TARGET_CARDS = ['r-charity', 'sr-angel', 'ssr-harvest'] as const;
 
@@ -58,18 +171,18 @@ export function isCardCopyable(internalCardId: string): boolean {
 export const CARD_CATALOG: CardDefinition[] = [
   { id: 'n-acceleration', name: '加速', rarity: 'N', type: '个人增益', stat: '+15%', summary: '让下一次认真，跑得更快一点。', effect: '下次有效签退获得该次有效时长 15% 的娱乐加成，最多 30 分钟。', detail: '作废打卡不触发、不消耗加速。' },
   { id: 'n-reduce', name: '减时长', rarity: 'N', type: '随机扣时', stat: '−30 MIN', summary: '偷偷拨动指针，时间就溜走了。', effect: '随机选择一名同年级其他玩家，扣除 30 分钟娱乐时长。', detail: '不改变真实考勤记录。' },
-  { id: 'n-gamble', name: '我赌你的枪里没有子弹', rarity: 'N', type: '自身判定', stat: '50% · ±30 MIN', summary: '这次，运气站在哪一边？', effect: '50% 概率自己获得 30 分钟加成；50% 概率扣除 30 分钟。', detail: '先判定再处理防御。' },
+  { id: 'n-gamble', name: '我赌你的枪里没有子弹', rarity: 'R', type: '自身判定', stat: '30% · ±1H', summary: '这次，运气站在哪一边？', effect: '30% 概率自己获得 1 小时加成；70% 概率扣除 1 小时（每日净增上限 2 小时，满额后必扣）。', detail: '先判定再处理防御；当日净增满 2 小时后 100% 触发扣时。' },
   { id: 'n-shield', name: '仁王盾', rarity: 'N', type: '被动防御', stat: 'BLOCK · N', summary: '小小盾牌，也要认真守护。', effect: '自动抵挡一次 N 级卡牌造成的扣时或不利判定结果。', detail: '触发后消耗。' },
-  { id: 'r-add', name: '加时卡', rarity: 'R', type: '指定增益', stat: '+30 MIN', summary: '把多一点时间，送给你。', effect: '给自己或指定一名同年级玩家增加 30 分钟娱乐时长。', detail: '可对自己或他人使用。' },
+  { id: 'r-add', name: '加时卡', rarity: 'R', type: '指定增益', stat: '+30M / +2 CAP', summary: '把多一点时间，送给你。', effect: '给自己或指定一名同年级玩家增加 30 分钟娱乐时长；若目标本周真实打卡已达目标，改为增加目标 2 次本周抽卡上限。', detail: '可对自己或他人使用；抽卡上限加成仅当周有效。' },
   { id: 'r-steal', name: '顺手牵羊', rarity: 'R', type: '指定偷取', stat: 'STEAL 30', summary: '这三十分钟，我就收下啦。', effect: '指定一名同年级其他玩家娱乐时长 −30 分钟，自己 +30 分钟。', detail: '同步影响双方综合时长。' },
   { id: 'r-mystery', name: '?', rarity: 'R', type: '随机换卡', stat: 'MYSTERY', summary: '下一张，会是什么呢？', effect: '按基础概率获得另一张卡，不能获得 ? 自身。', detail: '不消耗普通抽卡机会。' },
   { id: 'r-blade', name: '名刀司命', rarity: 'R', type: '被动防御', stat: 'BLOCK · N–R', summary: '在坏运气落下前，轻轻截住。', effect: '自动抵挡一次 N～R 级对自己不利的卡牌效果。', detail: '触发后消耗。' },
   { id: 'r-charity', name: '慈善家', rarity: 'R', type: '应考成员赠送', stat: 'SHARE 10%', summary: '把拥有的一点光，分给大家。', effect: '将自己正综合时长的 10% 平均转移给当前应考名单中的其他启用成员。', detail: '无正综合时长不能使用。' },
-  { id: 'r-skip', name: '乐不思蜀', rarity: 'R', type: '限时禁用', stat: 'PAUSE 1H', summary: '先坐下来，喝一杯再说。', effect: '指定一名成员 1 小时不能主动使用卡牌。', detail: '不影响打卡与抽卡。' },
+  { id: 'r-skip', name: '乐不思蜀', rarity: 'N', type: '限时禁用', stat: 'PAUSE 30M', summary: '先坐下来，喝一杯再说。', effect: '指定一名成员 30 分钟不能主动使用卡牌。', detail: '不影响打卡与抽卡。' },
   { id: 'r-thief', name: '神偷奶爸', rarity: 'R', type: '转移赠送', stat: 'GIFT 30', summary: '拿来的时间，是给你的礼物。', effect: '从随机其他成员处转移 30 分钟送给指定成员。', detail: '供给方与接收方不能相同。' },
   { id: 'sr-angel', name: '天使卡', rarity: 'SR', type: '同年级增益', stat: 'ALL +30', summary: '今天的好运，每个人都有份。', effect: '同年级正式玩家各获得 30 分钟娱乐加成。', detail: '含使用者自身。' },
   { id: 'sr-chain', name: '铁索连环', rarity: 'SR', type: '关联状态', stat: 'LINK ×2', summary: '这一刻，你与我的时间相连。', effect: '绑定两名不同的同年级玩家，下一次娱乐时长变化同步。', detail: '同步后解除。' },
-  { id: 'sr-lightning', name: '雷电', rarity: 'SR', type: '顺序判定', stat: '50% · −60', summary: '沿着名单，等待第一道闪电。', effect: '同年级其他玩家依次 50% 判定，首个命中者扣 60 分钟。', detail: '首个命中即结束。' },
+  { id: 'sr-lightning', name: '雷电', rarity: 'SR', type: '顺序判定', stat: '50% · −60', summary: '沿着名单，等待第一道闪电。', effect: '随机打乱同年级其他玩家顺序后依次 50% 判定，首个命中者扣 60 分钟。', detail: '首个命中即结束。' },
   { id: 'sr-reflect', name: '反弹', rarity: 'SR', type: '被动反击', stat: 'RETURN ×1', summary: '这份坏心思，原路奉还。', effect: '将一次针对个人的负面效果反弹给原使用者。', detail: '触发后消耗。' },
   { id: 'sr-famine', name: '兵粮寸断', rarity: 'SR', type: '获取限制', stat: 'LOCK 3H', summary: '补给暂停，先用好手里的牌。', effect: '指定一名成员 3 小时不能获得新卡。', detail: '不影响打卡与使用已有卡牌。' },
   { id: 'sr-invasion', name: '南蛮入侵', rarity: 'SR', type: '群体攻击', stat: 'N / −15', summary: '小小远征，带走一点好运。', effect: '同年级其他玩家各随机失去一张 N 卡，否则扣 15 分钟。', detail: '允许扣为负数。' },
@@ -104,6 +217,10 @@ export interface PlayerWeek {
   capsuleStored?: boolean;
   /** 本周是否已接受过一次「雪中送炭」（每人每周限受助 1 次）。 */
   snowCoalReceived?: boolean;
+  /** 本周通过卡牌（如达标后使用「加时卡」）额外获得的付费抽卡上限次数（仅当周有效）。 */
+  extraPaidDrawLimit?: number;
+  /** 「我赌你的枪里没有子弹」按北京时间自然日（YYYY-MM-DD）记录的当日净增减娱乐秒数（上限 +7200s）。 */
+  gambleDailyNetSeconds?: Record<string, number>;
 }
 
 export interface PlayerState {
@@ -174,19 +291,66 @@ export interface GameContext {
   actorCoinBalance?: number;
   sessions?: { id: string; userId: string; checkOutAt: number; durationSeconds: number; weekKey: string }[];
   random: () => number;
+  /** 优先使用的无偏整数随机源（生产环境注入 node:crypto 的 randomInt，返回 [0, maxExclusive) 整数）。 */
+  randomInt?: (maxExclusive: number) => number;
   effects?: GameEffect[];
   defenses?: GameDefense[];
   assessmentYears?: number[];
 }
 
 export interface GameAction {
-  action: 'draw' | 'use' | 'gift';
+  action: 'draw' | 'use' | 'gift' | CardConversionAction;
   count?: 1 | 10;
   cardId?: string;
+  secondCardId?: string;
+  boost?: boolean;
+  boostTier?: CardConversionBoostTier;
   targetId?: string;
   secondTargetId?: string;
   /** 使用「复制卡」（sr-copy）时指定要复刻的本周已结算主动卡内部 ID。 */
   copyCardId?: string;
+}
+
+export interface WeeklyPaidDrawLimitBreakdown {
+  baseLimit: number;
+  overtimeBonus: number;
+  cardBonus: number;
+  totalLimit: number;
+  recordedSeconds: number;
+  goalSeconds: number;
+  goalReached: boolean;
+}
+
+/**
+ * 计算成员本周有效付费抽卡上限：
+ * - 基础上限 20 抽；
+ * - 纯真实有效打卡时长达本年级周目标后，每多打卡完整 1 小时 +2 上限；
+ * - 叠加本周卡牌（如达标后使用「加时卡」）赠送的上限；
+ * - 所有加成均仅限当周有效，下周自然恢复基础上限。
+ */
+export function getWeeklyPaidDrawLimitBreakdown(
+  state: GameState,
+  context: Pick<GameContext, 'week' | 'players' | 'recordedSeconds'>,
+  userId: string,
+): WeeklyPaidDrawLimitBreakdown {
+  const player = context.players.find((p) => p.id === userId);
+  const goalSeconds = player ? weeklyGoalSeconds(player.enrollYear) : 0;
+  const recordedSeconds = Math.max(0, Math.trunc(context.recordedSeconds?.[userId] ?? 0));
+  const goalReached = goalSeconds > 0 && recordedSeconds >= goalSeconds;
+  const overtimeBonus = goalReached
+    ? Math.floor((recordedSeconds - goalSeconds) / 3600) * OVERTIME_PAID_DRAWS_PER_HOUR
+    : 0;
+  const week = state.members[userId]?.weeks?.[context.week];
+  const cardBonus = Math.max(0, Math.trunc(week?.extraPaidDrawLimit ?? 0));
+  return {
+    baseLimit: WEEKLY_MAX_PAID_DRAWS,
+    overtimeBonus,
+    cardBonus,
+    totalLimit: WEEKLY_MAX_PAID_DRAWS + overtimeBonus + cardBonus,
+    recordedSeconds,
+    goalSeconds,
+    goalReached,
+  };
 }
 
 export interface GameActionResult {
@@ -199,6 +363,12 @@ export interface GameActionResult {
   radianceCount?: number;
   paidDraws?: number;
   spentCoins?: number;
+  conversion?: {
+    success: boolean;
+    successRate: number;
+    consumedCardIds: string[];
+    retainedCardId?: string;
+  };
   affectedUserIds: string[];
   effects?: GameEffect[];
   defenses?: GameDefense[];
@@ -236,7 +406,9 @@ export function getCardTargetMode(id: string): 'none' | 'self-or-other' | 'other
   return 'none';
 }
 
-/** 按操作幂等键派生确定性随机数流，保证重试结果可重现。 */
+/**
+ * @deprecated 生产环境已全面切换为 node:crypto randomInt（CSPRNG 无偏整数随机），仅保留兼容导出。
+ */
 export function seededCardRandom(secret: string, key: string): () => number {
   let counter = 0;
   return () =>
@@ -244,6 +416,42 @@ export function seededCardRandom(secret: string, key: string): () => number {
       .update(`${key}:${counter++}`)
       .digest()
       .readUInt32BE(0) / 0x100000000;
+}
+
+/**
+ * 计算当前 SSR 保底进度下的实时抽卡品质权重（总和恒为 10_000）：
+ * - 前 40 抽（pitySSR < 40）：保持基础权重 N=9000 / R=770 / SR=200 / SSR=30；
+ * - 第 41～69 抽（40 <= pitySSR < 69）：每多抽 1 次，SSR 权重线性递增 +50（+0.50%），优先从 N 权重扣减；
+ * - 第 70 抽（pitySSR >= 69）：硬保底 100% SSR（SSR=10000）。
+ */
+export function getEffectiveCardDrawWeights(pitySSR = 0): Record<CardRarity, number> {
+  const safePity = Number.isFinite(pitySSR) ? Math.max(0, Math.trunc(pitySSR)) : 0;
+  if (safePity >= CARD_PITY_LIMITS.ssr - 1) {
+    return { N: 0, R: 0, SR: 0, SSR: CARD_DRAW_WEIGHT_TOTAL };
+  }
+  if (safePity < CARD_SSR_SOFT_PITY_START) {
+    return { ...CARD_DRAW_WEIGHTS };
+  }
+  const rampSteps = safePity - CARD_SSR_SOFT_PITY_START + 1;
+  const ssrWeight = Math.min(
+    CARD_DRAW_WEIGHT_TOTAL,
+    CARD_DRAW_WEIGHTS.SSR + rampSteps * CARD_SSR_SOFT_PITY_STEP_WEIGHT,
+  );
+  let extra = ssrWeight - CARD_DRAW_WEIGHTS.SSR;
+  let nWeight = CARD_DRAW_WEIGHTS.N;
+  let rWeight = CARD_DRAW_WEIGHTS.R;
+  let srWeight = CARD_DRAW_WEIGHTS.SR;
+
+  const takeN = Math.min(nWeight, extra);
+  nWeight -= takeN;
+  extra -= takeN;
+  const takeR = Math.min(rWeight, extra);
+  rWeight -= takeR;
+  extra -= takeR;
+  const takeSR = Math.min(srWeight, extra);
+  srWeight -= takeSR;
+
+  return { N: nWeight, R: rWeight, SR: srWeight, SSR: ssrWeight };
 }
 
 const getCard = (id: string): CardDefinition => {
@@ -305,19 +513,114 @@ function receive(state: GameState, id: string, cardId: string): void {
   if (!member.discovered.includes(cardId)) member.discovered.push(cardId);
 }
 
-function pick<T>(items: T[], context: GameContext): T {
-  if (!items.length) throw new Error('没有可选目标');
-  return items[Math.min(items.length - 1, Math.floor(context.random() * items.length))];
+/** 生成 [0, maxExclusive) 范围内的无偏随机整数：优先使用 CSPRNG randomInt，单测可回退至 context.random。 */
+function nextInt(context: GameContext, maxExclusive: number): number {
+  if (!Number.isInteger(maxExclusive) || maxExclusive <= 0) {
+    throw new Error('随机上界必须为正整数');
+  }
+  if (context.randomInt) {
+    const value = context.randomInt(maxExclusive);
+    if (!Number.isInteger(value) || value < 0 || value >= maxExclusive) {
+      throw new Error('randomInt 返回值超出合法范围');
+    }
+    return value;
+  }
+  return Math.min(maxExclusive - 1, Math.max(0, Math.floor(context.random() * maxExclusive)));
 }
 
-function drawCard(context: GameContext, minimum: CardRarity = 'N', excludeMystery = false): CardDefinition {
-  const roll = Math.floor(context.random() * CARD_DRAW_WEIGHT_TOTAL);
+/** 整数伯努利判定：以 numerator / denominator 的精确有理数概率返回 true。 */
+function bernoulliInt(context: GameContext, numerator: number, denominator: number): boolean {
+  if (numerator <= 0) return false;
+  if (numerator >= denominator) return true;
+  return nextInt(context, denominator) < numerator;
+}
+
+/** Fisher-Yates 洗牌（返回新数组，使用统一整数随机源）。 */
+function shuffleWithContext<T>(items: readonly T[], context: GameContext): T[] {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = nextInt(context, i + 1);
+    const tmp = result[i];
+    result[i] = result[j];
+    result[j] = tmp;
+  }
+  return result;
+}
+
+function pick<T>(items: T[], context: GameContext): T {
+  if (!items.length) throw new Error('没有可选目标');
+  return items[nextInt(context, items.length)];
+}
+
+function convertCards(
+  state: GameState,
+  actorId: string,
+  mode: CardConversionAction,
+  action: GameAction,
+  context: GameContext,
+): GameActionResult {
+  const card = getCard(action.cardId ?? '');
+  const rule = CARD_CONVERSION_RULES[mode][card.rarity];
+  const fuse = mode === 'fuse';
+  const label = fuse ? '融卡' : '拆卡';
+  if (!rule) throw new Error(`此品质的卡牌不能${label}`);
+
+  const materials = [card];
+  if (fuse) {
+    const second = getCard(action.secondCardId ?? '');
+    if (second.rarity !== card.rarity) throw new Error('融卡需要两张同品质卡牌');
+    materials.push(second);
+  }
+  // 先拿齐材料。同名材料也必须实际持有两张，失败时再返还应保留的卡。
+  for (const material of materials) take(state, actorId, material.id);
+
+  const boostTier = resolveConversionBoostTier(action);
+  const selectedTier = boostTier > 0 ? rule.boostTiers.find((item) => item.tier === boostTier) : undefined;
+  const spentCoins = selectedTier?.cost ?? 0;
+  const successRate = selectedTier?.rate ?? rule.baseRate;
+  const success = bernoulliInt(context, successRate, 100);
+  const pool = CARD_CATALOG.filter((item) => item.rarity === rule.outputRarity);
+  const rewards = success ? Array.from({ length: fuse ? 1 : 2 }, () => pick(pool, context)) : [];
+  const retained = success ? undefined : fuse ? pick(materials, context) : card;
+  const consumedCardIds = materials.map((material) => material.id);
+  if (retained) {
+    state.members[actorId].inventory[retained.id] += 1;
+    consumedCardIds.splice(consumedCardIds.indexOf(retained.id), 1);
+  }
+  for (const reward of rewards) receive(state, actorId, reward.id);
+
+  return {
+    message: retained
+      ? `${label}失败，保留「${retained.name}」`
+      : `${label}成功，获得 ${rewards.map((reward) => `「${reward.name}」`).join('、')}`,
+    gainedCardIds: rewards.map((reward) => reward.id),
+    spentCoins,
+    affectedUserIds: [actorId],
+    conversion: {
+      success,
+      successRate,
+      consumedCardIds,
+      ...(retained ? { retainedCardId: retained.id } : {}),
+    },
+  };
+}
+
+const DRAW_RARITY_ORDER: readonly CardRarity[] = ['N', 'R', 'SR', 'SSR'];
+
+function drawCard(
+  context: GameContext,
+  minimum: CardRarity = 'N',
+  excludeMystery = false,
+  pitySSR = 0,
+): CardDefinition {
+  const weights = getEffectiveCardDrawWeights(pitySSR);
+  const roll = nextInt(context, CARD_DRAW_WEIGHT_TOTAL);
   let rarity: CardRarity = 'SSR';
   let cumulative = 0;
-  for (const [level, weight] of Object.entries(CARD_DRAW_WEIGHTS)) {
-    cumulative += weight;
+  for (const level of DRAW_RARITY_ORDER) {
+    cumulative += weights[level];
     if (roll < cumulative) {
-      rarity = level as CardRarity;
+      rarity = level;
       break;
     }
   }
@@ -589,6 +892,12 @@ export function applyGameAction(
   const actor = context.players.find((player) => player.id === actorId);
   if (!actor) throw new Error('当前成员没有卡牌访问资格');
   const week = getPlayerWeek(next, actorId, context.week);
+  if (action.action === 'fuse' || action.action === 'split') {
+    if ((week.starvedUntil ?? 0) > context.now) throw new Error('兵粮寸断期间不能获得新卡');
+    const result = convertCards(next, actorId, action.action, action, context);
+    Object.assign(state, next);
+    return result;
+  }
   const member = next.members[actorId];
   const peers = context.players.filter((player) => player.enrollYear === actor.enrollYear);
   const others = peers.filter((player) => player.id !== actorId);
@@ -628,16 +937,17 @@ export function applyGameAction(
     const coinCost = paidDraws * COIN_COST_PER_DRAW;
 
     if (paidDraws > 0) {
+      const weeklyPaidLimit = getWeeklyPaidDrawLimitBreakdown(next, context, actorId).totalLimit;
       const alreadyPaid = week.paidDrawsUsed ?? 0;
-      const remainingPaidQuota = Math.max(0, WEEKLY_MAX_PAID_DRAWS - alreadyPaid);
-      if (alreadyPaid + paidDraws > WEEKLY_MAX_PAID_DRAWS) {
+      const remainingPaidQuota = Math.max(0, weeklyPaidLimit - alreadyPaid);
+      if (alreadyPaid + paidDraws > weeklyPaidLimit) {
         if (remainingPaidQuota === 0) {
           throw new Error(
-            `本周付费抽卡已达上限（已用 ${alreadyPaid}/${WEEKLY_MAX_PAID_DRAWS} 抽），下周一零点重置`,
+            `本周付费抽卡已达上限（已用 ${alreadyPaid}/${weeklyPaidLimit} 抽），下周一零点重置`,
           );
         }
         throw new Error(
-          `本周付费抽卡已达上限：本周还剩 ${remainingPaidQuota} 次付费额度（已用 ${alreadyPaid}/${WEEKLY_MAX_PAID_DRAWS} 抽），本次需付费 ${paidDraws} 抽，请改为单抽`,
+          `本周付费抽卡已达上限：本周还剩 ${remainingPaidQuota} 次付费额度（已用 ${alreadyPaid}/${weeklyPaidLimit} 抽），本次需付费 ${paidDraws} 抽，请改为单抽`,
         );
       }
       const balance = context.actorCoinBalance ?? 0;
@@ -665,11 +975,16 @@ export function applyGameAction(
         week.spentCoins = (week.spentCoins ?? 0) + COIN_COST_PER_DRAW;
       }
       const ssrPity = member.pitySSR >= CARD_PITY_LIMITS.ssr - 1;
-      const radiance = count === 10 && ssrPity && context.random() < 0.3;
+      const radiance = count === 10 && ssrPity && bernoulliInt(context, 30, 100);
       const ssrPool = CARD_CATALOG.filter((card) => card.rarity === 'SSR');
       const card = ssrPity
         ? pick(ssrPool, context)
-        : drawCard(context, member.pitySR >= CARD_PITY_LIMITS.sr - 1 ? 'SR' : 'N');
+        : drawCard(
+            context,
+            member.pitySR >= CARD_PITY_LIMITS.sr - 1 ? 'SR' : 'N',
+            false,
+            member.pitySSR,
+          );
       member.pitySSR = card.rarity === 'SSR' ? 0 : member.pitySSR + 1;
       member.pitySR = rarityValue[card.rarity] >= rarityValue.SR ? 0 : member.pitySR + 1;
       rewards.push(card);
@@ -778,7 +1093,7 @@ export function applyGameAction(
       );
 
     const rollAgainDraws = (): number => {
-      const roll = context.random() * 100;
+      const roll = nextInt(context, 100);
       if (roll < 40) return 1;
       if (roll < 70) return 2;
       if (roll < 90) return 3;
@@ -825,37 +1140,73 @@ export function applyGameAction(
           update(pick(others, context).id, half ? -900 : -1800, true, true, activeCard);
           break;
         case 'n-gamble': {
-          const amt = half ? 900 : 1800;
-          if (context.random() < 0.5) {
+          const amt = half ? 1800 : 3600;
+          const dayKey = getShanghaiDayBounds(new Date(context.now)).dayKey;
+          const dailyMap = (week.gambleDailyNetSeconds ??= {});
+          const currentDailyNet = dailyMap[dayKey] ?? 0;
+          const capReached = currentDailyNet >= GAMBLE_DAILY_NET_GAIN_LIMIT_SECONDS;
+          const isWin = !capReached && bernoulliInt(context, 30, 100);
+          if (!isWin) {
             effects.push({
               targetId: actorId,
               randomTarget: true,
               kind: 'judgement',
               outcome: 'applied',
-              detail: `自身判定为不利结果，先结算适用防御，再决定是否扣除 ${amt / 60} 分钟`,
+              detail: capReached
+                ? `今日该卡净增已满 2 小时上限，本次判定为不利结果（必定扣时，先结算适用防御，再决定是否扣除 ${amt / 60} 分钟）`
+                : `自身判定为不利结果（70%），先结算适用防御，再决定是否扣除 ${amt / 60} 分钟`,
             });
-            update(actorId, -amt, true, true, activeCard);
+            const res = update(actorId, -amt, true, true, activeCard);
+            if (res.target === actorId && res.delta !== 0) {
+              dailyMap[dayKey] = currentDailyNet + res.delta;
+            }
           } else {
+            const remainingGain = Math.max(0, GAMBLE_DAILY_NET_GAIN_LIMIT_SECONDS - currentDailyNet);
+            const gain = capPositive(Math.min(amt, remainingGain));
             effects.push({
               targetId: actorId,
               randomTarget: true,
               kind: 'judgement',
               outcome: 'applied',
-              detail: `自身判定幸运，获得 ${amt / 60} 分钟加成`,
+              detail:
+                gain < amt
+                  ? `自身判定幸运（30%），受每日净增 2 小时上限限制，本次获得 ${gain / 60} 分钟加成`
+                  : `自身判定幸运（30%），获得 ${gain / 60} 分钟加成`,
             });
-            update(actorId, capPositive(amt), true, true, activeCard);
+            const res = update(actorId, gain, true, true, activeCard);
+            if (res.target === actorId && res.delta !== 0) {
+              dailyMap[dayKey] = currentDailyNet + res.delta;
+            }
           }
           break;
         }
-        case 'r-add':
-          update(
-            chooseForActive(action.targetId ?? actorId, true),
-            capPositive(half ? 900 : 1800),
-            true,
-            false,
-            activeCard,
-          );
+        case 'r-add': {
+          const targetId = chooseForActive(action.targetId ?? actorId, true);
+          const targetPlayer = context.players.find((player) => player.id === targetId);
+          const targetGoal = targetPlayer ? weeklyGoalSeconds(targetPlayer.enrollYear) : 0;
+          const targetRecorded = Math.max(0, Math.trunc(context.recordedSeconds?.[targetId] ?? 0));
+          if (targetGoal > 0 && targetRecorded >= targetGoal) {
+            const bonusLimit = half ? 1 : ADD_CARD_GOAL_BONUS_PAID_DRAWS;
+            const targetWeek = getPlayerWeek(next, targetId, context.week);
+            targetWeek.extraPaidDrawLimit = (targetWeek.extraPaidDrawLimit ?? 0) + bonusLimit;
+            touched.add(targetId);
+            effects.push({
+              targetId,
+              kind: 'status',
+              outcome: 'applied',
+              detail: `目标本周真实打卡已达标，本周付费抽卡上限 +${bonusLimit} 次（仅当周有效）`,
+            });
+          } else {
+            update(
+              targetId,
+              capPositive(half ? 900 : 1800),
+              true,
+              false,
+              activeCard,
+            );
+          }
           break;
+        }
         case 'r-steal': {
           const amt = half ? 900 : 1800;
           const victim = chooseForActive(action.targetId);
@@ -902,8 +1253,8 @@ export function applyGameAction(
           const durationMs =
             activeCard.id === 'r-skip'
               ? half
-                ? 1_800_000
-                : 3_600_000
+                ? 900_000
+                : 1_800_000
               : half
                 ? 5_400_000
                 : 3 * 3_600_000;
@@ -914,7 +1265,7 @@ export function applyGameAction(
             outcome: !resolved ? 'blocked' : resolved === target ? 'applied' : 'reflected',
             detail:
               activeCard.id === 'r-skip'
-                ? `暂停主动用卡 ${half ? '30 分钟' : '1 小时'}`
+                ? `暂停主动用卡 ${half ? '15 分钟' : '30 分钟'}`
                 : `暂停获得新卡 ${half ? '1.5 小时' : '3 小时'}`,
           });
           if (resolved) {
@@ -985,17 +1336,18 @@ export function applyGameAction(
           }
           break;
         }
-        case 'sr-lightning':
-          for (const other of [...others].sort((a, b) =>
+        case 'sr-lightning': {
+          const orderedOthers = [...others].sort((a, b) =>
             a.username < b.username ? -1 : a.username > b.username ? 1 : a.id.localeCompare(b.id),
-          )) {
-            if (context.random() < 0.5) {
+          );
+          for (const other of shuffleWithContext(orderedOthers, context)) {
+            if (bernoulliInt(context, 1, 2)) {
               effects.push({
                 targetId: other.id,
                 randomTarget: true,
                 kind: 'judgement',
                 outcome: 'applied',
-                detail: '雷电判定命中（逐人独立 50% 判定）',
+                detail: '雷电判定命中（随机顺序逐人独立 50% 判定）',
               });
               update(other.id, half ? -1800 : -3600, true, true, activeCard);
               break;
@@ -1005,10 +1357,11 @@ export function applyGameAction(
               randomTarget: true,
               kind: 'judgement',
               outcome: 'no-effect',
-              detail: '雷电判定未命中（逐人独立 50% 判定），未扣除时长',
+              detail: '雷电判定未命中（随机顺序逐人独立 50% 判定），未扣除时长',
             });
           }
           break;
+        }
         case 'sr-invasion':
           for (const other of others) {
             const inventory = next.members[other.id].inventory;

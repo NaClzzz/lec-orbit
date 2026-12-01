@@ -1395,11 +1395,21 @@
 
 .drawerBackdrop {
   position: fixed;
-  inset: 0;
+  --drawer-titlebar-end: calc(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px));
+  inset: var(--drawer-titlebar-end) 0 0;
   z-index: 70;
   background: rgba(15, 23, 42, 0.28);
   display: flex;
   justify-content: flex-end;
+}
+
+:global(:root[data-platform]:not([data-platform='darwin'])) .drawerBackdrop {
+  top: max(36px, var(--drawer-titlebar-end));
+  overflow: hidden;
+}
+
+:global(:root[data-platform]:not([data-platform='darwin'])) .drawerPanel {
+  border-top: 1px solid var(--orbit-border);
 }
 
 .drawerPanel {

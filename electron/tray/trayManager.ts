@@ -3,8 +3,8 @@ import { app, globalShortcut, Menu, nativeImage, Tray } from 'electron';
 import type { TrayPunchSummary } from '../../src/shared/ipc';
 import { formatClockDuration } from '../../src/shared/punch';
 
-// 透明星环 PNG（18pt @2x）：nativeImage 不能可靠解码 SVG。
-const TRAY_RING_PNG = 'iVBORw0KGgoAAAANSUhEUgAAACQAAAAkAQMAAADbzgrbAAAABlBMVEUAAAAAAAClZ7nPAAAAAXRSTlMAQObYZgAAAG1JREFUeJyVjrENAjEUQ198Un4TkQWQWOB2gFEY4zpWYASmuTnooEyFQArJ6WeDc+HCerYMuzVd3G8FCL0B9jkDp2IIEoirKoRXi470A9LdO5b7cfgXorUFkvUnUuWB+DuT1zHpiH68PZr3f2QDJEsbMGBK+MoAAAAASUVORK5CYII=';
+// Orbit 定稿开口轨道与伴星模板图 PNG（36×36，18pt @2x，纯黑透明底）：nativeImage 不能可靠解码 SVG，macOS 自动按明暗菜单栏着色。
+const TRAY_RING_PNG = 'iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAABD0lEQVR42u2XOwoCMRRFz+AOLG1dhY3ERdgLFlbu4dXuwt49xMp92Nja28RmhDAkTL4zILnwGJiEycl9+byBpqY/02KGMVfAAdgBH+A1pwHbHsJYcbY7dJUGVoMngAAPYOPovwTeNSB0H8YRyvPe9M4VBzEjAfD0tK2nBNFW6k6O9kttED2AGGoPXIEbcMyFkUAnUjdBEVdyQOxJZruSC2J/W3JhpNCmiPqeruTKT1Ew4oGpcVzMDhOVelVpvSTBUNEZSYERz4WYK53quBROVXb6XbdzybtOUs+FVHfUSC1EDpAueM8VXXzKMbgKrIWECovQnqkJjFLn1ijUpCAxhVhoZZikLuF35t5HU1NTiL5Sx/UknrME1wAAAABJRU5ErkJggg==';
 
 export class TrayManager {
   private tray: Tray | null = null;

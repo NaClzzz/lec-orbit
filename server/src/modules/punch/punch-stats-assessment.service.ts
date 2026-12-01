@@ -21,7 +21,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Not, Repository } from 'typeorm';
+import { In, IsNull, Not, Repository } from 'typeorm';
 import { getShanghaiWeekKey } from '../../common/utils/week-key.js';
 import { APP_CONFIG, type AppConfig } from '../../config/env.config.js';
 import { EconomyLedgerService } from '../economy/economy-ledger.service.js';
@@ -45,13 +45,16 @@ import {
   type AssessmentTotals,
   type AssessmentWeekState,
 } from './punch-assessment-engine.js';
-import { PunchAuthGuard, PunchCurrentUser, type PunchAuthUser } from './punch-auth.guard.js';
+import { PunchAdminOnly, PunchAuthGuard, PunchCurrentUser, type PunchAuthUser } from './punch-auth.guard.js';
 import { PunchCardsService } from './punch-cards.service.js';
 import {
+  ATTENDANCE_MAX_SECONDS,
   assessmentEnrollYears,
   comprehensiveDurationSeconds,
   isValidEnrollmentYear,
+  mondayKeyToIsoWeek,
   newObjectIdHex,
+  parseIsoWeekToMondayKey,
   requiresWeeklyAssessment,
   weeklyGoalSeconds,
 } from './punch-shared.util.js';
@@ -456,7 +459,7 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
   async getTeamCurrentWeekRanking(teamId: string, enrollYear?: number) {
     const weekKey = getShanghaiWeekKey(new Date());
 
-    const [allActiveMembers, recRows, adjRows, cardEnt, cardCounts, tradeSummary, titlesByUserId] =
+    const [allActiveMembers, recRows, adjRows, entertainment, cardCounts, titlesByUserId] =
       await Promise.all([
         this.userRepo.find({ where: { teamId, status: 'active' as const } }),
         this.sessionRepo.query(
@@ -485,9 +488,8 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
            GROUP BY user_id`,
           [teamId, weekKey],
         ) as Promise<Array<{ userId: string; manualSeconds: number; adjustmentsCount: number }>>,
-        this.cardsService.getTeamWeekEntertainment(teamId, weekKey),
+        this.loadWeeklyEntertainment(teamId, weekKey),
         this.loadCardInventoryCounts(teamId),
-        this.economyLedger.getWeeklyTradeMinutesSummary(weekKey),
         this.titlesService.getTeamDisplayTitlesByUserId(teamId).catch(() => undefined),
       ]);
 
@@ -501,19 +503,14 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
 
     const recMap = new Map(recRows.map((r) => [r.userId, r]));
     const adjMap = new Map(adjRows.map((a) => [a.userId, a]));
-    const tradeMap = new Map(tradeSummary.items.map((t) => [t.userId, t.tradeMinutes]));
-
     const items = members
       .map((m) => {
         const rec = recMap.get(m.id);
         const adj = adjMap.get(m.id);
-        const tradeMin = tradeMap.get(m.logtoUserId || m.id) ?? 0;
+        const { tradeMinutes, entertainmentSeconds } = entertainment.forMember(m.id, m.logtoUserId);
 
         const recorded = Number(rec?.recordedSeconds ?? 0);
         const manual = Number(adj?.manualSeconds ?? 0);
-        const cardSec = cardEnt[m.id] ?? 0;
-        const entertainmentSeconds =
-          cardSec + (tradeSummary.affectsAssessment ? tradeMin * 60 : 0);
         const total = comprehensiveDurationSeconds(recorded, manual, entertainmentSeconds);
         const isEligibleGrade = eligibleGrades.has(m.enrollYear);
         const goal = isEligibleGrade ? weeklyGoalSeconds(m.enrollYear) : 0;
@@ -541,7 +538,7 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
           adjustmentsCount: Number(adj?.adjustmentsCount ?? 0),
           sessionsCount,
           entertainmentSeconds,
-          tradeMinutes: tradeMin,
+          tradeMinutes,
           totalDurationSeconds: total,
           weeklyGoalSeconds: goal,
           assessmentComplete: isEligibleGrade ? total >= goal : false,
@@ -567,6 +564,167 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
       }));
 
     return { weekKey, items };
+  }
+
+  private async loadWeeklyEntertainment(teamId: string, weekKey: string) {
+    const [cardSeconds, tradeSummary] = await Promise.all([
+      this.cardsService.getTeamWeekEntertainment(teamId, weekKey),
+      this.economyLedger.getWeeklyTradeMinutesSummary(weekKey),
+    ]);
+    const tradeMinutesByUser = new Map(tradeSummary.items.map((item) => [item.userId, item.tradeMinutes]));
+    const affectsAssessmentByTrade = tradeSummary.affectsAssessment;
+    return {
+      affectsAssessmentByTrade,
+      forMember(userId: string, logtoUserId: string | null) {
+        const cardEntertainmentSeconds = cardSeconds[userId] ?? 0;
+        const tradeMinutes = tradeMinutesByUser.get(logtoUserId || userId) ?? 0;
+        const entertainmentSeconds = cardEntertainmentSeconds + (affectsAssessmentByTrade ? tradeMinutes * 60 : 0);
+        return { cardEntertainmentSeconds, tradeMinutes, entertainmentSeconds };
+      },
+    };
+  }
+
+  async getMemberWeeklyEntertainment(teamId: string, weekKey: string, userId: string, logtoUserId: string | null) {
+    const entertainment = await this.loadWeeklyEntertainment(teamId, weekKey);
+    return entertainment.forMember(userId, logtoUserId);
+  }
+
+  async getAdminTeamWeeklyDurations(teamId: string, rawWeek?: string, enrollYear?: number) {
+    if (rawWeek !== undefined && typeof rawWeek !== 'string') throw new BadRequestException('无效的周标识');
+    const weekKey = parseIsoWeekToMondayKey(rawWeek);
+    if (!weekKey) throw new BadRequestException('无效的周标识');
+    const week = mondayKeyToIsoWeek(weekKey);
+    const requestedWeek = rawWeek?.trim().toUpperCase();
+    // 共用解析器允许未校验的日期及无第 53 周的年份，往返转换校验实际周一。
+    if ((requestedWeek?.includes('W') && requestedWeek !== week) || parseIsoWeekToMondayKey(week) !== weekKey) {
+      throw new BadRequestException('无效的周标识');
+    }
+
+    const [activeMembers, records, adjustments, entertainment, assessmentWeek] = await Promise.all([
+      this.userRepo.find({
+        where: { teamId, status: 'active', logtoUserId: Not(IsNull()) },
+        select: { id: true, logtoUserId: true, displayName: true, realName: true, username: true, studentId: true, enrollYear: true },
+      }),
+      this.sessionRepo.createQueryBuilder('s')
+        .select('s.userId', 'userId')
+        .addSelect('SUM(CASE WHEN s.status = :completed AND s.durationSeconds >= 0 AND s.durationSeconds < :maxSeconds THEN s.durationSeconds ELSE 0 END)', 'recordedSeconds')
+        .addSelect('COUNT(CASE WHEN s.status <> :active THEN 1 END)', 'sessionsCount')
+        .where('s.teamId = :teamId AND s.weekKey = :weekKey', { teamId, weekKey })
+        .setParameters({ completed: 'completed', active: 'active', maxSeconds: ATTENDANCE_MAX_SECONDS })
+        .groupBy('s.userId')
+        .getRawMany<{ userId: string; recordedSeconds: string; sessionsCount: string }>(),
+      this.adjRepo.createQueryBuilder('a')
+        .select('a.userId', 'userId')
+        .addSelect('SUM(a.signedDurationSeconds)', 'manualSeconds')
+        .addSelect('COUNT(*)', 'adjustmentsCount')
+        .where('a.teamId = :teamId AND a.weekKey = :weekKey', { teamId, weekKey })
+        .groupBy('a.userId')
+        .getRawMany<{ userId: string; manualSeconds: string; adjustmentsCount: string }>(),
+      this.loadWeeklyEntertainment(teamId, weekKey),
+      this.assessWeekRepo.findOne({ where: { teamId, weekKey } }),
+    ]);
+    const members = activeMembers.filter((member) => Boolean(member.logtoUserId));
+    const refYear = Number(week.slice(0, 4));
+    const savedYears = assessmentWeek?.state?.requiredEnrollYears;
+    const validSavedYears = Array.isArray(savedYears)
+      ? savedYears.filter((year): year is number => isValidEnrollmentYear(year, refYear))
+      : [];
+    // 先取全队必考届别，筛选年级时保留该届的考核资格。
+    const requiredYears = validSavedYears.length > 0
+      ? [...new Set(validSavedYears)].sort((a, b) => a - b)
+      : assessmentEnrollYears(members.map((member) => member.enrollYear), [], refYear);
+    const savedState = assessmentWeek?.state as Partial<AssessmentWeekState> | undefined;
+    const savedRoster =
+      savedState?.roster && typeof savedState.roster === 'object' ? savedState.roster : undefined;
+    const savedOutcomes =
+      savedState?.outcomes && typeof savedState.outcomes === 'object' ? savedState.outcomes : undefined;
+    const hasSavedRoster = Boolean(savedRoster && Object.keys(savedRoster).length > 0);
+    const recordsByUser = new Map(records.map((row) => [row.userId, row]));
+    const adjustmentsByUser = new Map(adjustments.map((row) => [row.userId, row]));
+    const items = members
+      .filter((member) => enrollYear === undefined || member.enrollYear === enrollYear)
+      .map((member) => {
+        const record = recordsByUser.get(member.id);
+        const adjustment = adjustmentsByUser.get(member.id);
+        const recordedDurationSeconds = Number(record?.recordedSeconds ?? 0);
+        const manualAdjustmentSeconds = Number(adjustment?.manualSeconds ?? 0);
+        const effects = entertainment.forMember(member.id, member.logtoUserId);
+        const totalDurationSeconds = comprehensiveDurationSeconds(recordedDurationSeconds, manualAdjustmentSeconds, effects.entertainmentSeconds);
+        // 优先使用该周考核快照中的已落定结果（outcomes）与名册资格（roster），避免将首次登记免考等成员误判为未达标。
+        const outcome = savedOutcomes?.[member.id];
+        const roster = savedRoster?.[member.id];
+        let isAssessmentRequired: boolean;
+        let goal: number;
+        let assessmentComplete: boolean;
+        if (outcome && outcome.status !== 'pending') {
+          isAssessmentRequired = outcome.status !== 'exempt';
+          goal = isAssessmentRequired
+            ? (typeof outcome.goalSeconds === 'number' && outcome.goalSeconds > 0
+                ? outcome.goalSeconds
+                : typeof roster?.goalSeconds === 'number' && roster.goalSeconds > 0
+                  ? roster.goalSeconds
+                  : weeklyGoalSeconds(member.enrollYear))
+            : 0;
+          assessmentComplete = outcome.status === 'complete';
+        } else if (roster) {
+          isAssessmentRequired = Boolean(roster.eligible);
+          goal = isAssessmentRequired
+            ? (typeof roster.goalSeconds === 'number' && roster.goalSeconds > 0
+                ? roster.goalSeconds
+                : weeklyGoalSeconds(member.enrollYear))
+            : 0;
+          assessmentComplete = isAssessmentRequired && totalDurationSeconds >= goal;
+        } else if (hasSavedRoster) {
+          isAssessmentRequired = false;
+          goal = 0;
+          assessmentComplete = false;
+        } else {
+          isAssessmentRequired = requiresWeeklyAssessment(member.enrollYear, requiredYears);
+          goal = isAssessmentRequired ? weeklyGoalSeconds(member.enrollYear) : 0;
+          assessmentComplete = isAssessmentRequired && totalDurationSeconds >= goal;
+        }
+
+        return {
+          userId: member.id,
+          displayName: member.displayName,
+          realName: member.realName,
+          username: member.username,
+          studentId: member.studentId,
+          enrollYear: member.enrollYear,
+          sessionsCount: Number(record?.sessionsCount ?? 0),
+          adjustmentsCount: Number(adjustment?.adjustmentsCount ?? 0),
+          recordedDurationSeconds,
+          ...effects,
+          manualAdjustmentSeconds,
+          totalDurationSeconds,
+          weeklyGoalSeconds: goal,
+          assessmentComplete,
+          isAssessmentRequired,
+        };
+      })
+      .sort((a, b) => b.recordedDurationSeconds - a.recordedDurationSeconds || b.totalDurationSeconds - a.totalDurationSeconds);
+
+    const summary = {
+      memberCount: items.length,
+      recordedDurationSeconds: 0,
+      cardEntertainmentSeconds: 0,
+      entertainmentSeconds: 0,
+      manualAdjustmentSeconds: 0,
+      totalDurationSeconds: 0,
+      qualifiedCount: 0,
+      requiredCount: 0,
+    };
+    for (const item of items) {
+      summary.recordedDurationSeconds += item.recordedDurationSeconds;
+      summary.cardEntertainmentSeconds += item.cardEntertainmentSeconds;
+      summary.entertainmentSeconds += item.entertainmentSeconds;
+      summary.manualAdjustmentSeconds += item.manualAdjustmentSeconds;
+      summary.totalDurationSeconds += item.totalDurationSeconds;
+      if (item.assessmentComplete) summary.qualifiedCount += 1;
+      if (item.isAssessmentRequired) summary.requiredCount += 1;
+    }
+
+    return { week, weekKey, affectsAssessmentByTrade: entertainment.affectsAssessmentByTrade, summary, items };
   }
 
   private async getFailedCountsByUser(teamId: string): Promise<Map<string, number>> {
@@ -753,6 +911,24 @@ export class PunchStatsAssessmentController {
       }
     }
     return this.service.getTeamCurrentWeekRanking(user.teamId, enrollYear);
+  }
+
+  @Get('stats/admin/weekly-durations')
+  @PunchAdminOnly()
+  adminTeamWeeklyDurations(
+    @PunchCurrentUser() user: PunchAuthUser,
+    @Query('week') week?: string,
+    @Query('enrollYear') rawEnrollYear?: string,
+  ) {
+    let enrollYear: number | undefined;
+    if (rawEnrollYear !== undefined) {
+      if (typeof rawEnrollYear !== 'string' || !/^[+-]?\d+$/.test(rawEnrollYear.trim())) {
+        throw new BadRequestException('enrollYear 必须为整数');
+      }
+      enrollYear = Number(rawEnrollYear);
+      if (!Number.isSafeInteger(enrollYear)) throw new BadRequestException('enrollYear 必须为整数');
+    }
+    return this.service.getAdminTeamWeeklyDurations(user.teamId, week, enrollYear);
   }
 
   @Get('stats/member/:memberKey/weekly')

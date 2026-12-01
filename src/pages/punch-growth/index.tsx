@@ -36,7 +36,7 @@ import {
   computeTitleAchievementTier,
   formatReadableDuration,
   formatTitleTierText,
-  getCurrentIsoWeek,
+  getCurrentPunchIsoWeek,
 } from '@shared/punch';
 import { TitleBadge, TitleBadgeList, TitleTierIcons } from '@/components/TitleBadge';
 import { getOrbitClient } from '@/services/orbitClient';
@@ -86,9 +86,10 @@ export function PunchGrowthPage(): JSX.Element {
   const [weeklyHistory, setWeeklyHistory] = useState<WeeklyHistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
-  const currentWeek = useMemo(() => getCurrentIsoWeek(), []);
+  const currentWeek = useMemo(() => getCurrentPunchIsoWeek(), []);
   const [reportText, setReportText] = useState('');
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
+  const [submittedAt, setSubmittedAt] = useState<string | null>(null);
   const [submittingReport, setSubmittingReport] = useState(false);
 
   // 兼容从工作室点击「我的称号」跳转：自动滑出右侧「称号图鉴」侧栏
@@ -134,6 +135,7 @@ export function PunchGrowthPage(): JSX.Element {
   // 加载本地 SQLite 周报草稿（断网/关机防丢失）并尝试与远端合并
   useEffect(() => {
     let active = true;
+    setSubmittedAt(null);
     void (async () => {
       const local = await getOrbitClient().storage.getWeeklyDraft(currentWeek);
       if (active && local) {
@@ -142,8 +144,13 @@ export function PunchGrowthPage(): JSX.Element {
       }
       if (auth.authenticated) {
         const remote = await punchApi.fetchWeeklyReport(currentWeek).catch(() => null);
-        if (active && remote?.content && (!local || !local.content.trim())) {
-          setReportText(remote.content);
+        if (active && remote) {
+          if (remote.status === 'generated') {
+            setSubmittedAt(remote.submittedAt ?? remote.generatedAt ?? remote.updatedAt ?? null);
+          }
+          if (remote.content && (!local || !local.content.trim())) {
+            setReportText(remote.content);
+          }
         }
       }
     })();
@@ -220,11 +227,15 @@ export function PunchGrowthPage(): JSX.Element {
   };
 
   const handleSubmitReport = async () => {
-    if (!reportText.trim()) return;
+    if (submittingReport || !reportText.trim()) return;
     setSubmittingReport(true);
     try {
-      await getOrbitClient().storage.saveWeeklyDraft(currentWeek, reportText);
-      await punchApi.saveWeeklyReport(currentWeek, reportText);
+      const savedDraft = await getOrbitClient().storage.saveWeeklyDraft(currentWeek, reportText);
+      setDraftSavedAt(savedDraft.updatedAt);
+      const savedRemote = await punchApi.saveWeeklyReport(currentWeek, reportText);
+      setSubmittedAt(
+        savedRemote.submittedAt ?? savedRemote.generatedAt ?? savedRemote.updatedAt ?? new Date().toISOString(),
+      );
       notifyToast({
         tone: 'success',
         title: '周报已提交',
@@ -444,9 +455,15 @@ export function PunchGrowthPage(): JSX.Element {
                   <FileText size={14} /> 本周周报工作台（{currentWeek}）
                 </span>
                 <span className={styles.draftHint}>
-                  {draftSavedAt
-                    ? `SQLite 本地草稿自动保存于 ${new Date(draftSavedAt).toLocaleTimeString('zh-CN')}`
-                    : '输入自动防抖保存至本地 SQLite，断网或重启不丢字'}
+                  {submittedAt
+                    ? `已提交于 ${new Date(submittedAt).toLocaleString('zh-CN')}${
+                        draftSavedAt
+                          ? ` · 本地草稿保存于 ${new Date(draftSavedAt).toLocaleTimeString('zh-CN')}`
+                          : ''
+                      }`
+                    : draftSavedAt
+                      ? `SQLite 本地草稿自动保存于 ${new Date(draftSavedAt).toLocaleTimeString('zh-CN')}`
+                      : '输入自动防抖保存至本地 SQLite，断网或重启不丢字'}
                 </span>
               </div>
               <Button
