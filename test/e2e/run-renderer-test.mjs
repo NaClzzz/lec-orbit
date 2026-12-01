@@ -1,31 +1,101 @@
-// Renderer tests run in Electron with a disposable profile.
-import { createServer } from 'vite';
-import react from '@vitejs/plugin-react';
-import electron from 'electron';
+// Renderer tests run in Electron with a disposable profile per fixture.
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-const fixture = process.argv[2];
-if (!['invite-ui', 'card-conversion'].includes(fixture)) {
-  throw new Error(`Unknown Electron fixture: ${fixture}`);
+const FIXTURE_NAME_RE = /^[a-z0-9-]+$/;
+
+export async function discoverFixtures(e2eRoot = path.resolve('test/e2e')) {
+  const entries = await readdir(e2eRoot, { withFileTypes: true });
+  return entries
+    .filter(
+      (entry) =>
+        entry.isDirectory() &&
+        FIXTURE_NAME_RE.test(entry.name) &&
+        existsSync(path.join(e2eRoot, entry.name, 'index.html')) &&
+        existsSync(path.join(e2eRoot, entry.name, 'check.cjs')),
+    )
+    .map((entry) => entry.name)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
-const profile = await mkdtemp(path.join(tmpdir(), `orbit-${fixture}-`));
-const server = await createServer({ configFile: false, plugins: [react()],
-  resolve: { alias: { '@': path.resolve('src'), '@shared': path.resolve('src/shared') }, dedupe: ['react', 'react-dom'] },
-  server: { host: '127.0.0.1', port: 0 }, logLevel: 'error' });
-try {
-  await server.listen();
-  const url = `http://127.0.0.1:${server.httpServer.address().port}/test/e2e/${fixture}/index.html`;
-  const args = [`--user-data-dir=${profile}`, `test/e2e/${fixture}/check.cjs`, url];
-  if (process.env.ORBIT_E2E_NO_SANDBOX === '1') args.unshift('--no-sandbox');
-  const child = spawn(electron, args, { stdio: 'inherit' });
-  const timer = setTimeout(() => child.kill(), 60000);
-  try { process.exitCode = await new Promise((resolve, reject) => {
-    child.on('error', reject); child.on('exit', code => resolve(code ?? 1));
-  }); } finally { clearTimeout(timer); }
-} finally {
-  await server.close();
-  await rm(profile, {recursive: true, force: true, maxRetries: 5});
+
+export function resolveFixtures(requestedArgs, availableFixtures) {
+  if (availableFixtures.length === 0) {
+    throw new Error('No Electron renderer fixtures found under test/e2e');
+  }
+  const requested =
+    requestedArgs.length === 1 && requestedArgs[0] === '--all' ? [] : requestedArgs;
+  if (requested.length === 0) {
+    return [...availableFixtures];
+  }
+  const availableSet = new Set(availableFixtures);
+  const selected = [];
+  for (const name of requested) {
+    if (!FIXTURE_NAME_RE.test(name) || !availableSet.has(name)) {
+      throw new Error(`Unknown Electron fixture: ${name} (available: ${availableFixtures.join(', ')})`);
+    }
+    if (!selected.includes(name)) selected.push(name);
+  }
+  return selected;
+}
+
+async function runSingleFixture(electronBin, port, fixture) {
+  const profile = await mkdtemp(path.join(tmpdir(), `orbit-${fixture}-`));
+  try {
+    const url = `http://127.0.0.1:${port}/test/e2e/${fixture}/index.html`;
+    const args = [`--user-data-dir=${profile}`, `test/e2e/${fixture}/check.cjs`, url];
+    if (process.env.ORBIT_E2E_NO_SANDBOX === '1') args.unshift('--no-sandbox');
+    const child = spawn(electronBin, args, { stdio: 'inherit' });
+    const timer = setTimeout(() => child.kill(), 60000);
+    try {
+      return await new Promise((resolve, reject) => {
+        child.on('error', reject);
+        child.on('exit', (code) => resolve(code ?? 1));
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  } finally {
+    await rm(profile, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+async function main() {
+  const available = await discoverFixtures();
+  const fixtures = resolveFixtures(process.argv.slice(2), available);
+  const [{ createServer }, { default: react }, { default: electron }] = await Promise.all([
+    import('vite'),
+    import('@vitejs/plugin-react'),
+    import('electron'),
+  ]);
+  const server = await createServer({
+    configFile: false,
+    plugins: [react()],
+    resolve: {
+      alias: { '@': path.resolve('src'), '@shared': path.resolve('src/shared') },
+      dedupe: ['react', 'react-dom'],
+    },
+    server: { host: '127.0.0.1', port: 0 },
+    logLevel: 'error',
+  });
+  try {
+    await server.listen();
+    const { port } = server.httpServer.address();
+    for (const fixture of fixtures) {
+      const code = await runSingleFixture(electron, port, fixture);
+      if (code !== 0) {
+        process.exitCode = code;
+        return;
+      }
+    }
+  } finally {
+    await server.close();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  await main();
 }

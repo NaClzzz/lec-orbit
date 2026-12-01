@@ -316,10 +316,16 @@ export interface TeamEventItem {
 }
 
 export interface WeeklyReportItem {
+  id?: string;
   week: string;
+  weekKey?: string;
   content: string;
+  status?: 'generated' | 'missing' | 'pending';
+  githubPath?: string | null;
+  rawUrl?: string | null;
   updatedAt?: string;
   submittedAt?: string;
+  generatedAt?: string | null;
 }
 
 export interface AdminMemberItem {
@@ -429,6 +435,7 @@ export interface AdminMemberRecordsResponse {
 interface AdminWeeklyReportRef {
   id: string;
   weekKey: string;
+  content?: string | null;
   githubPath: string | null;
   rawUrl: string | null;
   commitSha: string | null;
@@ -439,7 +446,7 @@ interface AdminWeeklyReportRef {
 }
 
 export interface AdminWeeklyReportRow extends Pick<
-  AdminWeeklyReportRef, 'githubPath' | 'rawUrl' | 'commitSha' | 'dailyLogCount' | 'status' | 'generatedAt'
+  AdminWeeklyReportRef, 'content' | 'githubPath' | 'rawUrl' | 'commitSha' | 'dailyLogCount' | 'status' | 'generatedAt'
 > {
   userId: string;
   username: string;
@@ -821,4 +828,71 @@ export function formatMemberDisplayName(member: {
   const username = typeof member.username === 'string' ? member.username.trim() : '';
 
   return realName || nickname || username || '工作室成员';
+}
+
+function escapeCsvField(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  let text = String(value);
+  if (/^[\t\r\n]|^\s*[=+\-@＝＋－＠]/u.test(text)) {
+    text = `'${text}`;
+  }
+  if (/[",\r\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+  return text;
+}
+
+/** 判断考勤导出 CSV 是否缺少成员姓名列（旧版服务端纯 userId 格式）。 */
+export function needsAttendanceCsvMemberEnrichment(csv: string): boolean {
+  const normalized = csv.startsWith('\ufeff') ? csv.slice(1) : csv;
+  const firstLine = normalized.split(/\r?\n/, 1)[0];
+  if (!firstLine) return false;
+  const headerCols = firstLine.split(',').map((col) => col.trim());
+  return headerCols.includes('userId') && !headerCols.includes('displayName');
+}
+
+/**
+ * 兜底补齐考勤导出 CSV 的成员姓名与基础信息列：
+ * - 新版服务端已直接返回 displayName 列时原样保留（去掉重复前导 BOM）；
+ * - 旧版服务端仅返回 userId 时，按成员表在 userId 后插入 displayName/realName/username/studentId/enrollYear。
+ */
+export function enrichAttendanceExportCsv(
+  csv: string,
+  members: readonly Pick<AdminMemberItem, 'id' | 'displayName' | 'realName' | 'username' | 'studentId' | 'enrollYear'>[],
+): string {
+  const normalized = csv.startsWith('\ufeff') ? csv.slice(1) : csv;
+  if (!needsAttendanceCsvMemberEnrichment(normalized)) {
+    return normalized;
+  }
+  const lines = normalized.split(/\r?\n/);
+  const headerCols = lines[0]!.split(',').map((col) => col.trim());
+  const userIdIndex = headerCols.indexOf('userId');
+
+  const memberById = new Map(members.map((m) => [m.id, m]));
+  const nextHeader = [
+    ...headerCols.slice(0, userIdIndex + 1),
+    'displayName',
+    'realName',
+    'username',
+    'studentId',
+    'enrollYear',
+    ...headerCols.slice(userIdIndex + 1),
+  ].join(',');
+
+  const out = [nextHeader];
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (!line.trim()) continue;
+    // 仅用于旧版服务端的纯 ID CSV 兜底，原始字段不含逗号或引号。
+    const cols = line.split(',');
+    const uid = (cols[userIdIndex] ?? '').trim();
+    const m = memberById.get(uid);
+    const extra = [
+      m?.displayName ?? '',
+      m?.realName ?? '',
+      m?.username ?? '',
+      m?.studentId ?? '',
+      m?.enrollYear ?? '',
+    ].map(escapeCsvField);
+    out.push([...cols.slice(0, userIdIndex + 1), ...extra, ...cols.slice(userIdIndex + 1)].join(','));
+  }
+  return out.join('\n');
 }

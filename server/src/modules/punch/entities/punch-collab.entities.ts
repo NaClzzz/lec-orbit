@@ -210,6 +210,9 @@ export class PunchWeeklyReportRefEntity {
   @Column({ name: 'commit_sha', type: 'text', nullable: true })
   commitSha: string | null;
 
+  @Column({ name: 'content', type: 'text', nullable: true })
+  content: string | null;
+
   @Column({ name: 'daily_log_count', type: 'int', default: 0 })
   dailyLogCount: number;
 

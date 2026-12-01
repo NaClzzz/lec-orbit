@@ -1,0 +1,23 @@
+import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+
+const source = (path: string) => readFileSync(new URL(`../src/pages/${path}`, import.meta.url), 'utf8');
+
+test('小组件抽屉挂在整窗，仅非 macOS 强制预留标题栏行', () => {
+  const drawer = source('punch-today/HomeWidgetDrawer.tsx');
+  expect(drawer).toMatch(/return createPortal\(\s*<div className=\{styles\.drawerBackdrop\}[\s\S]*?,\s*document\.body\s*,?\s*\)/);
+  const css = source('punch-today/PunchToday.module.css');
+  const backdrop = css.match(/^\.drawerBackdrop\s*\{([^}]+)\}/m)?.[1];
+  expect(backdrop).toContain('env(titlebar-area-height, 0px)');
+  expect(backdrop).not.toContain('36px');
+  expect(css).toMatch(/:global\(:root\[data-platform\]:not\(\[data-platform='darwin'\]\)\) \.drawerBackdrop\s*\{[^}]*max\(36px,/);
+});
+
+test('两个 Wi-Fi 阈值控件都有可访问名称，并共享极窄容器样式', () => {
+  const card = source('settings/WifiFingerprintCard.tsx');
+  for (const label of ['最少命中信号点数量', '最低信号强度门限']) {
+    const control = card.match(/<SegmentedControl\b[^>]*aria-label="[^"]+"[^>]*className=\{styles\.wifiThresholdOptions\}/g) ?? [];
+    expect(control.some((tag) => tag.includes(`aria-label="${label}"`))).toBe(true);
+  }
+  expect(source('settings/Settings.module.css')).toMatch(/@container \(max-width: 260px\)\s*\{\s*\.wifiThresholdOptions\s*\{/);
+});

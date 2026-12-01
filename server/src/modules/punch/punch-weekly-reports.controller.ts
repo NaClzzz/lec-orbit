@@ -1,8 +1,8 @@
 /**
  * GitHub 数据源与成员周报接口（PostgreSQL TypeORM 版，完全兼容 LecPunch /github-source* 与 /weekly-reports*）：
  * - GET /weekly-reports/me 返回 { week, item, attendanceSummary }；
- * - PUT /weekly-reports/me 严格校验 githubPath 与 rawUrl 同源一致性，返回 { week, item }；
- * - GET /weekly-reports/admin 返回 { week, weekKey, items }（完整携带 member 与 attendanceAdjustment）。
+ * - PUT /weekly-reports/me 支持客户端正文提交与 GitHub 引用提交（传 githubPath/rawUrl 时严格校验同源一致性），返回 { week, item }；
+ * - GET /weekly-reports/admin 返回 { week, weekKey, items }（完整携带 member、content 与 attendanceAdjustment）。
  */
 import {
   BadRequestException,
@@ -63,23 +63,28 @@ const UpsertGitHubSourceSchema = z.object({
 
 const UpsertWeeklyReportSchema = z.object({
   weekKey: z.string().trim().min(1).optional(),
+  content: z.string().max(100_000, '周报正文过长（最多 100,000 字符）').nullable().optional(),
   githubPath: z.string().nullable().optional(),
   rawUrl: z.string().nullable().optional(),
   commitSha: z.string().nullable().optional(),
-  dailyLogCount: z.number().int().min(0).max(7).default(0),
+  dailyLogCount: z.number().int().min(0).max(7).optional(),
   status: z.enum(['generated', 'missing', 'pending']).default('generated'),
 });
 
 function toWeeklyReportItem(rec: PunchWeeklyReportRefEntity) {
+  const generatedAt = rec.generatedAt ? rec.generatedAt.toISOString() : null;
   return {
     id: rec.id,
+    week: rec.weekKey,
     weekKey: rec.weekKey,
+    content: rec.content ?? null,
     githubPath: rec.githubPath,
     rawUrl: rec.rawUrl,
     commitSha: rec.commitSha,
     dailyLogCount: rec.dailyLogCount,
     status: rec.status,
-    generatedAt: rec.generatedAt ? rec.generatedAt.toISOString() : null,
+    generatedAt,
+    submittedAt: generatedAt,
     updatedAt: rec.updatedAt.toISOString(),
   };
 }
@@ -185,24 +190,25 @@ export class PunchWeeklyReportsController {
     if (!mondayKey) throw new BadRequestException('无效的周标识');
     const isoWeek = mondayKeyToIsoWeek(mondayKey);
 
+    const content = input.content?.trim() || undefined;
     const githubPath = input.githubPath?.trim() || undefined;
     const rawUrl = input.rawUrl?.trim() || undefined;
-    const requiresSource =
-      input.status === 'generated' || githubPath !== undefined || rawUrl !== undefined;
+    const hasGitHubRef = githubPath !== undefined || rawUrl !== undefined;
+    const hasContent = content !== undefined;
 
-    if (input.status === 'generated' && (!githubPath || !rawUrl)) {
-      throw new BadRequestException({
-        code: 'WEEKLY_REPORT_GENERATED_REFERENCE_REQUIRED',
-        message: '已生成的周报必须同时提供 githubPath 和 rawUrl',
-      });
-    }
     if ((githubPath === undefined) !== (rawUrl === undefined)) {
       throw new BadRequestException({
         code: 'WEEKLY_REPORT_REFERENCE_PAIR_REQUIRED',
         message: 'githubPath 和 rawUrl 必须成对提供',
       });
     }
-    if (requiresSource) {
+    if (input.status === 'generated' && !hasGitHubRef && !hasContent) {
+      throw new BadRequestException({
+        code: 'WEEKLY_REPORT_GENERATED_REFERENCE_REQUIRED',
+        message: '已生成的周报必须提供周报正文，或同时提供 githubPath 和 rawUrl',
+      });
+    }
+    if (hasGitHubRef) {
       const source = await this.sourceRepo.findOne({ where: { userId: user.userId } });
       if (!source?.enabled) {
         throw new BadRequestException({
@@ -237,13 +243,34 @@ export class PunchWeeklyReportsController {
         id: newObjectIdHex(),
         userId: user.userId,
         weekKey: isoWeek,
+        githubPath: null,
+        rawUrl: null,
+        commitSha: null,
+        content: null,
+        dailyLogCount: 0,
         createdAt: now,
       });
     }
-    rec.githubPath = githubPath ?? null;
-    rec.rawUrl = rawUrl ?? null;
-    rec.commitSha = input.commitSha?.trim() || null;
-    rec.dailyLogCount = input.dailyLogCount;
+
+    if (input.status !== 'generated' && !hasGitHubRef && !hasContent) {
+      rec.githubPath = null;
+      rec.rawUrl = null;
+      rec.commitSha = null;
+      rec.content = null;
+      rec.dailyLogCount = input.dailyLogCount ?? 0;
+    } else {
+      if (hasGitHubRef || input.githubPath !== undefined || input.rawUrl !== undefined) {
+        rec.githubPath = githubPath ?? null;
+        rec.rawUrl = rawUrl ?? null;
+      }
+      if (hasGitHubRef || input.commitSha !== undefined) {
+        rec.commitSha = input.commitSha?.trim() || null;
+      }
+      if (input.content !== undefined) {
+        rec.content = content ?? null;
+      }
+      rec.dailyLogCount = input.dailyLogCount ?? rec.dailyLogCount ?? 0;
+    }
     rec.status = input.status;
     rec.generatedAt = input.status === 'generated' ? now : null;
     rec.updatedAt = now;
@@ -321,6 +348,7 @@ export class PunchWeeklyReportsController {
           username: m.username,
           displayName: m.displayName,
           enrollYear: m.enrollYear,
+          content: reportItem?.content ?? null,
           githubPath: reportItem?.githubPath ?? null,
           rawUrl: reportItem?.rawUrl ?? null,
           commitSha: reportItem?.commitSha ?? null,

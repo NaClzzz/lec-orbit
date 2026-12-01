@@ -40,6 +40,18 @@ const MarkRecordSchema = z.object({
   isMarked: z.boolean(),
 });
 
+function escapeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  let text = String(value);
+  if (/^[\t\r\n]|^\s*[=+\-@＝＋－＠]/u.test(text)) {
+    text = `'${text}`;
+  }
+  if (/[",\r\n]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+}
+
 @Controller('records')
 @UseGuards(PunchAuthGuard)
 export class PunchRecordsController {
@@ -189,31 +201,69 @@ export class PunchRecordsController {
       .innerJoin(
         PunchUserEntity,
         'u',
-        'u.id = s.user_id AND u.status <> :testStatus',
+        'u.id = s.user_id AND u.team_id = s.team_id AND u.status <> :testStatus',
         { testStatus: 'test' },
       )
+      .select([
+        's.id AS "id"',
+        's.userId AS "userId"',
+        'u.displayName AS "displayName"',
+        'u.realName AS "realName"',
+        'u.username AS "username"',
+        'u.studentId AS "studentId"',
+        'u.enrollYear AS "enrollYear"',
+        's.weekKey AS "weekKey"',
+        's.status AS "status"',
+        's.durationSeconds AS "durationSeconds"',
+        's.checkInAt AS "checkInAt"',
+        's.checkOutAt AS "checkOutAt"',
+        's.isMarked AS "isMarked"',
+      ])
       .where('s.team_id = :teamId', { teamId: user.teamId })
       .orderBy('s.check_in_at', 'DESC')
-      .take(2000);
+      .limit(2000);
     if (week?.trim()) {
       qb.andWhere('s.week_key = :week', { week: week.trim() });
     }
-    const rows = await qb.getMany();
-    const lines = ['id,userId,weekKey,status,durationSeconds,checkInAt,checkOutAt,isMarked'];
+    const rows = await qb.getRawMany<{
+      id: string;
+      userId: string;
+      displayName: string;
+      realName: string | null;
+      username: string;
+      studentId: string | null;
+      enrollYear: number;
+      weekKey: string;
+      status: PunchAttendanceSessionEntity['status'];
+      durationSeconds: number | null;
+      checkInAt: Date | string;
+      checkOutAt: Date | string | null;
+      isMarked: boolean;
+    }>();
+    const lines = [
+      'id,userId,displayName,realName,username,studentId,enrollYear,weekKey,status,durationSeconds,checkInAt,checkOutAt,isMarked',
+    ];
     for (const r of rows) {
       lines.push(
         [
           r.id,
           r.userId,
+          r.displayName,
+          r.realName,
+          r.username,
+          r.studentId,
+          r.enrollYear,
           r.weekKey,
           r.status,
           r.durationSeconds ?? 0,
-          r.checkInAt.toISOString(),
-          r.checkOutAt?.toISOString() ?? '',
+          new Date(r.checkInAt).toISOString(),
+          r.checkOutAt === null ? '' : new Date(r.checkOutAt).toISOString(),
           r.isMarked,
-        ].join(','),
+        ]
+          .map(escapeCsvCell)
+          .join(','),
       );
     }
-    return lines.join('\n');
+    return `\ufeff${lines.join('\n')}`;
   }
 }
