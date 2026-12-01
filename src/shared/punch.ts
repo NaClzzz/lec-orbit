@@ -724,7 +724,17 @@ export interface CardGameView {
   coinCostPerDraw?: number;
   conversionRules?: Record<CardConversionAction, Partial<Record<CardRarity, CardConversionRule>>>;
   conversionViewer?: { subject: string; scope: string };
-  pity: { sinceSR: number; sinceSSR: number; srRemaining: number; ssrRemaining: number };
+  pity: {
+    sinceSR: number;
+    sinceSSR: number;
+    srRemaining: number;
+    ssrRemaining: number;
+    limits?: { sr: number; ssr: number };
+    /** SSR 软保底起始抽数（超过该抽数后 SSR 概率开始爬坡）。 */
+    ssrSoftPityStart?: number;
+    /** 当前下一抽的 SSR 实时权重万分比（如 30 表示 0.30%，10000 表示 100% 硬保底）。 */
+    currentSsrRateBps?: number;
+  };
   collection: CardCollectionItem[];
   players: CardGamePlayer[];
   requiredEnrollYears?: number[];

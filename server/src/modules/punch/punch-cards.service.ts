@@ -53,16 +53,17 @@ import {
   CARD_CATALOG,
   CARD_CONVERSION_RULES,
   CARD_PITY_LIMITS,
+  CARD_SSR_SOFT_PITY_START,
   COIN_COST_PER_DRAW,
   createGameState,
   getCardTargetMode,
+  getEffectiveCardDrawWeights,
   getPlayerWeek,
   getWeeklyPaidDrawLimitBreakdown,
   isCardCopyable,
   normalizeGameState,
   resolveConversionBoostTier,
   resolveInternalCardId,
-  seededCardRandom,
   toPublicCardId,
   WEEKLY_FREE_DRAWS,
   type CardConversionBoostTier,
@@ -314,6 +315,7 @@ export class PunchCardsService {
       throw new Error('Randomness requires an action');
     },
     actorCoinBalance?: number,
+    randomIntFn?: (maxExclusive: number) => number,
   ): Promise<GameContext> {
     const now = Date.now();
     const week = getShanghaiWeekKey(new Date(now));
@@ -397,6 +399,7 @@ export class PunchCardsService {
       now,
       week,
       random,
+      ...(randomIntFn ? { randomInt: randomIntFn } : {}),
       actorCoinBalance,
       assessmentYears,
       players: activeMembers.map((m) => ({
@@ -788,6 +791,8 @@ export class PunchCardsService {
         srRemaining: Math.max(1, CARD_PITY_LIMITS.sr - player.pitySR),
         ssrRemaining: Math.max(1, CARD_PITY_LIMITS.ssr - player.pitySSR),
         limits: { sr: CARD_PITY_LIMITS.sr, ssr: CARD_PITY_LIMITS.ssr },
+        ssrSoftPityStart: CARD_SSR_SOFT_PITY_START,
+        currentSsrRateBps: getEffectiveCardDrawWeights(player.pitySSR).SSR,
       },
       collection,
       players: ctx.players.map((member) => ({
@@ -982,12 +987,9 @@ export class PunchCardsService {
     const drawBalance = input.action === 'draw'
       ? (await this.economyLedger.getWalletSummary(economyUserId)).coinBalance
       : undefined;
-    const random = conversionLabel
-      ? () => randomInt(0x1_0000_0000) / 0x1_0000_0000
-      : seededCardRandom(
-          this.cfg.internalServiceToken || 'lec-orbit-cards-seed',
-          `${user.teamId}:${receiptKey}:${reqHash}`,
-        );
+    // 全量统一使用操作系统 CSPRNG 无偏整数随机（拒绝采样），幂等重放由事务锁 + receiptKey 回执保障。
+    const csprngRandomInt = (maxExclusive: number) => randomInt(maxExclusive);
+    const random = () => randomInt(0x1_0000_0000) / 0x1_0000_0000;
 
     const settled = await this.dataSource.transaction(
       async (manager) => {
@@ -1031,6 +1033,7 @@ export class PunchCardsService {
           state,
           random,
           drawBalance,
+          csprngRandomInt,
         );
         if (!context.players.some((p) => p.id === user.userId)) {
           throw new ForbiddenException('当前账号不可参与卡牌活动');

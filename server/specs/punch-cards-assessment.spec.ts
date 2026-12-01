@@ -241,9 +241,15 @@ describe('卡牌工坊 27 张卡完整引擎（对接新版 coin 乐币）', () 
     expect(state.members.u2.weeks[week].entertainmentSeconds).toBe(3600);
     expect(state.members.u3.weeks[week].entertainmentSeconds).toBe(0);
 
-    // 7. 雷电（按用户名顺序首个命中扣 60min 并停止）
+    // 7. 雷电（随机打乱同年级其他玩家顺序后逐人 50% 判定，首个命中扣 60min 并停止）
     state.members.u1.inventory['sr-lightning'] = 1;
-    applyGameAction(state, 'u1', { action: 'use', cardId: 'sr-lightning' }, makeCtx({ random: () => 0.2 }));
+    const lightningRolls = [1, 0]; // 洗牌保持 [u2, u3]，随后 u2 50% 判定命中（0 < 1）
+    applyGameAction(
+      state,
+      'u1',
+      { action: 'use', cardId: 'sr-lightning' },
+      makeCtx({ randomInt: () => lightningRolls.shift() ?? 0 }),
+    );
     expect(state.members.u2.weeks[week].entertainmentSeconds).toBe(0);
     expect(state.members.u3.weeks[week].entertainmentSeconds).toBe(0);
 
