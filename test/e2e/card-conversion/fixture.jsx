@@ -9,6 +9,7 @@ import { PunchCardsPage } from '../../../src/pages/punch-cards';
 import { getCardConversionScope, useCardConversion } from '../../../src/pages/punch-cards/useCardConversion';
 
 const recordKey = scope => `orbit:punch:card-conversion:${scope}`;
+let workshopMountId = 0;
 const fixture = window.cardConversion = {
   requests: [],
   settled: [],
@@ -38,16 +39,22 @@ const fixture = window.cardConversion = {
       cardGame: { ...game, conversionViewer: { subject, scope: subject } },
     });
   },
+  setWorkshopBalance(balance) {
+    const current = useOrbitStore.getState().cardGame;
+    if (!current) return;
+    useOrbitStore.setState({ cardGame: { ...current, points: { ...current.points, balance } } });
+  },
   resolve(index, message) {
-    responses[index].resolve({ result: { message } });
+    responses[index].resolve({ state: useOrbitStore.getState().cardGame, result: { message } });
   },
   reject(index, status, message = status === 404 ? '暂无回执' : '网络断开') {
     responses[index].reject(new PunchApiError(message, status));
   },
-  mountWorkshop() {
+  mountWorkshop(balance = 12) {
+    workshopMountId += 1;
     fixture.switchAccount('workshop', {
       week: '2026-12-01',
-      points: { balance: 12, earned: 12, spent: 0, rule: 'unified-coin-v2' },
+      points: { balance, earned: balance, spent: 0, rule: 'unified-coin-v2' },
       freeRemaining: 2,
       giftDraws: 0,
       pity: { srRemaining: 30, ssrRemaining: 70 },
@@ -74,7 +81,7 @@ const fixture = window.cardConversion = {
         },
       },
     });
-    root.render(<ConfigProvider locale={zhCN} theme="light"><PunchCardsPage /></ConfigProvider>);
+    root.render(<ConfigProvider locale={zhCN} theme="light"><PunchCardsPage key={workshopMountId} /></ConfigProvider>);
   },
 };
 const responses = [];
