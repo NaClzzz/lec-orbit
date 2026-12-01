@@ -3878,6 +3878,21 @@
   white-space: pre-wrap;
 }
 
+.weeklyReportContent {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--orbit-border);
+  background: var(--orbit-surface-strong);
+  color: var(--orbit-text);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
 .adminViewport {
   container-type: inline-size;
   min-width: 0;

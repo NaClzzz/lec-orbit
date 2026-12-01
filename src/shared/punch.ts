@@ -316,10 +316,16 @@ export interface TeamEventItem {
 }
 
 export interface WeeklyReportItem {
+  id?: string;
   week: string;
+  weekKey?: string;
   content: string;
+  status?: 'generated' | 'missing' | 'pending';
+  githubPath?: string | null;
+  rawUrl?: string | null;
   updatedAt?: string;
   submittedAt?: string;
+  generatedAt?: string | null;
 }
 
 export interface AdminMemberItem {
@@ -429,6 +435,7 @@ export interface AdminMemberRecordsResponse {
 interface AdminWeeklyReportRef {
   id: string;
   weekKey: string;
+  content?: string | null;
   githubPath: string | null;
   rawUrl: string | null;
   commitSha: string | null;
@@ -439,7 +446,7 @@ interface AdminWeeklyReportRef {
 }
 
 export interface AdminWeeklyReportRow extends Pick<
-  AdminWeeklyReportRef, 'githubPath' | 'rawUrl' | 'commitSha' | 'dailyLogCount' | 'status' | 'generatedAt'
+  AdminWeeklyReportRef, 'content' | 'githubPath' | 'rawUrl' | 'commitSha' | 'dailyLogCount' | 'status' | 'generatedAt'
 > {
   userId: string;
   username: string;
