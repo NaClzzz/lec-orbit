@@ -1,11 +1,18 @@
+import { randomInt } from 'node:crypto';
 import { describe, expect, it } from 'bun:test';
 import {
   advanceGameState,
   applyGameAction,
   CARD_CATALOG,
   CARD_CONVERSION_RULES,
+  CARD_DRAW_WEIGHT_TOTAL,
+  CARD_DRAW_WEIGHTS,
+  CARD_PITY_LIMITS,
+  CARD_SSR_SOFT_PITY_START,
+  CARD_SSR_SOFT_PITY_STEP_WEIGHT,
   COIN_COST_PER_DRAW,
   createGameState,
+  getEffectiveCardDrawWeights,
   getPlayerWeek,
   getWeeklyPaidDrawLimitBreakdown,
   WEEKLY_MAX_PAID_DRAWS,
@@ -510,5 +517,144 @@ describe('卡牌平衡调整与三档融拆规则回归', () => {
       { tier: 2, cost: 16, rate: 95 },
       { tier: 3, cost: 20, rate: 98 },
     ]);
+  });
+});
+
+describe('SSR 40 抽软保底爬坡、全量 CSPRNG 整数随机与雷电洗牌公平性', () => {
+  it('SSR 前 40 抽维持基础 0.30%，第 41～69 抽每抽线性 +0.50%，第 70 抽 100% 硬保底且总权重恒为 10000', () => {
+    expect(CARD_SSR_SOFT_PITY_START).toBe(40);
+    expect(CARD_SSR_SOFT_PITY_STEP_WEIGHT).toBe(50);
+
+    // 前 40 抽（pitySSR = 0..39）保持基础权重
+    expect(getEffectiveCardDrawWeights(0)).toEqual(CARD_DRAW_WEIGHTS);
+    expect(getEffectiveCardDrawWeights(39)).toEqual(CARD_DRAW_WEIGHTS);
+
+    // 第 41 抽（pitySSR = 40）：SSR = 30 + 50 = 80 (0.80%)，仅扣减 N
+    expect(getEffectiveCardDrawWeights(40)).toEqual({ N: 8950, R: 770, SR: 200, SSR: 80 });
+    // 第 50 抽（pitySSR = 49）：SSR = 30 + 10*50 = 530 (5.30%)
+    expect(getEffectiveCardDrawWeights(49)).toEqual({ N: 8500, R: 770, SR: 200, SSR: 530 });
+    // 第 69 抽（pitySSR = 68）：SSR = 30 + 29*50 = 1480 (14.80%)
+    expect(getEffectiveCardDrawWeights(68)).toEqual({ N: 7550, R: 770, SR: 200, SSR: 1480 });
+    // 第 70 抽（pitySSR = 69）：100% 硬保底
+    expect(getEffectiveCardDrawWeights(CARD_PITY_LIMITS.ssr - 1)).toEqual({
+      N: 0,
+      R: 0,
+      SR: 0,
+      SSR: CARD_DRAW_WEIGHT_TOTAL,
+    });
+
+    // 任意进度下总权重恒等于 10_000
+    for (let pity = 0; pity <= 75; pity++) {
+      const w = getEffectiveCardDrawWeights(pity);
+      expect(w.N + w.R + w.SR + w.SSR).toBe(CARD_DRAW_WEIGHT_TOTAL);
+    }
+
+    // 实战抽卡验证：pitySSR=40 时 roll=9920（区间 9920..9999）应命中 SSR 并清零大小保底
+    const state = createGameState();
+    getPlayerWeek(state, 'u1', '2026-11-23');
+    state.members.u1.pitySSR = 40;
+    state.members.u1.pitySR = 15;
+    const rolls = [9920, 0];
+    const drawRes = applyGameAction(
+      state,
+      'u1',
+      { action: 'draw', count: 1 },
+      makeContext({
+        random: () => {
+          throw new Error('should use randomInt');
+        },
+        randomInt: () => rolls.shift() ?? 0,
+      }),
+    );
+    const drawnCard = CARD_CATALOG.find((c) => c.id === drawRes.gainedCardId)!;
+    expect(drawnCard.rarity).toBe('SSR');
+    expect(state.members.u1.pitySSR).toBe(0);
+    expect(state.members.u1.pitySR).toBe(0);
+
+    // 问号卡（?）严格按基础概率抽取，不受个人 SSR 软保底影响
+    state.members.u1.pitySSR = 68;
+    state.members.u1.inventory['r-mystery'] = 1;
+    const mysteryRolls = [9920, 0]; // 基础权重下 9920 落在 SR 区间（9770..9969），非 SSR
+    const mysteryRes = applyGameAction(
+      state,
+      'u1',
+      { action: 'use', cardId: 'r-mystery' },
+      makeContext({
+        random: () => {
+          throw new Error('should use randomInt');
+        },
+        randomInt: () => mysteryRolls.shift() ?? 0,
+      }),
+    );
+    const mysteryCard = CARD_CATALOG.find((c) => c.id === mysteryRes.gainedCardId)!;
+    expect(mysteryCard.rarity).toBe('SR');
+  });
+
+  it('全量卡牌操作（抽卡、赌枪、再来亿次、减时长、融卡、拆卡）统一优先走 CSPRNG randomInt', () => {
+    const state = createGameState();
+    const week = '2026-11-23';
+    for (const id of ['u1', 'u2']) getPlayerWeek(state, id, week);
+    state.members.u1.inventory = {
+      'n-gamble': 1,
+      'sr-again': 1,
+      'n-reduce': 1,
+      'n-shield': 2,
+      'r-add': 1,
+    };
+
+    const strictCtx = makeContext({
+      actorCoinBalance: 1000,
+      random: () => {
+        throw new Error('floating-point random should not be called when randomInt is provided');
+      },
+      randomInt: (max) => randomInt(max),
+    });
+
+    expect(() => applyGameAction(state, 'u1', { action: 'draw', count: 10 }, strictCtx)).not.toThrow();
+    expect(() => applyGameAction(state, 'u1', { action: 'use', cardId: 'n-gamble' }, strictCtx)).not.toThrow();
+    expect(() => applyGameAction(state, 'u1', { action: 'use', cardId: 'sr-again' }, strictCtx)).not.toThrow();
+    expect(() => applyGameAction(state, 'u1', { action: 'use', cardId: 'n-reduce' }, strictCtx)).not.toThrow();
+    expect(() =>
+      applyGameAction(state, 'u1', { action: 'fuse', cardId: 'n-shield', secondCardId: 'n-shield' }, strictCtx),
+    ).not.toThrow();
+    expect(() =>
+      applyGameAction(state, 'u1', { action: 'split', cardId: 'r-add' }, strictCtx),
+    ).not.toThrow();
+  });
+
+  it('雷电使用 Fisher-Yates 洗牌打乱顺序，大样本下各同年级目标中雷概率均匀无字典序偏差', () => {
+    const fivePeers = [
+      { id: 'u1', username: 'alice', name: '爱丽丝', enrollYear: 2025 },
+      { id: 'u2', username: 'bob', name: '鲍勃', enrollYear: 2025 },
+      { id: 'u3', username: 'carol', name: '卡罗尔', enrollYear: 2025 },
+      { id: 'u4', username: 'dave', name: '大卫', enrollYear: 2025 },
+      { id: 'u5', username: 'erin', name: '艾琳', enrollYear: 2025 },
+    ];
+    const hits: Record<string, number> = { u2: 0, u3: 0, u4: 0, u5: 0 };
+    const trials = 16_000;
+    const csprngCtx = makeContext({
+      players: fivePeers,
+      baseSeconds: { u1: 36_000, u2: 36_000, u3: 36_000, u4: 36_000, u5: 36_000 },
+      random: () => {
+        throw new Error('should use randomInt');
+      },
+      randomInt: (max) => randomInt(max),
+    });
+
+    for (let i = 0; i < trials; i++) {
+      const state = createGameState();
+      for (const p of fivePeers) getPlayerWeek(state, p.id, '2026-11-23');
+      state.members.u1.inventory['sr-lightning'] = 1;
+      const res = applyGameAction(state, 'u1', { action: 'use', cardId: 'sr-lightning' }, csprngCtx);
+      const struck = res.effects?.find((e) => e.kind === 'time' && e.outcome === 'applied');
+      if (struck) hits[struck.targetId] = (hits[struck.targetId] ?? 0) + 1;
+    }
+
+    // 4 名目标每人理论中雷率 = (1 - 0.5^4) / 4 = 23.4375%，容许统计波动 [21%, 26%]
+    for (const id of ['u2', 'u3', 'u4', 'u5']) {
+      const rate = hits[id] / trials;
+      expect(rate).toBeGreaterThan(0.21);
+      expect(rate).toBeLessThan(0.26);
+    }
   });
 });

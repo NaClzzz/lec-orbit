@@ -1,6 +1,7 @@
 /**
  * 卡牌工坊纯规则计算引擎（零 luxon 依赖）：
- * - 完整覆盖全部 27 张卡牌目录、权重概率（N=9000 / R=770 / SR=200 / SSR=30）、大小保底（SR=30 / SSR=70）及十连辉光升级；
+ * - 完整覆盖全部 27 张卡牌目录、权重概率（N=9000 / R=770 / SR=200 / SSR=30）、大小保底（SR=30 / SSR=70，SSR 40 抽后软保底爬坡）及十连辉光升级；
+ * - 全量统一使用 CSPRNG 整数随机（randomInt 拒绝采样 + 整数伯努利 / 整数权重区间 / Fisher-Yates 公平洗牌）；
  * - 完整覆盖仁王盾 / 名刀司命 / 反弹 / 无懈可击 24h 结界 / 铁索连环 / 加速卡下次签退自动结算 / 三档融拆卡等全部交互；
  * - 付费抽卡原生对接新版统一 coin 乐币体系（60 乐币/抽、十连 600 乐币，每周免费 2 抽 + 赠礼抽优先，基础每周付费上限 20 抽，
  *   真实打卡达标后每超 1 小时 +2 上限，达标后使用加时卡 +2 上限；上限加成仅当周有效；卡牌娱乐时长不产出乐币）。
@@ -28,6 +29,9 @@ export interface CardDefinition {
 }
 
 export const CARD_PITY_LIMITS = { sr: 30, ssr: 70 } as const;
+/** SSR 软保底起始抽数：前 40 抽维持基础 0.30%，第 41 抽起每抽线性爬坡 +0.50%（+50/10000），第 70 抽 100% 硬保底。 */
+export const CARD_SSR_SOFT_PITY_START = 40;
+export const CARD_SSR_SOFT_PITY_STEP_WEIGHT = 50;
 export const CARD_DRAW_WEIGHTS: Record<CardRarity, number> = {
   N: 9000,
   R: 770,
@@ -178,7 +182,7 @@ export const CARD_CATALOG: CardDefinition[] = [
   { id: 'r-thief', name: '神偷奶爸', rarity: 'R', type: '转移赠送', stat: 'GIFT 30', summary: '拿来的时间，是给你的礼物。', effect: '从随机其他成员处转移 30 分钟送给指定成员。', detail: '供给方与接收方不能相同。' },
   { id: 'sr-angel', name: '天使卡', rarity: 'SR', type: '同年级增益', stat: 'ALL +30', summary: '今天的好运，每个人都有份。', effect: '同年级正式玩家各获得 30 分钟娱乐加成。', detail: '含使用者自身。' },
   { id: 'sr-chain', name: '铁索连环', rarity: 'SR', type: '关联状态', stat: 'LINK ×2', summary: '这一刻，你与我的时间相连。', effect: '绑定两名不同的同年级玩家，下一次娱乐时长变化同步。', detail: '同步后解除。' },
-  { id: 'sr-lightning', name: '雷电', rarity: 'SR', type: '顺序判定', stat: '50% · −60', summary: '沿着名单，等待第一道闪电。', effect: '同年级其他玩家依次 50% 判定，首个命中者扣 60 分钟。', detail: '首个命中即结束。' },
+  { id: 'sr-lightning', name: '雷电', rarity: 'SR', type: '顺序判定', stat: '50% · −60', summary: '沿着名单，等待第一道闪电。', effect: '随机打乱同年级其他玩家顺序后依次 50% 判定，首个命中者扣 60 分钟。', detail: '首个命中即结束。' },
   { id: 'sr-reflect', name: '反弹', rarity: 'SR', type: '被动反击', stat: 'RETURN ×1', summary: '这份坏心思，原路奉还。', effect: '将一次针对个人的负面效果反弹给原使用者。', detail: '触发后消耗。' },
   { id: 'sr-famine', name: '兵粮寸断', rarity: 'SR', type: '获取限制', stat: 'LOCK 3H', summary: '补给暂停，先用好手里的牌。', effect: '指定一名成员 3 小时不能获得新卡。', detail: '不影响打卡与使用已有卡牌。' },
   { id: 'sr-invasion', name: '南蛮入侵', rarity: 'SR', type: '群体攻击', stat: 'N / −15', summary: '小小远征，带走一点好运。', effect: '同年级其他玩家各随机失去一张 N 卡，否则扣 15 分钟。', detail: '允许扣为负数。' },
@@ -287,6 +291,8 @@ export interface GameContext {
   actorCoinBalance?: number;
   sessions?: { id: string; userId: string; checkOutAt: number; durationSeconds: number; weekKey: string }[];
   random: () => number;
+  /** 优先使用的无偏整数随机源（生产环境注入 node:crypto 的 randomInt，返回 [0, maxExclusive) 整数）。 */
+  randomInt?: (maxExclusive: number) => number;
   effects?: GameEffect[];
   defenses?: GameDefense[];
   assessmentYears?: number[];
@@ -400,7 +406,9 @@ export function getCardTargetMode(id: string): 'none' | 'self-or-other' | 'other
   return 'none';
 }
 
-/** 按操作幂等键派生确定性随机数流，保证重试结果可重现。 */
+/**
+ * @deprecated 生产环境已全面切换为 node:crypto randomInt（CSPRNG 无偏整数随机），仅保留兼容导出。
+ */
 export function seededCardRandom(secret: string, key: string): () => number {
   let counter = 0;
   return () =>
@@ -408,6 +416,42 @@ export function seededCardRandom(secret: string, key: string): () => number {
       .update(`${key}:${counter++}`)
       .digest()
       .readUInt32BE(0) / 0x100000000;
+}
+
+/**
+ * 计算当前 SSR 保底进度下的实时抽卡品质权重（总和恒为 10_000）：
+ * - 前 40 抽（pitySSR < 40）：保持基础权重 N=9000 / R=770 / SR=200 / SSR=30；
+ * - 第 41～69 抽（40 <= pitySSR < 69）：每多抽 1 次，SSR 权重线性递增 +50（+0.50%），优先从 N 权重扣减；
+ * - 第 70 抽（pitySSR >= 69）：硬保底 100% SSR（SSR=10000）。
+ */
+export function getEffectiveCardDrawWeights(pitySSR = 0): Record<CardRarity, number> {
+  const safePity = Math.max(0, Math.trunc(pitySSR));
+  if (safePity >= CARD_PITY_LIMITS.ssr - 1) {
+    return { N: 0, R: 0, SR: 0, SSR: CARD_DRAW_WEIGHT_TOTAL };
+  }
+  if (safePity < CARD_SSR_SOFT_PITY_START) {
+    return { ...CARD_DRAW_WEIGHTS };
+  }
+  const rampSteps = safePity - CARD_SSR_SOFT_PITY_START + 1;
+  const ssrWeight = Math.min(
+    CARD_DRAW_WEIGHT_TOTAL,
+    CARD_DRAW_WEIGHTS.SSR + rampSteps * CARD_SSR_SOFT_PITY_STEP_WEIGHT,
+  );
+  let extra = ssrWeight - CARD_DRAW_WEIGHTS.SSR;
+  let nWeight = CARD_DRAW_WEIGHTS.N;
+  let rWeight = CARD_DRAW_WEIGHTS.R;
+  let srWeight = CARD_DRAW_WEIGHTS.SR;
+
+  const takeN = Math.min(nWeight, extra);
+  nWeight -= takeN;
+  extra -= takeN;
+  const takeR = Math.min(rWeight, extra);
+  rWeight -= takeR;
+  extra -= takeR;
+  const takeSR = Math.min(srWeight, extra);
+  srWeight -= takeSR;
+
+  return { N: nWeight, R: rWeight, SR: srWeight, SSR: ssrWeight };
 }
 
 const getCard = (id: string): CardDefinition => {
@@ -469,9 +513,43 @@ function receive(state: GameState, id: string, cardId: string): void {
   if (!member.discovered.includes(cardId)) member.discovered.push(cardId);
 }
 
+/** 生成 [0, maxExclusive) 范围内的无偏随机整数：优先使用 CSPRNG randomInt，单测可回退至 context.random。 */
+function nextInt(context: GameContext, maxExclusive: number): number {
+  if (!Number.isInteger(maxExclusive) || maxExclusive <= 0) {
+    throw new Error('随机上界必须为正整数');
+  }
+  if (context.randomInt) {
+    const value = context.randomInt(maxExclusive);
+    if (!Number.isInteger(value) || value < 0 || value >= maxExclusive) {
+      throw new Error('randomInt 返回值超出合法范围');
+    }
+    return value;
+  }
+  return Math.min(maxExclusive - 1, Math.max(0, Math.floor(context.random() * maxExclusive)));
+}
+
+/** 整数伯努利判定：以 numerator / denominator 的精确有理数概率返回 true。 */
+function bernoulliInt(context: GameContext, numerator: number, denominator: number): boolean {
+  if (numerator <= 0) return false;
+  if (numerator >= denominator) return true;
+  return nextInt(context, denominator) < numerator;
+}
+
+/** Fisher-Yates 洗牌（返回新数组，使用统一整数随机源）。 */
+function shuffleWithContext<T>(items: readonly T[], context: GameContext): T[] {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = nextInt(context, i + 1);
+    const tmp = result[i];
+    result[i] = result[j];
+    result[j] = tmp;
+  }
+  return result;
+}
+
 function pick<T>(items: T[], context: GameContext): T {
   if (!items.length) throw new Error('没有可选目标');
-  return items[Math.min(items.length - 1, Math.floor(context.random() * items.length))];
+  return items[nextInt(context, items.length)];
 }
 
 function convertCards(
@@ -500,7 +578,7 @@ function convertCards(
   const selectedTier = boostTier > 0 ? rule.boostTiers.find((item) => item.tier === boostTier) : undefined;
   const spentCoins = selectedTier?.cost ?? 0;
   const successRate = selectedTier?.rate ?? rule.baseRate;
-  const success = context.random() * 100 < successRate;
+  const success = bernoulliInt(context, successRate, 100);
   const pool = CARD_CATALOG.filter((item) => item.rarity === rule.outputRarity);
   const rewards = success ? Array.from({ length: fuse ? 1 : 2 }, () => pick(pool, context)) : [];
   const retained = success ? undefined : fuse ? pick(materials, context) : card;
@@ -527,14 +605,22 @@ function convertCards(
   };
 }
 
-function drawCard(context: GameContext, minimum: CardRarity = 'N', excludeMystery = false): CardDefinition {
-  const roll = Math.floor(context.random() * CARD_DRAW_WEIGHT_TOTAL);
+const DRAW_RARITY_ORDER: readonly CardRarity[] = ['N', 'R', 'SR', 'SSR'];
+
+function drawCard(
+  context: GameContext,
+  minimum: CardRarity = 'N',
+  excludeMystery = false,
+  pitySSR = 0,
+): CardDefinition {
+  const weights = getEffectiveCardDrawWeights(pitySSR);
+  const roll = nextInt(context, CARD_DRAW_WEIGHT_TOTAL);
   let rarity: CardRarity = 'SSR';
   let cumulative = 0;
-  for (const [level, weight] of Object.entries(CARD_DRAW_WEIGHTS)) {
-    cumulative += weight;
+  for (const level of DRAW_RARITY_ORDER) {
+    cumulative += weights[level];
     if (roll < cumulative) {
-      rarity = level as CardRarity;
+      rarity = level;
       break;
     }
   }
@@ -889,11 +975,16 @@ export function applyGameAction(
         week.spentCoins = (week.spentCoins ?? 0) + COIN_COST_PER_DRAW;
       }
       const ssrPity = member.pitySSR >= CARD_PITY_LIMITS.ssr - 1;
-      const radiance = count === 10 && ssrPity && context.random() < 0.3;
+      const radiance = count === 10 && ssrPity && bernoulliInt(context, 30, 100);
       const ssrPool = CARD_CATALOG.filter((card) => card.rarity === 'SSR');
       const card = ssrPity
         ? pick(ssrPool, context)
-        : drawCard(context, member.pitySR >= CARD_PITY_LIMITS.sr - 1 ? 'SR' : 'N');
+        : drawCard(
+            context,
+            member.pitySR >= CARD_PITY_LIMITS.sr - 1 ? 'SR' : 'N',
+            false,
+            member.pitySSR,
+          );
       member.pitySSR = card.rarity === 'SSR' ? 0 : member.pitySSR + 1;
       member.pitySR = rarityValue[card.rarity] >= rarityValue.SR ? 0 : member.pitySR + 1;
       rewards.push(card);
@@ -1002,7 +1093,7 @@ export function applyGameAction(
       );
 
     const rollAgainDraws = (): number => {
-      const roll = context.random() * 100;
+      const roll = nextInt(context, 100);
       if (roll < 40) return 1;
       if (roll < 70) return 2;
       if (roll < 90) return 3;
@@ -1054,7 +1145,7 @@ export function applyGameAction(
           const dailyMap = (week.gambleDailyNetSeconds ??= {});
           const currentDailyNet = dailyMap[dayKey] ?? 0;
           const capReached = currentDailyNet >= GAMBLE_DAILY_NET_GAIN_LIMIT_SECONDS;
-          const isWin = !capReached && context.random() < 0.3;
+          const isWin = !capReached && bernoulliInt(context, 30, 100);
           if (!isWin) {
             effects.push({
               targetId: actorId,
@@ -1245,17 +1336,18 @@ export function applyGameAction(
           }
           break;
         }
-        case 'sr-lightning':
-          for (const other of [...others].sort((a, b) =>
+        case 'sr-lightning': {
+          const orderedOthers = [...others].sort((a, b) =>
             a.username < b.username ? -1 : a.username > b.username ? 1 : a.id.localeCompare(b.id),
-          )) {
-            if (context.random() < 0.5) {
+          );
+          for (const other of shuffleWithContext(orderedOthers, context)) {
+            if (bernoulliInt(context, 1, 2)) {
               effects.push({
                 targetId: other.id,
                 randomTarget: true,
                 kind: 'judgement',
                 outcome: 'applied',
-                detail: '雷电判定命中（逐人独立 50% 判定）',
+                detail: '雷电判定命中（随机顺序逐人独立 50% 判定）',
               });
               update(other.id, half ? -1800 : -3600, true, true, activeCard);
               break;
@@ -1265,10 +1357,11 @@ export function applyGameAction(
               randomTarget: true,
               kind: 'judgement',
               outcome: 'no-effect',
-              detail: '雷电判定未命中（逐人独立 50% 判定），未扣除时长',
+              detail: '雷电判定未命中（随机顺序逐人独立 50% 判定），未扣除时长',
             });
           }
           break;
+        }
         case 'sr-invasion':
           for (const other of others) {
             const inventory = next.members[other.id].inventory;
