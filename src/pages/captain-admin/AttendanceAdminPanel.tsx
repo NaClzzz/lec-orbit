@@ -1,7 +1,12 @@
 import { OrbitDialog } from '@/components/OrbitDialog';
 import { useCallback, useRef, useState } from 'react';
 import { Button, Input, Message, SegmentedControl, Select, Tag, TextArea } from '@lec-space/liquidglass';
-import { enrichAttendanceExportCsv, formatMemberDisplayName, formatReadableDuration, getCurrentPunchIsoWeek, needsAttendanceCsvMemberEnrichment, type AdminAdjustDurationInput, type AdminAttendanceRecord, type AdminMemberItem } from '@shared/punch';
+import {
+  buildAdminWeeklyDurationsCsv, enrichAttendanceExportCsv, formatMemberDisplayName,
+  formatReadableDuration, getCurrentPunchIsoWeek, needsAttendanceCsvMemberEnrichment,
+  type AdminAdjustDurationInput, type AdminAttendanceRecord, type AdminMemberItem,
+  type AdminWeeklyDurationMemberItem,
+} from '@shared/punch';
 import { MemberCombobox } from '@/components/MemberCombobox';
 import { punchApi, PunchApiError } from '@/services/punchApi';
 import { notifyToast } from '@/services/orbitToast';
@@ -13,6 +18,7 @@ import styles from './CaptainAdmin.module.css';
 import surfaceStyles from '@/components/AdminSurface.module.css';
 
 const sections = [
+  { value: 'durations', label: '时长统计' },
   { value: 'adjustments', label: '本周调时' },
   { value: 'records', label: '打卡记录核查' },
 ];
@@ -21,10 +27,42 @@ const operations = [
   { value: 'subtract', label: '扣减' },
 ];
 const recordStatuses = { active: '进行中', completed: '已完成', invalidated: '已作废' };
+const durationSorts = {
+  recorded: (a: AdminWeeklyDurationMemberItem, b: AdminWeeklyDurationMemberItem) =>
+    b.recordedDurationSeconds - a.recordedDurationSeconds || b.totalDurationSeconds - a.totalDurationSeconds,
+  total: (a: AdminWeeklyDurationMemberItem, b: AdminWeeklyDurationMemberItem) => b.totalDurationSeconds - a.totalDurationSeconds,
+  entertainmentDesc: (a: AdminWeeklyDurationMemberItem, b: AdminWeeklyDurationMemberItem) => b.entertainmentSeconds - a.entertainmentSeconds,
+  entertainmentAsc: (a: AdminWeeklyDurationMemberItem, b: AdminWeeklyDurationMemberItem) => a.entertainmentSeconds - b.entertainmentSeconds,
+};
+const durationSortOptions = [
+  { value: 'recorded', label: '实际时长降序' },
+  { value: 'total', label: '综合时长降序' },
+  { value: 'entertainmentDesc', label: '娱乐时长降序' },
+  { value: 'entertainmentAsc', label: '娱乐时长升序' },
+];
+
+function downloadAttendanceCsv(content: string, filename: string) {
+  const url = URL.createObjectURL(new Blob(['\ufeff', content], { type: 'text/csv;charset=utf-8' }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function entertainmentClass(seconds: number) {
+  return seconds > 0 ? styles.phase2Income : seconds < 0 ? styles.phase2Expense : undefined;
+}
+
+function formatTotalDuration(seconds: number) {
+  return seconds < 0 ? formatAdminAdjustment(seconds) : formatReadableDuration(seconds);
+}
 
 export function AttendanceAdminPanel() {
   const members = useAdminQuery(punchApi.fetchAdminMembers, '加载正式成员失败');
-  const [section, setSection] = useState('adjustments');
+  const [section, setSection] = useState('durations');
   const [adjustmentMemberId, setAdjustmentMemberId] = useState('');
   const [adjusting, setAdjusting] = useState(false);
   const [recordMemberId, setRecordMemberId] = useState('');
@@ -66,14 +104,7 @@ export function AttendanceAdminPanel() {
       }
       enriched = enrichAttendanceExportCsv(content, memberList);
     }
-    const url = URL.createObjectURL(new Blob(['\ufeff', enriched], { type: 'text/csv;charset=utf-8' }));
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `attendance-records-${week ?? 'all'}.csv`;
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadAttendanceCsv(enriched, `attendance-records-${week ?? 'all'}.csv`);
     setExportOpen(false);
   }, '导出打卡记录失败');
 
@@ -81,25 +112,32 @@ export function AttendanceAdminPanel() {
     <div className={surfaceStyles.adminStack}>
       <div className={surfaceStyles.adminToolbar}>
         <SegmentedControl value={section} onValueChange={setSection} items={sections} />
-        <Button size="small" onClick={() => setExportOpen(true)}>导出 CSV</Button>
+        <Button size="small" onClick={() => setExportOpen(true)}>导出打卡记录 CSV</Button>
       </div>
-      <AdminQueryState {...members}>
+      <WeeklyDurations active={section === 'durations'} onAdjust={(userId) => {
+        setAdjustmentMemberId(userId);
+        setSection('adjustments');
+      }} onReview={(userId) => {
+        setRecordMemberId(userId);
+        setSection('records');
+      }} />
+      {section !== 'durations' && <AdminQueryState {...members}>
         {section === 'adjustments' ? (
           <MemberCombobox label="调时成员" options={options.filter((member) => member.status === 'active')}
             value={adjustmentMemberId} disabled={adjusting} onChange={setAdjustmentMemberId} />
         ) : (
           <MemberCombobox label="核查成员" options={options} value={recordMemberId} onChange={setRecordMemberId} />
         )}
-      </AdminQueryState>
+      </AdminQueryState>}
       {section === 'adjustments' ? (
         <Adjustments userId={adjustmentMemberId} members={members.data ?? []} onBusyChange={setAdjusting} />
-      ) : recordMember ? (
+      ) : section === 'records' && (recordMember ? (
         recordMember.memberKey ? (
           <MemberRecords key={recordMember.id} member={recordMember} />
         ) : (
           <Message tone="info">当前服务端尚未同步升级成员核查接口（缺少 memberKey），请先更新 Orbit 服务端后再核查成员打卡记录。</Message>
         )
-      ) : !members.loading && !members.error ? <AdminEmpty title="请选择要核查的成员" /> : null}
+      ) : !members.loading && !members.error ? <AdminEmpty title="请选择要核查的成员" /> : null)}
       <OrbitDialog open={exportOpen} title="导出打卡记录" dismissible={!exporting.busy}
         onOpenChange={setExportOpen}
         footer={<>
@@ -114,6 +152,90 @@ export function AttendanceAdminPanel() {
           <Message tone="info">每次最多导出最近 2,000 条符合条件的记录。</Message>
         </div>
       </OrbitDialog>
+    </div>
+  );
+}
+
+function WeeklyDurations({ active, onAdjust, onReview }: {
+  active: boolean;
+  onAdjust: (userId: string) => void;
+  onReview: (userId: string) => void;
+}) {
+  const [week, setWeek] = useState(getCurrentPunchIsoWeek);
+  const [search, setSearch] = useState('');
+  const [grade, setGrade] = useState('all');
+  const [sort, setSort] = useState('recorded');
+  const load = useCallback(() => punchApi.fetchAdminWeeklyDurations({ week }), [week]);
+  const durations = useAdminQuery(load, '加载时长统计失败', active);
+  if (!active) return null;
+
+  const data = durations.data;
+  const rows = data?.items ?? [];
+  const grades = [...new Set(rows.map((row) => row.enrollYear))].sort((a, b) => b - a);
+  const term = search.trim().toLowerCase();
+  const visible = rows.filter((row) =>
+    (grade === 'all' || String(row.enrollYear) === grade)
+    && [row.displayName, row.realName, row.username, row.studentId].some((value) => (value ?? '').toLowerCase().includes(term)),
+  ).sort(durationSorts[sort as keyof typeof durationSorts]);
+  const summary = data?.summary;
+
+  return (
+    <div className={surfaceStyles.adminStack}>
+      <AdminWeekPicker week={week} onChange={(value) => { setWeek(value); setGrade('all'); }} label="时长统计周次" />
+      <div className={surfaceStyles.adminToolbar}>
+        <Input type="search" aria-label="搜索时长统计成员" placeholder="姓名、用户名或学号" value={search} onValueChange={setSearch} />
+        <Select aria-label="按年级筛选时长" value={grade} onValueChange={setGrade}
+          options={[{ value: 'all', label: '全部年级' }, ...grades.map((year) => ({ value: String(year), label: year ? `${year} 级` : '未填写' }))]} />
+        <Select aria-label="时长排序" value={sort} onValueChange={setSort} options={durationSortOptions} />
+        <Button size="small" disabled={!visible.length} onClick={() => {
+          if (data) downloadAttendanceCsv(buildAdminWeeklyDurationsCsv({ ...data, items: visible }), `attendance-durations-${data.week}.csv`);
+        }}>导出时长汇总 CSV</Button>
+      </div>
+      <AdminQueryState {...durations}>
+        {summary && <dl className={surfaceStyles.phase2Metrics}>
+          <div><dt>全队实际总时长</dt><dd>{formatReadableDuration(summary.recordedDurationSeconds)}</dd></div>
+          <div><dt>全队娱乐净时长</dt><dd className={entertainmentClass(summary.entertainmentSeconds)}>{formatAdminAdjustment(summary.entertainmentSeconds)}</dd></div>
+          <div><dt>全队手动调时</dt><dd>{formatAdminAdjustment(summary.manualAdjustmentSeconds)}</dd></div>
+          <div><dt>考核达标</dt><dd>{summary.qualifiedCount} / {summary.requiredCount}</dd></div>
+        </dl>}
+        {visible.length ? (
+          <table className={styles.adminTable} aria-label="成员时长明细">
+            <thead><tr>
+              <th>成员</th><th>实际时长</th><th>娱乐时长</th><th>手动调时</th><th>综合时长</th><th>考核状态</th>
+              <th className={styles.adminActionsCol}>操作</th>
+            </tr></thead>
+            <tbody>{visible.map((row) => (
+              <tr key={row.userId}>
+                <td data-label="成员"><div>
+                  <strong>{formatMemberDisplayName(row)}</strong>
+                  <div className={surfaceStyles.adminToolbar}>
+                    <Tag tone="neutral">{row.enrollYear ? `${row.enrollYear} 级` : '未填写'}</Tag>
+                    <span className={surfaceStyles.adminHint}>打卡 {row.sessionsCount} 次</span>
+                  </div>
+                </div></td>
+                <td data-label="实际时长">{formatReadableDuration(row.recordedDurationSeconds)}</td>
+                <td data-label="娱乐时长"><div>
+                  <span className={entertainmentClass(row.entertainmentSeconds)}>{formatAdminAdjustment(row.entertainmentSeconds)}</span>
+                  {row.tradeMinutes !== 0 && <div className={surfaceStyles.adminHint}>
+                    卡牌 {formatAdminAdjustment(row.cardEntertainmentSeconds)} · 交易 {formatAdminAdjustment(row.tradeMinutes * 60)}
+                    {!data?.affectsAssessmentByTrade && '（未计入）'}
+                  </div>}
+                </div></td>
+                <td data-label="手动调时">{formatAdminAdjustment(row.manualAdjustmentSeconds)}</td>
+                <td data-label="综合时长">{formatTotalDuration(row.totalDurationSeconds)}</td>
+                <td data-label="考核状态">
+                  {!row.isAssessmentRequired ? <Tag tone="neutral">免考</Tag>
+                    : row.assessmentComplete ? <Tag tone="success">达标</Tag> : <Tag tone="warning">未达标</Tag>}
+                </td>
+                <td data-label="操作"><div className={surfaceStyles.adminToolbar}>
+                  <Button size="small" onClick={() => onAdjust(row.userId)}>调时</Button>
+                  <Button size="small" onClick={() => onReview(row.userId)}>核查</Button>
+                </div></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        ) : <AdminEmpty title={rows.length ? '没有符合条件的成员' : '暂无成员时长统计'} />}
+      </AdminQueryState>
     </div>
   );
 }
@@ -168,7 +290,12 @@ function Adjustments({ userId, members, onBusyChange }: { userId: string; member
             <div className={surfaceStyles.adminToolbar}>
               <Tag tone="neutral">基础 {formatReadableDuration(current.recordedDurationSeconds)}</Tag>
               <Tag tone="neutral">调时 {formatAdminAdjustment(current.manualAdjustmentSeconds)}</Tag>
-              <Tag tone="info">合计 {formatReadableDuration(current.totalDurationSeconds)}</Tag>
+              {current.entertainmentSeconds !== undefined && <Tag tone={current.entertainmentSeconds > 0 ? 'success' : current.entertainmentSeconds < 0 ? 'warning' : 'neutral'}>
+                娱乐 {formatAdminAdjustment(current.entertainmentSeconds)}
+              </Tag>}
+              {current.comprehensiveDurationSeconds !== undefined
+                ? <Tag tone="info">综合 {formatTotalDuration(current.comprehensiveDurationSeconds)}</Tag>
+                : <Tag tone="info">合计 {formatReadableDuration(current.totalDurationSeconds)}</Tag>}
             </div>
             <div className={surfaceStyles.adminFields}>
               <label>操作<Select options={operations} value={operation} disabled={action.busy}

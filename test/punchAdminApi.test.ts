@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, expect, it } from 'bun:test';
 import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
-import { enrichAttendanceExportCsv, getCurrentIsoWeek, getCurrentPunchIsoWeek, isoWeekToMondayKey, needsAttendanceCsvMemberEnrichment } from '../src/shared/punch';
+import {
+  buildAdminWeeklyDurationsCsv, enrichAttendanceExportCsv, getCurrentIsoWeek, getCurrentPunchIsoWeek,
+  isoWeekToMondayKey, needsAttendanceCsvMemberEnrichment, type AdminWeeklyDurationsResponse,
+} from '../src/shared/punch';
 
 let punchApi: typeof import('../src/services/punchApi').punchApi;
 let PunchApiError: typeof import('../src/services/punchApi').PunchApiError;
@@ -79,6 +82,46 @@ it('调时上下文按是否传入成员返回对应结构', async () => {
   response = { weekKey: '2026-11-23', items: [] };
   expect(await punchApi.fetchAdminAdjustmentContext()).toEqual(response as object);
   expect(request.params.userId).toBeUndefined();
+});
+
+it('队长时长统计传递周次和届别，且可省略筛选参数', async () => {
+  response = { week: '2026-W01', weekKey: '2025-12-29', items: [] };
+  expect(await punchApi.fetchAdminWeeklyDurations({ week: '2026-W01', enrollYear: 2025 })).toEqual(response as object);
+  expect(request.url).toBe('/stats/admin/weekly-durations');
+  expect(request.params).toEqual({ week: '2026-W01', enrollYear: 2025 });
+  expect(request.headers.get('Authorization')).toBe('Bearer test-token');
+
+  await punchApi.fetchAdminWeeklyDurations();
+  expect(request.params).toBeUndefined();
+});
+
+it('时长 CSV 保留负数列，格式化娱乐时长并转义成员信息中的公式与引号', () => {
+  const data: AdminWeeklyDurationsResponse = {
+    week: '2026-W01', weekKey: '2025-12-29', affectsAssessmentByTrade: true,
+    summary: {
+      memberCount: 2, recordedDurationSeconds: 3660, cardEntertainmentSeconds: -10800,
+      entertainmentSeconds: -3600, manualAdjustmentSeconds: -120, totalDurationSeconds: -60,
+      qualifiedCount: 0, requiredCount: 2,
+    },
+    items: [{
+      userId: 'u1', displayName: '\t林, "清扬"', realName: '  =公式', username: '＠用户名', studentId: '－123',
+      enrollYear: 2025, sessionsCount: 2, adjustmentsCount: 1, recordedDurationSeconds: 3600,
+      cardEntertainmentSeconds: -12000, tradeMinutes: 100, entertainmentSeconds: -6000,
+      manualAdjustmentSeconds: -120, totalDurationSeconds: -2520, weeklyGoalSeconds: 100800,
+      assessmentComplete: false, isAssessmentRequired: true,
+    }, {
+      userId: 'u2', displayName: '王同学', realName: null, username: 'wang', studentId: '0021',
+      enrollYear: 2025, sessionsCount: 1, adjustmentsCount: 0, recordedDurationSeconds: 60,
+      cardEntertainmentSeconds: 1200, tradeMinutes: 20, entertainmentSeconds: 2400,
+      manualAdjustmentSeconds: 0, totalDurationSeconds: 2460, weeklyGoalSeconds: 100800,
+      assessmentComplete: false, isAssessmentRequired: true,
+    }],
+  };
+  expect(buildAdminWeeklyDurationsCsv(data)).toBe([
+    'displayName,realName,username,studentId,enrollYear,week,sessionsCount,recordedDurationSeconds,recordedReadable,entertainmentSeconds,entertainmentReadable,cardEntertainmentSeconds,tradeMinutes,manualAdjustmentSeconds,totalDurationSeconds,totalReadable,assessmentComplete',
+    `"'\t林, ""清扬""",'  =公式,'＠用户名,'－123,2025,2026-W01,2,3600,1 小时 0 分,-6000,−1 小时 40 分,-12000,100,-120,-2520,−42 分钟,false`,
+    `王同学,,wang,0021,2025,2026-W01,1,60,1 分钟,2400,'+40 分钟,1200,20,0,2460,41 分钟,false`,
+  ].join('\r\n'));
 });
 
 it('成员记录编码路径参数并保留标记和分页字段', async () => {
