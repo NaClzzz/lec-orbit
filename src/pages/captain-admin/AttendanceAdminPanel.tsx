@@ -181,10 +181,18 @@ function WeeklyDurations({ active, onAdjust, onReview }: {
     && [row.displayName, row.realName, row.username, row.studentId].some((value) => (value ?? '').toLowerCase().includes(term)),
   ).sort(durationSorts[sort as keyof typeof durationSorts]);
   const summary = data?.summary;
+  const currentIsoWeek = getCurrentPunchIsoWeek();
+  const displayedWeek = data?.week ?? week;
+  const isCurrentWeek = week === currentIsoWeek && displayedWeek === currentIsoWeek;
 
   return (
     <div className={surfaceStyles.adminStack}>
       <AdminWeekPicker week={week} onChange={(value) => { setWeek(value); setGrade('all'); }} label="时长统计周次" />
+      {!isCurrentWeek && (
+        <Message tone="info">
+          当前查看的是历史周（{week}），手动调时仅支持本周，历史周行内「调时」入口已禁用。
+        </Message>
+      )}
       <div className={surfaceStyles.adminToolbar}>
         <Input type="search" aria-label="搜索时长统计成员" placeholder="姓名、用户名或学号" value={search} onValueChange={setSearch} />
         <Select aria-label="按年级筛选时长" value={grade} onValueChange={setGrade}
@@ -231,7 +239,21 @@ function WeeklyDurations({ active, onAdjust, onReview }: {
                     : row.assessmentComplete ? <Tag tone="success">达标</Tag> : <Tag tone="warning">未达标</Tag>}
                 </td>
                 <td data-label="操作"><div className={surfaceStyles.adminToolbar}>
-                  <Button size="small" onClick={() => onAdjust(row.userId)}>调时</Button>
+                  <Button
+                    size="small"
+                    disabled={!isCurrentWeek}
+                    title={!isCurrentWeek ? '调时仅支持本周，历史周不可调时' : undefined}
+                    onClick={() => {
+                      const liveWeek = getCurrentPunchIsoWeek();
+                      if (week !== liveWeek || (data?.week ?? week) !== liveWeek) {
+                        notifyToast({ tone: 'info', title: '调时仅支持本周，请切换到本周后再操作' });
+                        return;
+                      }
+                      onAdjust(row.userId);
+                    }}
+                  >
+                    调时
+                  </Button>
                   <Button size="small" onClick={() => onReview(row.userId)}>核查</Button>
                 </div></td>
               </tr>

@@ -124,6 +124,82 @@ it('历史周沿用已保存的必考届别，且应考人数不受新届成员�
   expect(result.summary).toMatchObject({ memberCount: 5, requiredCount: 4 });
 });
 
+it('优先使用该周考核快照的 outcomes 与 roster 资格，免考成员不误判为未达标也不计入应考人数', async () => {
+  const { service, userRepo, findMembers, findAssessmentWeek } = await setup();
+  const targetWeekKey = '2026-01-05';
+  findAssessmentWeek.mockResolvedValue(Object.assign(new PunchAssessmentWeekEntity(), {
+    teamId: 'team',
+    weekKey: targetWeekKey,
+    state: {
+      requiredEnrollYears: [2024, 2025],
+      roster: {
+        // 首次登记当周免考（虽然 2025 级属应考届且时长为 0）
+        newbie: { eligible: false, reason: 'new_member', goalSeconds: 100800, createdAtSnapshot: 1, joinedAtSnapshot: 1 },
+        // 名册内原本应考，但最终因覆盖不足被结算为 exempt
+        coverageExempt: { eligible: true, reason: 'eligible', goalSeconds: 100800, createdAtSnapshot: 1, joinedAtSnapshot: 1 },
+        // 已落定 complete
+        settledPass: { eligible: true, reason: 'eligible', goalSeconds: 100800, createdAtSnapshot: 1, joinedAtSnapshot: 1 },
+        // 已落定 failed
+        settledFail: { eligible: true, reason: 'eligible', goalSeconds: 100800, createdAtSnapshot: 1, joinedAtSnapshot: 1 },
+        // pending 回退按 roster.eligible + 综合时长判定
+        positive: { eligible: true, reason: 'eligible', goalSeconds: 100800, createdAtSnapshot: 1, joinedAtSnapshot: 1 },
+      },
+      outcomes: {
+        coverageExempt: {
+          userId: 'coverageExempt', status: 'exempt', reason: 'not_observed_continuously',
+          goalSeconds: 100800, rawSeconds: 0, manualSeconds: 0, entertainmentSeconds: 0, comprehensiveSeconds: 0, settledAt: 1,
+        },
+        settledPass: {
+          userId: 'settledPass', status: 'complete', reason: 'eligible',
+          goalSeconds: 100800, rawSeconds: 100800, manualSeconds: 0, entertainmentSeconds: 0, comprehensiveSeconds: 100800, settledAt: 1,
+        },
+        settledFail: {
+          userId: 'settledFail', status: 'failed', reason: 'eligible',
+          goalSeconds: 100800, rawSeconds: 3600, manualSeconds: 0, entertainmentSeconds: 0, comprehensiveSeconds: 3600, settledAt: 1,
+        },
+        positive: {
+          userId: 'positive', status: 'pending', reason: 'settlement_window',
+          goalSeconds: 100800, rawSeconds: null, manualSeconds: null, entertainmentSeconds: null, comprehensiveSeconds: null, settledAt: null,
+        },
+      },
+    },
+  }));
+  findMembers.mockResolvedValue([
+    { id: 'newbie', enrollYear: 2025 },
+    { id: 'coverageExempt', enrollYear: 2025 },
+    { id: 'settledPass', enrollYear: 2025 },
+    { id: 'settledFail', enrollYear: 2025 },
+    { id: 'positive', enrollYear: 2025 },
+    { id: 'laterJoiner', enrollYear: 2025 },
+  ].map(({ id, enrollYear }) => userRepo.create({
+    id, enrollYear, logtoUserId: `sso-${id}`, displayName: id, username: id,
+    studentId: null, realName: null,
+  })));
+
+  const result = await service.getAdminTeamWeeklyDurations('team', '2026-W02');
+
+  expect(result.items.find((row) => row.userId === 'newbie')).toMatchObject({
+    isAssessmentRequired: false, assessmentComplete: false, weeklyGoalSeconds: 0,
+  });
+  expect(result.items.find((row) => row.userId === 'coverageExempt')).toMatchObject({
+    isAssessmentRequired: false, assessmentComplete: false, weeklyGoalSeconds: 0,
+  });
+  expect(result.items.find((row) => row.userId === 'laterJoiner')).toMatchObject({
+    isAssessmentRequired: false, assessmentComplete: false, weeklyGoalSeconds: 0,
+  });
+  expect(result.items.find((row) => row.userId === 'settledPass')).toMatchObject({
+    isAssessmentRequired: true, assessmentComplete: true, weeklyGoalSeconds: 100800,
+  });
+  expect(result.items.find((row) => row.userId === 'settledFail')).toMatchObject({
+    isAssessmentRequired: true, assessmentComplete: false, weeklyGoalSeconds: 100800,
+  });
+  expect(result.items.find((row) => row.userId === 'positive')).toMatchObject({
+    isAssessmentRequired: true, assessmentComplete: true, weeklyGoalSeconds: 100800,
+  });
+  // 仅 settledPass、settledFail、positive 3 人应考，settledPass 与 positive 2 人达标
+  expect(result.summary).toMatchObject({ memberCount: 6, requiredCount: 3, qualifiedCount: 2 });
+});
+
 it('交易关闭考核计入时仍返回交易分钟，娱乐时长仅取卡牌值', async () => {
   const { service } = await setup(false);
   const result = await service.getAdminTeamWeeklyDurations('team', '2026-w01');

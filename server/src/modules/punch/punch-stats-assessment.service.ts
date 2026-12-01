@@ -633,6 +633,12 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
     const requiredYears = validSavedYears.length > 0
       ? [...new Set(validSavedYears)].sort((a, b) => a - b)
       : assessmentEnrollYears(members.map((member) => member.enrollYear), [], refYear);
+    const savedState = assessmentWeek?.state as Partial<AssessmentWeekState> | undefined;
+    const savedRoster =
+      savedState?.roster && typeof savedState.roster === 'object' ? savedState.roster : undefined;
+    const savedOutcomes =
+      savedState?.outcomes && typeof savedState.outcomes === 'object' ? savedState.outcomes : undefined;
+    const hasSavedRoster = Boolean(savedRoster && Object.keys(savedRoster).length > 0);
     const recordsByUser = new Map(records.map((row) => [row.userId, row]));
     const adjustmentsByUser = new Map(adjustments.map((row) => [row.userId, row]));
     const items = members
@@ -644,8 +650,39 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
         const manualAdjustmentSeconds = Number(adjustment?.manualSeconds ?? 0);
         const effects = entertainment.forMember(member.id, member.logtoUserId);
         const totalDurationSeconds = comprehensiveDurationSeconds(recordedDurationSeconds, manualAdjustmentSeconds, effects.entertainmentSeconds);
-        const isAssessmentRequired = requiresWeeklyAssessment(member.enrollYear, requiredYears);
-        const goal = isAssessmentRequired ? weeklyGoalSeconds(member.enrollYear) : 0;
+        // 优先使用该周考核快照中的已落定结果（outcomes）与名册资格（roster），避免将首次登记免考等成员误判为未达标。
+        const outcome = savedOutcomes?.[member.id];
+        const roster = savedRoster?.[member.id];
+        let isAssessmentRequired: boolean;
+        let goal: number;
+        let assessmentComplete: boolean;
+        if (outcome && outcome.status !== 'pending') {
+          isAssessmentRequired = outcome.status !== 'exempt';
+          goal = isAssessmentRequired
+            ? (typeof outcome.goalSeconds === 'number' && outcome.goalSeconds > 0
+                ? outcome.goalSeconds
+                : typeof roster?.goalSeconds === 'number' && roster.goalSeconds > 0
+                  ? roster.goalSeconds
+                  : weeklyGoalSeconds(member.enrollYear))
+            : 0;
+          assessmentComplete = outcome.status === 'complete';
+        } else if (roster) {
+          isAssessmentRequired = Boolean(roster.eligible);
+          goal = isAssessmentRequired
+            ? (typeof roster.goalSeconds === 'number' && roster.goalSeconds > 0
+                ? roster.goalSeconds
+                : weeklyGoalSeconds(member.enrollYear))
+            : 0;
+          assessmentComplete = isAssessmentRequired && totalDurationSeconds >= goal;
+        } else if (hasSavedRoster) {
+          isAssessmentRequired = false;
+          goal = 0;
+          assessmentComplete = false;
+        } else {
+          isAssessmentRequired = requiresWeeklyAssessment(member.enrollYear, requiredYears);
+          goal = isAssessmentRequired ? weeklyGoalSeconds(member.enrollYear) : 0;
+          assessmentComplete = isAssessmentRequired && totalDurationSeconds >= goal;
+        }
 
         return {
           userId: member.id,
@@ -661,7 +698,7 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
           manualAdjustmentSeconds,
           totalDurationSeconds,
           weeklyGoalSeconds: goal,
-          assessmentComplete: isAssessmentRequired && totalDurationSeconds >= goal,
+          assessmentComplete,
           isAssessmentRequired,
         };
       })
