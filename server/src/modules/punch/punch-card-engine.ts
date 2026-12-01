@@ -425,7 +425,7 @@ export function seededCardRandom(secret: string, key: string): () => number {
  * - 第 70 抽（pitySSR >= 69）：硬保底 100% SSR（SSR=10000）。
  */
 export function getEffectiveCardDrawWeights(pitySSR = 0): Record<CardRarity, number> {
-  const safePity = Math.max(0, Math.trunc(pitySSR));
+  const safePity = Number.isFinite(pitySSR) ? Math.max(0, Math.trunc(pitySSR)) : 0;
   if (safePity >= CARD_PITY_LIMITS.ssr - 1) {
     return { N: 0, R: 0, SR: 0, SSR: CARD_DRAW_WEIGHT_TOTAL };
   }
