@@ -18,6 +18,22 @@ const records = [
 ];
 
 punchApi.fetchAdminMembers = async () => members;
+punchApi.fetchAdminWeeklyDurations = async (week = '2026-W49') => ({
+  week,
+  weekKey: '2026-11-30',
+  affectsAssessmentByTrade: false,
+  summary: {
+    memberCount: 0,
+    recordedDurationSeconds: 0,
+    cardEntertainmentSeconds: 0,
+    entertainmentSeconds: 0,
+    manualAdjustmentSeconds: 0,
+    totalDurationSeconds: 0,
+    qualifiedCount: 0,
+    requiredCount: 0,
+  },
+  items: [],
+});
 punchApi.fetchAdminWeeklyAdjustments = async () => ({ weekKey: '2026-11-30', items: [] });
 punchApi.fetchAdminAdjustmentContext = async () => ({ userId: 'u1', totalDurationSeconds: 0 });
 punchApi.fetchMemberRecords = async (_memberKey, page = 1) => ({

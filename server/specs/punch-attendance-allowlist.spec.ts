@@ -27,6 +27,7 @@ import { PunchAttendanceService } from '../src/modules/punch/punch-attendance.se
 import { PunchNetworkPolicyController } from '../src/modules/punch/punch-network-policy.controller.js';
 import { PunchNetworkPolicyService } from '../src/modules/punch/punch-network-policy.service.js';
 import { PunchPointsService } from '../src/modules/punch/punch-points.service.js';
+import { PunchStatsAssessmentService } from '../src/modules/punch/punch-stats-assessment.service.js';
 import type { PunchTitlesService } from '../src/modules/punch/punch-titles.service.js';
 import { PunchUsersService } from '../src/modules/punch/punch-users.service.js';
 import { OrbitMemberEntity } from '../src/modules/roster/entities/orbit-member.entity.js';
@@ -98,6 +99,7 @@ describe.skipIf(!dsn)('打卡白名单 PostgreSQL / HTTP 回归', () => {
       providers: [
         { provide: PunchAttendanceService, useValue: attendance },
         { provide: PunchNetworkPolicyService, useValue: network },
+        { provide: PunchStatsAssessmentService, useValue: {} },
         { provide: EconomyLedgerService, useValue: economy },
         { provide: getRepositoryToken(PunchUserEntity), useValue: users },
         { provide: getRepositoryToken(PunchTeamEntity), useValue: db.getRepository(PunchTeamEntity) },

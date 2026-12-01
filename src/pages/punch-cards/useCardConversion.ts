@@ -10,8 +10,16 @@ const requestSchema = z.object({
   requestKey: z.string().uuid(),
   cardId: z.string().min(1),
   secondCardId: z.string().min(1).optional(),
-  boost: z.boolean(),
-}).refine((request) => (request.action === 'fuse') === (request.secondCardId !== undefined));
+  boost: z.boolean().optional(),
+  boostTier: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).optional(),
+})
+  .refine((request) => (request.action === 'fuse') === (request.secondCardId !== undefined))
+  .refine(
+    (request) =>
+      request.boost === undefined ||
+      request.boostTier === undefined ||
+      request.boost === (request.boostTier > 0),
+  );
 
 type PendingRequest = z.infer<typeof requestSchema>;
 export type CardConversionDraft = Omit<PendingRequest, 'requestKey'>;

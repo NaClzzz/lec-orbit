@@ -12,6 +12,7 @@ import {
   type AdminTeamEventItem,
   type AdminUpdateMemberInput,
   type AdminWeeklyAdjustmentsResponse,
+  type AdminWeeklyDurationsResponse,
   type AdminWeeklyReportsResponse,
   type CreateEligibilityEntryInput,
   type CreateTeamEventInput,
@@ -118,6 +119,7 @@ export const PUNCH_ENDPOINTS = {
   teamActive: '/attendance/team-active',
   networkStatus: '/network-policy/current-status',
   adminAdjustmentContext: '/attendance/admin/current-week-adjustment-context',
+  adminWeeklyDurations: '/stats/admin/weekly-durations',
   adminDurationAdjustments: '/attendance/admin/current-week-duration-adjustments',
   adminWeeklyAdjustments: '/attendance/admin/weekly-adjustments',
   adminNetworkAllowlist: '/attendance/admin/network-allowlist',
@@ -390,6 +392,11 @@ export const punchApi = {
     return data;
   },
   fetchAdminAdjustmentContext,
+
+  async fetchAdminWeeklyDurations(params?: { week?: string; enrollYear?: number }): Promise<AdminWeeklyDurationsResponse> {
+    const { data } = await client.get<AdminWeeklyDurationsResponse>(PUNCH_ENDPOINTS.adminWeeklyDurations, { params });
+    return data;
+  },
 
   async createAdminDurationAdjustment(input: AdminAdjustDurationInput): Promise<void> {
     await client.post(PUNCH_ENDPOINTS.adminDurationAdjustments, {

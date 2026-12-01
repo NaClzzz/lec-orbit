@@ -393,6 +393,49 @@ export interface AdminAdjustmentContext {
   recordedDurationSeconds: number;
   manualAdjustmentSeconds: number;
   totalDurationSeconds: number;
+  cardEntertainmentSeconds?: number;
+  tradeMinutes?: number;
+  entertainmentSeconds?: number;
+  comprehensiveDurationSeconds?: number;
+}
+
+export interface AdminWeeklyDurationMemberItem {
+  userId: string;
+  displayName: string;
+  realName: string | null;
+  username: string;
+  studentId: string | null;
+  enrollYear: number;
+  sessionsCount: number;
+  adjustmentsCount: number;
+  recordedDurationSeconds: number;
+  cardEntertainmentSeconds: number;
+  tradeMinutes: number;
+  entertainmentSeconds: number;
+  manualAdjustmentSeconds: number;
+  totalDurationSeconds: number;
+  weeklyGoalSeconds: number;
+  assessmentComplete: boolean;
+  isAssessmentRequired: boolean;
+}
+
+export interface AdminWeeklyDurationsSummary {
+  memberCount: number;
+  recordedDurationSeconds: number;
+  cardEntertainmentSeconds: number;
+  entertainmentSeconds: number;
+  manualAdjustmentSeconds: number;
+  totalDurationSeconds: number;
+  qualifiedCount: number;
+  requiredCount: number;
+}
+
+export interface AdminWeeklyDurationsResponse {
+  week: string;
+  weekKey: string;
+  affectsAssessmentByTrade: boolean;
+  summary: AdminWeeklyDurationsSummary;
+  items: AdminWeeklyDurationMemberItem[];
 }
 
 export interface AdminWeeklyAdjustmentItem {
@@ -675,6 +718,9 @@ export interface CardGameView {
   giftDraws: number;
   weeklyPaidDrawsUsed?: number;
   weeklyPaidDrawsLimit?: number;
+  weeklyPaidDrawsBaseLimit?: number;
+  weeklyPaidDrawsOvertimeBonus?: number;
+  weeklyPaidDrawsCardBonus?: number;
   coinCostPerDraw?: number;
   conversionRules?: Record<CardConversionAction, Partial<Record<CardRarity, CardConversionRule>>>;
   conversionViewer?: { subject: string; scope: string };
@@ -707,12 +753,20 @@ export interface CardGameView {
 }
 
 export type CardConversionAction = 'fuse' | 'split';
+export type CardConversionBoostTier = 0 | 1 | 2 | 3;
+
+export interface CardConversionBoostOption {
+  tier: 1 | 2 | 3;
+  cost: number;
+  rate: number;
+}
 
 export interface CardConversionRule {
   outputRarity: CardRarity;
   baseRate: number;
   boostedRate: number;
   boostCost: number;
+  boostTiers?: readonly CardConversionBoostOption[];
 }
 
 export interface CardGameActionInput {
@@ -722,6 +776,7 @@ export interface CardGameActionInput {
   cardId?: string;
   secondCardId?: string;
   boost?: boolean;
+  boostTier?: CardConversionBoostTier;
   conversionScope?: string;
   targetId?: string;
   secondTargetId?: string;
@@ -814,6 +869,13 @@ export function formatReadableDuration(totalSeconds: number): string {
   return `${m} 分钟`;
 }
 
+export function formatAdminAdjustment(seconds: number): string {
+  if (!seconds) return '0 分钟';
+  const magnitude = Math.abs(seconds);
+  const display = magnitude < 60 ? `${magnitude} 秒` : formatReadableDuration(magnitude);
+  return `${seconds > 0 ? '+' : '−'}${display}`;
+}
+
 function getAdminTimeParts(value?: string | null): { date: string; time: string } | null {
   if (!value) return null;
   const date = new Date(value);
@@ -863,6 +925,32 @@ function escapeCsvField(value: unknown): string {
   }
   if (/[",\r\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
   return text;
+}
+
+export function buildAdminWeeklyDurationsCsv(data: AdminWeeklyDurationsResponse): string {
+  const header = 'displayName,realName,username,studentId,enrollYear,week,sessionsCount,recordedDurationSeconds,recordedReadable,entertainmentSeconds,entertainmentReadable,cardEntertainmentSeconds,tradeMinutes,manualAdjustmentSeconds,totalDurationSeconds,totalReadable,assessmentComplete,isAssessmentRequired,assessmentStatus';
+  const rows = data.items.map((item) => [
+    escapeCsvField(item.displayName),
+    escapeCsvField(item.realName),
+    escapeCsvField(item.username),
+    escapeCsvField(item.studentId),
+    item.enrollYear,
+    escapeCsvField(data.week),
+    item.sessionsCount,
+    item.recordedDurationSeconds,
+    formatReadableDuration(item.recordedDurationSeconds),
+    item.entertainmentSeconds,
+    escapeCsvField(formatAdminAdjustment(item.entertainmentSeconds)),
+    item.cardEntertainmentSeconds,
+    item.tradeMinutes,
+    item.manualAdjustmentSeconds,
+    item.totalDurationSeconds,
+    escapeCsvField(item.totalDurationSeconds < 0 ? formatAdminAdjustment(item.totalDurationSeconds) : formatReadableDuration(item.totalDurationSeconds)),
+    item.assessmentComplete,
+    item.isAssessmentRequired,
+    !item.isAssessmentRequired ? '免考' : item.assessmentComplete ? '达标' : '未达标',
+  ].join(','));
+  return [header, ...rows].join('\r\n');
 }
 
 /** 判断考勤导出 CSV 是否缺少成员姓名列（旧版服务端纯 userId 格式）。 */
