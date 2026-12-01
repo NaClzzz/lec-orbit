@@ -167,7 +167,92 @@ app.whenReady().then(async () => {
   await wait("workshopButton('确认拆卡')");
   assert.equal(await js("document.querySelector('dialog[open]').textContent.includes('关闭后不应显示的报错')"), false);
 
-  console.log('PASS Electron card conversion: receipts, account isolation, expiry, storage recovery, error feedback and dialog');
+  // 付费档选择、余额不足禁用与二档提交校验
+  await js(`window.tierRadio = label => [...document.querySelectorAll('dialog[open] [role="radio"]')]
+    .find(button => button.textContent.includes(label));
+    cardConversion.setWorkshopBalance(4);
+    void 0;`);
+  await wait("tierRadio('三档')?.disabled === true");
+  assert.equal(await js("tierRadio('免费').getAttribute('aria-checked')"), 'true');
+  assert.equal(await js("tierRadio('一档').disabled"), false);
+  assert.equal(await js("tierRadio('二档').disabled"), false);
+  assert.equal(await js("tierRadio('三档').disabled"), true);
+
+  await js("tierRadio('二档').click()");
+  await wait("workshopButton('确认拆卡 · 4 乐币')");
+  assert.equal(await js("tierRadio('二档').getAttribute('aria-checked')"), 'true');
+  assert.equal(await js("document.querySelector('dialog[open]').textContent.includes('97%')"), true);
+
+  // 已选二档后余额回落至不足时禁用提交并提示，恢复余额后正常携带 boostTier=2 提交
+  await js('cardConversion.setWorkshopBalance(3)');
+  await wait("workshopButton('确认拆卡 · 4 乐币')?.disabled === true");
+  assert.equal(await js("document.querySelector('dialog[open]').textContent.includes('可用乐币 3，二档加成需要 4 乐币')"), true);
+  assert.equal(await js("tierRadio('二档').disabled"), false);
+  await js('cardConversion.setWorkshopBalance(4)');
+  await wait("!workshopButton('确认拆卡 · 4 乐币')?.disabled");
+  await js("workshopButton('确认拆卡 · 4 乐币').click()");
+  await wait('cardConversion.requests.length === 17');
+  const tier2Submit = await js('cardConversion.requests[16]');
+  assert.equal(tier2Submit.method, 'POST');
+  assert.equal(tier2Submit.input.action, 'split');
+  assert.equal(tier2Submit.input.cardId, 'r-1');
+  assert.equal(tier2Submit.input.boost, true);
+  assert.equal(tier2Submit.input.boostTier, 2);
+  assert.equal(tier2Submit.pendingAtSend?.request.boost, true);
+  assert.equal(tier2Submit.pendingAtSend?.request.boostTier, 2);
+  assert.equal(tier2Submit.pendingAtSend?.request.requestKey, tier2Submit.input.requestKey);
+  await js("cardConversion.resolve(16, '二档拆卡成功')");
+  await wait("cardConversion.readPending('workshop') === null && document.body.textContent.includes('二档拆卡成功') && workshopButton('太棒了')");
+  await js("workshopButton('太棒了').click()");
+  await wait("!document.querySelector('dialog[open]')");
+
+  // 三档提交后模拟断网与重新挂载页面，确认恢复后仍保留原档位与原请求编号
+  await js("cardConversion.setWorkshopBalance(12); workshopButton('第一张卡', false).click()");
+  await wait("workshopButton('拆卡')");
+  await js("workshopButton('拆卡').click()");
+  await wait("tierRadio('三档') && !tierRadio('三档').disabled");
+  await js("tierRadio('三档').click()");
+  await wait("workshopButton('确认拆卡 · 5 乐币')");
+  assert.equal(await js("tierRadio('三档').getAttribute('aria-checked')"), 'true');
+  await js("workshopButton('确认拆卡 · 5 乐币').click()");
+  await wait('cardConversion.requests.length === 18');
+  const tier3First = await js('cardConversion.requests[17]');
+  assert.equal(tier3First.method, 'POST');
+  assert.equal(tier3First.input.action, 'split');
+  assert.equal(tier3First.input.cardId, 'r-0');
+  assert.equal(tier3First.input.boost, true);
+  assert.equal(tier3First.input.boostTier, 3);
+  assert.equal(tier3First.pendingAtSend?.request.boost, true);
+  assert.equal(tier3First.pendingAtSend?.request.boostTier, 3);
+  assert.equal(tier3First.pendingAtSend?.request.requestKey, tier3First.input.requestKey);
+
+  await js('cardConversion.reject(17)');
+  await wait('cardConversion.requests.length === 19');
+  const tier3Lookup1 = await js('cardConversion.requests[18]');
+  assert.equal(tier3Lookup1.method, 'GET');
+  assert.equal(tier3Lookup1.requestKey, tier3First.input.requestKey);
+  await js('cardConversion.reject(18, 404)');
+  await wait("workshopButton('重试结算') && !workshopButton('重试结算').disabled");
+
+  await js('cardConversion.mountWorkshop(12)');
+  await wait('cardConversion.requests.length === 20');
+  const tier3ReloadLookup = await js('cardConversion.requests[19]');
+  assert.equal(tier3ReloadLookup.method, 'GET');
+  assert.equal(tier3ReloadLookup.requestKey, tier3First.input.requestKey);
+  assert.equal(tier3ReloadLookup.pendingAtSend?.request.boost, true);
+  assert.equal(tier3ReloadLookup.pendingAtSend?.request.boostTier, 3);
+  assert.equal(tier3ReloadLookup.pendingAtSend?.request.requestKey, tier3First.input.requestKey);
+  await js('cardConversion.reject(19, 404)');
+  await wait("workshopButton('重试结算') && !workshopButton('重试结算').disabled");
+  await js("workshopButton('重试结算').click()");
+  await wait('cardConversion.requests.length === 21');
+  const tier3Retry = await js('cardConversion.requests[20]');
+  assert.equal(tier3Retry.method, 'POST');
+  assert.deepEqual(tier3Retry.input, tier3First.input);
+  await js("cardConversion.resolve(20, '三档拆卡重试成功')");
+  await wait("cardConversion.readPending('workshop') === null && document.body.textContent.includes('三档拆卡重试成功')");
+
+  console.log('PASS Electron card conversion: receipts, account isolation, expiry, storage recovery, boost tiers, error feedback and dialog');
   app.exit(0);
 }).catch(error => {
   console.error(error);

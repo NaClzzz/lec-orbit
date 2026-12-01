@@ -675,6 +675,9 @@ export interface CardGameView {
   giftDraws: number;
   weeklyPaidDrawsUsed?: number;
   weeklyPaidDrawsLimit?: number;
+  weeklyPaidDrawsBaseLimit?: number;
+  weeklyPaidDrawsOvertimeBonus?: number;
+  weeklyPaidDrawsCardBonus?: number;
   coinCostPerDraw?: number;
   conversionRules?: Record<CardConversionAction, Partial<Record<CardRarity, CardConversionRule>>>;
   conversionViewer?: { subject: string; scope: string };
@@ -707,12 +710,20 @@ export interface CardGameView {
 }
 
 export type CardConversionAction = 'fuse' | 'split';
+export type CardConversionBoostTier = 0 | 1 | 2 | 3;
+
+export interface CardConversionBoostOption {
+  tier: 1 | 2 | 3;
+  cost: number;
+  rate: number;
+}
 
 export interface CardConversionRule {
   outputRarity: CardRarity;
   baseRate: number;
   boostedRate: number;
   boostCost: number;
+  boostTiers?: readonly CardConversionBoostOption[];
 }
 
 export interface CardGameActionInput {
@@ -722,6 +733,7 @@ export interface CardGameActionInput {
   cardId?: string;
   secondCardId?: string;
   boost?: boolean;
+  boostTier?: CardConversionBoostTier;
   conversionScope?: string;
   targetId?: string;
   secondTargetId?: string;

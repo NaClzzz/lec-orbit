@@ -385,7 +385,7 @@ export function PunchCardsPage(): JSX.Element {
     actionMode === 'gift' ||
     (actionMode === 'use' && effectiveTargetMode !== undefined && effectiveTargetMode !== 'none');
 
-  const costPerDraw = game?.coinCostPerDraw ?? 6;
+  const costPerDraw = game?.coinCostPerDraw ?? 60;
   const currency = game?.points.rule === 'unified-coin-v2' ? '乐币' : '积分';
   const freePool = (game?.freeRemaining ?? 0) + (game?.giftDraws ?? 0);
   const singlePaidDraws = Math.max(0, 1 - freePool);
@@ -394,6 +394,12 @@ export function PunchCardsPage(): JSX.Element {
   const tenCost = tenPaidDraws * costPerDraw;
   const weeklyPaidUsed = game?.weeklyPaidDrawsUsed ?? 0;
   const weeklyPaidLimit = game?.weeklyPaidDrawsLimit ?? 20;
+  const weeklyPaidOvertimeBonus = game?.weeklyPaidDrawsOvertimeBonus ?? 0;
+  const weeklyPaidCardBonus = game?.weeklyPaidDrawsCardBonus ?? 0;
+  const weeklyPaidBonusParts = [
+    ...(weeklyPaidOvertimeBonus > 0 ? [`达标超额 +${weeklyPaidOvertimeBonus}`] : []),
+    ...(weeklyPaidCardBonus > 0 ? [`加时卡 +${weeklyPaidCardBonus}`] : []),
+  ];
   const paidQuotaFull = weeklyPaidUsed >= weeklyPaidLimit;
   const pendingRecovery = conversion.pending && (
     <CardConversionPending
@@ -496,10 +502,11 @@ export function PunchCardsPage(): JSX.Element {
               </div>
               <div className={styles.drawRuleHint}>
                 <span>
-                  抽卡定价：<strong>{costPerDraw} {currency} / 抽</strong>（优先消耗免费与赠礼次数）
+                  抽卡定价：<strong>{costPerDraw} {currency} / 抽</strong>（十连 {costPerDraw * 10} {currency}，优先消耗免费与赠礼次数；卡牌娱乐时长不产出{currency}）
                 </span>
                 <span className={paidQuotaFull ? styles.drawQuotaFull : undefined}>
                   本周付费额度：{weeklyPaidUsed}/{weeklyPaidLimit} 抽
+                  {weeklyPaidBonusParts.length > 0 && `（含${weeklyPaidBonusParts.join('、')}，下周一恢复常规上限）`}
                   {paidQuotaFull ? '（已满额，下周一重置）' : ''}
                 </span>
               </div>
