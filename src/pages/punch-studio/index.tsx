@@ -4,7 +4,7 @@
  * - 列表全部采用轻量面板 + LiteAvatar + content-visibility，杜绝长列表液态玻璃折射卡顿；
  * - 点击任意周榜行或成员卡片均可弹出统一的 MemberProfileDialog 个人名片。
  */
-import { useEffect, useMemo, useState, type JSX } from 'react';
+import { useEffect, useMemo, useRef, useState, type JSX, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import {
   Button,
   Empty,
@@ -69,6 +69,101 @@ function LiteAvatar({
         <span aria-hidden="true">{initial}</span>
       )}
     </span>
+  );
+}
+
+/** 成员名片底部社交与博客标签横向滚动容器（支持触控板横滑、Shift+滚轮、滚条拖拽及左键拖动横滚，拖动时不误触打开名片弹窗）。 */
+function MemberSocialStrip({ children }: { children: ReactNode }): JSX.Element {
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startScrollLeft: number;
+    dragging: boolean;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    const el = stripRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth + 1) return;
+    // 若点击落在原生滚动条轨道/滑块区域，交由浏览器原生拖动，避免反向抢占
+    const rect = el.getBoundingClientRect();
+    if (e.clientY - rect.top > el.clientHeight || e.clientX - rect.left > el.clientWidth) return;
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startScrollLeft: el.scrollLeft,
+      dragging: false,
+    };
+  };
+
+  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const state = dragRef.current;
+    const el = stripRef.current;
+    if (!state || !el || state.pointerId !== e.pointerId) return;
+    const dx = e.clientX - state.startX;
+    if (!state.dragging && Math.abs(dx) > 4) {
+      state.dragging = true;
+      suppressClickRef.current = true;
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        // 忽略无法捕获指针的场景
+      }
+    }
+    if (state.dragging) {
+      el.scrollLeft = state.startScrollLeft - dx;
+    }
+  };
+
+  const endDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const state = dragRef.current;
+    const el = stripRef.current;
+    if (!state || state.pointerId !== e.pointerId) return;
+    const wasDragging = state.dragging;
+    const capturedPointerId = state.pointerId;
+    dragRef.current = null;
+    if (wasDragging) {
+      if (el) {
+        try {
+          if (el.hasPointerCapture(capturedPointerId)) {
+            el.releasePointerCapture(capturedPointerId);
+          }
+        } catch {
+          // 忽略已释放的指针捕获
+        }
+      }
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 0);
+    }
+  };
+
+  return (
+    <div
+      ref={stripRef}
+      className={styles.memberSocialPills}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onClickCapture={(e) => {
+        if (suppressClickRef.current) {
+          suppressClickRef.current = false;
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+      onClick={(e) => {
+        const el = stripRef.current;
+        if (e.target === el && el && el.scrollWidth > el.clientWidth + 1) {
+          e.stopPropagation();
+        }
+      }}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -720,22 +815,30 @@ export function PunchStudioPage(): JSX.Element {
                         const hasGithub = Boolean(member.social.github);
                         const hasFeishu = Boolean(member.social.feishu);
                         const hasBlog = Boolean(memberBlog);
+                        const openMemberProfile = () =>
+                          setProfileSeed({
+                            id: member.id,
+                            username: member.username,
+                            displayName: member.name || member.username || '工作室成员',
+                            realName: member.name ?? undefined,
+                            avatar: member.avatar,
+                            studioMember: member,
+                            ranking: memberRank,
+                          });
                         return (
-                          <button
+                          <div
                             key={member.id}
-                            type="button"
+                            role="button"
+                            tabIndex={0}
                             className={styles.memberCard}
-                            onClick={() =>
-                              setProfileSeed({
-                                id: member.id,
-                                username: member.username,
-                                displayName: member.name || member.username || '工作室成员',
-                                realName: member.name ?? undefined,
-                                avatar: member.avatar,
-                                studioMember: member,
-                                ranking: memberRank,
-                              })
-                            }
+                            onClick={openMemberProfile}
+                            onKeyDown={(e) => {
+                              if (e.target !== e.currentTarget) return;
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                openMemberProfile();
+                              }
+                            }}
                           >
                             <div className={styles.memberCardTop}>
                               <div className={styles.avatarAnchor}>
@@ -770,7 +873,7 @@ export function PunchStudioPage(): JSX.Element {
                             </div>
 
                             <div className={styles.memberCardFoot}>
-                              <div className={styles.memberSocialPills}>
+                              <MemberSocialStrip>
                                 {hasGithub && (
                                   <span
                                     className={styles.memberSocialPill}
@@ -816,7 +919,7 @@ export function PunchStudioPage(): JSX.Element {
                                 {!hasGithub && !hasFeishu && !hasBlog && (
                                   <span className={styles.memberNoSocial}>名片</span>
                                 )}
-                              </div>
+                              </MemberSocialStrip>
                               {memberRank && memberRank.totalDurationSeconds > 0 ? (
                                 <span
                                   className={`${styles.memberWeekHours} ${
@@ -830,7 +933,7 @@ export function PunchStudioPage(): JSX.Element {
                                 <ChevronRight size={12} className={styles.rowChevron} />
                               )}
                             </div>
-                          </button>
+                          </div>
                         );
                       })}
                     </div>
