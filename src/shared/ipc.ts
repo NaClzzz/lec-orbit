@@ -488,6 +488,9 @@ export interface OrbitBridge {
   floating: {
     getState: () => Promise<FloatingBallState>;
     setExpanded: (expanded: boolean) => Promise<void>;
+    startDrag: () => Promise<void>;
+    dragMove: () => Promise<void>;
+    endDrag: (commit?: boolean) => Promise<void>;
     moveTo: (x: number, y: number) => Promise<void>;
     snapToEdge: () => Promise<void>;
     togglePunch: () => Promise<void>;

@@ -23,6 +23,15 @@ import type { LocalDocHost } from '../doc/localDocHost';
 import type { ConfigStore } from '../storage/configStore';
 import type { LocalDB } from '../storage/localDb';
 import { BlogBrowserView } from './blogView';
+import {
+  FLOATING_BALL_COLLAPSED_SIZE,
+  clampFloatingBoundsToWorkArea,
+  computeFloatingDragBounds,
+  computeFloatingDragOffset,
+  computeFloatingExpandedBounds,
+  getFloatingBallTargetSize,
+  type FloatingDragOffset,
+} from './floatingBallGeometry';
 import { getAliveWindow, safeSendToWindow } from './safeSend';
 import {
   centerOnDisplay,
@@ -38,6 +47,7 @@ export class WindowManager {
   private approveWindow: BrowserWindow | null = null;
   private floatingWindow: BrowserWindow | null = null;
   private floatingExpanded = false;
+  private floatingDragOffset: FloatingDragOffset | null = null;
   private floatingSummary: TrayPunchSummary = {
     checkedIn: false,
     elapsedSeconds: 0,
@@ -841,6 +851,7 @@ export class WindowManager {
     if (this.shouldShowFloatingBall()) {
       this.ensureFloatingBallWindow();
     } else if (this.floatingWindow && !this.floatingWindow.isDestroyed()) {
+      this.floatingDragOffset = null;
       if (this.floatingExpanded) {
         this.setFloatingBallExpanded(false);
       }
@@ -862,7 +873,7 @@ export class WindowManager {
       return;
     }
     // 窗口比可视胶囊四周各多留 16px 透明阴影安全区，彻底消除阴影被窗口边界裁出黑边/灰框
-    const COLLAPSED = { width: 172, height: 70 };
+    const COLLAPSED = FLOATING_BALL_COLLAPSED_SIZE;
     const primary = screen.getPrimaryDisplay().workArea;
     const saved = this.configStore.get().floatingBallPosition;
     const displays = screen.getAllDisplays().map((d) => d.workArea);
@@ -932,10 +943,12 @@ export class WindowManager {
     win.on('closed', () => {
       this.floatingWindow = null;
       this.floatingExpanded = false;
+      this.floatingDragOffset = null;
     });
   }
 
   destroyFloatingBallWindow(): void {
+    this.floatingDragOffset = null;
     if (this.floatingWindow && !this.floatingWindow.isDestroyed()) {
       this.floatingWindow.destroy();
       this.floatingWindow = null;
@@ -947,44 +960,89 @@ export class WindowManager {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
     if (this.floatingExpanded === expanded) return;
+    this.floatingDragOffset = null;
     const prev = win.getBounds();
-    const display = screen.getDisplayMatching(prev).workArea;
-    const nextWidth = expanded ? 304 : 172;
-    const nextHeight = expanded ? 156 : 70;
-    const dockedRight = prev.x + prev.width / 2 > display.x + display.width / 2;
-    let nextX = dockedRight ? prev.x + prev.width - nextWidth : prev.x;
-    let nextY = prev.y + Math.round((prev.height - nextHeight) / 2);
-    nextX = Math.max(display.x - 4, Math.min(nextX, display.x + display.width - nextWidth + 4));
-    nextY = Math.max(display.y - 4, Math.min(nextY, display.y + display.height - nextHeight + 4));
+    const prevSize = getFloatingBallTargetSize(this.floatingExpanded);
+    const display = screen.getDisplayMatching({
+      x: prev.x,
+      y: prev.y,
+      width: prevSize.width,
+      height: prevSize.height,
+    }).workArea;
+    const nextBounds = computeFloatingExpandedBounds(prev, expanded, display);
     this.floatingExpanded = expanded;
-    win.setBounds({ x: nextX, y: nextY, width: nextWidth, height: nextHeight }, false);
+    win.setBounds(nextBounds, false);
     this.emitFloatingState();
+  }
+
+  /** 开始拖拽：在主进程 DIP 坐标系记录鼠标与窗口左上角的相对偏移，避免跨屏/高 DPI 错位。 */
+  startFloatingBallDrag(): void {
+    const win = this.floatingWindow;
+    if (!win || win.isDestroyed()) return;
+    this.floatingDragOffset = computeFloatingDragOffset(
+      screen.getCursorScreenPoint(),
+      win.getBounds(),
+    );
+  }
+
+  /** 拖拽过程中按主进程实时鼠标位置与常量目标尺寸更新窗口，彻底杜绝 Windows DPI 逐帧膨胀。 */
+  dragFloatingBall(): void {
+    const win = this.floatingWindow;
+    if (!win || win.isDestroyed()) return;
+    const cursor = screen.getCursorScreenPoint();
+    if (!this.floatingDragOffset) {
+      this.floatingDragOffset = computeFloatingDragOffset(cursor, win.getBounds());
+    }
+    const next = computeFloatingDragBounds(cursor, this.floatingDragOffset, this.floatingExpanded);
+    win.setBounds(next, false);
+  }
+
+  /** 结束拖拽：正常松手先刷齐末帧鼠标位置再一次性裁剪持久化，避免快拖丢帧回跳与越界闪烁；未实际拖动或异常中断传 false 仅清偏移。 */
+  endFloatingBallDrag(commit = true): void {
+    const win = this.floatingWindow;
+    const activeOffset = this.floatingDragOffset;
+    this.floatingDragOffset = null;
+    if (!commit || !win || win.isDestroyed()) return;
+    const origin = activeOffset
+      ? computeFloatingDragBounds(
+          screen.getCursorScreenPoint(),
+          activeOffset,
+          this.floatingExpanded,
+        )
+      : undefined;
+    this.snapFloatingBallToEdge(origin);
   }
 
   moveFloatingBall(x: number, y: number): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
-    const { width, height } = win.getBounds();
+    const { width, height } = getFloatingBallTargetSize(this.floatingExpanded);
     win.setBounds({ x: Math.round(x), y: Math.round(y), width, height }, false);
   }
 
-  /** 结束拖拽后保留用户放置的任意位置（仅做防越界裁剪）并持久化坐标。 */
-  snapFloatingBallToEdge(): void {
+  /** 结束拖拽后保留用户放置的任意位置（按常量尺寸防越界裁剪）并持久化坐标。 */
+  snapFloatingBallToEdge(originOverride?: { x: number; y: number }): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
     const cur = win.getBounds();
-    const display = screen.getDisplayMatching(cur).workArea;
-    const targetX = Math.max(
-      display.x - 10,
-      Math.min(cur.x, display.x + display.width - cur.width + 10),
-    );
-    const targetY = Math.max(
-      display.y - 10,
-      Math.min(cur.y, display.y + display.height - cur.height + 10),
-    );
-    if (targetX !== cur.x || targetY !== cur.y) {
-      win.setBounds({ x: targetX, y: targetY, width: cur.width, height: cur.height }, false);
+    const origin = originOverride ?? cur;
+    const targetSize = getFloatingBallTargetSize(this.floatingExpanded);
+    const display = screen.getDisplayMatching({
+      x: origin.x,
+      y: origin.y,
+      width: targetSize.width,
+      height: targetSize.height,
+    }).workArea;
+    const clamped = clampFloatingBoundsToWorkArea(origin, this.floatingExpanded, display, 10);
+    if (
+      originOverride !== undefined ||
+      clamped.x !== cur.x ||
+      clamped.y !== cur.y ||
+      Math.abs(cur.width - clamped.width) > 2 ||
+      Math.abs(cur.height - clamped.height) > 2
+    ) {
+      win.setBounds(clamped, false);
     }
-    this.configStore.update({ floatingBallPosition: { x: targetX, y: targetY } });
+    this.configStore.update({ floatingBallPosition: { x: clamped.x, y: clamped.y } });
   }
 }

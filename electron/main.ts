@@ -676,6 +676,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle('orbit:floating:setExpanded', (_e, raw) =>
     windowManager.setFloatingBallExpanded(z.boolean().parse(raw)),
   );
+  ipcMain.handle('orbit:floating:startDrag', () => windowManager.startFloatingBallDrag());
+  ipcMain.handle('orbit:floating:dragMove', () => windowManager.dragFloatingBall());
+  ipcMain.handle('orbit:floating:endDrag', (_e, raw) => {
+    const commit = z.boolean().optional().parse(raw);
+    windowManager.endFloatingBallDrag(commit ?? true);
+  });
   ipcMain.handle('orbit:floating:moveTo', (_e, raw) => {
     const pos = z.object({ x: z.number(), y: z.number() }).parse(raw);
     windowManager.moveFloatingBall(pos.x, pos.y);

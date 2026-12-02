@@ -190,6 +190,9 @@ const bridge: OrbitBridge = {
   floating: {
     getState: () => ipcRenderer.invoke('orbit:floating:getState'),
     setExpanded: (expanded: boolean) => ipcRenderer.invoke('orbit:floating:setExpanded', expanded),
+    startDrag: () => ipcRenderer.invoke('orbit:floating:startDrag'),
+    dragMove: () => ipcRenderer.invoke('orbit:floating:dragMove'),
+    endDrag: (commit = true) => ipcRenderer.invoke('orbit:floating:endDrag', commit),
     moveTo: (x: number, y: number) => ipcRenderer.invoke('orbit:floating:moveTo', { x, y }),
     snapToEdge: () => ipcRenderer.invoke('orbit:floating:snapToEdge'),
     togglePunch: () => ipcRenderer.invoke('orbit:floating:togglePunch'),
