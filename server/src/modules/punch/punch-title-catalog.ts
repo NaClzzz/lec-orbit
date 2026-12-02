@@ -1,4 +1,4 @@
-/** LEC 工作室考勤与娱乐称号目录（26 个自动判定称号：原 11 个基础称号 + 15 个 Orbit 扩展称号）。 */
+/** LEC 工作室考勤与娱乐称号目录（29 个自动判定称号：原 11 个基础称号 + 18 个 Orbit 扩展称号）。 */
 
 export type TitleCategory = 'honor' | 'routine' | 'fun' | 'debuff';
 
@@ -11,6 +11,8 @@ export type TitleIconKey =
   | 'zap'
   | 'crosshair'
   | 'flame'
+  | 'contrast'
+  | 'feather'
   | 'egg'
   | 'swords'
   | 'hourglass'
@@ -299,6 +301,21 @@ export const TITLE_CATALOG: TitleDefinition[] = [
     priority: 92,
   },
   {
+    id: 'schrodinger-holiness',
+    name: '薛定谔的圣洁',
+    description: '24 小时内先后有效发动「天使卡」与「万箭穿心」（均须真实生效且不计复制卡，长期保留）',
+    proposer: '钟晨彬',
+    category: 'fun',
+    forced: false,
+    persistent: true,
+    hideable: true,
+    stackable: true,
+    stackRuleText: '每对相隔不超过 24 小时的有效双卡 +1，每次发动仅配对一次',
+    icon: 'contrast',
+    theme: 'violet',
+    priority: 91,
+  },
+  {
     id: 'legend-allnighter',
     name: '传奇耐通王',
     description: '连续 3 天在 00:00–09:00 期间打卡超过 4 小时',
@@ -327,6 +344,21 @@ export const TITLE_CATALOG: TitleDefinition[] = [
     priority: 86,
   },
   {
+    id: 'devil',
+    name: '魔鬼',
+    description: '累计有效发动 2 次「万箭穿心」（每次至少成功扣减 2 名队友时长，不计复制卡，长期保留）',
+    proposer: '钟晨彬',
+    category: 'fun',
+    forced: false,
+    persistent: true,
+    hideable: true,
+    stackable: true,
+    stackRuleText: '每满 2 次有效发动 +1，每次发动仅计入一轮',
+    icon: 'flame',
+    theme: 'crimson',
+    priority: 85,
+  },
+  {
     id: 'most-honest',
     name: '最老实之人',
     description: '每天上课期间猛猛打卡（结合个人课表判定，未导课表按同年级/校历教学时段兜底）',
@@ -338,6 +370,21 @@ export const TITLE_CATALOG: TitleDefinition[] = [
     icon: 'book-open',
     theme: 'teal',
     priority: 84,
+  },
+  {
+    id: 'angel',
+    name: '天使',
+    description: '累计有效发动 3 次「天使卡」（每次至少惠及 3 名同年级成员，不计复制卡，长期保留）',
+    proposer: '钟晨彬',
+    category: 'honor',
+    forced: false,
+    persistent: true,
+    hideable: true,
+    stackable: true,
+    stackRuleText: '每满 3 次有效发动 +1，每次发动仅计入一轮',
+    icon: 'feather',
+    theme: 'sun',
+    priority: 83,
   },
   {
     id: 'weekly-perfect',

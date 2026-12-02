@@ -71,6 +71,8 @@ export type TitleIconKey =
   | 'zap'
   | 'crosshair'
   | 'flame'
+  | 'contrast'
+  | 'feather'
   | 'egg'
   | 'swords'
   | 'hourglass'

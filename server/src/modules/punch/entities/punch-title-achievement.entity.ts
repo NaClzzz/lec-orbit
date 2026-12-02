@@ -4,7 +4,7 @@ import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
  * 成员称号成就达成幂等记录表：
  * 以 (team_id, user_id, title_id, occurrence_key) 作为复合主键，
  * 通过 INSERT ... ON CONFLICT DO NOTHING 保证多并发评估绝对幂等、零跨列覆写，
- * 支撑全量 24 项可重复称号的「解锁 → 星 → 月亮 → 太阳 → 皇冠」累计升阶体系。
+ * 支撑全量 27 项可重复称号的「解锁 → 星 → 月亮 → 太阳 → 皇冠」累计升阶体系。
  */
 @Entity({ name: 'punch_title_achievements' })
 @Index('idx_punch_title_achievements_team_user', ['teamId', 'userId'])

@@ -7,10 +7,12 @@ import {
   BookOpen,
   CalendarCheck,
   Clover,
+  Contrast,
   Crosshair,
   Crown,
   Dices,
   Egg,
+  Feather,
   Flame,
   Ghost,
   GitPullRequest,
@@ -162,6 +164,10 @@ function renderTitleIcon(icon: TitleIconKey, size: number): JSX.Element {
       return <Crosshair size={size} strokeWidth={2.2} />;
     case 'flame':
       return <Flame size={size} strokeWidth={2.2} />;
+    case 'contrast':
+      return <Contrast size={size} strokeWidth={2.2} />;
+    case 'feather':
+      return <Feather size={size} strokeWidth={2.2} />;
     case 'egg':
       return <Egg size={size} strokeWidth={2.2} />;
     case 'swords':
