@@ -76,6 +76,7 @@ import { AddMailTemplatesTable1765400000000 } from './migrations/1765400000000-A
 import { IndexMailBatchKeys1765500000000 } from './migrations/1765500000000-IndexMailBatchKeys.js';
 import { AddAttendanceNetworkExemption1765600000000 } from './migrations/1765600000000-AddAttendanceNetworkExemption.js';
 import { AddWeeklyReportContent1765700000000 } from './migrations/1765700000000-AddWeeklyReportContent.js';
+import { IndexAngelDevilCardReceipts1765800000000 } from './migrations/1765800000000-IndexAngelDevilCardReceipts.js';
 
 export const ALL_ENTITIES = [
   OrbitMemberEntity,
@@ -148,6 +149,7 @@ export const ALL_MIGRATIONS = [
   IndexMailBatchKeys1765500000000,
   AddAttendanceNetworkExemption1765600000000,
   AddWeeklyReportContent1765700000000,
+  IndexAngelDevilCardReceipts1765800000000,
 ];
 
 export function buildTypeOrmOptions(cfg: AppConfig): DataSourceOptions {
