@@ -346,6 +346,7 @@ async function readZipFileDirectory(
   size: number,
   maxFileCount: number,
   maxUncompressed: number,
+  signal?: AbortSignal,
 ): Promise<{ files: ZipEntryMeta[]; totalBytes: number; directoryStart: number }> {
   const tailStart = Math.max(0, size - MAX_EOCD_BYTES);
   const tail = await readZipFileAt(file, tailStart, size - tailStart);
@@ -361,6 +362,7 @@ async function readZipFileDirectory(
   let totalBytes = 0;
   let offset = directoryStart;
   for (let index = 0; index < entryCount; index += 1) {
+    signal?.throwIfAborted();
     if (offset + 46 > directoryEnd) throw new Error('ZIP 中央目录头损坏');
     const header = await readZipFileAt(file, offset, 46);
     if (header.readUInt32LE(0) !== CD_SIGNATURE) throw new Error('ZIP 中央目录头损坏');
@@ -391,10 +393,13 @@ export async function extractZipFileSafelyAsync(
   zipFilePath: string,
   targetDir: string,
   options: ExtractZipOptions & {
+    signal?: AbortSignal;
     preverifiedSha256?: string;
     onProgress?: (progress: ExtractZipProgress) => void;
   } = {},
 ): Promise<ExtractZipResult> {
+  const { signal } = options;
+  signal?.throwIfAborted();
   const maxCompressed = options.maxCompressedBytes ?? MINIAPP_MAX_BUNDLE_BYTES;
   const maxUncompressed = options.maxUncompressedBytes ?? MINIAPP_MAX_UNCOMPRESSED_BYTES;
   const maxFileCount = options.maxFileCount ?? MINIAPP_MAX_FILE_COUNT;
@@ -409,7 +414,7 @@ export async function extractZipFileSafelyAsync(
     let sha256 = options.preverifiedSha256?.toLowerCase();
     if (!sha256) {
       const hash = crypto.createHash('sha256');
-      for await (const chunk of fs.createReadStream(zipFilePath)) hash.update(chunk);
+      for await (const chunk of fs.createReadStream(zipFilePath, { signal })) hash.update(chunk);
       sha256 = hash.digest('hex');
     }
     if (options.expectedSha256 && options.expectedSha256.toLowerCase() !== sha256) {
@@ -417,8 +422,9 @@ export async function extractZipFileSafelyAsync(
     }
 
     const { files, totalBytes, directoryStart } = await readZipFileDirectory(
-      file, stat.size, maxFileCount, maxUncompressed,
+      file, stat.size, maxFileCount, maxUncompressed, signal,
     );
+    signal?.throwIfAborted();
     const stripPrefix = detectStripPrefix(files);
     const manifestEntry = files.find((entry) => entry.normalizedName === `${stripPrefix}orbit.manifest.json`);
     if (!manifestEntry) throw new Error('压缩包根目录缺少 orbit.manifest.json 清单文件');
@@ -426,6 +432,7 @@ export async function extractZipFileSafelyAsync(
     const parentDir = path.dirname(path.resolve(targetDir));
     await fs.promises.mkdir(parentDir, { recursive: true });
     const stageDir = await fs.promises.mkdtemp(path.join(parentDir, '.stage-'));
+    let cleanupDir = stageDir;
     const stagePrefix = `${stageDir}${path.sep}`;
     let extractedFiles = 0;
     let extractedBytes = 0;
@@ -447,6 +454,7 @@ export async function extractZipFileSafelyAsync(
     };
 
     const extractEntry = async (entry: ZipEntryMeta): Promise<string> => {
+      signal?.throwIfAborted();
       const rel = entry.normalizedName.slice(stripPrefix.length);
       const destPath = path.resolve(stageDir, rel);
       if (!destPath.startsWith(stagePrefix) || (process.platform === 'win32' && /:|[. ](?:\/|$)/.test(rel))) {
@@ -467,6 +475,7 @@ export async function extractZipFileSafelyAsync(
       if (end > directoryStart) throw new Error(`ZIP 条目数据越界：${entry.rawName}`);
 
       await fs.promises.mkdir(path.dirname(destPath), { recursive: true });
+      signal?.throwIfAborted();
       const source = entry.compressedSize === 0
         ? Readable.from([])
         : fs.createReadStream(zipFilePath, { start, end: end - 1 });
@@ -492,9 +501,9 @@ export async function extractZipFileSafelyAsync(
       });
       const output = fs.createWriteStream(destPath, { flags: 'wx' });
       if (entry.compressionMethod === 8) {
-        await pipeline(source, zlib.createInflateRaw(), countBytes, output);
+        await pipeline(source, zlib.createInflateRaw(), countBytes, output, { signal });
       } else {
-        await pipeline(source, countBytes, output);
+        await pipeline(source, countBytes, output, { signal });
       }
       if (entryBytes !== entry.uncompressedSize) {
         throw new Error(`ZIP 条目实际解压体积与声明不一致：${entry.rawName}`);
@@ -505,16 +514,21 @@ export async function extractZipFileSafelyAsync(
     };
 
     try {
+      signal?.throwIfAborted();
       reportProgress(true);
       const manifestPath = await extractEntry(manifestEntry);
-      const manifest = parseZipManifest(await fs.promises.readFile(manifestPath), files, stripPrefix);
+      const manifest = parseZipManifest(await fs.promises.readFile(manifestPath, { signal }), files, stripPrefix);
       for (const entry of files) {
         if (entry !== manifestEntry) await extractEntry(entry);
       }
 
       reportProgress(true);
+      signal?.throwIfAborted();
       await fs.promises.rm(targetDir, { recursive: true, force: true });
+      signal?.throwIfAborted();
       await fs.promises.rename(stageDir, targetDir);
+      cleanupDir = targetDir;
+      signal?.throwIfAborted();
       return {
         manifest,
         sha256,
@@ -524,7 +538,7 @@ export async function extractZipFileSafelyAsync(
         stripPrefix,
       };
     } catch (error) {
-      await fs.promises.rm(stageDir, { recursive: true, force: true });
+      await fs.promises.rm(cleanupDir, { recursive: true, force: true });
       throw error;
     }
   } finally {

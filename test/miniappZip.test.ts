@@ -37,8 +37,18 @@ describe('miniapp zipExtractor & LocalDB v2', () => {
         authToken: 'test-orbit-api-token',
       };
       const progress: MiniAppInstallProgress[] = [];
-      const record = await manager.ensureRemoteInstalled(request, (event) => progress.push(event));
+      const tempZipPath = path.join(dir, 'mini-apps', request.appId, `${request.version}.download.tmp`);
+      const [record, cachedRecord] = await Promise.all([
+        manager.ensureRemoteInstalled(request, (event) => {
+          progress.push(event);
+          if (event.stage === 'verifying') {
+            expect(fs.readFileSync(tempZipPath)).toEqual(zip);
+          }
+        }),
+        manager.ensureRemoteInstalled(request),
+      ]);
       expect(download).toHaveBeenCalledTimes(1);
+      expect(cachedRecord).toEqual(record);
       expect(record.sha256).toBe(request.bundleSha256);
       expect(fs.readFileSync(path.join(record.installDir, 'index.html'), 'utf8')).toBe('<h1>ok</h1>');
       expect(progress[0]).toMatchObject({ stage: 'downloading', receivedBytes: 0, totalBytes: zip.length, percent: 0 });
@@ -52,15 +62,26 @@ describe('miniapp zipExtractor & LocalDB v2', () => {
         percent: 100,
       });
       expect(progress.at(-1)?.stage).toBe('done');
-      expect(fs.readdirSync(path.join(dir, 'mini-apps'))).toEqual(['demo-game']);
+      expect(fs.readdirSync(path.dirname(record.installDir))).toEqual([request.version]);
 
+      download.mockImplementationOnce(async () => new Response(new Uint8Array(zip)));
       const failureProgress: MiniAppInstallProgress[] = [];
       await expect(manager.ensureRemoteInstalled(
         { ...request, bundleSha256: '0'.repeat(64) },
         (event) => failureProgress.push(event),
       )).rejects.toThrow(/SHA256/);
-      expect(failureProgress.at(-1)?.stage).toBe('error');
-      expect(fs.readdirSync(path.join(dir, 'mini-apps'))).toEqual(['demo-game']);
+      expect(failureProgress[0]).toMatchObject({ stage: 'downloading', percent: null });
+      expect(failureProgress[0]?.totalBytes).toBeUndefined();
+      expect(failureProgress.filter((event) => event.stage === 'downloading').at(-1)).toMatchObject({
+        receivedBytes: zip.length,
+        percent: null,
+      });
+      expect(failureProgress.at(-1)).toMatchObject({
+        stage: 'error',
+        percent: null,
+        message: expect.stringContaining('SHA256'),
+      });
+      expect(fs.readdirSync(path.dirname(record.installDir))).toEqual([request.version]);
     } finally {
       download.mockRestore();
       db.close();

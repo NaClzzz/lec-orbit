@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Readable, Transform } from 'node:stream';
+import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import {
@@ -65,7 +65,11 @@ function getDirSizeBytes(dirPath: string): number {
 
 export class MiniAppPackageManager {
   private readonly appsRootDir: string;
-  private readonly pendingInstalls = new Map<string, Promise<InstalledMiniAppRecord>>();
+  private readonly pendingAppOperations = new Map<string, {
+    controller?: AbortController;
+    settled: Promise<unknown>;
+  }>();
+  private pendingCacheClear?: Promise<{ freedBytes: number }>;
 
   constructor(
     userDataDir: string,
@@ -175,39 +179,54 @@ export class MiniAppPackageManager {
   /**
    * 确保线上指定版本已下载并解压到本地磁盘（命中同版本 + 同 SHA256 则零流量复用）。
    */
-  async ensureRemoteInstalled(
+  ensureRemoteInstalled(
     params: RemoteInstallParams,
     onProgress?: (progress: MiniAppInstallProgress) => void,
   ): Promise<InstalledMiniAppRecord> {
     const { appId, version } = params;
     const reportProgress = onProgress && ((progress: InstallProgressUpdate) =>
       onProgress({ appId, version, ...progress }));
-    // 同一应用的安装会替换旧版本目录，必须按顺序执行。
-    const previous = this.pendingInstalls.get(appId);
-    const pending = Promise.resolve(previous).catch(() => undefined).then(() =>
-      this.installRemote(params, reportProgress),
-    );
-    this.pendingInstalls.set(appId, pending);
-    try {
-      const record = await pending;
-      reportProgress?.({ stage: 'done', percent: 100 });
-      return record;
-    } catch (error) {
-      reportProgress?.({
-        stage: 'error',
-        percent: null,
-        message: error instanceof Error ? error.message : String(error),
-      });
-      throw error;
-    } finally {
-      if (this.pendingInstalls.get(appId) === pending) this.pendingInstalls.delete(appId);
-    }
+    // 同一应用连续排队的安装共享取消信号，卸载时一起取消。
+    const controller = this.pendingAppOperations.get(appId)?.controller ?? new AbortController();
+    return this.queueAppOperation(appId, async () => {
+      try {
+        const record = await this.installRemote(params, controller.signal, reportProgress);
+        reportProgress?.({ stage: 'done', percent: 100 });
+        return record;
+      } catch (error) {
+        reportProgress?.({
+          stage: 'error',
+          percent: null,
+          message: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
+      }
+    }, controller);
+  }
+
+  private queueAppOperation<T>(
+    appId: string,
+    run: () => T | Promise<T>,
+    controller?: AbortController,
+  ): Promise<T> {
+    const settled = Promise.allSettled([
+      this.pendingAppOperations.get(appId)?.settled,
+      this.pendingCacheClear,
+    ]).then(run).finally(() => {
+      if (this.pendingAppOperations.get(appId)?.settled === settled) {
+        this.pendingAppOperations.delete(appId);
+      }
+    });
+    this.pendingAppOperations.set(appId, { controller, settled });
+    return settled;
   }
 
   private async installRemote(
     params: RemoteInstallParams,
+    signal: AbortSignal,
     onProgress?: (progress: InstallProgressUpdate) => void,
   ): Promise<InstalledMiniAppRecord> {
+    signal.throwIfAborted();
     const expectedSha256 = params.bundleSha256?.toLowerCase();
     const existing = this.getInstalled(params.appId);
     if (
@@ -221,71 +240,82 @@ export class MiniAppPackageManager {
 
     const isGithub = isGitHubDownloadUrl(params.bundleUrl);
     const maxBytes = isGithub ? GITHUB_MAX_BUNDLE_BYTES : MINIAPP_MAX_BUNDLE_BYTES;
-    const safeVersionDir = params.version.replace(/[^a-zA-Z0-9._-]|^\.+$/g, '_');
+    const safeVersionDir = params.version.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/\.+$/, '_');
     const appBaseDir = path.join(this.appsRootDir, params.appId);
     const installDir = path.join(appBaseDir, safeVersionDir);
     const tempZipPath = `${installDir}.download.tmp`;
 
-    let extracted: ExtractZipResult;
+    let extracted: ExtractZipResult | undefined;
     try {
-      await fs.promises.mkdir(appBaseDir, { recursive: true });
-      const actualSha256 = await this.downloadBundle(params.bundleUrl, tempZipPath, maxBytes, onProgress);
-      onProgress?.({ stage: 'verifying', percent: null });
-      if (expectedSha256 && expectedSha256 !== actualSha256) {
-        throw new Error('构建包 SHA256 校验不匹配，已拒绝加载');
-      }
-
-      extracted = await extractZipFileSafelyAsync(tempZipPath, installDir, {
-        preverifiedSha256: actualSha256,
-        maxCompressedBytes: maxBytes,
-        maxUncompressedBytes: isGithub ? 800 * 1024 * 1024 : undefined,
-        onProgress: onProgress && (({ extractedFiles, totalFiles, percent }) =>
-          onProgress({ stage: 'extracting', extractedFiles, totalFiles, percent })),
-      });
-    } finally {
-      await fs.promises.rm(tempZipPath, { force: true });
-    }
-
-    if (extracted.manifest.id !== params.appId) {
-      await fs.promises.rm(installDir, { recursive: true, force: true });
-      throw new Error(
-        `构建包内 manifest.id (${extracted.manifest.id}) 与目标应用 (${params.appId}) 不一致`,
-      );
-    }
-
-    // 清理同应用旧版本目录，释放磁盘空间
-    try {
-      for (const item of await fs.promises.readdir(appBaseDir)) {
-        if (item !== safeVersionDir) {
-          await fs.promises.rm(path.join(appBaseDir, item), { recursive: true, force: true });
+      try {
+        await fs.promises.mkdir(appBaseDir, { recursive: true });
+        signal.throwIfAborted();
+        const actualSha256 = await this.downloadBundle(params.bundleUrl, tempZipPath, maxBytes, signal, onProgress);
+        signal.throwIfAborted();
+        onProgress?.({ stage: 'verifying', percent: null });
+        if (expectedSha256 && expectedSha256 !== actualSha256) {
+          throw new Error('构建包 SHA256 校验不匹配，已拒绝加载');
         }
-      }
-    } catch {
-      // 忽略清理异常
-    }
 
-    const now = Date.now();
-    const record: InstalledMiniAppRecord = {
-      appId: params.appId,
-      version: params.version,
-      sha256: extracted.sha256,
-      sizeBytes: extracted.uncompressedBytes,
-      installDir,
-      manifest: extracted.manifest,
-      installedAt: now,
-      lastOpenedAt: now,
-    };
-    this.localDb.upsertInstalledApp(record);
-    return record;
+        extracted = await extractZipFileSafelyAsync(tempZipPath, installDir, {
+          signal,
+          preverifiedSha256: actualSha256,
+          maxCompressedBytes: maxBytes,
+          maxUncompressedBytes: isGithub ? 800 * 1024 * 1024 : undefined,
+          onProgress: onProgress && (({ extractedFiles, totalFiles, percent }) =>
+            onProgress({ stage: 'extracting', extractedFiles, totalFiles, percent })),
+        });
+      } finally {
+        await fs.promises.rm(tempZipPath, { force: true });
+      }
+
+      signal.throwIfAborted();
+      if (extracted.manifest.id !== params.appId) {
+        throw new Error(
+          `构建包内 manifest.id (${extracted.manifest.id}) 与目标应用 (${params.appId}) 不一致`,
+        );
+      }
+
+      // 清理同应用旧版本目录，释放磁盘空间
+      try {
+        for (const item of await fs.promises.readdir(appBaseDir)) {
+          if (item !== safeVersionDir) {
+            await fs.promises.rm(path.join(appBaseDir, item), { recursive: true, force: true });
+          }
+        }
+      } catch {
+        // 忽略清理异常
+      }
+
+      const now = Date.now();
+      const record: InstalledMiniAppRecord = {
+        appId: params.appId,
+        version: params.version,
+        sha256: extracted.sha256,
+        sizeBytes: extracted.uncompressedBytes,
+        installDir,
+        manifest: extracted.manifest,
+        installedAt: now,
+        lastOpenedAt: now,
+      };
+      signal.throwIfAborted();
+      this.localDb.upsertInstalledApp(record);
+      return record;
+    } catch (error) {
+      if (extracted) await fs.promises.rm(installDir, { recursive: true, force: true });
+      throw error;
+    }
   }
 
   private async downloadBundle(
     bundleUrl: string,
     tempZipPath: string,
     maxBytes: number,
+    installSignal: AbortSignal,
     onProgress?: (progress: InstallProgressUpdate) => void,
   ): Promise<string> {
     const controller = new AbortController();
+    const signal = AbortSignal.any([installSignal, controller.signal]);
     const sizeLimitError = () => new Error(`远程构建包超出允许体积上限 (${Math.round(maxBytes / 1024 / 1024)} MB)`);
     try {
       // 构建包由公开对象存储或 GitHub Releases 分发，下载请求不携带 Orbit 凭据。
@@ -294,7 +324,7 @@ export class MiniAppPackageManager {
         headers: { Accept: 'application/octet-stream, application/zip, */*' },
         credentials: 'omit',
         redirect: 'follow',
-        signal: controller.signal,
+        signal,
       });
       if (!resp.ok || !resp.body) throw new Error(`下载构建包失败（HTTP ${resp.status}）`);
 
@@ -323,25 +353,23 @@ export class MiniAppPackageManager {
       };
 
       reportProgress();
-      const countBytes = new Transform({
-        transform(chunk: Buffer, _encoding, callback) {
-          receivedBytes += chunk.length;
-          if (receivedBytes > maxBytes) {
-            callback(sizeLimitError());
-            return;
-          }
-          hash.update(chunk);
-          try {
-            reportProgress();
-          } catch (error) {
-            callback(error as Error);
-            return;
-          }
-          callback(null, chunk);
-        },
-      });
+      signal.throwIfAborted();
       const source = Readable.fromWeb(resp.body as NodeReadableStream<Uint8Array>);
-      await pipeline(source, countBytes, fs.createWriteStream(tempZipPath));
+      await pipeline(
+        source,
+        async function* (chunks: AsyncIterable<Buffer>) {
+          for await (const chunk of chunks) {
+            signal.throwIfAborted();
+            receivedBytes += chunk.length;
+            if (receivedBytes > maxBytes) throw sizeLimitError();
+            hash.update(chunk);
+            reportProgress();
+            yield chunk;
+          }
+        },
+        fs.createWriteStream(tempZipPath),
+        { signal },
+      );
       reportProgress(true);
       return hash.digest('hex');
     } finally {
@@ -349,19 +377,39 @@ export class MiniAppPackageManager {
     }
   }
 
-  uninstall(appId: string): void {
-    this.localDb.removeInstalledApp(appId);
-    const appBaseDir = path.join(this.appsRootDir, appId);
-    fs.rmSync(appBaseDir, { recursive: true, force: true });
+  uninstall(appId: string): Promise<void> {
+    const install = this.pendingAppOperations.get(appId);
+    const removal = this.queueAppOperation(appId, () => {
+      this.localDb.removeInstalledApp(appId);
+      const appBaseDir = path.join(this.appsRootDir, appId);
+      fs.rmSync(appBaseDir, { recursive: true, force: true });
+    });
+    install?.controller?.abort(new Error('应用已卸载，安装已取消'));
+    return removal;
   }
 
-  clearAllCache(): { freedBytes: number } {
-    const freedBytes = getDirSizeBytes(this.appsRootDir);
-    for (const rec of this.localDb.listInstalledApps()) {
-      this.localDb.removeInstalledApp(rec.appId);
+  clearAllCache(): Promise<{ freedBytes: number }> {
+    const operations = [...this.pendingAppOperations.values()];
+    this.pendingAppOperations.clear();
+    // 后续安装和卸载等本次清理完成，清理只等待此前排队的操作。
+    const clear = Promise.allSettled([
+      this.pendingCacheClear,
+      ...operations.map(({ settled }) => settled),
+    ]).then(() => {
+      const freedBytes = getDirSizeBytes(this.appsRootDir);
+      for (const rec of this.localDb.listInstalledApps()) {
+        this.localDb.removeInstalledApp(rec.appId);
+      }
+      fs.rmSync(this.appsRootDir, { recursive: true, force: true });
+      fs.mkdirSync(this.appsRootDir, { recursive: true });
+      return { freedBytes };
+    }).finally(() => {
+      if (this.pendingCacheClear === clear) this.pendingCacheClear = undefined;
+    });
+    this.pendingCacheClear = clear;
+    for (const { controller } of operations) {
+      controller?.abort(new Error('应用缓存已清空，安装已取消'));
     }
-    fs.rmSync(this.appsRootDir, { recursive: true, force: true });
-    fs.mkdirSync(this.appsRootDir, { recursive: true });
-    return { freedBytes };
+    return clear;
   }
 }

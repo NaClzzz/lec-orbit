@@ -58,6 +58,7 @@ import { MemberProfileDialog, type MemberProfileSeed } from '@/components/Member
 import { getOrbitClient, isDesktopRuntime } from '@/services/orbitClient';
 import { orbitServerApi, type MiniAppLeaderboardItem } from '@/services/orbitServerApi';
 import { notifyToast } from '@/services/orbitToast';
+import { useHubLaunchStore } from '@/stores/useHubLaunchStore';
 import { useOrbitStore } from '@/stores/useOrbitStore';
 import {
   MiniAppEngagementDialog,
@@ -280,8 +281,6 @@ function InstallProgress({ progress }: { progress: MiniAppInstallProgress }): JS
       break;
     }
     case 'done':
-      label = '安装完成，正在启动…';
-      break;
     case 'error':
       return null;
   }
@@ -308,14 +307,12 @@ export function HubPage(): JSX.Element {
   const refreshHubPresence = useOrbitStore((s) => s.refreshHubPresence);
   const pushOverlay = useOrbitStore((s) => s.pushOverlay);
   const popOverlay = useOrbitStore((s) => s.popOverlay);
+  const launchingAppIds = useHubLaunchStore((s) => s.launchingAppIds);
+  const installProgressByAppId = useHubLaunchStore((s) => s.installProgressByAppId);
 
   const [tab, setTab] = useState<HubFilterTab>('all');
   const [engineFilter, setEngineFilter] = useState<EngineFilter>('all');
   const [query, setQuery] = useState('');
-  const [launchingId, setLaunchingId] = useState<string | null>(null);
-  const [installProgressByAppId, setInstallProgressByAppId] =
-    useState<Record<string, MiniAppInstallProgress>>({});
-  const launchingApps = useRef(new Set<string>());
 
   // 本地调试弹窗状态
   const [devOpen, setDevOpen] = useState(false);
@@ -388,12 +385,6 @@ export function HubPage(): JSX.Element {
     }, 15_000);
     return () => window.clearInterval(timer);
   }, [refreshHubData, refreshHubPresence]);
-
-  useEffect(() => getOrbitClient().hub.onInstallProgress?.((progress) => {
-    if (launchingApps.current.has(progress.appId)) {
-      setInstallProgressByAppId((current) => ({ ...current, [progress.appId]: progress }));
-    }
-  }), []);
 
   // 右侧排行榜常驻展示，随排序维度或登录状态自动刷新
   useEffect(() => {
@@ -524,9 +515,8 @@ export function HubPage(): JSX.Element {
   }
 
   const handleLaunchCard = async (card: UnifiedHubCard, explicitMode?: MiniAppDisplayMode) => {
-    if (launchingApps.current.has(card.appId)) return;
-    launchingApps.current.add(card.appId);
-    setLaunchingId(card.appId);
+    const { startLaunch, finishLaunch } = useHubLaunchStore.getState();
+    if (!startLaunch(card.appId)) return;
     try {
       const targetVer = card.catalogItem ? getCardVersion(card.catalogItem, tab) : undefined;
 
@@ -560,14 +550,7 @@ export function HubPage(): JSX.Element {
         description: err instanceof Error ? err.message : '请检查网络或构建包完整性',
       });
     } finally {
-      launchingApps.current.delete(card.appId);
-      setLaunchingId((current) => current === card.appId ? null : current);
-      setInstallProgressByAppId((current) => {
-        if (!Object.hasOwn(current, card.appId)) return current;
-        const next = { ...current };
-        delete next[card.appId];
-        return next;
-      });
+      finishLaunch(card.appId);
     }
   };
 
@@ -975,8 +958,8 @@ export function HubPage(): JSX.Element {
             const opensPendingBuild = pendingVersion && launchVersion?.id === pendingVersion.id;
             const canOpen = !auth.isAdmin || isReviewTab || isMyWork || !opensPendingBuild;
             const running = hubRuntime.apps.find((a) => a.appId === card.appId);
-            const isLaunching = launchingId === card.appId;
-            const installProgress = installProgressByAppId[card.appId];
+            const installProgress = installProgressByAppId.get(card.appId);
+            const isLaunching = launchingAppIds.has(card.appId) || Boolean(installProgress);
             return (
               <article key={card.appId} className={styles.card}>
                 <div className={styles.cardTop}>
@@ -1142,7 +1125,7 @@ export function HubPage(): JSX.Element {
                   )}
                 </div>}
 
-                {isLaunching && installProgress && <InstallProgress progress={installProgress} />}
+                {installProgress && <InstallProgress progress={installProgress} />}
 
                 {canManageWork && (
                   <div className={styles.reviewBar}>
@@ -1449,7 +1432,7 @@ export function HubPage(): JSX.Element {
                       <button
                         type="button"
                         className={styles.lbQuickPlayBtn}
-                        disabled={launchingId === item.appId}
+                        disabled={launchingAppIds.has(item.appId) || installProgressByAppId.has(item.appId)}
                         title={`打开《${item.name}》`}
                         onClick={() => void handleLaunchCard(targetCard)}
                       >
