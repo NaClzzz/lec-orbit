@@ -58,6 +58,7 @@ export interface ExtractZipProgress {
 
 export interface ExtractZipOptions {
   expectedSha256?: string;
+  expectedAppId?: string;
   maxCompressedBytes?: number;
   maxUncompressedBytes?: number;
   maxFileCount?: number;
@@ -513,22 +514,39 @@ export async function extractZipFileSafelyAsync(
       return destPath;
     };
 
+    let backupDir: string | undefined;
+    let swapped = false;
     try {
       signal?.throwIfAborted();
       reportProgress(true);
       const manifestPath = await extractEntry(manifestEntry);
       const manifest = parseZipManifest(await fs.promises.readFile(manifestPath, { signal }), files, stripPrefix);
+      if (options.expectedAppId && manifest.id !== options.expectedAppId) {
+        throw new Error(
+          `构建包内 manifest.id (${manifest.id}) 与目标应用 (${options.expectedAppId}) 不一致`,
+        );
+      }
       for (const entry of files) {
         if (entry !== manifestEntry) await extractEntry(entry);
       }
 
       reportProgress(true);
       signal?.throwIfAborted();
-      await fs.promises.rm(targetDir, { recursive: true, force: true });
-      signal?.throwIfAborted();
+      const targetExists = await fs.promises
+        .stat(targetDir)
+        .then(() => true)
+        .catch(() => false);
+      if (targetExists) {
+        backupDir = `${targetDir}.backup-${crypto.randomBytes(6).toString('hex')}`;
+        await fs.promises.rename(targetDir, backupDir);
+      }
       await fs.promises.rename(stageDir, targetDir);
-      cleanupDir = targetDir;
+      swapped = true;
       signal?.throwIfAborted();
+      if (backupDir) {
+        await fs.promises.rm(backupDir, { recursive: true, force: true }).catch(() => {});
+        backupDir = undefined;
+      }
       return {
         manifest,
         sha256,
@@ -538,7 +556,13 @@ export async function extractZipFileSafelyAsync(
         stripPrefix,
       };
     } catch (error) {
-      await fs.promises.rm(cleanupDir, { recursive: true, force: true });
+      if (swapped) {
+        await fs.promises.rm(targetDir, { recursive: true, force: true }).catch(() => {});
+      }
+      if (backupDir) {
+        await fs.promises.rename(backupDir, targetDir).catch(() => {});
+      }
+      await fs.promises.rm(stageDir, { recursive: true, force: true }).catch(() => {});
       throw error;
     }
   } finally {

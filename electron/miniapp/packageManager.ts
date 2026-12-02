@@ -259,6 +259,7 @@ export class MiniAppPackageManager {
 
         extracted = await extractZipFileSafelyAsync(tempZipPath, installDir, {
           signal,
+          expectedAppId: params.appId,
           preverifiedSha256: actualSha256,
           maxCompressedBytes: maxBytes,
           maxUncompressedBytes: isGithub ? 800 * 1024 * 1024 : undefined,
@@ -267,24 +268,6 @@ export class MiniAppPackageManager {
         });
       } finally {
         await fs.promises.rm(tempZipPath, { force: true });
-      }
-
-      signal.throwIfAborted();
-      if (extracted.manifest.id !== params.appId) {
-        throw new Error(
-          `构建包内 manifest.id (${extracted.manifest.id}) 与目标应用 (${params.appId}) 不一致`,
-        );
-      }
-
-      // 清理同应用旧版本目录，释放磁盘空间
-      try {
-        for (const item of await fs.promises.readdir(appBaseDir)) {
-          if (item !== safeVersionDir) {
-            await fs.promises.rm(path.join(appBaseDir, item), { recursive: true, force: true });
-          }
-        }
-      } catch {
-        // 忽略清理异常
       }
 
       const now = Date.now();
@@ -300,9 +283,23 @@ export class MiniAppPackageManager {
       };
       signal.throwIfAborted();
       this.localDb.upsertInstalledApp(record);
+
+      // 清理同应用旧版本目录，释放磁盘空间
+      try {
+        for (const item of await fs.promises.readdir(appBaseDir)) {
+          if (item !== safeVersionDir) {
+            await fs.promises.rm(path.join(appBaseDir, item), { recursive: true, force: true });
+          }
+        }
+      } catch {
+        // 忽略清理异常
+      }
+
       return record;
     } catch (error) {
-      if (extracted) await fs.promises.rm(installDir, { recursive: true, force: true });
+      if (extracted && existing?.installDir !== installDir) {
+        await fs.promises.rm(installDir, { recursive: true, force: true }).catch(() => {});
+      }
       throw error;
     }
   }
