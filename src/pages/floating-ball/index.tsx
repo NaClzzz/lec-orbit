@@ -4,11 +4,15 @@
  * - 展开态：紧凑灵动卡片，实时专注大表盘、本周流体进度条、一键签到 / 二次确认防误触签退与主窗口直达；
  * - 自由摆放（不强制吸边）+ rAF 拖拽节流 + 拖后 350ms 静默防误触 + 1.5s 打卡冷却节流。
  */
-import { useEffect, useRef, useState, type JSX, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type JSX } from 'react';
 import { Check, ExternalLink, Play, Square, X } from 'lucide-react';
 import type { FloatingBallState } from '@shared/ipc';
 import { formatClockDuration, formatReadableDuration } from '@shared/punch';
 import { getOrbitClient } from '@/services/orbitClient';
+import {
+  createFloatingDragController,
+  type FloatingDragController,
+} from './floatingDragController';
 import styles from './FloatingBall.module.css';
 
 const DRAG_THRESHOLD_PX = 6;
@@ -34,20 +38,37 @@ export function FloatingBallPage(): JSX.Element {
   const [punchCooling, setPunchCooling] = useState(false);
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
 
-  const dragRef = useRef<{
-    pointerId: number;
-    startScreenX: number;
-    startScreenY: number;
-    moved: boolean;
-    target: HTMLElement | null;
-  } | null>(null);
-  const rafMoveRef = useRef<number | null>(null);
-  const cleanupDragListenersRef = useRef<(() => void) | null>(null);
+  const dragControllerRef = useRef<FloatingDragController | null>(null);
+  const toggleExpandedActionRef = useRef<() => void>(() => {});
   const lastDragEndAtRef = useRef(0);
   const lastExpandToggleAtRef = useRef(0);
   const lastPunchAtRef = useRef(0);
   const confirmTimerRef = useRef<number | null>(null);
   const coolTimerRef = useRef<number | null>(null);
+
+  if (!dragControllerRef.current) {
+    dragControllerRef.current = createFloatingDragController({
+      thresholdPx: DRAG_THRESHOLD_PX,
+      startDrag: (point) => {
+        void getOrbitClient().floating.startDrag(point);
+      },
+      dragMove: (point) => {
+        void getOrbitClient().floating.dragMove(point);
+      },
+      endDrag: (commit, point) => {
+        void getOrbitClient().floating.endDrag(commit, point);
+      },
+      snapToEdge: () => {
+        void getOrbitClient().floating.snapToEdge();
+      },
+      onDragEnd: () => {
+        lastDragEndAtRef.current = Date.now();
+      },
+      onToggleExpand: () => {
+        toggleExpandedActionRef.current();
+      },
+    });
+  }
 
   useEffect(() => {
     document.documentElement.classList.add('orbit-floating-transparent');
@@ -66,13 +87,7 @@ export function FloatingBallPage(): JSX.Element {
     });
     return () => {
       off();
-      cleanupDragListenersRef.current?.();
-      cleanupDragListenersRef.current = null;
-      if (dragRef.current) {
-        dragRef.current = null;
-        void getOrbitClient().floating.endDrag(false);
-      }
-      if (rafMoveRef.current !== null) cancelAnimationFrame(rafMoveRef.current);
+      dragControllerRef.current?.dispose();
       if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current);
       if (coolTimerRef.current !== null) window.clearTimeout(coolTimerRef.current);
       document.documentElement.classList.remove('orbit-floating-transparent');
@@ -133,115 +148,15 @@ export function FloatingBallPage(): JSX.Element {
     void getOrbitClient().floating.togglePunch();
   };
 
-  const finishDrag = (options: {
-    pointerId?: number;
-    toggleOnClick: boolean;
-    allowToggle: boolean;
-    flushCursor: boolean;
-  }) => {
-    const drag = dragRef.current;
-    if (!drag) return;
-    if (options.pointerId !== undefined && drag.pointerId !== options.pointerId) return;
-    const wasDrag = drag.moved;
-    const capturedPointerId = drag.pointerId;
-    const target = drag.target;
-    dragRef.current = null;
-    cleanupDragListenersRef.current?.();
-    cleanupDragListenersRef.current = null;
-    if (rafMoveRef.current !== null) {
-      cancelAnimationFrame(rafMoveRef.current);
-      rafMoveRef.current = null;
-    }
-    if (target) {
-      try {
-        if (target.hasPointerCapture(capturedPointerId)) {
-          target.releasePointerCapture(capturedPointerId);
-        }
-      } catch {
-        // 忽略已释放的指针捕获
-      }
-    }
-    if (wasDrag) {
-      lastDragEndAtRef.current = Date.now();
-      if (options.flushCursor) {
-        void getOrbitClient().floating.endDrag(true);
-      } else {
-        // 异常中断（如窗口外松手后回移、失焦）时仅清偏移并就地裁剪保存，避免跳往当前悬停光标
-        void getOrbitClient().floating.endDrag(false);
-        void getOrbitClient().floating.snapToEdge();
-      }
-    } else {
-      void getOrbitClient().floating.endDrag(false);
-      if (options.allowToggle && options.toggleOnClick) {
-        safeToggleExpanded(!state.expanded);
-      }
-    }
+  toggleExpandedActionRef.current = () => {
+    safeToggleExpanded(!state.expanded);
   };
 
-  const onPointerDown = (e: ReactPointerEvent<HTMLElement>) => {
-    if (e.button !== 0) return;
-    if (dragRef.current) {
-      finishDrag({ toggleOnClick: false, allowToggle: false, flushCursor: false });
-    }
-    const target = e.currentTarget;
-    dragRef.current = {
-      pointerId: e.pointerId,
-      startScreenX: e.screenX,
-      startScreenY: e.screenY,
-      moved: false,
-      target,
-    };
-    try {
-      target.setPointerCapture(e.pointerId);
-    } catch {
-      // 忽略无法捕获指针的场景
-    }
-    // 冒泡阶段兜底监听：React onPointerUp 会先于 window 冒泡执行，此处仅兜底窗口外松手/失焦中断
-    const onWindowRelease = (ev: PointerEvent) =>
-      finishDrag({ pointerId: ev.pointerId, toggleOnClick: false, allowToggle: false, flushCursor: false });
-    const onWindowBlur = () =>
-      finishDrag({ toggleOnClick: false, allowToggle: false, flushCursor: false });
-    window.addEventListener('pointerup', onWindowRelease);
-    window.addEventListener('pointercancel', onWindowRelease);
-    window.addEventListener('blur', onWindowBlur);
-    cleanupDragListenersRef.current = () => {
-      window.removeEventListener('pointerup', onWindowRelease);
-      window.removeEventListener('pointercancel', onWindowRelease);
-      window.removeEventListener('blur', onWindowBlur);
-    };
-    void getOrbitClient().floating.startDrag();
-  };
-
-  const onPointerMove = (e: ReactPointerEvent<HTMLElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
-    // 若鼠标左键已在窗口外松开但未触发 pointerup，立即收口避免残留拖拽态
-    if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
-      finishDrag({ pointerId: e.pointerId, toggleOnClick: false, allowToggle: false, flushCursor: false });
-      return;
-    }
-    const dx = e.screenX - drag.startScreenX;
-    const dy = e.screenY - drag.startScreenY;
-    if (!drag.moved && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
-      drag.moved = true;
-    }
-    if (drag.moved && rafMoveRef.current === null) {
-      rafMoveRef.current = requestAnimationFrame(() => {
-        rafMoveRef.current = null;
-        if (dragRef.current?.moved) {
-          void getOrbitClient().floating.dragMove();
-        }
-      });
-    }
-  };
-
-  const onPointerUp = (e: ReactPointerEvent<HTMLElement>, toggleOnClick: boolean) => {
-    finishDrag({ pointerId: e.pointerId, toggleOnClick, allowToggle: true, flushCursor: true });
-  };
-
-  const onPointerInterrupted = (e: ReactPointerEvent<HTMLElement>) => {
-    finishDrag({ pointerId: e.pointerId, toggleOnClick: false, allowToggle: false, flushCursor: false });
-  };
+  const dragController = dragControllerRef.current;
+  const onPointerDown = dragController.onPointerDown;
+  const onPointerMove = dragController.onPointerMove;
+  const onPointerUp = dragController.onPointerUp;
+  const onPointerInterrupted = dragController.onPointerInterrupted;
 
   // 收起态：Dynamic Island 风格黑曜石液态玻璃灵动胶囊
   if (!state.expanded) {

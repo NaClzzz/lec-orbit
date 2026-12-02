@@ -31,6 +31,7 @@ import {
   computeFloatingExpandedBounds,
   getFloatingBallTargetSize,
   type FloatingDragOffset,
+  type FloatingPoint,
 } from './floatingBallGeometry';
 import { getAliveWindow, safeSendToWindow } from './safeSend';
 import {
@@ -975,41 +976,36 @@ export class WindowManager {
     this.emitFloatingState();
   }
 
-  /** 开始拖拽：在主进程 DIP 坐标系记录鼠标与窗口左上角的相对偏移，避免跨屏/高 DPI 错位。 */
-  startFloatingBallDrag(): void {
+  /** 开始拖拽：以按下事件的 DIP 坐标（未传时兜底系统光标）与窗口原点记录偏移，避免异步 IPC 延迟丢失起始位移。 */
+  startFloatingBallDrag(point?: FloatingPoint): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
-    this.floatingDragOffset = computeFloatingDragOffset(
-      screen.getCursorScreenPoint(),
-      win.getBounds(),
-    );
+    const pointer = point ?? screen.getCursorScreenPoint();
+    this.floatingDragOffset = computeFloatingDragOffset(pointer, win.getBounds());
   }
 
-  /** 拖拽过程中按主进程实时鼠标位置与常量目标尺寸更新窗口，彻底杜绝 Windows DPI 逐帧膨胀。 */
-  dragFloatingBall(): void {
+  /** 拖拽过程中按事件 DIP 坐标与常量目标尺寸更新窗口，兼顾鼠标/触屏/触控笔并杜绝 Windows DPI 逐帧膨胀。 */
+  dragFloatingBall(point?: FloatingPoint): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
-    const cursor = screen.getCursorScreenPoint();
+    const pointer = point ?? screen.getCursorScreenPoint();
     if (!this.floatingDragOffset) {
-      this.floatingDragOffset = computeFloatingDragOffset(cursor, win.getBounds());
+      this.floatingDragOffset = computeFloatingDragOffset(pointer, win.getBounds());
     }
-    const next = computeFloatingDragBounds(cursor, this.floatingDragOffset, this.floatingExpanded);
+    const next = computeFloatingDragBounds(pointer, this.floatingDragOffset, this.floatingExpanded);
     win.setBounds(next, false);
   }
 
-  /** 结束拖拽：正常松手先刷齐末帧鼠标位置再一次性裁剪持久化，避免快拖丢帧回跳与越界闪烁；未实际拖动或异常中断传 false 仅清偏移。 */
-  endFloatingBallDrag(commit = true): void {
+  /** 结束拖拽：正常松手按松开事件坐标一次性裁剪持久化，避免延迟 IPC 读到松手后移走的光标；未传坐标时保留当前窗口位置。 */
+  endFloatingBallDrag(commit = true, point?: FloatingPoint): void {
     const win = this.floatingWindow;
     const activeOffset = this.floatingDragOffset;
     this.floatingDragOffset = null;
     if (!commit || !win || win.isDestroyed()) return;
-    const origin = activeOffset
-      ? computeFloatingDragBounds(
-          screen.getCursorScreenPoint(),
-          activeOffset,
-          this.floatingExpanded,
-        )
-      : undefined;
+    const origin =
+      activeOffset && point
+        ? computeFloatingDragBounds(point, activeOffset, this.floatingExpanded)
+        : undefined;
     this.snapFloatingBallToEdge(origin);
   }
 

@@ -676,11 +676,35 @@ function registerIpcHandlers(): void {
   ipcMain.handle('orbit:floating:setExpanded', (_e, raw) =>
     windowManager.setFloatingBallExpanded(z.boolean().parse(raw)),
   );
-  ipcMain.handle('orbit:floating:startDrag', () => windowManager.startFloatingBallDrag());
-  ipcMain.handle('orbit:floating:dragMove', () => windowManager.dragFloatingBall());
+  const FloatingPointSchema = z.object({
+    x: z.number().finite(),
+    y: z.number().finite(),
+  });
+  const EndFloatingDragSchema = z
+    .union([
+      z.boolean(),
+      z.object({
+        commit: z.boolean().optional(),
+        point: FloatingPointSchema.optional(),
+      }),
+    ])
+    .optional();
+
+  ipcMain.handle('orbit:floating:startDrag', (_e, raw) => {
+    const point = FloatingPointSchema.optional().parse(raw);
+    windowManager.startFloatingBallDrag(point);
+  });
+  ipcMain.handle('orbit:floating:dragMove', (_e, raw) => {
+    const point = FloatingPointSchema.optional().parse(raw);
+    windowManager.dragFloatingBall(point);
+  });
   ipcMain.handle('orbit:floating:endDrag', (_e, raw) => {
-    const commit = z.boolean().optional().parse(raw);
-    windowManager.endFloatingBallDrag(commit ?? true);
+    const parsed = EndFloatingDragSchema.parse(raw);
+    if (typeof parsed === 'boolean') {
+      windowManager.endFloatingBallDrag(parsed);
+    } else {
+      windowManager.endFloatingBallDrag(parsed?.commit ?? true, parsed?.point);
+    }
   });
   ipcMain.handle('orbit:floating:moveTo', (_e, raw) => {
     const pos = z.object({ x: z.number(), y: z.number() }).parse(raw);
