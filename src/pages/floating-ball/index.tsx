@@ -4,11 +4,15 @@
  * - 展开态：紧凑灵动卡片，实时专注大表盘、本周流体进度条、一键签到 / 二次确认防误触签退与主窗口直达；
  * - 自由摆放（不强制吸边）+ rAF 拖拽节流 + 拖后 350ms 静默防误触 + 1.5s 打卡冷却节流。
  */
-import { useEffect, useRef, useState, type JSX, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type JSX } from 'react';
 import { Check, ExternalLink, Play, Square, X } from 'lucide-react';
 import type { FloatingBallState } from '@shared/ipc';
 import { formatClockDuration, formatReadableDuration } from '@shared/punch';
 import { getOrbitClient } from '@/services/orbitClient';
+import {
+  createFloatingDragController,
+  type FloatingDragController,
+} from './floatingDragController';
 import styles from './FloatingBall.module.css';
 
 const DRAG_THRESHOLD_PX = 6;
@@ -34,21 +38,37 @@ export function FloatingBallPage(): JSX.Element {
   const [punchCooling, setPunchCooling] = useState(false);
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
 
-  const dragRef = useRef<{
-    pointerId: number;
-    startScreenX: number;
-    startScreenY: number;
-    winStartX: number;
-    winStartY: number;
-    moved: boolean;
-  } | null>(null);
-  const rafMoveRef = useRef<number | null>(null);
-  const pendingMoveRef = useRef<{ x: number; y: number } | null>(null);
+  const dragControllerRef = useRef<FloatingDragController | null>(null);
+  const toggleExpandedActionRef = useRef<() => void>(() => {});
   const lastDragEndAtRef = useRef(0);
   const lastExpandToggleAtRef = useRef(0);
   const lastPunchAtRef = useRef(0);
   const confirmTimerRef = useRef<number | null>(null);
   const coolTimerRef = useRef<number | null>(null);
+
+  if (!dragControllerRef.current) {
+    dragControllerRef.current = createFloatingDragController({
+      thresholdPx: DRAG_THRESHOLD_PX,
+      startDrag: (point) => {
+        void getOrbitClient().floating.startDrag(point);
+      },
+      dragMove: (point) => {
+        void getOrbitClient().floating.dragMove(point);
+      },
+      endDrag: (commit, point) => {
+        void getOrbitClient().floating.endDrag(commit, point);
+      },
+      snapToEdge: () => {
+        void getOrbitClient().floating.snapToEdge();
+      },
+      onDragEnd: () => {
+        lastDragEndAtRef.current = Date.now();
+      },
+      onToggleExpand: () => {
+        toggleExpandedActionRef.current();
+      },
+    });
+  }
 
   useEffect(() => {
     document.documentElement.classList.add('orbit-floating-transparent');
@@ -67,7 +87,7 @@ export function FloatingBallPage(): JSX.Element {
     });
     return () => {
       off();
-      if (rafMoveRef.current !== null) cancelAnimationFrame(rafMoveRef.current);
+      dragControllerRef.current?.dispose();
       if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current);
       if (coolTimerRef.current !== null) window.clearTimeout(coolTimerRef.current);
       document.documentElement.classList.remove('orbit-floating-transparent');
@@ -128,61 +148,15 @@ export function FloatingBallPage(): JSX.Element {
     void getOrbitClient().floating.togglePunch();
   };
 
-  const onPointerDown = (e: ReactPointerEvent<HTMLElement>) => {
-    if (e.button !== 0) return;
-    dragRef.current = {
-      pointerId: e.pointerId,
-      startScreenX: e.screenX,
-      startScreenY: e.screenY,
-      winStartX: window.screenX,
-      winStartY: window.screenY,
-      moved: false,
-    };
-    e.currentTarget.setPointerCapture(e.pointerId);
+  toggleExpandedActionRef.current = () => {
+    safeToggleExpanded(!state.expanded);
   };
 
-  const onPointerMove = (e: ReactPointerEvent<HTMLElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
-    const dx = e.screenX - drag.startScreenX;
-    const dy = e.screenY - drag.startScreenY;
-    if (!drag.moved && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
-      drag.moved = true;
-    }
-    if (drag.moved) {
-      pendingMoveRef.current = { x: drag.winStartX + dx, y: drag.winStartY + dy };
-      if (rafMoveRef.current === null) {
-        rafMoveRef.current = requestAnimationFrame(() => {
-          rafMoveRef.current = null;
-          const pos = pendingMoveRef.current;
-          if (pos) {
-            void getOrbitClient().floating.moveTo(pos.x, pos.y);
-          }
-        });
-      }
-    }
-  };
-
-  const onPointerUp = (e: ReactPointerEvent<HTMLElement>, toggleOnClick: boolean) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
-    const wasDrag = drag.moved;
-    dragRef.current = null;
-    pendingMoveRef.current = null;
-    if (rafMoveRef.current !== null) {
-      cancelAnimationFrame(rafMoveRef.current);
-      rafMoveRef.current = null;
-    }
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    if (wasDrag) {
-      lastDragEndAtRef.current = Date.now();
-      void getOrbitClient().floating.snapToEdge();
-    } else if (toggleOnClick) {
-      safeToggleExpanded(!state.expanded);
-    }
-  };
+  const dragController = dragControllerRef.current;
+  const onPointerDown = dragController.onPointerDown;
+  const onPointerMove = dragController.onPointerMove;
+  const onPointerUp = dragController.onPointerUp;
+  const onPointerInterrupted = dragController.onPointerInterrupted;
 
   // 收起态：Dynamic Island 风格黑曜石液态玻璃灵动胶囊
   if (!state.expanded) {
@@ -204,6 +178,8 @@ export function FloatingBallPage(): JSX.Element {
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={(e) => onPointerUp(e, true)}
+          onPointerCancel={onPointerInterrupted}
+          onLostPointerCapture={onPointerInterrupted}
         >
           <span className={styles.ringBadge} aria-hidden="true">
             <svg className={styles.miniRingSvg} viewBox="0 0 22 22">
@@ -274,6 +250,8 @@ export function FloatingBallPage(): JSX.Element {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={(e) => onPointerUp(e, false)}
+        onPointerCancel={onPointerInterrupted}
+        onLostPointerCapture={onPointerInterrupted}
       >
         <div className={styles.islandTop}>
           <div className={styles.statusCluster}>
