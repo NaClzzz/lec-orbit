@@ -8,6 +8,10 @@ import {
   computeFloatingDragOffset,
   computeFloatingExpandedBounds,
   getFloatingBallTargetSize,
+  hasFloatingBoundsDrift,
+  resolveFloatingDisplayWorkArea,
+  resolveSavedFloatingBallPosition,
+  type FloatingDisplayInfo,
 } from '../electron/windows/floatingBallGeometry';
 import {
   createFloatingDragController,
@@ -22,9 +26,22 @@ interface MockBounds {
   height: number;
 }
 
-const mockWorkArea: MockBounds = { x: 0, y: 0, width: 1920, height: 1040 };
+interface MockDisplay extends FloatingDisplayInfo {
+  scaleFactor: number;
+}
+
+const DEFAULT_PRIMARY_DISPLAY: MockDisplay = {
+  bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+  workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+  scaleFactor: 1.25,
+};
+
+let mockDisplays: MockDisplay[] = [DEFAULT_PRIMARY_DISPLAY];
+let getDisplayMatchingCalls = 0;
 let mockSystemCursor = { x: 0, y: 0 };
 let simulateWinDpiInflation = false;
+let simulateInitialCreationDrift: ((rect: MockBounds) => MockBounds) | null = null;
+let simulateNextSetBoundsDrift: ((rect: MockBounds) => MockBounds) | null = null;
 let latestFloatingWin: FakeBrowserWindow | null = null;
 
 class FakeWebContents extends EventEmitter {
@@ -44,12 +61,15 @@ class FakeBrowserWindow extends EventEmitter {
 
   constructor(options: { x?: number; y?: number; width?: number; height?: number }) {
     super();
-    this.bounds = {
+    const requested: MockBounds = {
       x: options.x ?? 0,
       y: options.y ?? 0,
       width: options.width ?? 172,
       height: options.height ?? 70,
     };
+    const drift = simulateInitialCreationDrift;
+    simulateInitialCreationDrift = null;
+    this.bounds = drift ? drift(requested) : requested;
     latestFloatingWin = this;
   }
 
@@ -77,7 +97,9 @@ class FakeBrowserWindow extends EventEmitter {
 
   setBounds(next: MockBounds) {
     this.setBoundsHistory.push({ ...next });
-    this.bounds = { ...next };
+    const drift = simulateNextSetBoundsDrift;
+    simulateNextSetBoundsDrift = null;
+    this.bounds = drift ? drift({ ...next }) : { ...next };
   }
 }
 
@@ -93,9 +115,13 @@ mock.module('electron', () => ({
   },
   net: { fetch: async () => new Response() },
   screen: {
-    getPrimaryDisplay: () => ({ workArea: mockWorkArea, bounds: mockWorkArea, scaleFactor: 1.25 }),
-    getAllDisplays: () => [{ workArea: mockWorkArea, bounds: mockWorkArea, scaleFactor: 1.25 }],
-    getDisplayMatching: () => ({ workArea: mockWorkArea, bounds: mockWorkArea, scaleFactor: 1.25 }),
+    getPrimaryDisplay: () => mockDisplays[0] ?? DEFAULT_PRIMARY_DISPLAY,
+    getAllDisplays: () => mockDisplays,
+    getDisplayMatching: () => {
+      // 故意记录调用并始终返回主屏，模拟 Windows 混 DPI 下 getDisplayMatching 误匹配主屏的缺陷
+      getDisplayMatchingCalls += 1;
+      return mockDisplays[0] ?? DEFAULT_PRIMARY_DISPLAY;
+    },
     getCursorScreenPoint: () => ({ ...mockSystemCursor }),
   },
   shell: { openExternal: async () => undefined },
@@ -111,9 +137,12 @@ mock.module('electron', () => ({
 
 const { WindowManager } = await import('../electron/windows/windowManager');
 
-function createFloatingWindowManager(initialPos = { x: 100, y: 200 }) {
+function createFloatingWindowManager(
+  initialPos: { x: number; y: number } | undefined = { x: 100, y: 200 },
+  options: { preserveInitialHistory?: boolean } = {},
+) {
   const savedConfigs: Array<Record<string, unknown>> = [];
-  const config = {
+  const config: Record<string, unknown> = {
     floatingBallEnabled: true,
     floatingBallPosition: initialPos,
     theme: 'light' as const,
@@ -138,9 +167,27 @@ function createFloatingWindowManager(initialPos = { x: 100, y: 200 }) {
   );
   wm.ensureFloatingBallWindow();
   const win = latestFloatingWin!;
-  win.setBoundsHistory.length = 0;
+  if (!options.preserveInitialHistory) {
+    win.setBoundsHistory.length = 0;
+  }
   savedConfigs.length = 0;
   return { wm, win, savedConfigs };
+}
+
+function withWin32Platform<T>(fn: () => T): T {
+  if (process.platform === 'win32') return fn();
+  const original = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', {
+    value: 'win32',
+    configurable: true,
+  });
+  try {
+    return fn();
+  } finally {
+    if (original) {
+      Object.defineProperty(process, 'platform', original);
+    }
+  }
 }
 
 function makePointerEvent(
@@ -236,12 +283,135 @@ describe('打卡悬浮窗 DPI 固定尺寸与几何计算', () => {
     expect(getFloatingBallTargetSize(false)).toEqual(FLOATING_BALL_COLLAPSED_SIZE);
     expect(getFloatingBallTargetSize(true)).toEqual(FLOATING_BALL_EXPANDED_SIZE);
   });
+
+  it('纯 DIP 多显示器解析：底对齐/顶对齐更高扩展屏、任务栏重叠、越过顶部边缘及负坐标副屏均准确归属', () => {
+    const primary: FloatingDisplayInfo = {
+      bounds: { x: 0, y: 0, width: 1280, height: 720 },
+      workArea: { x: 0, y: 0, width: 1280, height: 680 },
+    };
+    const rightTallerBottomAligned: FloatingDisplayInfo = {
+      bounds: { x: 1280, y: -360, width: 1920, height: 1080 },
+      workArea: { x: 1280, y: -360, width: 1920, height: 1040 },
+    };
+    const displays = [primary, rightTallerBottomAligned];
+
+    // 位于扩展屏高于主屏顶部 y=0 的区域 -> 归属扩展屏 workArea
+    expect(
+      resolveFloatingDisplayWorkArea(
+        { x: 1800, y: -250, width: 172, height: 70 },
+        displays,
+        primary.workArea,
+      ),
+    ).toEqual(rightTallerBottomAligned.workArea);
+
+    // 拖出扩展屏顶部边界之外（与任何显示器均无交集）-> 按中心就近归属扩展屏，不回退主屏
+    expect(
+      resolveFloatingDisplayWorkArea(
+        { x: 1800, y: -450, width: 172, height: 70 },
+        displays,
+        primary.workArea,
+      ),
+    ).toEqual(rightTallerBottomAligned.workArea);
+
+    // 位于扩展屏任务栏区（仅与 bounds 相交、不与 workArea 相交）-> 仍归属扩展屏 workArea
+    expect(
+      resolveFloatingDisplayWorkArea(
+        { x: 1800, y: 695, width: 172, height: 70 },
+        displays,
+        primary.workArea,
+      ),
+    ).toEqual(rightTallerBottomAligned.workArea);
+
+    // 顶对齐更高扩展屏（底部超出主屏 720 高度）-> 归属扩展屏 workArea
+    const rightTallerTopAligned: FloatingDisplayInfo = {
+      bounds: { x: 1280, y: 0, width: 1920, height: 1080 },
+      workArea: { x: 1280, y: 0, width: 1920, height: 1040 },
+    };
+    expect(
+      resolveFloatingDisplayWorkArea(
+        { x: 1800, y: 950, width: 172, height: 70 },
+        [primary, rightTallerTopAligned],
+        primary.workArea,
+      ),
+    ).toEqual(rightTallerTopAligned.workArea);
+
+    // 左侧副屏与上方副屏均按纯 DIP 坐标命中对应副屏
+    const leftDisplay: FloatingDisplayInfo = {
+      bounds: { x: -1920, y: -200, width: 1920, height: 1080 },
+      workArea: { x: -1920, y: -200, width: 1920, height: 1040 },
+    };
+    const topDisplay: FloatingDisplayInfo = {
+      bounds: { x: 0, y: -1080, width: 1920, height: 1080 },
+      workArea: { x: 0, y: -1080, width: 1920, height: 1040 },
+    };
+    expect(
+      resolveFloatingDisplayWorkArea(
+        { x: -900, y: -150, width: 172, height: 70 },
+        [primary, leftDisplay, topDisplay],
+        primary.workArea,
+      ),
+    ).toEqual(leftDisplay.workArea);
+    expect(
+      resolveFloatingDisplayWorkArea(
+        { x: 600, y: -800, width: 172, height: 70 },
+        [primary, leftDisplay, topDisplay],
+        primary.workArea,
+      ),
+    ).toEqual(topDisplay.workArea);
+
+    // 显示器列表为空时安全兜底主屏
+    expect(
+      resolveFloatingDisplayWorkArea({ x: 500, y: 500, width: 172, height: 70 }, [], primary.workArea),
+    ).toEqual(primary.workArea);
+  });
+
+  it('启动恢复：正确恢复扩展屏负 Y / 拼接缝边缘位置，外接屏断开时回退主屏右上', () => {
+    const primary: FloatingDisplayInfo = {
+      bounds: { x: 0, y: 0, width: 1280, height: 720 },
+      workArea: { x: 0, y: 0, width: 1280, height: 680 },
+    };
+    const extended: FloatingDisplayInfo = {
+      bounds: { x: 1280, y: -360, width: 1920, height: 1080 },
+      workArea: { x: 1280, y: -360, width: 1920, height: 1040 },
+    };
+
+    // 恢复扩展屏负 Y 位置
+    expect(
+      resolveSavedFloatingBallPosition({ x: 1800, y: -250 }, [primary, extended], primary.workArea),
+    ).toEqual({ x: 1800, y: -250 });
+
+    // 保存在扩展屏左边缘拼接缝（x=1272，大部分面积在扩展屏 x>=1280）-> 归属扩展屏而非被主屏抢走
+    expect(
+      resolveSavedFloatingBallPosition({ x: 1272, y: 120 }, [primary, extended], primary.workArea),
+    ).toEqual({ x: 1278, y: 120 });
+
+    // 外接屏已断开（仅剩主屏）-> 安全回退主屏右上默认位置
+    expect(
+      resolveSavedFloatingBallPosition({ x: 1800, y: -250 }, [primary], primary.workArea),
+    ).toEqual({
+      x: 1280 - 172 - 4,
+      y: Math.round(680 * 0.14),
+    });
+  });
+
+  it('hasFloatingBoundsDrift 容忍单屏 DPI 正常取整误差，准确捕获跨 DPI 漂移', () => {
+    const target = { x: 1800, y: -250, width: 172, height: 70 };
+    expect(hasFloatingBoundsDrift({ x: 1801, y: -249, width: 173, height: 71 }, target)).toBe(false);
+    expect(hasFloatingBoundsDrift({ x: 1802, y: -252, width: 175, height: 73 }, target)).toBe(false);
+    expect(hasFloatingBoundsDrift({ x: 1805, y: -250, width: 172, height: 70 }, target)).toBe(true);
+    expect(hasFloatingBoundsDrift({ x: 1800, y: -180, width: 172, height: 70 }, target)).toBe(true);
+    expect(hasFloatingBoundsDrift({ x: 1800, y: -250, width: 258, height: 105 }, target)).toBe(true);
+  });
 });
 
-describe('WindowManager 悬浮窗真实行为测试（延迟 IPC 与 DPI 防膨胀）', () => {
+describe('WindowManager 悬浮窗真实行为测试（延迟 IPC、多屏异 DPI 与防膨胀）', () => {
   beforeEach(() => {
+    mockDisplays = [DEFAULT_PRIMARY_DISPLAY];
+    getDisplayMatchingCalls = 0;
     mockSystemCursor = { x: 0, y: 0 };
     simulateWinDpiInflation = false;
+    simulateInitialCreationDrift = null;
+    simulateNextSetBoundsDrift = null;
     latestFloatingWin = null;
   });
 
@@ -300,6 +470,167 @@ describe('WindowManager 悬浮窗真实行为测试（延迟 IPC 与 DPI 防膨�
 
     expect(win.bounds).toEqual({ x: 260, y: 200, width: 172, height: 70 });
     expect(savedConfigs.at(-1)).toEqual({ floatingBallPosition: { x: 260, y: 200 } });
+  });
+
+  it('扩展屏高于主屏（底对齐混合 DPI）：拖过主屏顶部 y=0、拖出扩展屏顶边及展开/收起均按扩展屏裁剪且零调用 getDisplayMatching', () => {
+    const primary: MockDisplay = {
+      bounds: { x: 0, y: 0, width: 1280, height: 720 },
+      workArea: { x: 0, y: 0, width: 1280, height: 680 },
+      scaleFactor: 1.5,
+    };
+    const extended: MockDisplay = {
+      bounds: { x: 1280, y: -360, width: 1920, height: 1080 },
+      workArea: { x: 1280, y: -360, width: 1920, height: 1040 },
+      scaleFactor: 1,
+    };
+    mockDisplays = [primary, extended];
+
+    const { wm, win, savedConfigs } = createFloatingWindowManager({ x: 1800, y: 100 });
+    expect(win.bounds).toEqual({ x: 1800, y: 100, width: 172, height: 70 });
+
+    // 向上拖入扩展屏高出主屏顶部的区域（y=-250）并松手：必须停在 y=-250，不被拉回主屏 y=0
+    wm.startFloatingBallDrag({ x: 1850, y: 130 });
+    wm.dragFloatingBall({ x: 1850, y: -220 });
+    wm.endFloatingBallDrag(true, { x: 1850, y: -220 });
+    expect(win.bounds).toEqual({ x: 1800, y: -250, width: 172, height: 70 });
+    expect(savedConfigs.at(-1)).toEqual({ floatingBallPosition: { x: 1800, y: -250 } });
+
+    // 在扩展屏负 Y 位置展开与收起：按扩展屏 workArea 锚定裁剪，不跳回主屏
+    wm.setFloatingBallExpanded(true);
+    expect(win.bounds).toEqual({
+      x: 1800,
+      y: -250 + Math.round((70 - 156) / 2),
+      width: 304,
+      height: 156,
+    });
+    wm.setFloatingBallExpanded(false);
+    expect(win.bounds).toEqual({ x: 1800, y: -250, width: 172, height: 70 });
+
+    // 继续拖出扩展屏顶部边界之外（y=-450）并松手：裁剪到扩展屏顶部 -370（-360 - 10），而非主屏 -10
+    wm.startFloatingBallDrag({ x: 1850, y: -220 });
+    wm.dragFloatingBall({ x: 1850, y: -420 });
+    wm.endFloatingBallDrag(true, { x: 1850, y: -420 });
+    expect(win.bounds).toEqual({ x: 1800, y: -370, width: 172, height: 70 });
+    expect(savedConfigs.at(-1)).toEqual({ floatingBallPosition: { x: 1800, y: -370 } });
+
+    // 确认全程绕过 screen.getDisplayMatching
+    expect(getDisplayMatchingCalls).toBe(0);
+  });
+
+  it('扩展屏高于主屏（顶对齐混合 DPI）：拖到低于主屏高度 y=920 并展开时留在扩展屏，不被拉回主屏高度', () => {
+    const primary: MockDisplay = {
+      bounds: { x: 0, y: 0, width: 1280, height: 720 },
+      workArea: { x: 0, y: 0, width: 1280, height: 680 },
+      scaleFactor: 1.5,
+    };
+    const extended: MockDisplay = {
+      bounds: { x: 1280, y: 0, width: 1920, height: 1080 },
+      workArea: { x: 1280, y: 0, width: 1920, height: 1040 },
+      scaleFactor: 1,
+    };
+    mockDisplays = [primary, extended];
+
+    const { wm, win, savedConfigs } = createFloatingWindowManager({ x: 1800, y: 400 });
+    wm.startFloatingBallDrag({ x: 1850, y: 430 });
+    wm.dragFloatingBall({ x: 1850, y: 950 });
+    wm.endFloatingBallDrag(true, { x: 1850, y: 950 });
+    expect(win.bounds).toEqual({ x: 1800, y: 920, width: 172, height: 70 });
+    expect(savedConfigs.at(-1)).toEqual({ floatingBallPosition: { x: 1800, y: 920 } });
+
+    // 在扩展屏底部区域展开：920 居中展开为 877（位于扩展屏 1040 workArea 内，不被拉回主屏 680）
+    wm.setFloatingBallExpanded(true);
+    expect(win.bounds).toEqual({
+      x: 1800,
+      y: 920 + Math.round((70 - 156) / 2),
+      width: 304,
+      height: 156,
+    });
+    wm.setFloatingBallExpanded(false);
+
+    // 紧贴扩展屏底边（y=960）展开时裁剪到扩展屏底边 1040 - 156 + 4 = 888
+    wm.moveFloatingBall(1800, 960);
+    wm.setFloatingBallExpanded(true);
+    expect(win.bounds).toEqual({
+      x: 1800,
+      y: 1040 - 156 + 4,
+      width: 304,
+      height: 156,
+    });
+    expect(getDisplayMatchingCalls).toBe(0);
+  });
+
+  it('启动恢复：扩展屏左边缘拼接缝归属扩展屏；外接屏断开后安全回退主屏', () => {
+    const primary: MockDisplay = {
+      bounds: { x: 0, y: 0, width: 1280, height: 720 },
+      workArea: { x: 0, y: 0, width: 1280, height: 680 },
+      scaleFactor: 1.5,
+    };
+    const extended: MockDisplay = {
+      bounds: { x: 1280, y: -360, width: 1920, height: 1080 },
+      workArea: { x: 1280, y: -360, width: 1920, height: 1040 },
+      scaleFactor: 1,
+    };
+
+    mockDisplays = [primary, extended];
+    const restored = createFloatingWindowManager({ x: 1272, y: -220 });
+    expect(restored.win.bounds).toEqual({ x: 1278, y: -220, width: 172, height: 70 });
+
+    // 断开外接屏后重启恢复：原扩展屏坐标安全回退主屏右上默认位
+    mockDisplays = [primary];
+    const fallback = createFloatingWindowManager({ x: 1800, y: -250 });
+    expect(fallback.win.bounds).toEqual({
+      x: 1280 - 172 - 4,
+      y: Math.round(680 * 0.14),
+      width: 172,
+      height: 70,
+    });
+    expect(getDisplayMatchingCalls).toBe(0);
+  });
+
+  it('Windows 跨 DPI 切换触发 WM_DPICHANGED 漂移时，创建与拖拽均自动补设一次精确落位', () => {
+    withWin32Platform(() => {
+      const primary: MockDisplay = {
+        bounds: { x: 0, y: 0, width: 1280, height: 720 },
+        workArea: { x: 0, y: 0, width: 1280, height: 680 },
+        scaleFactor: 1.5,
+      };
+      const extended: MockDisplay = {
+        bounds: { x: 1280, y: -360, width: 1920, height: 1080 },
+        workArea: { x: 1280, y: -360, width: 1920, height: 1040 },
+        scaleFactor: 1,
+      };
+      mockDisplays = [primary, extended];
+
+      // 1. 首次创建在异 DPI 扩展屏发生初始落点/尺寸偏移 -> 立即补设一次回到目标矩形
+      simulateInitialCreationDrift = (rect) => ({
+        x: rect.x + 80,
+        y: rect.y + 45,
+        width: 258,
+        height: 105,
+      });
+      const { wm, win } = createFloatingWindowManager(
+        { x: 1800, y: -250 },
+        { preserveInitialHistory: true },
+      );
+      expect(win.setBoundsHistory).toEqual([{ x: 1800, y: -250, width: 172, height: 70 }]);
+      expect(win.bounds).toEqual({ x: 1800, y: -250, width: 172, height: 70 });
+
+      // 2. 跨屏拖拽首次 setBounds 发生 WM_DPICHANGED 漂移 -> 自动以目标矩形补设一次
+      win.setBoundsHistory.length = 0;
+      wm.startFloatingBallDrag({ x: 1850, y: -220 });
+      simulateNextSetBoundsDrift = (rect) => ({
+        x: rect.x - 120,
+        y: rect.y + 90,
+        width: 258,
+        height: 105,
+      });
+      wm.dragFloatingBall({ x: 450, y: 230 });
+      expect(win.setBoundsHistory).toEqual([
+        { x: 400, y: 200, width: 172, height: 70 },
+        { x: 400, y: 200, width: 172, height: 70 },
+      ]);
+      expect(win.bounds).toEqual({ x: 400, y: 200, width: 172, height: 70 });
+    });
   });
 });
 
