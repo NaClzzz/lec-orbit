@@ -1287,12 +1287,15 @@ export class MiniAppContainerManager {
     }
 
     if (input.remoteBundle) {
-      const installed = await this.deps.packageManager.ensureRemoteInstalled({
-        appId: input.appId,
-        version: input.remoteBundle.version,
-        bundleUrl: input.remoteBundle.bundleUrl,
-        bundleSha256: input.remoteBundle.bundleSha256,
-      });
+      const installed = await this.deps.packageManager.ensureRemoteInstalled(
+        {
+          appId: input.appId,
+          version: input.remoteBundle.version,
+          bundleUrl: input.remoteBundle.bundleUrl,
+          bundleSha256: input.remoteBundle.bundleSha256,
+        },
+        (progress) => safeSendToWindow(this.deps.getMainWindow(), 'orbit:hub:installProgress', progress),
+      );
       return this.mountBundle({
         manifest: installed.manifest,
         rootDir: installed.installDir,

@@ -41,6 +41,7 @@ import { getOrbitClient } from '@/services/orbitClient';
 import { connectOrbitWebSocket } from '@/services/orbitServerApi';
 import { notifyToast, registerOrbitToast } from '@/services/orbitToast';
 import { useCalendarStore } from '@/stores/useCalendarStore';
+import { useHubLaunchStore } from '@/stores/useHubLaunchStore';
 import { useOrbitStore, type OrbitNavTab } from '@/stores/useOrbitStore';
 import { useScheduleStore } from '@/stores/useScheduleStore';
 import { ApprovePage } from '@/pages/approve';
@@ -215,6 +216,7 @@ export function App(): JSX.Element {
         setActiveTab('hub');
       }
     });
+    const offHubInstallProgress = orbit.hub.onInstallProgress(useHubLaunchStore.getState().setInstallProgress);
     const offHubToast = orbit.hub.onToastRequested((payload) => {
       notifyToast({
         tone: payload.tone ?? 'info',
@@ -290,6 +292,7 @@ export function App(): JSX.Element {
       offAuth();
       offDoc();
       offHubRuntime();
+      offHubInstallProgress();
       offHubToast();
       offBlog();
       offScheduleImport();

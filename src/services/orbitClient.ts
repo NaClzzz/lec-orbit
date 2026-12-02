@@ -201,6 +201,7 @@ const browserFallback: OrbitBridge = {
     setAppPref: async (appId, patch) => ({ appId, ...patch }),
     listAppPrefs: async () => [],
     onRuntimeChanged: () => () => undefined,
+    onInstallProgress: () => () => undefined,
     onToastRequested: () => () => undefined,
     dispatchRealtimeEvent: async () => undefined,
   },

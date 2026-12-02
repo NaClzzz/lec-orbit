@@ -830,10 +830,10 @@ function registerIpcHandlers(): void {
     miniAppContainerManager.dispatchRealtimeEvent(payload);
   });
 
-  ipcMain.handle('orbit:hub:uninstall', (_e, rawAppId) => {
+  ipcMain.handle('orbit:hub:uninstall', async (_e, rawAppId) => {
     const appId = MiniAppIdSchema.parse(rawAppId);
     miniAppContainerManager.close(appId);
-    miniAppPackageManager.uninstall(appId);
+    await miniAppPackageManager.uninstall(appId);
   });
 
   ipcMain.handle('orbit:hub:clearCache', () => {
