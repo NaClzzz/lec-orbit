@@ -245,63 +245,59 @@ export class MiniAppPackageManager {
     const installDir = path.join(appBaseDir, safeVersionDir);
     const tempZipPath = `${installDir}.download.tmp`;
 
-    let extracted: ExtractZipResult | undefined;
+    let record: InstalledMiniAppRecord | undefined;
     try {
-      try {
-        await fs.promises.mkdir(appBaseDir, { recursive: true });
-        signal.throwIfAborted();
-        const actualSha256 = await this.downloadBundle(params.bundleUrl, tempZipPath, maxBytes, signal, onProgress);
-        signal.throwIfAborted();
-        onProgress?.({ stage: 'verifying', percent: null });
-        if (expectedSha256 && expectedSha256 !== actualSha256) {
-          throw new Error('构建包 SHA256 校验不匹配，已拒绝加载');
-        }
-
-        extracted = await extractZipFileSafelyAsync(tempZipPath, installDir, {
-          signal,
-          expectedAppId: params.appId,
-          preverifiedSha256: actualSha256,
-          maxCompressedBytes: maxBytes,
-          maxUncompressedBytes: isGithub ? 800 * 1024 * 1024 : undefined,
-          onProgress: onProgress && (({ extractedFiles, totalFiles, percent }) =>
-            onProgress({ stage: 'extracting', extractedFiles, totalFiles, percent })),
-        });
-      } finally {
-        await fs.promises.rm(tempZipPath, { force: true });
-      }
-
-      const now = Date.now();
-      const record: InstalledMiniAppRecord = {
-        appId: params.appId,
-        version: params.version,
-        sha256: extracted.sha256,
-        sizeBytes: extracted.uncompressedBytes,
-        installDir,
-        manifest: extracted.manifest,
-        installedAt: now,
-        lastOpenedAt: now,
-      };
+      await fs.promises.mkdir(appBaseDir, { recursive: true });
       signal.throwIfAborted();
-      this.localDb.upsertInstalledApp(record);
-
-      // 清理同应用旧版本目录，释放磁盘空间
-      try {
-        for (const item of await fs.promises.readdir(appBaseDir)) {
-          if (item !== safeVersionDir) {
-            await fs.promises.rm(path.join(appBaseDir, item), { recursive: true, force: true });
-          }
-        }
-      } catch {
-        // 忽略清理异常
+      const actualSha256 = await this.downloadBundle(params.bundleUrl, tempZipPath, maxBytes, signal, onProgress);
+      signal.throwIfAborted();
+      onProgress?.({ stage: 'verifying', percent: null });
+      if (expectedSha256 && expectedSha256 !== actualSha256) {
+        throw new Error('构建包 SHA256 校验不匹配，已拒绝加载');
       }
 
-      return record;
-    } catch (error) {
-      if (extracted && existing?.installDir !== installDir) {
-        await fs.promises.rm(installDir, { recursive: true, force: true }).catch(() => {});
-      }
-      throw error;
+      await extractZipFileSafelyAsync(tempZipPath, installDir, {
+        signal,
+        expectedAppId: params.appId,
+        preverifiedSha256: actualSha256,
+        maxCompressedBytes: maxBytes,
+        maxUncompressedBytes: isGithub ? 800 * 1024 * 1024 : undefined,
+        onProgress: onProgress && (({ extractedFiles, totalFiles, percent }) =>
+          onProgress({ stage: 'extracting', extractedFiles, totalFiles, percent })),
+        onBeforeCommit: async (extracted) => {
+          await fs.promises.rm(tempZipPath, { force: true });
+          signal.throwIfAborted();
+          const now = Date.now();
+          const nextRecord: InstalledMiniAppRecord = {
+            appId: params.appId,
+            version: params.version,
+            sha256: extracted.sha256,
+            sizeBytes: extracted.uncompressedBytes,
+            installDir,
+            manifest: extracted.manifest,
+            installedAt: now,
+            lastOpenedAt: now,
+          };
+          this.localDb.upsertInstalledApp(nextRecord);
+          record = nextRecord;
+        },
+      });
+    } finally {
+      await fs.promises.rm(tempZipPath, { force: true });
     }
+
+    // 清理同应用旧版本目录，释放磁盘空间
+    try {
+      for (const item of await fs.promises.readdir(appBaseDir)) {
+        if (item !== safeVersionDir) {
+          await fs.promises.rm(path.join(appBaseDir, item), { recursive: true, force: true });
+        }
+      }
+    } catch {
+      // 忽略清理异常
+    }
+
+    return record!;
   }
 
   private async downloadBundle(

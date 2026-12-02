@@ -58,7 +58,6 @@ export interface ExtractZipProgress {
 
 export interface ExtractZipOptions {
   expectedSha256?: string;
-  expectedAppId?: string;
   maxCompressedBytes?: number;
   maxUncompressedBytes?: number;
   maxFileCount?: number;
@@ -395,8 +394,10 @@ export async function extractZipFileSafelyAsync(
   targetDir: string,
   options: ExtractZipOptions & {
     signal?: AbortSignal;
+    expectedAppId?: string;
     preverifiedSha256?: string;
     onProgress?: (progress: ExtractZipProgress) => void;
+    onBeforeCommit?: (result: ExtractZipResult) => void | Promise<void>;
   } = {},
 ): Promise<ExtractZipResult> {
   const { signal } = options;
@@ -404,7 +405,7 @@ export async function extractZipFileSafelyAsync(
   const maxCompressed = options.maxCompressedBytes ?? MINIAPP_MAX_BUNDLE_BYTES;
   const maxUncompressed = options.maxUncompressedBytes ?? MINIAPP_MAX_UNCOMPRESSED_BYTES;
   const maxFileCount = options.maxFileCount ?? MINIAPP_MAX_FILE_COUNT;
-  const file = await fs.promises.open(zipFilePath, 'r');
+  let file: fs.promises.FileHandle | undefined = await fs.promises.open(zipFilePath, 'r');
   try {
     const stat = await file.stat();
     if (!stat.isFile() || stat.size < 22) throw new Error('无效的 ZIP 压缩包');
@@ -433,7 +434,6 @@ export async function extractZipFileSafelyAsync(
     const parentDir = path.dirname(path.resolve(targetDir));
     await fs.promises.mkdir(parentDir, { recursive: true });
     const stageDir = await fs.promises.mkdtemp(path.join(parentDir, '.stage-'));
-    let cleanupDir = stageDir;
     const stagePrefix = `${stageDir}${path.sep}`;
     let extractedFiles = 0;
     let extractedBytes = 0;
@@ -467,7 +467,7 @@ export async function extractZipFileSafelyAsync(
 
       const localOffset = entry.localHeaderOffset;
       if (localOffset + 30 > directoryStart) throw new Error(`ZIP 本地文件头越界：${entry.rawName}`);
-      const header = await readZipFileAt(file, localOffset, 30);
+      const header = await readZipFileAt(file!, localOffset, 30);
       if (header.readUInt32LE(0) !== LOCAL_HEADER_SIGNATURE) {
         throw new Error(`ZIP 条目本地文件头损坏：${entry.rawName}`);
       }
@@ -530,24 +530,26 @@ export async function extractZipFileSafelyAsync(
         if (entry !== manifestEntry) await extractEntry(entry);
       }
 
+      // Close source ZIP handle before commit hook so callers can delete temp ZIP on Windows.
+      await file.close();
+      file = undefined;
+
       reportProgress(true);
       signal?.throwIfAborted();
-      const targetExists = await fs.promises
-        .stat(targetDir)
-        .then(() => true)
-        .catch(() => false);
-      if (targetExists) {
-        backupDir = `${targetDir}.backup-${crypto.randomBytes(6).toString('hex')}`;
-        await fs.promises.rename(targetDir, backupDir);
+      const targetStat = await fs.promises.lstat(targetDir).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      signal?.throwIfAborted();
+      if (targetStat) {
+        const backupPath = `${targetDir}.backup-${crypto.randomBytes(6).toString('hex')}`;
+        await fs.promises.rename(targetDir, backupPath);
+        backupDir = backupPath;
       }
+      signal?.throwIfAborted();
       await fs.promises.rename(stageDir, targetDir);
       swapped = true;
       signal?.throwIfAborted();
-      if (backupDir) {
-        await fs.promises.rm(backupDir, { recursive: true, force: true }).catch(() => {});
-        backupDir = undefined;
-      }
-      return {
+      const result: ExtractZipResult = {
         manifest,
         sha256,
         compressedBytes: stat.size,
@@ -555,17 +557,20 @@ export async function extractZipFileSafelyAsync(
         fileCount: files.length,
         stripPrefix,
       };
-    } catch (error) {
-      if (swapped) {
-        await fs.promises.rm(targetDir, { recursive: true, force: true }).catch(() => {});
+      if (options.onBeforeCommit) {
+        await options.onBeforeCommit(result);
       }
       if (backupDir) {
-        await fs.promises.rename(backupDir, targetDir).catch(() => {});
+        await fs.promises.rm(backupDir, { recursive: true, force: true }).catch(() => {});
+        backupDir = undefined;
       }
-      await fs.promises.rm(stageDir, { recursive: true, force: true }).catch(() => {});
+      return result;
+    } catch (error) {
+      await fs.promises.rm(swapped ? targetDir : stageDir, { recursive: true, force: true }).catch(() => {});
+      if (backupDir) await fs.promises.rename(backupDir, targetDir).catch(() => {});
       throw error;
     }
   } finally {
-    await file.close();
+    if (file) await file.close();
   }
 }

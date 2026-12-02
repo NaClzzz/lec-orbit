@@ -115,15 +115,16 @@ test('uninstall waits for cleanup when an install has published its directory', 
   await withPackageManager(async (manager, db, appsDir) => {
     const appDir = path.join(appsDir, request.appId);
     const installDir = path.join(appDir, request.version);
+    const tempZip = `${installDir}.download.tmp`;
     const published = Promise.withResolvers<void>();
-    const finishPublishing = Promise.withResolvers<void>();
-    const originalRename = fs.promises.rename.bind(fs.promises);
-    const rename = spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => {
-      await originalRename(from, to);
-      if (to === installDir) {
+    const finishRemoving = Promise.withResolvers<void>();
+    const originalRm = fs.promises.rm.bind(fs.promises);
+    const removes = spyOn(fs.promises, 'rm').mockImplementation(async (file, options) => {
+      if (file === tempZip) {
         published.resolve();
-        await finishPublishing.promise;
+        await finishRemoving.promise;
       }
+      return originalRm(file, options);
     });
     const upsert = spyOn(db, 'upsertInstalledApp');
     const download = spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(zip));
@@ -137,7 +138,7 @@ test('uninstall waits for cleanup when an install has published its directory', 
       expect(fs.existsSync(path.join(installDir, 'index.html'))).toBe(true);
 
       const uninstall = manager.uninstall(request.appId);
-      finishPublishing.resolve();
+      finishRemoving.resolve();
       await uninstall;
       expect(await settled).toEqual([
         { status: 'rejected', reason: expect.objectContaining({ message: expect.stringContaining('安装已取消') }) },
@@ -148,11 +149,76 @@ test('uninstall waits for cleanup when an install has published its directory', 
       expect(db.listInstalledApps()).toEqual([]);
       expect(fs.readdirSync(appsDir)).toEqual([]);
     } finally {
-      finishPublishing.resolve();
+      finishRemoving.resolve();
       await manager.clearAllCache();
       upsert.mockRestore();
       download.mockRestore();
-      rename.mockRestore();
+      removes.mockRestore();
+    }
+  });
+});
+
+test('restores previous same-version install when DB upsert fails and serves old content on old SHA reopen', async () => {
+  await withPackageManager(async (manager, db, appsDir) => {
+    const oldZip = new Uint8Array(buildTestZip([
+      { name: 'orbit.manifest.json', content: VALID_MANIFEST },
+      { name: 'index.html', content: '<h1>old-build</h1>', deflate: true },
+    ]));
+    const newZip = new Uint8Array(buildTestZip([
+      { name: 'orbit.manifest.json', content: VALID_MANIFEST },
+      { name: 'index.html', content: '<h1>new-build</h1>', deflate: true },
+    ]));
+    const { sha256Hex } = await import('../electron/miniapp/zipExtractor');
+    const oldSha = sha256Hex(Buffer.from(oldZip));
+    const newSha = sha256Hex(Buffer.from(newZip));
+    expect(oldSha).not.toBe(newSha);
+
+    const download = spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      return new Response(String(url).includes('new') ? newZip : oldZip);
+    });
+    const originalUpsert = db.upsertInstalledApp.bind(db);
+    let failNextUpsert = false;
+    const upsert = spyOn(db, 'upsertInstalledApp').mockImplementation((record) => {
+      if (failNextUpsert) {
+        failNextUpsert = false;
+        throw new Error('simulated sqlite write failure');
+      }
+      return originalUpsert(record);
+    });
+    try {
+      const first = await manager.ensureRemoteInstalled({
+        ...request,
+        bundleUrl: 'https://example.com/old.zip',
+        bundleSha256: oldSha,
+      });
+      expect(first.sha256).toBe(oldSha);
+      expect(fs.readFileSync(path.join(first.installDir, 'index.html'), 'utf8')).toBe('<h1>old-build</h1>');
+
+      failNextUpsert = true;
+      await expect(manager.ensureRemoteInstalled({
+        ...request,
+        bundleUrl: 'https://example.com/new.zip',
+        bundleSha256: newSha,
+      })).rejects.toThrow(/simulated sqlite write failure/);
+
+      // DB still records old SHA and disk directory was rolled back to old content (with no leftover backup dir)
+      expect(manager.getInstalled(request.appId)?.sha256).toBe(oldSha);
+      expect(fs.readFileSync(path.join(first.installDir, 'index.html'), 'utf8')).toBe('<h1>old-build</h1>');
+      expect(fs.readdirSync(path.join(appsDir, request.appId))).toEqual([request.version]);
+
+      // Reopening with old SHA hits cache and serves old content without re-downloading
+      const fetchCountBeforeReopen = download.mock.calls.length;
+      const reopened = await manager.ensureRemoteInstalled({
+        ...request,
+        bundleUrl: 'https://example.com/old.zip',
+        bundleSha256: oldSha,
+      });
+      expect(download.mock.calls.length).toBe(fetchCountBeforeReopen);
+      expect(reopened.sha256).toBe(oldSha);
+      expect(fs.readFileSync(path.join(reopened.installDir, 'index.html'), 'utf8')).toBe('<h1>old-build</h1>');
+    } finally {
+      upsert.mockRestore();
+      download.mockRestore();
     }
   });
 });
