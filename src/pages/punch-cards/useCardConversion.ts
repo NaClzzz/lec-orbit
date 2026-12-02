@@ -5,13 +5,14 @@ import { useOrbitStore } from '@/stores/useOrbitStore';
 import type { AuthState } from '@shared/ipc';
 import type { CardGameActionResponse, CardGameView } from '@shared/punch';
 
-const requestSchema = z.object({
+const boostTierSchema = z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]);
+const singleRequestSchema = z.object({
   action: z.enum(['fuse', 'split']),
   requestKey: z.string().uuid(),
   cardId: z.string().min(1),
   secondCardId: z.string().min(1).optional(),
   boost: z.boolean().optional(),
-  boostTier: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).optional(),
+  boostTier: boostTierSchema.optional(),
 })
   .refine((request) => (request.action === 'fuse') === (request.secondCardId !== undefined))
   .refine(
@@ -21,8 +22,21 @@ const requestSchema = z.object({
       request.boost === (request.boostTier > 0),
   );
 
+const batchRequestSchema = z.object({
+  action: z.literal('fuse-batch'),
+  requestKey: z.string().uuid(),
+  rarity: z.enum(['N', 'R', 'SR']),
+  pairs: z.array(z.object({
+    cardId: z.string().min(1),
+    secondCardId: z.string().min(1),
+  })).min(1).max(10),
+  boostTier: boostTierSchema.optional(),
+});
+const requestSchema = z.union([singleRequestSchema, batchRequestSchema]);
+
 type PendingRequest = z.infer<typeof requestSchema>;
-export type CardConversionDraft = Omit<PendingRequest, 'requestKey'>;
+export type CardConversionDraft = Omit<z.infer<typeof singleRequestSchema>, 'requestKey'> |
+  Omit<z.infer<typeof batchRequestSchema>, 'requestKey'>;
 
 const recordSchema = z.object({
   request: requestSchema,

@@ -44,13 +44,16 @@ const fixture = window.cardConversion = {
     if (!current) return;
     useOrbitStore.setState({ cardGame: { ...current, points: { ...current.points, balance } } });
   },
-  resolve(index, message) {
-    responses[index].resolve({ state: useOrbitStore.getState().cardGame, result: { message } });
+  resolve(index, result) {
+    responses[index].resolve({
+      state: useOrbitStore.getState().cardGame,
+      result: typeof result === 'string' ? { message: result } : result,
+    });
   },
   reject(index, status, message = status === 404 ? '暂无回执' : '网络断开') {
     responses[index].reject(new PunchApiError(message, status));
   },
-  mountWorkshop(balance = 12) {
+  mountWorkshop(balance = 12, batch = false) {
     workshopMountId += 1;
     fixture.switchAccount('workshop', {
       week: '2026-12-01',
@@ -61,11 +64,17 @@ const fixture = window.cardConversion = {
       statuses: {},
       players: [],
       events: [],
-      collection: ['第一张卡', '第二张卡'].map((name, index) => ({
-        id: `r-${index}`, name, rarity: 'R', quantity: 1, unlocked: true, usable: true,
-      })),
+      collection: [
+        ...['第一张卡', '第二张卡'].map((name, index) => ({
+          id: `r-${index}`, name, rarity: 'R', quantity: batch ? [5, 2][index] : 1, unlocked: true, usable: true,
+        })),
+        ...(batch ? [{ id: 'sr-1', name: '融合产物', rarity: 'SR', quantity: 0, unlocked: true }] : []),
+      ],
+      batchFuseMaxGroups: batch ? 10 : undefined,
       conversionRules: {
-        fuse: {},
+        fuse: batch ? {
+          R: { outputRarity: 'SR', baseRate: 25, boostedRate: 45, boostCost: 12 },
+        } : {},
         split: {
           R: {
             outputRarity: 'N',
@@ -81,7 +90,7 @@ const fixture = window.cardConversion = {
         },
       },
     });
-    root.render(<ConfigProvider locale={zhCN} theme="light"><PunchCardsPage key={workshopMountId} /></ConfigProvider>);
+    root.render(<ConfigProvider locale={zhCN} theme={batch ? 'dark' : 'light'}><PunchCardsPage key={workshopMountId} /></ConfigProvider>);
   },
 };
 const responses = [];

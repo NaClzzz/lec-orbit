@@ -132,6 +132,7 @@ app.whenReady().then(async () => {
       .find(button => exact ? button.textContent.trim() === label : button.textContent.includes(label));
     void 0;`);
   await wait("workshopButton('第一张卡', false)");
+  assert.equal(await js("Boolean(workshopButton('批量融卡'))"), false);
   await js("workshopButton('第一张卡', false).click()");
   await wait("workshopButton('拆卡')");
   await js("workshopButton('拆卡').click()");
@@ -251,6 +252,60 @@ app.whenReady().then(async () => {
   assert.deepEqual(tier3Retry.input, tier3First.input);
   await js("cardConversion.resolve(20, '三档拆卡重试成功')");
   await wait("cardConversion.readPending('workshop') === null && document.body.textContent.includes('三档拆卡重试成功')");
+
+  // 窄窗中的批量自动选材、余额反馈，以及重挂载后查询原回执。
+  win.setContentSize(400, 700);
+  await js('cardConversion.mountWorkshop(24, true)');
+  await wait("workshopButton('批量融卡') && !workshopButton('批量融卡').disabled");
+  await js("workshopButton('批量融卡').click()");
+  await wait("workshopButton('最大') && !workshopButton('最大').disabled");
+  await js("workshopButton('最大').click()");
+  await wait("document.querySelector('dialog[open] output')?.textContent.includes('3 / 3 组')");
+  assert.equal(await js("tierRadio('一档').disabled"), true);
+  assert.equal(await js("workshopButton('确认批量融卡').disabled"), false);
+  const preview = await js("document.querySelector('dialog[open]').textContent");
+  assert.match(preview, /第一张卡 ×5/);
+  assert.match(preview, /第二张卡 ×1/);
+  assert.match(preview, /12 乐币\/组 · 共 36 乐币/);
+  await js('cardConversion.setWorkshopBalance(36)');
+  await wait("!tierRadio('一档').disabled");
+  await js("tierRadio('一档').click();");
+  await wait("tierRadio('一档').getAttribute('aria-checked') === 'true'");
+  await js("workshopButton('确认批量融卡').click()");
+  await wait('cardConversion.requests.length === 22');
+  const batch = await js('cardConversion.requests[21]');
+  const { conversionScope, requestKey: batchKey, ...batchInput } = batch.input;
+  assert.equal(conversionScope, 'workshop');
+  assert.deepEqual(batchInput, {
+    action: 'fuse-batch', rarity: 'R', boostTier: 1,
+    pairs: [
+      { cardId: 'r-0', secondCardId: 'r-0' },
+      { cardId: 'r-0', secondCardId: 'r-0' },
+      { cardId: 'r-0', secondCardId: 'r-1' },
+    ],
+  });
+  assert.deepEqual(batch.pendingAtSend?.request, { ...batchInput, requestKey: batchKey });
+  await js('cardConversion.mountWorkshop(36, true)');
+  await wait('cardConversion.requests.length === 23');
+  const batchLookup = await js('cardConversion.requests[22]');
+  assert.equal(batchLookup.method, 'GET');
+  assert.equal(batchLookup.requestKey, batchKey);
+  assert.equal(await js("workshopButton('批量融卡').disabled"), true);
+  const material = { id: 'r-0', name: '第一张卡', rarity: 'R' };
+  const gainedCard = { id: 'sr-1', name: '融合产物', rarity: 'SR' };
+  const success = { success: true, successRate: 45, gainedCard, consumedCards: [material, material] };
+  await js(`cardConversion.resolve(22, ${JSON.stringify({
+    action: 'fuse-batch', message: '批量融卡成功 2 组，失败 1 组', gainedCardIds: ['sr-1', 'sr-1'], spentCoins: 36,
+    batchConversion: { rarity: 'R', outputRarity: 'SR', successCount: 2, failCount: 1,
+      groups: [success, success, { success: false, successRate: 45, consumedCards: [material] }] },
+  })})`);
+  await wait("document.querySelector('dialog[open]')?.textContent.includes('批量融卡结果')");
+  const result = await js("document.querySelector('dialog[open]').textContent");
+  assert.match(result, /成功 2 组，失败 1 组/);
+  assert.match(result, /第一张卡 ×5/);
+  assert.match(result, /消耗乐币\s*36/);
+  assert.equal(result.match(/融合产物/g).length, 2);
+  assert.equal(await js("cardConversion.readPending('workshop')"), null);
 
   console.log('PASS Electron card conversion: receipts, account isolation, expiry, storage recovery, boost tiers, error feedback and dialog');
   app.exit(0);

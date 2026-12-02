@@ -50,6 +50,7 @@ import {
   advanceGameState,
   applyGameAction,
   ASSESSMENT_TARGET_CARDS,
+  BATCH_FUSE_MAX_GROUPS,
   CARD_CATALOG,
   CARD_CONVERSION_RULES,
   CARD_PITY_LIMITS,
@@ -67,6 +68,7 @@ import {
   toPublicCardId,
   WEEKLY_FREE_DRAWS,
   type CardConversionBoostTier,
+  type CardConversionPair,
   type CardDefinition,
   type CardRarity,
   type GameContext,
@@ -85,19 +87,25 @@ import { PunchUsersService } from './punch-users.service.js';
 
 export { CARD_CATALOG, type CardDefinition, type CardRarity };
 
-const CardActionSchema = z.object({
+const BoostTierSchema = z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]);
+const RequestKeySchema = z.string().trim().min(1).max(128);
+const ConversionScopeSchema = z.string().length(64);
+
+const SingleCardActionSchema = z.object({
   action: z.enum(['draw', 'gift', 'use', 'fuse', 'split']),
   count: z.union([z.literal(1), z.literal(10)]).optional(),
   cardId: z.string().optional(),
   secondCardId: z.string().min(1).optional(),
   boost: z.boolean().optional(),
-  boostTier: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).optional(),
-  conversionScope: z.string().length(64).optional(),
+  boostTier: BoostTierSchema.optional(),
+  conversionScope: ConversionScopeSchema.optional(),
   targetId: z.string().optional(),
   secondTargetId: z.string().optional(),
   targetMemberKey: z.string().optional(),
   copyCardId: z.string().optional(),
-  requestKey: z.string().trim().min(1).max(128).optional(),
+  requestKey: RequestKeySchema.optional(),
+  pairs: z.never().optional(),
+  rarity: z.never().optional(),
 }).refine(
   (input) => (input.action === 'fuse') === (input.secondCardId !== undefined),
   '融卡需要第二张材料卡，其他操作无需指定第二张材料',
@@ -117,6 +125,19 @@ const CardActionSchema = z.object({
     input.secondTargetId === undefined && input.targetMemberKey === undefined &&
     input.copyCardId === undefined;
 }, '融卡和拆卡需要材料、操作编号及背包身份');
+
+const BatchFuseActionSchema = z.strictObject({
+  action: z.literal('fuse-batch'),
+  requestKey: RequestKeySchema,
+  conversionScope: ConversionScopeSchema,
+  rarity: z.enum(['N', 'R', 'SR']),
+  pairs: z.array(z.strictObject({
+    cardId: z.string().min(1),
+    secondCardId: z.string().min(1),
+  })).min(1).max(BATCH_FUSE_MAX_GROUPS),
+  boostTier: BoostTierSchema.optional(),
+});
+const CardActionSchema = z.discriminatedUnion('action', [SingleCardActionSchema, BatchFuseActionSchema]);
 
 const AckIdsSchema = z.object({
   ids: z.array(z.string().min(1)).min(1).max(100),
@@ -204,6 +225,8 @@ function cardActionHash(input: {
   secondTargetId?: string;
   copyCardId?: string;
   count?: number;
+  rarity?: CardRarity;
+  pairs?: CardConversionPair[];
 }): string {
   const boostTier = resolveConversionBoostTier(input);
   return sha256Hex(
@@ -216,6 +239,8 @@ function cardActionHash(input: {
       ...(input.count !== undefined && input.count !== 1 ? { count: input.count } : {}),
       ...(input.secondCardId ? { secondCardId: input.secondCardId } : {}),
       ...(boostTier === 1 ? { boost: true } : boostTier > 1 ? { boostTier } : {}),
+      ...(input.rarity !== undefined ? { rarity: input.rarity } : {}),
+      ...(input.pairs !== undefined ? { pairs: input.pairs } : {}),
     }),
   );
 }
@@ -784,6 +809,7 @@ export class PunchCardsService {
       weeklyPaidDrawsCardBonus: paidLimit.cardBonus,
       coinCostPerDraw: COIN_COST_PER_DRAW,
       conversionRules: CARD_CONVERSION_RULES,
+      batchFuseMaxGroups: BATCH_FUSE_MAX_GROUPS,
       conversionViewer: { subject: user.ssoSub, scope: cardConversionScope(user) },
       pity: {
         sinceSR: player.pitySR,
@@ -931,21 +957,22 @@ export class PunchCardsService {
     }
     const reqKey = input.requestKey?.trim() || randomUUID();
     const receiptKey = sha256Hex(`${user.userId}:${reqKey}`);
-    const internalCardId = input.cardId ? resolveInternalCardId(input.cardId) : undefined;
-    if (input.cardId && !internalCardId) {
+    const single = input.action === 'fuse-batch' ? undefined : input;
+    const internalCardId = single?.cardId ? resolveInternalCardId(single.cardId) : undefined;
+    if (single?.cardId && !internalCardId) {
       throw new BadRequestException('卡片不存在');
     }
-    const internalSecondCardId = input.secondCardId ? resolveInternalCardId(input.secondCardId) : undefined;
-    if (input.secondCardId && !internalSecondCardId) {
+    const internalSecondCardId = single?.secondCardId ? resolveInternalCardId(single.secondCardId) : undefined;
+    if (single?.secondCardId && !internalSecondCardId) {
       throw new BadRequestException('第二张材料卡不存在');
     }
-    if (input.copyCardId !== undefined && (input.action !== 'use' || internalCardId !== 'sr-copy')) {
+    if (single?.copyCardId !== undefined && (input.action !== 'use' || internalCardId !== 'sr-copy')) {
       throw new BadRequestException('只有使用复制卡时才能指定要复制的卡片');
     }
-    const internalCopyCardId = input.copyCardId
-      ? resolveInternalCardId(input.copyCardId)
+    const internalCopyCardId = single?.copyCardId
+      ? resolveInternalCardId(single.copyCardId)
       : undefined;
-    if (input.copyCardId !== undefined && !internalCopyCardId) {
+    if (single?.copyCardId !== undefined && !internalCopyCardId) {
       throw new BadRequestException('要复制的目标卡片不存在');
     }
     if (
@@ -955,33 +982,59 @@ export class PunchCardsService {
       throw new BadRequestException('抽卡不能指定卡片或目标');
     }
 
-    const rawTarget = input.targetId?.trim() || input.targetMemberKey?.trim();
+    const rawTarget = single?.targetId?.trim() || single?.targetMemberKey?.trim();
     const resolvedTargetId = rawTarget
       ? (this.usersService.resolveMemberKey(rawTarget) ?? rawTarget)
       : undefined;
-    const resolvedSecondTargetId = input.secondTargetId?.trim()
-      ? (this.usersService.resolveMemberKey(input.secondTargetId.trim()) ?? input.secondTargetId.trim())
+    const rawSecondTarget = single?.secondTargetId?.trim();
+    const resolvedSecondTargetId = rawSecondTarget
+      ? (this.usersService.resolveMemberKey(rawSecondTarget) ?? rawSecondTarget)
       : undefined;
 
-    const conversionLabel = input.action === 'fuse' ? '融卡' : input.action === 'split' ? '拆卡' : undefined;
+    const singleConversionLabel = input.action === 'fuse' ? '融卡' : input.action === 'split' ? '拆卡' : undefined;
+    const conversionLabel = input.action === 'fuse-batch' ? '批量融卡' : singleConversionLabel;
+    const ledgerAction = input.action === 'fuse-batch' ? 'fuse-batch' : singleConversionLabel ? 'conversion' : 'draw';
     const conversionBoostTier = resolveConversionBoostTier(input);
     const hashInput = {
       action: input.action,
-      cardId: input.cardId,
-      secondCardId: input.secondCardId,
-      boost: input.boost,
+      cardId: single?.cardId,
+      secondCardId: single?.secondCardId,
+      boost: single?.boost,
       boostTier: input.boostTier,
       targetId: resolvedTargetId,
       secondTargetId: resolvedSecondTargetId,
-      copyCardId: input.copyCardId,
-      count: input.count,
+      copyCardId: single?.copyCardId,
+      count: single?.count,
+    };
+    const engineAction = input.action === 'fuse-batch' ? {
+      action: input.action,
+      rarity: input.rarity,
+      pairs: input.pairs.map(({ cardId, secondCardId }) => ({
+        cardId: resolveInternalCardId(cardId) ?? cardId,
+        secondCardId: resolveInternalCardId(secondCardId) ?? secondCardId,
+      })),
+      boostTier: input.boostTier,
+    } : {
+      ...hashInput,
+      action: input.action,
+      cardId: internalCardId,
+      secondCardId: internalSecondCardId,
+      copyCardId: internalCopyCardId,
     };
     // 以公开编号统一融拆材料的两种写法，同时保留已归档的公开编号摘要。
-    const reqHash = cardActionHash(conversionLabel ? {
-      ...hashInput,
-      cardId: internalCardId && toPublicCardId(internalCardId),
-      secondCardId: internalSecondCardId && toPublicCardId(internalSecondCardId),
-    } : hashInput);
+    const reqHash = engineAction.action === 'fuse-batch'
+      ? cardActionHash({
+          ...engineAction,
+          pairs: engineAction.pairs.map(({ cardId, secondCardId }) => ({
+            cardId: toPublicCardId(cardId),
+            secondCardId: toPublicCardId(secondCardId),
+          })),
+        })
+      : cardActionHash(singleConversionLabel ? {
+          ...hashInput,
+          cardId: internalCardId && toPublicCardId(internalCardId),
+          secondCardId: internalSecondCardId && toPublicCardId(internalSecondCardId),
+        } : hashInput);
 
     const economyUserId = user.ssoSub || user.userId;
     const drawBalance = input.action === 'draw'
@@ -1007,7 +1060,7 @@ export class PunchCardsService {
           where: { teamId: user.teamId, receiptKey },
         });
         if (receipt) {
-          if (receipt.hash !== reqHash && (!conversionLabel || receipt.hash !== cardActionHash(hashInput))) {
+          if (receipt.hash !== reqHash && (!singleConversionLabel || receipt.hash !== cardActionHash(hashInput))) {
             throw new ConflictException('同一操作编号不能用于不同请求');
           }
           return { receipt };
@@ -1041,22 +1094,7 @@ export class PunchCardsService {
 
         let engineRes;
         try {
-          engineRes = applyGameAction(
-            state,
-            user.userId,
-            {
-              action: input.action,
-              count: input.count,
-              cardId: internalCardId,
-              secondCardId: internalSecondCardId,
-              boost: input.boost,
-              boostTier: input.boostTier,
-              targetId: resolvedTargetId,
-              secondTargetId: resolvedSecondTargetId,
-              copyCardId: internalCopyCardId,
-            },
-            context,
-          );
+          engineRes = applyGameAction(state, user.userId, engineAction, context);
         } catch (err) {
           throw new BadRequestException(err instanceof Error ? err.message : '卡牌操作失败');
         }
@@ -1071,8 +1109,8 @@ export class PunchCardsService {
               reason: conversionLabel ? 'card_conversion' : 'card_draw',
               title: conversionLabel
                 ? `卡牌工坊${conversionLabel}（${conversionBoostTier}档加成）`
-                : `卡牌工坊${input.count === 10 ? '十连抽' : '单抽'}（付费 ${engineRes.paidDraws} 抽）`,
-              idempotencyKey: `punch:card-${conversionLabel ? 'conversion' : 'draw'}:${user.teamId}:${receiptKey}`,
+                : `卡牌工坊${single?.count === 10 ? '十连抽' : '单抽'}（付费 ${engineRes.paidDraws} 抽）`,
+              idempotencyKey: `punch:card-${ledgerAction}:${user.teamId}:${receiptKey}`,
               appId: 'lec-punch-cards',
             },
             now,
@@ -1187,6 +1225,20 @@ export class PunchCardsService {
                 },
               }
             : {}),
+          ...(engineRes.batchConversion ? {
+            batchConversion: {
+              ...engineRes.batchConversion,
+              groups: engineRes.batchConversion.groups.map(({
+                success, successRate, gainedCardId, consumedCardIds, retainedCardId,
+              }) => ({
+                success,
+                successRate,
+                ...(gainedCardId ? { gainedCard: noticeCard(gainedCardId) } : {}),
+                consumedCards: consumedCardIds.map(noticeCard),
+                ...(retainedCardId ? { retainedCard: noticeCard(retainedCardId) } : {}),
+              })),
+            },
+          } : {}),
         };
 
         const at = new Date(context.now).toISOString();

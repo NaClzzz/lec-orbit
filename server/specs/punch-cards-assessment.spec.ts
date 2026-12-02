@@ -8,6 +8,7 @@ import {
   createGameState,
   getPlayerWeek,
   WEEKLY_MAX_PAID_DRAWS,
+  type GameAction,
   type GameContext,
 } from '../src/modules/punch/punch-card-engine.js';
 import {
@@ -148,6 +149,108 @@ describe('卡牌工坊背包融卡与拆卡（三档乐币加成）', () => {
       expect(split.conversion?.success).toBe(true);
     }
     expect(state.members.u1.inventory['sr-angel']).toBe(24);
+  });
+});
+
+describe('卡牌工坊批量融卡', () => {
+  const input = {
+    action: 'fuse-batch', rarity: 'N',
+    pairs: [
+      { cardId: 'n-shield', secondCardId: 'n-shield' },
+      { cardId: 'n-acceleration', secondCardId: 'n-shield' },
+      { cardId: 'n-acceleration', secondCardId: 'n-reduce' },
+    ],
+  } as const;
+  const pairs = [...input.pairs];
+
+  for (const [name, rolls, successes, inventory, retained] of [
+    ['全部成功', [0, 0, 0, 0, 0, 0], [true, true, true], [0, 0, 0], [undefined, undefined, undefined]],
+    ['全部失败', [99, 0, 99, 1, 99, 0], [false, false, false], [2, 1, 0], ['n-shield', 'n-shield', 'n-acceleration']],
+    ['有成功有失败', [74, 0, 75, 0, 1, 0], [true, false, true], [0, 1, 0], [undefined, 'n-acceleration', undefined]],
+  ] as const) {
+    it(`${name}时逐组结算，统一收取二档费用并保留抽卡进度`, () => {
+      const randomInts = [...rolls] as number[];
+      const context = makeCtx({ randomInt: () => randomInts.shift()! });
+      const state = createGameState();
+      const week = getPlayerWeek(state, 'u1', context.week);
+      Object.assign(week, { freeUsed: 1, bonusDraws: 2, paidDrawsUsed: 20 });
+      Object.assign(state.members.u1, {
+        inventory: { 'n-shield': 3, 'n-acceleration': 2, 'n-reduce': 1 }, pitySR: 12, pitySSR: 30,
+      });
+
+      const result = applyGameAction(state, 'u1', { ...input, pairs, boostTier: 2 }, context);
+      const successCount = successes.filter(Boolean).length;
+      const member = state.members.u1;
+      const gained = CARD_CATALOG.find((card) => card.rarity === 'R')!.id;
+      expect(randomInts).toHaveLength(0);
+      expect(result.spentCoins).toBe(36);
+      expect(result.gainedCardIds).toEqual(Array(successCount).fill(gained));
+      expect(result.batchConversion).toMatchObject({ rarity: 'N', outputRarity: 'R', successCount, failCount: 3 - successCount });
+      expect(result.batchConversion!.groups).toEqual(pairs.map((pair, i) => {
+        const materials: string[] = [pair.cardId, pair.secondCardId];
+        const retainedCardId = retained[i];
+        if (retainedCardId) materials.splice(materials.indexOf(retainedCardId), 1);
+        return {
+          success: successes[i], successRate: 75, consumedCardIds: materials,
+          ...(successes[i] ? { gainedCardId: gained } : { retainedCardId }),
+        };
+      }));
+      expect(['n-shield', 'n-acceleration', 'n-reduce'].map((id) => member.inventory[id])).toEqual([...inventory]);
+      expect(member.inventory[gained] ?? 0).toBe(successCount);
+      expect(member.discovered).toEqual(successCount ? [gained] : []);
+      expect(member.weeks[context.week]).toMatchObject({ freeUsed: 1, bonusDraws: 2, paidDrawsUsed: 20 });
+      expect([member.pitySR, member.pitySSR]).toEqual([12, 30]);
+    });
+  }
+
+  it('同名材料可以组成 10 组，免费失败逐组返还一张', () => {
+    const context = makeCtx({ random: () => 0.99 });
+    const state = createGameState();
+    getPlayerWeek(state, 'u1', context.week);
+    state.members.u1.inventory = { 'n-shield': 20 };
+    const result = applyGameAction(state, 'u1', { ...input, pairs: Array(10).fill(pairs[0]) }, context);
+    expect(result.spentCoins).toBe(0);
+    expect(result.batchConversion?.failCount).toBe(10);
+    expect(state.members.u1.inventory).toEqual({ 'n-shield': 10 });
+  });
+
+  it('材料不足时在判定前拒绝，失败返还的牌不能补足后续组', () => {
+    const context = makeCtx({ randomInt: () => { throw new Error('不应开始判定'); } });
+    const state = createGameState();
+    getPlayerWeek(state, 'u1', context.week);
+    state.members.u1.inventory = { 'n-shield': 3 };
+    for (const quantity of [3, 1]) {
+      state.members.u1.inventory['n-shield'] = quantity;
+      const before = structuredClone(state);
+      expect(() => applyGameAction(state, 'u1', { ...input, pairs: [pairs[0], pairs[0]] }, context))
+        .toThrow('没有这张卡片');
+      expect(state).toEqual(before);
+    }
+  });
+
+  it('拒绝跨组品质不符、SSR、越界组数和兵粮寸断，完整保留状态', () => {
+    const context = makeCtx();
+    const state = createGameState();
+    const week = getPlayerWeek(state, 'u1', context.week);
+    state.members.u1.inventory = { 'n-shield': 24, 'r-add': 2, 'ssr-harvest': 2 };
+    const rPair = { cardId: 'r-add', secondCardId: 'r-add' };
+    const ssrPair = { cardId: 'ssr-harvest', secondCardId: 'ssr-harvest' };
+    const invalid: [GameAction, string][] = [
+      [{ ...input, pairs: [pairs[0], rPair] }, '同品质'],
+      [{ ...input, rarity: 'R', pairs: [pairs[0]] }, '同品质'],
+      [{ ...input, rarity: 'SSR', pairs: [ssrPair] }, '不能融卡'],
+      [{ ...input, pairs: [] }, '1 至 10 组'],
+      [{ ...input, pairs: Array(11).fill(pairs[0]) }, '1 至 10 组'],
+    ];
+    const before = structuredClone(state);
+    for (const [action, message] of invalid) {
+      expect(() => applyGameAction(state, 'u1', action, context)).toThrow(message);
+      expect(state).toEqual(before);
+    }
+    week.starvedUntil = context.now + 1000;
+    const locked = structuredClone(state);
+    expect(() => applyGameAction(state, 'u1', { ...input, pairs: [pairs[0]] }, context)).toThrow('兵粮寸断');
+    expect(state).toEqual(locked);
   });
 });
 
