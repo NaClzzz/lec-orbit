@@ -396,6 +396,34 @@ describe('createFloatingDragController 渲染层行为回归', () => {
     expect(h.getWindowListenersActive()).toBe(0);
   });
 
+  it('快拖误判回归：无中间 move 直接 up 越过阈值，或末次 move 未越过阈值而 up 越过阈值，均按拖拽提交且不触发 toggle', () => {
+    // 1. down(x=100) -> up(x=140)，无任何中间 pointermove
+    const h1 = createHarness();
+    const t1 = createFakeTarget();
+    h1.controller.onPointerDown(makePointerEvent({ screenX: 100, screenY: 200, currentTarget: t1 }));
+    h1.controller.onPointerUp(makePointerEvent({ screenX: 140, screenY: 200, buttons: 0, currentTarget: t1 }), true);
+    expect(h1.events).toEqual(['start:100,200', 'dragEnd', 'end:true:140,200']);
+    expect(t1.captured.size).toBe(0);
+    expect(h1.getWindowListenersActive()).toBe(0);
+
+    // 2. down(x=100) -> move(x=103 未达 6px) -> up(x=112 越过 6px)
+    const h2 = createHarness();
+    const t2 = createFakeTarget();
+    h2.controller.onPointerDown(makePointerEvent({ screenX: 100, screenY: 200, currentTarget: t2 }));
+    h2.controller.onPointerMove(makePointerEvent({ screenX: 103, screenY: 200, currentTarget: t2 }));
+    h2.controller.onPointerUp(makePointerEvent({ screenX: 112, screenY: 200, buttons: 0, currentTarget: t2 }), true);
+    expect(h2.events).toEqual(['start:100,200', 'dragEnd', 'end:true:112,200']);
+    expect(t2.captured.size).toBe(0);
+    expect(h2.getWindowListenersActive()).toBe(0);
+
+    // 3. 对照：取消事件（pointercancel）即便坐标跨过阈值也不升格为拖拽提交
+    const h3 = createHarness();
+    const t3 = createFakeTarget();
+    h3.controller.onPointerDown(makePointerEvent({ screenX: 100, screenY: 200, currentTarget: t3 }));
+    h3.controller.onPointerInterrupted(makePointerEvent({ screenX: 140, screenY: 200, currentTarget: t3 }));
+    expect(h3.events).toEqual(['start:100,200', 'end:false']);
+  });
+
   it('拖拽被 pointercancel / 鼠标松键回移 / 窗口 blur 中断时取消待执行移动并就地收口，不误展开也不跳坐标', () => {
     // 1. pointercancel 中断
     const h1 = createHarness();

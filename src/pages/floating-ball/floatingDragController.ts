@@ -105,7 +105,14 @@ export function createFloatingDragController(
     if (!drag) return;
     if (options.pointerId !== undefined && drag.pointerId !== options.pointerId) return;
 
-    const wasDrag = drag.moved;
+    const crossedOnRelease =
+      !drag.moved &&
+      options.releasePoint !== undefined &&
+      Math.hypot(
+        options.releasePoint.x - drag.startX,
+        options.releasePoint.y - drag.startY,
+      ) >= deps.thresholdPx;
+    const wasDrag = drag.moved || crossedOnRelease;
     const capturedPointerId = drag.pointerId;
     const target = drag.target;
     activeDrag = null;
