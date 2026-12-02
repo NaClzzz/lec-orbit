@@ -678,7 +678,7 @@ export function extractAngelDevilEventFromReceipt(receipt: {
     }
   }
 
-  if (affected.size < (isAngel ? 3 : 2)) return null;
+  if (affected.size === 0) return null;
   return { receiptKey, kind: isAngel ? 'angel' : 'devil', atMs, affectedCount: affected.size };
 }
 
@@ -1306,10 +1306,13 @@ export function evaluateTeamTitles(
       seenAngelDevilKeys.add(event.receiptKey);
       (event.kind === 'angel' ? angelEvents : devilEvents).push(event);
     }
-    const angelBatchKeys = angelEvents
+    // 仅在单卡称号批次中按人数门槛筛选（天使 ≥3 人、魔鬼 ≥2 名队友）；薛定谔的圣洁仅要求双卡均真实生效（affectedCount > 0）
+    const qualifiedAngelEvents = angelEvents.filter((event) => event.affectedCount >= 3);
+    const qualifiedDevilEvents = devilEvents.filter((event) => event.affectedCount >= 2);
+    const angelBatchKeys = qualifiedAngelEvents
       .filter((_, i) => (i + 1) % 3 === 0)
       .map((event) => `angel:batch:${event.receiptKey}`);
-    const devilBatchKeys = devilEvents
+    const devilBatchKeys = qualifiedDevilEvents
       .filter((_, i) => (i + 1) % 2 === 0)
       .map((event) => `devil:batch:${event.receiptKey}`);
     const schrodingerPairKeys: string[] = [];
@@ -1500,11 +1503,15 @@ export function evaluateTeamTitles(
       },
       devil: {
         unlocked: devilUnlocked,
-        progressText: devilUnlocked ? '已解锁（长期保留）' : `已有效发动万箭穿心 ${devilEvents.length}/2 次`,
+        progressText: devilUnlocked
+          ? '已解锁（长期保留）'
+          : `已有效发动万箭穿心 ${qualifiedDevilEvents.length}/2 次`,
       },
       angel: {
         unlocked: angelUnlocked,
-        progressText: angelUnlocked ? '已解锁（长期保留）' : `已有效发动天使卡 ${angelEvents.length}/3 次`,
+        progressText: angelUnlocked
+          ? '已解锁（长期保留）'
+          : `已有效发动天使卡 ${qualifiedAngelEvents.length}/3 次`,
       },
       'most-honest': {
         unlocked: mostHonestUnlocked,
