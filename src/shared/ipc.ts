@@ -4,6 +4,7 @@ import type {
   MiniAppBounds,
   MiniAppBuiltinItem,
   MiniAppDisplayMode,
+  MiniAppInstallProgress,
   MiniAppLaunchDevUrlInput,
   MiniAppLaunchInput,
   MiniAppLaunchLocalDirInput,
@@ -517,6 +518,7 @@ export interface OrbitBridge {
     setAppPref: (appId: string, patch: Partial<Omit<MiniAppUserPref, 'appId'>>) => Promise<MiniAppUserPref>;
     listAppPrefs: () => Promise<MiniAppUserPref[]>;
     onRuntimeChanged: (listener: (snapshot: MiniAppRuntimeSnapshot) => void) => () => void;
+    onInstallProgress: (listener: (progress: MiniAppInstallProgress) => void) => () => void;
     onToastRequested: (listener: (payload: { appId: string; appName: string; message: string; tone?: 'info' | 'success' | 'warning' | 'error' }) => void) => () => void;
     dispatchRealtimeEvent: (payload: { appId: string; roomId?: string | null; event: string; payload?: unknown; ts?: number }) => Promise<void>;
   };

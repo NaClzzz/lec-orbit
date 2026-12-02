@@ -218,6 +218,19 @@ export interface InstalledMiniAppRecord {
   lastOpenedAt: number;
 }
 
+export interface MiniAppInstallProgress {
+  appId: string;
+  version: string;
+  stage: 'downloading' | 'verifying' | 'extracting' | 'done' | 'error';
+  percent: number | null;
+  receivedBytes?: number;
+  totalBytes?: number;
+  speedBytesPerSec?: number;
+  extractedFiles?: number;
+  totalFiles?: number;
+  message?: string;
+}
+
 export interface MiniAppBuiltinItem {
   appId: string;
   manifest: OrbitAppManifest;

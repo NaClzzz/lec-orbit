@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type {
   MiniAppBounds,
   MiniAppDisplayMode,
+  MiniAppInstallProgress,
   MiniAppLaunchDevUrlInput,
   MiniAppLaunchInput,
   MiniAppLaunchLocalDirInput,
@@ -235,6 +236,12 @@ const bridge: OrbitBridge = {
         listener(snapshot);
       ipcRenderer.on('orbit:hub:runtimeChanged', wrapped);
       return () => ipcRenderer.removeListener('orbit:hub:runtimeChanged', wrapped);
+    },
+    onInstallProgress: (listener) => {
+      const wrapped = (_event: Electron.IpcRendererEvent, progress: MiniAppInstallProgress) =>
+        listener(progress);
+      ipcRenderer.on('orbit:hub:installProgress', wrapped);
+      return () => ipcRenderer.removeListener('orbit:hub:installProgress', wrapped);
     },
     onToastRequested: (listener) => {
       const wrapped = (

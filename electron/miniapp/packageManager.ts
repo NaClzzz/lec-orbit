@@ -4,19 +4,33 @@
  * - 本地开发目录 Manifest 解析与 ZIP 上传包预检
  * - 线上包（RustFS 或 GitHub Releases）下载、SHA256 完整性校验、原子解压与磁盘 LRU/缓存清理
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import {
   MINIAPP_MAX_BUNDLE_BYTES,
   OrbitAppManifestSchema,
   type InstalledMiniAppRecord,
   type MiniAppBuiltinItem,
+  type MiniAppInstallProgress,
   type OrbitAppManifest,
 } from '../../src/shared/miniapp';
 import type { LocalDB } from '../storage/localDb';
-import { extractZipBundleSafely, inspectZipBundle } from './zipExtractor';
+import { extractZipFileSafelyAsync, inspectZipBundle, type ExtractZipResult } from './zipExtractor';
 
 const GITHUB_MAX_BUNDLE_BYTES = 500 * 1024 * 1024; // GitHub Releases 大包兜底上限 500MB
+
+interface RemoteInstallParams {
+  appId: string;
+  version: string;
+  bundleUrl: string;
+  bundleSha256?: string;
+}
+
+type InstallProgressUpdate = Omit<MiniAppInstallProgress, 'appId' | 'version'>;
 
 function isGitHubDownloadUrl(rawUrl: string): boolean {
   try {
@@ -51,6 +65,7 @@ function getDirSizeBytes(dirPath: string): number {
 
 export class MiniAppPackageManager {
   private readonly appsRootDir: string;
+  private readonly pendingInstalls = new Map<string, Promise<InstalledMiniAppRecord>>();
 
   constructor(
     userDataDir: string,
@@ -160,17 +175,45 @@ export class MiniAppPackageManager {
   /**
    * 确保线上指定版本已下载并解压到本地磁盘（命中同版本 + 同 SHA256 则零流量复用）。
    */
-  async ensureRemoteInstalled(params: {
-    appId: string;
-    version: string;
-    bundleUrl: string;
-    bundleSha256: string;
-  }): Promise<InstalledMiniAppRecord> {
+  async ensureRemoteInstalled(
+    params: RemoteInstallParams,
+    onProgress?: (progress: MiniAppInstallProgress) => void,
+  ): Promise<InstalledMiniAppRecord> {
+    const { appId, version } = params;
+    const reportProgress = onProgress && ((progress: InstallProgressUpdate) =>
+      onProgress({ appId, version, ...progress }));
+    // 同一应用的安装会替换旧版本目录，必须按顺序执行。
+    const previous = this.pendingInstalls.get(appId);
+    const pending = Promise.resolve(previous).catch(() => undefined).then(() =>
+      this.installRemote(params, reportProgress),
+    );
+    this.pendingInstalls.set(appId, pending);
+    try {
+      const record = await pending;
+      reportProgress?.({ stage: 'done', percent: 100 });
+      return record;
+    } catch (error) {
+      reportProgress?.({
+        stage: 'error',
+        percent: null,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    } finally {
+      if (this.pendingInstalls.get(appId) === pending) this.pendingInstalls.delete(appId);
+    }
+  }
+
+  private async installRemote(
+    params: RemoteInstallParams,
+    onProgress?: (progress: InstallProgressUpdate) => void,
+  ): Promise<InstalledMiniAppRecord> {
+    const expectedSha256 = params.bundleSha256?.toLowerCase();
     const existing = this.getInstalled(params.appId);
     if (
       existing &&
       existing.version === params.version &&
-      (!params.bundleSha256 || existing.sha256 === params.bundleSha256.toLowerCase())
+      (!expectedSha256 || existing.sha256 === expectedSha256)
     ) {
       this.localDb.touchInstalledApp(params.appId);
       return existing;
@@ -178,48 +221,43 @@ export class MiniAppPackageManager {
 
     const isGithub = isGitHubDownloadUrl(params.bundleUrl);
     const maxBytes = isGithub ? GITHUB_MAX_BUNDLE_BYTES : MINIAPP_MAX_BUNDLE_BYTES;
+    const safeVersionDir = params.version.replace(/[^a-zA-Z0-9._-]|^\.+$/g, '_');
+    const appBaseDir = path.join(this.appsRootDir, params.appId);
+    const installDir = path.join(appBaseDir, safeVersionDir);
+    const tempZipPath = `${installDir}.download.tmp`;
 
-    // 构建包由公开对象存储或 GitHub Releases 分发，下载请求不携带 Orbit 凭据。
-    const resp = await fetch(params.bundleUrl, {
-      method: 'GET',
-      headers: { Accept: 'application/octet-stream, application/zip, */*' },
-      credentials: 'omit',
-      redirect: 'follow',
-    });
-    if (!resp.ok) {
-      throw new Error(`下载构建包失败（HTTP ${resp.status}）`);
+    let extracted: ExtractZipResult;
+    try {
+      await fs.promises.mkdir(appBaseDir, { recursive: true });
+      const actualSha256 = await this.downloadBundle(params.bundleUrl, tempZipPath, maxBytes, onProgress);
+      onProgress?.({ stage: 'verifying', percent: null });
+      if (expectedSha256 && expectedSha256 !== actualSha256) {
+        throw new Error('构建包 SHA256 校验不匹配，已拒绝加载');
+      }
+
+      extracted = await extractZipFileSafelyAsync(tempZipPath, installDir, {
+        preverifiedSha256: actualSha256,
+        maxCompressedBytes: maxBytes,
+        maxUncompressedBytes: isGithub ? 800 * 1024 * 1024 : undefined,
+        onProgress: onProgress && (({ extractedFiles, totalFiles, percent }) =>
+          onProgress({ stage: 'extracting', extractedFiles, totalFiles, percent })),
+      });
+    } finally {
+      await fs.promises.rm(tempZipPath, { force: true });
     }
-
-    const contentLength = Number(resp.headers.get('content-length') || 0);
-    if (contentLength > maxBytes) {
-      throw new Error(`远程构建包超出允许体积上限 (${Math.round(maxBytes / 1024 / 1024)} MB)`);
-    }
-
-    const arrayBuf = await resp.arrayBuffer();
-    const zipBuffer = Buffer.from(arrayBuf);
-    const safeVersionDir = params.version.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const installDir = path.join(this.appsRootDir, params.appId, safeVersionDir);
-
-    const extracted = extractZipBundleSafely(zipBuffer, installDir, {
-      expectedSha256: params.bundleSha256 || undefined,
-      maxCompressedBytes: maxBytes,
-      maxUncompressedBytes: isGithub ? 800 * 1024 * 1024 : undefined,
-    });
 
     if (extracted.manifest.id !== params.appId) {
-      fs.rmSync(installDir, { recursive: true, force: true });
+      await fs.promises.rm(installDir, { recursive: true, force: true });
       throw new Error(
         `构建包内 manifest.id (${extracted.manifest.id}) 与目标应用 (${params.appId}) 不一致`,
       );
     }
 
     // 清理同应用旧版本目录，释放磁盘空间
-    const appBaseDir = path.join(this.appsRootDir, params.appId);
     try {
-      for (const item of fs.readdirSync(appBaseDir)) {
-        const p = path.join(appBaseDir, item);
-        if (path.resolve(p) !== path.resolve(installDir)) {
-          fs.rmSync(p, { recursive: true, force: true });
+      for (const item of await fs.promises.readdir(appBaseDir)) {
+        if (item !== safeVersionDir) {
+          await fs.promises.rm(path.join(appBaseDir, item), { recursive: true, force: true });
         }
       }
     } catch {
@@ -239,6 +277,76 @@ export class MiniAppPackageManager {
     };
     this.localDb.upsertInstalledApp(record);
     return record;
+  }
+
+  private async downloadBundle(
+    bundleUrl: string,
+    tempZipPath: string,
+    maxBytes: number,
+    onProgress?: (progress: InstallProgressUpdate) => void,
+  ): Promise<string> {
+    const controller = new AbortController();
+    const sizeLimitError = () => new Error(`远程构建包超出允许体积上限 (${Math.round(maxBytes / 1024 / 1024)} MB)`);
+    try {
+      // 构建包由公开对象存储或 GitHub Releases 分发，下载请求不携带 Orbit 凭据。
+      const resp = await fetch(bundleUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/octet-stream, application/zip, */*' },
+        credentials: 'omit',
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+      if (!resp.ok || !resp.body) throw new Error(`下载构建包失败（HTTP ${resp.status}）`);
+
+      const encoding = resp.headers.get('content-encoding');
+      const contentLength = Number(resp.headers.get('content-length'));
+      if (contentLength > maxBytes) throw sizeLimitError();
+      const totalBytes = (!encoding || encoding === 'identity') &&
+        Number.isSafeInteger(contentLength) && contentLength > 0 ? contentLength : undefined;
+
+      const hash = crypto.createHash('sha256');
+      const start = performance.now();
+      let receivedBytes = 0;
+      let lastProgressAt = -Infinity;
+      const reportProgress = (complete = false) => {
+        if (!onProgress) return;
+        const now = performance.now();
+        if (!complete && now - lastProgressAt < 150) return;
+        lastProgressAt = now;
+        onProgress({
+          stage: 'downloading',
+          receivedBytes,
+          totalBytes,
+          speedBytesPerSec: Math.round(receivedBytes * 1000 / Math.max(1, now - start)),
+          percent: totalBytes ? Math.min(100, Math.floor(receivedBytes * 100 / totalBytes)) : null,
+        });
+      };
+
+      reportProgress();
+      const countBytes = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          receivedBytes += chunk.length;
+          if (receivedBytes > maxBytes) {
+            callback(sizeLimitError());
+            return;
+          }
+          hash.update(chunk);
+          try {
+            reportProgress();
+          } catch (error) {
+            callback(error as Error);
+            return;
+          }
+          callback(null, chunk);
+        },
+      });
+      const source = Readable.fromWeb(resp.body as NodeReadableStream<Uint8Array>);
+      await pipeline(source, countBytes, fs.createWriteStream(tempZipPath));
+      reportProgress(true);
+      return hash.digest('hex');
+    } finally {
+      controller.abort();
+    }
   }
 
   uninstall(appId: string): void {

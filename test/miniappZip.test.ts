@@ -2,7 +2,6 @@ import { describe, expect, spyOn, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import { MiniAppPackageManager } from '../electron/miniapp/packageManager';
 import {
   extractZipBundleSafely,
@@ -10,65 +9,8 @@ import {
   sha256Hex,
 } from '../electron/miniapp/zipExtractor';
 import { LocalDB } from '../electron/storage/localDb';
-
-/** 生成用于单测的标准 ZIP Buffer（支持 STORED 0 与 DEFLATE 8）。 */
-function buildTestZip(
-  files: Array<{ name: string; content: string | Buffer; deflate?: boolean }>,
-): Buffer {
-  const localChunks: Buffer[] = [];
-  const cdChunks: Buffer[] = [];
-  let offset = 0;
-
-  for (const f of files) {
-    const nameBuf = Buffer.from(f.name, 'utf8');
-    const raw = Buffer.isBuffer(f.content) ? f.content : Buffer.from(f.content, 'utf8');
-    const method = f.deflate ? 8 : 0;
-    const comp = f.deflate ? zlib.deflateRawSync(raw) : raw;
-
-    const lh = Buffer.alloc(30);
-    lh.writeUInt32LE(0x04034b50, 0);
-    lh.writeUInt16LE(20, 4);
-    lh.writeUInt16LE(method, 8);
-    lh.writeUInt32LE(comp.length, 18);
-    lh.writeUInt32LE(raw.length, 22);
-    lh.writeUInt16LE(nameBuf.length, 26);
-
-    localChunks.push(lh, nameBuf, comp);
-
-    const cd = Buffer.alloc(46);
-    cd.writeUInt32LE(0x02014b50, 0);
-    cd.writeUInt16LE(20, 4);
-    cd.writeUInt16LE(20, 6);
-    cd.writeUInt16LE(method, 10);
-    cd.writeUInt32LE(comp.length, 20);
-    cd.writeUInt32LE(raw.length, 24);
-    cd.writeUInt16LE(nameBuf.length, 28);
-    cd.writeUInt32LE(offset, 42);
-
-    cdChunks.push(cd, nameBuf);
-    offset += lh.length + nameBuf.length + comp.length;
-  }
-
-  const cdBuf = Buffer.concat(cdChunks);
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(files.length, 8);
-  eocd.writeUInt16LE(files.length, 10);
-  eocd.writeUInt32LE(cdBuf.length, 12);
-  eocd.writeUInt32LE(offset, 16);
-
-  return Buffer.concat([...localChunks, cdBuf, eocd]);
-}
-
-const VALID_MANIFEST = JSON.stringify({
-  schemaVersion: 1,
-  id: 'demo-game',
-  name: '测试小游戏',
-  version: '1.0.0',
-  type: 'minigame',
-  engine: 'unity',
-  entry: 'index.html',
-});
+import type { MiniAppInstallProgress } from '../src/shared/miniapp';
+import { buildTestZip, VALID_MANIFEST } from './helpers/miniappZip';
 
 describe('miniapp zipExtractor & LocalDB v2', () => {
   test('公开 RustFS 构建包以无凭据请求下载并校验 SHA256', async () => {
@@ -94,10 +36,31 @@ describe('miniapp zipExtractor & LocalDB v2', () => {
         bundleSha256: sha256Hex(zip),
         authToken: 'test-orbit-api-token',
       };
-      const record = await manager.ensureRemoteInstalled(request);
+      const progress: MiniAppInstallProgress[] = [];
+      const record = await manager.ensureRemoteInstalled(request, (event) => progress.push(event));
       expect(download).toHaveBeenCalledTimes(1);
       expect(record.sha256).toBe(request.bundleSha256);
       expect(fs.readFileSync(path.join(record.installDir, 'index.html'), 'utf8')).toBe('<h1>ok</h1>');
+      expect(progress[0]).toMatchObject({ stage: 'downloading', receivedBytes: 0, totalBytes: zip.length, percent: 0 });
+      expect(progress.filter((event) => event.stage === 'downloading').at(-1)).toMatchObject({
+        receivedBytes: zip.length,
+        percent: 100,
+      });
+      expect(progress.map((event) => event.stage)).toContain('verifying');
+      expect(progress.filter((event) => event.stage === 'extracting').at(-1)).toMatchObject({
+        extractedFiles: 2,
+        percent: 100,
+      });
+      expect(progress.at(-1)?.stage).toBe('done');
+      expect(fs.readdirSync(path.join(dir, 'mini-apps'))).toEqual(['demo-game']);
+
+      const failureProgress: MiniAppInstallProgress[] = [];
+      await expect(manager.ensureRemoteInstalled(
+        { ...request, bundleSha256: '0'.repeat(64) },
+        (event) => failureProgress.push(event),
+      )).rejects.toThrow(/SHA256/);
+      expect(failureProgress.at(-1)?.stage).toBe('error');
+      expect(fs.readdirSync(path.join(dir, 'mini-apps'))).toEqual(['demo-game']);
     } finally {
       download.mockRestore();
       db.close();

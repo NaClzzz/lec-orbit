@@ -49,6 +49,7 @@ import {
   type MiniAppCatalogItem,
   type MiniAppDisplayMode,
   type MiniAppEngine,
+  type MiniAppInstallProgress,
   type OrbitAppManifest,
   type RunningMiniAppState,
 } from '@shared/miniapp';
@@ -252,6 +253,47 @@ function MiniAppWorkspaceHost({ app }: { app: RunningMiniAppState }): JSX.Elemen
   );
 }
 
+function InstallProgress({ progress }: { progress: MiniAppInstallProgress }): JSX.Element | null {
+  const percent = progress.percent ?? undefined;
+  const percentLabel = percent === undefined ? '' : ` ${percent}%`;
+  let label: string;
+  switch (progress.stage) {
+    case 'downloading': {
+      const received = formatBytesCompact(progress.receivedBytes ?? 0);
+      const total = progress.totalBytes === undefined ? '' : formatBytesCompact(progress.totalBytes);
+      const unit = total.slice(total.lastIndexOf(' '));
+      const bytes = total && received.endsWith(unit) ? received.slice(0, -unit.length) : received;
+      const speed = progress.speedBytesPerSec === undefined
+        ? ''
+        : ` · ${formatBytesCompact(progress.speedBytesPerSec)}/s`;
+      label = `下载中${percentLabel} · ${bytes}${total ? ` / ${total}` : ''}${speed}`;
+      break;
+    }
+    case 'verifying':
+      label = '校验文件完整性...';
+      break;
+    case 'extracting': {
+      const fileCount = progress.extractedFiles !== undefined && progress.totalFiles !== undefined
+        ? ` (${progress.extractedFiles}/${progress.totalFiles})`
+        : '';
+      label = `解压安装中${percentLabel}${fileCount}`;
+      break;
+    }
+    case 'done':
+      label = '安装完成，正在启动…';
+      break;
+    case 'error':
+      return null;
+  }
+
+  return (
+    <div className={styles.installProgress}>
+      <progress aria-label="安装进度" aria-valuetext={label} value={percent} max={100} />
+      <span>{label}</span>
+    </div>
+  );
+}
+
 export function HubPage(): JSX.Element {
   const auth = useOrbitStore((s) => s.auth);
   const hubRuntime = useOrbitStore((s) => s.hubRuntime);
@@ -271,6 +313,9 @@ export function HubPage(): JSX.Element {
   const [engineFilter, setEngineFilter] = useState<EngineFilter>('all');
   const [query, setQuery] = useState('');
   const [launchingId, setLaunchingId] = useState<string | null>(null);
+  const [installProgressByAppId, setInstallProgressByAppId] =
+    useState<Record<string, MiniAppInstallProgress>>({});
+  const launchingApps = useRef(new Set<string>());
 
   // 本地调试弹窗状态
   const [devOpen, setDevOpen] = useState(false);
@@ -343,6 +388,12 @@ export function HubPage(): JSX.Element {
     }, 15_000);
     return () => window.clearInterval(timer);
   }, [refreshHubData, refreshHubPresence]);
+
+  useEffect(() => getOrbitClient().hub.onInstallProgress?.((progress) => {
+    if (launchingApps.current.has(progress.appId)) {
+      setInstallProgressByAppId((current) => ({ ...current, [progress.appId]: progress }));
+    }
+  }), []);
 
   // 右侧排行榜常驻展示，随排序维度或登录状态自动刷新
   useEffect(() => {
@@ -473,6 +524,8 @@ export function HubPage(): JSX.Element {
   }
 
   const handleLaunchCard = async (card: UnifiedHubCard, explicitMode?: MiniAppDisplayMode) => {
+    if (launchingApps.current.has(card.appId)) return;
+    launchingApps.current.add(card.appId);
     setLaunchingId(card.appId);
     try {
       const targetVer = card.catalogItem ? getCardVersion(card.catalogItem, tab) : undefined;
@@ -507,7 +560,14 @@ export function HubPage(): JSX.Element {
         description: err instanceof Error ? err.message : '请检查网络或构建包完整性',
       });
     } finally {
-      setLaunchingId(null);
+      launchingApps.current.delete(card.appId);
+      setLaunchingId((current) => current === card.appId ? null : current);
+      setInstallProgressByAppId((current) => {
+        if (!Object.hasOwn(current, card.appId)) return current;
+        const next = { ...current };
+        delete next[card.appId];
+        return next;
+      });
     }
   };
 
@@ -915,6 +975,8 @@ export function HubPage(): JSX.Element {
             const opensPendingBuild = pendingVersion && launchVersion?.id === pendingVersion.id;
             const canOpen = !auth.isAdmin || isReviewTab || isMyWork || !opensPendingBuild;
             const running = hubRuntime.apps.find((a) => a.appId === card.appId);
+            const isLaunching = launchingId === card.appId;
+            const installProgress = installProgressByAppId[card.appId];
             return (
               <article key={card.appId} className={styles.card}>
                 <div className={styles.cardTop}>
@@ -1049,7 +1111,7 @@ export function HubPage(): JSX.Element {
                     variant="filled"
                     size="small"
                     icon={<Play size={13} />}
-                    loading={launchingId === card.appId}
+                    loading={isLaunching}
                     onClick={() => void handleLaunchCard(card)}
                   >
                     {running ? '聚焦运行' : '打开'}
@@ -1060,7 +1122,7 @@ export function HubPage(): JSX.Element {
                       variant="glass"
                       size="small"
                       icon={<PanelRight size={13} />}
-                      disabled={launchingId === card.appId}
+                      disabled={isLaunching}
                       onClick={() => void handleLaunchCard(card, 'sidepanel')}
                     >
                       右侧栏
@@ -1072,13 +1134,15 @@ export function HubPage(): JSX.Element {
                       variant="glass"
                       size="small"
                       icon={<ExternalLink size={13} />}
-                      disabled={launchingId === card.appId}
+                      disabled={isLaunching}
                       onClick={() => void handleLaunchCard(card, 'standalone')}
                     >
                       独立窗
                     </Button>
                   )}
                 </div>}
+
+                {isLaunching && installProgress && <InstallProgress progress={installProgress} />}
 
                 {canManageWork && (
                   <div className={styles.reviewBar}>
