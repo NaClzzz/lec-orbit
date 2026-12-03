@@ -92,6 +92,28 @@ describe('bundle-lec-doc 离线产物完整性校验', () => {
     expect(fs.existsSync(targetDir)).toBe(false);
   });
 
+  test.each(['--allow-missing', '--skip-if-present --allow-missing'])(
+    '%s 在源码缺失时清空残缺产物并创建空占位目录',
+    (flags) => {
+      const root = createTempDir('orbit-bundle-allow-missing-');
+      const targetDir = path.join(root, 'target');
+      fs.mkdirSync(path.join(targetDir, 'assets'), { recursive: true });
+      fs.writeFileSync(path.join(targetDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+      fs.writeFileSync(path.join(targetDir, 'assets', 'index-abc123.js'), 'console.log(1);', 'utf8');
+
+      const result = runBundleLecDoc({
+        argv: flags.split(' '),
+        lecDocClientDir: path.join(root, 'missing-client'),
+        targetDir,
+      });
+
+      expect(result).toEqual({ status: 'placeholder', targetDir });
+      expect(fs.statSync(targetDir).isDirectory()).toBe(true);
+      expect(fs.readdirSync(targetDir)).toEqual([]);
+      expect(fs.existsSync(path.join(targetDir, 'index.html'))).toBe(false);
+    },
+  );
+
   test('--skip-if-present 在目标目录残缺时不会误跳过，而是从完整 dist 重新同步', () => {
     const root = createTempDir('orbit-bundle-skip-present-');
     const clientDir = path.join(root, 'client');

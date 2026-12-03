@@ -156,6 +156,8 @@ export function runBundleLecDoc(options = {}) {
 
   if (!fs.existsSync(lecDocClientDir)) {
     if (allowMissing) {
+      // 清除可能残留的坏入口和旧资源，避免运行时误判为可用的内置包。
+      fs.rmSync(targetDir, { recursive: true, force: true });
       fs.mkdirSync(targetDir, { recursive: true });
       console.warn(`[bundle:doc] 未检测到本地 LecDoc 仓库，已创建占位目录（运行时将自动回退远程模式）：${targetDir}`);
       return { status: 'placeholder', targetDir };

@@ -25,6 +25,15 @@ import {
 
 export type LocalDocHostMode = 'dev' | 'bundled' | 'remote';
 
+export interface LocalDocHostOptions {
+  upstreamUrl?: string;
+  distDir?: string;
+  /** 首次入口 HTML 等待线上配置的时间上限，单位毫秒。 */
+  initialConfigWaitTimeoutMs?: number;
+  /** 上游配置请求的总时限，单位毫秒。 */
+  upstreamConfigRequestTimeoutMs?: number;
+}
+
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -62,17 +71,22 @@ function isBackendProxyPath(urlPath: string): boolean {
   );
 }
 
-function resolveBundledDocDistDir(): string | null {
-  const candidates = [
-    process.env.ORBIT_DOC_DIST_DIR?.trim(),
-    process.resourcesPath ? path.join(process.resourcesPath, 'lec-doc-dist') : undefined,
-    path.resolve(__dirname, '../../resources/lec-doc-dist'),
-    path.resolve(__dirname, '../../../lec-doc/apps/lec-doc/dist'),
-  ].filter((p): p is string => Boolean(p));
+function resolveBundledDocDistDir(customDir?: string): string | null {
+  const trimmed = customDir?.trim();
+  const candidates = trimmed === undefined
+    ? [
+        process.env.ORBIT_DOC_DIST_DIR?.trim(),
+        process.resourcesPath ? path.join(process.resourcesPath, 'lec-doc-dist') : undefined,
+        path.resolve(__dirname, '../../resources/lec-doc-dist'),
+        path.resolve(__dirname, '../../../lec-doc/apps/lec-doc/dist'),
+      ]
+    : [];
+  if (trimmed) candidates.push(path.resolve(trimmed));
 
   for (const dir of candidates) {
+    if (!dir) continue;
     try {
-      if (fs.existsSync(path.join(dir, 'index.html'))) {
+      if (fs.statSync(path.join(dir, 'index.html'), { throwIfNoEntry: false })?.isFile()) {
         return dir;
       }
     } catch {
@@ -138,10 +152,13 @@ export class LocalDocHost {
   private distDir: string | null = null;
   private currentTheme: OrbitDocTheme = 'system';
   private upstreamPublicConfig: Partial<BundledDocPublicConfig> | null = null;
+  private cancelUpstreamConfigRequest: (() => void) | null = null;
+  private initialConfigReadyPromise: Promise<void> | null = null;
+  private finishInitialConfigWait: (() => void) | null = null;
   private readonly upstreamUrl: URL;
 
-  constructor() {
-    this.upstreamUrl = new URL(getOrbitEndpoints().docWebUrl);
+  constructor(private readonly options: LocalDocHostOptions = {}) {
+    this.upstreamUrl = new URL(options.upstreamUrl ?? getOrbitEndpoints().docWebUrl);
   }
 
   /** 同步 Orbit 当前主题偏好，供 bundled HTML 在客户端脚本执行前注入初始主题，消除随机端口冷开闪烁。 */
@@ -216,7 +233,7 @@ export class LocalDocHost {
     }
 
     if (!this.devUrl) {
-      this.distDir = resolveBundledDocDistDir();
+      this.distDir = resolveBundledDocDistDir(this.options.distDir);
       if (this.distDir) {
         this.mode = 'bundled';
       } else {
@@ -253,8 +270,19 @@ export class LocalDocHost {
     this.server = server;
     this.localOrigin = `http://127.0.0.1:${addr.port}`;
     if (this.mode === 'bundled') {
-      // 异步拉取线上 LecDoc 公开 window.CONFIG（如文件上传/导入上限），不阻塞启动，失败自动回退默认值
-      void this.refreshUpstreamPublicConfig();
+      this.upstreamPublicConfig = null;
+      // 所有入口 HTML 共用一次短等待。超时后先用默认值，原请求继续拉取配置供后续加载使用。
+      this.initialConfigReadyPromise = new Promise<void>((resolve) => {
+        const finish = () => {
+          clearTimeout(timer);
+          if (this.finishInitialConfigWait === finish) this.finishInitialConfigWait = null;
+          resolve();
+        };
+        const timer = setTimeout(finish, this.options.initialConfigWaitTimeoutMs ?? 800);
+        timer.unref?.();
+        this.finishInitialConfigWait = finish;
+        void this.refreshUpstreamPublicConfig().then(finish, finish);
+      });
     }
     console.info(
       `[orbit:doc-host] started in ${this.mode} mode at ${this.localOrigin} -> upstream ${this.upstreamUrl.origin}${this.distDir ? ` (dist: ${this.distDir})` : ''}`,
@@ -265,6 +293,19 @@ export class LocalDocHost {
   /** 后台非阻塞同步线上公开 window.CONFIG，避免桌面端与网页版文件大小上限等配置漂移。 */
   private refreshUpstreamPublicConfig(): Promise<void> {
     return new Promise((resolve) => {
+      let response: http.IncomingMessage | null = null;
+      let cancelled = false;
+      const finish = () => {
+        clearTimeout(timer);
+        if (this.cancelUpstreamConfigRequest === cancel) this.cancelUpstreamConfigRequest = null;
+        resolve();
+      };
+      const cancel = () => {
+        cancelled = true;
+        finish();
+        req.destroy();
+        response?.destroy();
+      };
       const isHttps = this.upstreamUrl.protocol === 'https:';
       const transport = isHttps ? https : http;
       const req = transport.request(
@@ -280,9 +321,9 @@ export class LocalDocHost {
           },
         },
         (res) => {
+          response = res;
           if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
-            res.resume();
-            resolve();
+            cancel();
             return;
           }
           let html = '';
@@ -297,24 +338,30 @@ export class LocalDocHost {
           });
           res.on('end', () => {
             const parsed = parseUpstreamWindowConfig(html);
-            if (parsed) {
+            if (parsed && !cancelled) {
               this.upstreamPublicConfig = parsed;
             }
-            resolve();
+            finish();
           });
-          res.on('error', () => resolve());
+          res.on('close', finish);
+          res.on('error', finish);
         },
       );
-      req.setTimeout(5_000, () => {
-        req.destroy();
-        resolve();
+      this.cancelUpstreamConfigRequest = cancel;
+      const timer = setTimeout(cancel, this.options.upstreamConfigRequestTimeoutMs ?? 5_000);
+      timer.unref?.();
+      req.once('close', () => {
+        // Bun 可能在响应体读取结束前关闭 ClientRequest，此时继续等待响应流。
+        if (!response) finish();
       });
-      req.on('error', () => resolve());
+      req.on('error', finish);
       req.end();
     });
   }
 
   stop(): void {
+    this.cancelUpstreamConfigRequest?.();
+    this.finishInitialConfigWait?.();
     if (this.server) {
       try {
         this.server.close();
@@ -387,9 +434,9 @@ export class LocalDocHost {
       return;
     }
 
-    // 3. 本地打包静态产物态：直接从 distDir 零延迟吐出文件（支持 SPA 路由回退 index.html）
+    // 3. 本地打包静态产物态：直接从 distDir 提供文件，SPA 路由回退到 index.html。
     if (this.mode === 'bundled' && this.distDir) {
-      this.serveStaticFile(req, res, reqUrl, this.distDir);
+      await this.serveStaticFile(req, res, reqUrl, this.distDir);
       return;
     }
 
@@ -509,12 +556,12 @@ export class LocalDocHost {
     req.resume();
   }
 
-  private serveStaticFile(
+  private async serveStaticFile(
     req: http.IncomingMessage,
     res: http.ServerResponse,
     reqUrl: string,
     distDir: string,
-  ): void {
+  ): Promise<void> {
     const pathname = decodeURIComponent(reqUrl.split('?')[0] || '/');
     const safeRel = pathname.replace(/^\/+/, '');
     const candidate = path.resolve(distDir, safeRel);
@@ -546,6 +593,8 @@ export class LocalDocHost {
     const isHashedAsset = pathname.startsWith('/assets/');
 
     if (ext === '.html' && path.basename(targetFile) === 'index.html') {
+      await this.initialConfigReadyPromise;
+      if (res.writableEnded || res.destroyed) return;
       const rawHtml = fs.readFileSync(targetFile, 'utf8');
       const renderedHtml = injectBundledDocBootstrap(
         rawHtml,
