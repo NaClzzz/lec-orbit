@@ -46,7 +46,7 @@ import {
   buildOrbitSharePackage,
   generateScheduleIcs,
 } from '../src/shared/schedule';
-import { AuthService } from './auth/authService';
+import { AuthService, ORBIT_SHARED_PARTITION } from './auth/authService';
 import { parseOrbitProtocolUrl } from './auth/protocol';
 import { LocalDocHost } from './doc/localDocHost';
 import {
@@ -57,6 +57,7 @@ import { MiniAppPackageManager } from './miniapp/packageManager';
 import { requestMacLocationPermission, scanNearbyWifi } from './network/wifiScanner';
 import { SwpuScheduleImporter } from './schedule/swpuImporter';
 import { ConfigStore } from './storage/configStore';
+import { DeviceSessionStore } from './storage/deviceSessionStore';
 import { LocalDB } from './storage/localDb';
 import { SecretStore } from './storage/secretStore';
 import { TrayManager } from './tray/trayManager';
@@ -412,6 +413,10 @@ function registerScheduleIpcHandlers(): void {
 
 function registerIpcHandlers(): void {
   ipcMain.handle('orbit:auth:getState', () => authService.getState());
+  ipcMain.handle('orbit:auth:retryRestore', () => authService.restoreSession());
+  ipcMain.handle('orbit:auth:openDeviceSessions', () =>
+    shell.openExternal(new URL('/account/sessions', getOrbitEndpoints().ssoEndpoint).href),
+  );
   ipcMain.handle('orbit:auth:signInWithPassword', (_e, raw) =>
     authService.signInWithPassword(PasswordSignInInputSchema.parse(raw)),
   );
@@ -529,9 +534,13 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('orbit:system:getConfig', () => configStore.get());
+  const rendererConfigPatch = OrbitConfigPatchSchema.omit({
+    ignoreUnreadableSavedLogin: true,
+    ignoreSavedDeviceLogin: true,
+  });
   ipcMain.handle('orbit:system:updateConfig', (_e, rawPatch) => {
     const prev = configStore.get();
-    const next = configStore.update(OrbitConfigPatchSchema.parse(rawPatch));
+    const next = configStore.update(rendererConfigPatch.parse(rawPatch));
     if (prev.theme !== next.theme) {
       windowManager.syncTheme(next.theme);
       miniAppContainerManager?.syncTheme(next.theme);
@@ -1136,10 +1145,21 @@ app.whenReady().then(async () => {
   const userDataDir = app.getPath('userData');
   configStore = new ConfigStore(userDataDir);
   secretStore = new SecretStore(userDataDir);
+  authService = new AuthService(
+    secretStore,
+    configStore,
+    new DeviceSessionStore(userDataDir),
+    () => windowManager.resetDocSession(),
+  );
+  const sharedAuthSession = authService.getSharedSession();
+  if (!sharedAuthSession.isPersistent()) {
+    // Older versions may still have LecSSO/Doc cookies in the formerly shared partition.
+    await session.fromPartition(ORBIT_SHARED_PARTITION).clearStorageData({ storages: ['cookies'] })
+      .catch(() => console.warn('[orbit:auth] 无法清理旧共享分区的认证 Cookie'));
+  }
   localDb = new LocalDB(userDataDir);
-  localDocHost = new LocalDocHost();
+  localDocHost = new LocalDocHost({ getSession: () => sharedAuthSession });
   await localDocHost.start();
-  authService = new AuthService(secretStore, configStore);
   updater = new OrbitUpdater({
     onBeforeInstall: () => {
       cleanupBeforeQuit();
@@ -1180,6 +1200,10 @@ app.whenReady().then(async () => {
         console.error('[orbit:main] silent approveInternalDocSignIn failed:', err);
         return false;
       }
+    },
+    {
+      getSharedSession: () => sharedAuthSession,
+      canAutoBridgeDocSignIn: () => authService.canAutoBridgeDocSignIn(),
     },
   );
 

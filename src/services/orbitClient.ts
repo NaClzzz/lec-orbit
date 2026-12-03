@@ -40,6 +40,8 @@ const browserFallback: OrbitBridge = {
   isPackaged: false,
   auth: {
     getState: async () => fallbackAuth,
+    retryRestore: async () => fallbackAuth,
+    openDeviceSessions: async () => undefined,
     signInWithPassword: async () => ({
       status: 'error',
       message: '当前处于纯浏览器预览模式，请通过 pnpm dev 启动 Electron 客户端完成 LecSSO 登录。',

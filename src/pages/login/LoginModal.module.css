@@ -12,6 +12,16 @@
   padding-top: 4px;
 }
 
+.deviceNotice {
+  margin-bottom: 10px;
+}
+
+.restoreActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .field {
   display: flex;
   flex-direction: column;

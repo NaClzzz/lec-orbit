@@ -1,20 +1,51 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { LocalDocHost as DocHost } from '../electron/doc/localDocHost';
+import { getOrbitEndpoints } from '../src/shared/env';
+
+class FakeDocContents extends EventEmitter {
+  private destroyed = false;
+  private url = '';
+  navigationHistory = { canGoBack: () => false, canGoForward: () => false };
+  executeJavaScript = mock(async (_script: string): Promise<unknown> => null);
+
+  isDestroyed() { return this.destroyed; }
+  getURL() { return this.url; }
+  getTitle() { return 'LecDoc'; }
+  setWindowOpenHandler() {}
+  async loadURL(url: string) {
+    this.url = url;
+    this.emit('loaded-url', url);
+  }
+  close() { this.destroyed = true; }
+}
+
+const docViews: FakeDocView[] = [];
+class FakeDocView {
+  readonly webContents = new FakeDocContents();
+  constructor(readonly options: Electron.WebContentsViewConstructorOptions) {
+    docViews.push(this);
+  }
+}
 
 mock.module('electron', () => ({
+  app: {},
   BrowserWindow: class {},
   nativeTheme: { shouldUseDarkColors: false },
   powerMonitor: {},
+  screen: {},
   session: {},
   shell: {},
+  WebContentsView: FakeDocView,
 }));
 const { LocalDocHost } = await import('../electron/doc/localDocHost');
+const { WindowManager } = await import('../electron/windows/windowManager');
 
 const DOC_PATH = '/wiki/AbC123xYz9';
 const ASSET_PATH = '/assets/app.js';
@@ -27,6 +58,7 @@ let distDir: string | undefined;
 let devUrl: string | undefined;
 
 beforeEach(() => {
+  docViews.length = 0;
   devUrl = process.env.ORBIT_DOC_DEV_URL;
   delete process.env.ORBIT_DOC_DEV_URL;
 });
@@ -48,7 +80,11 @@ afterEach(async () => {
   if (devUrl !== undefined) process.env.ORBIT_DOC_DEV_URL = devUrl;
 });
 
-async function startHost(initialConfigWaitTimeoutMs: number, handleUpstream: http.RequestListener): Promise<string> {
+async function startHost(
+  initialConfigWaitTimeoutMs: number,
+  handleUpstream: http.RequestListener,
+  getSession?: () => Electron.Session,
+): Promise<string> {
   distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-local-doc-host-'));
   fs.writeFileSync(path.join(distDir, 'index.html'), '<html><head></head><body><!--window-config--></body></html>');
   fs.mkdirSync(path.join(distDir, 'assets'));
@@ -65,6 +101,7 @@ async function startHost(initialConfigWaitTimeoutMs: number, handleUpstream: htt
     upstreamUrl: `http://127.0.0.1:${address.port}`,
     initialConfigWaitTimeoutMs,
     upstreamConfigRequestTimeoutMs: 2_000,
+    getSession,
   });
   const { mode, origin } = await host.start();
   expect(mode).toBe('bundled');
@@ -171,4 +208,162 @@ test.each([
   } finally {
     stat.mockRestore();
   }
+});
+
+function createCookieSession(setCookie = async (_details: Electron.CookiesSetDetails): Promise<void> => {}) {
+  const cookies = {
+    get: mock(async (_filter: Electron.CookiesGetFilter) => [
+      { name: 'authToken', value: 'selected' },
+      { name: 'shared', value: 'remote' },
+    ]),
+    set: mock(setCookie),
+  };
+  const session = { cookies, isPersistent: () => false } as unknown as Electron.Session;
+  return { cookies, getSession: () => session };
+}
+
+test('HTTP proxy merges the selected session cookies and mirrors Set-Cookie into that session and localhost', async () => {
+  const { cookies, getSession } = createCookieSession();
+  const { promise: received, resolve: receive } = Promise.withResolvers<http.IncomingHttpHeaders>();
+  const origin = await startHost(300, (req, res) => {
+    if (req.url === '/') return res.end(UPSTREAM_HTML);
+    receive(req.headers);
+    res.setHeader('Set-Cookie', 'docSid=updated; Domain=doc.lecspace.top; Path=/; HttpOnly; Secure; SameSite=None');
+    res.end('forwarded');
+  }, getSession);
+
+  const response = await fetch(`${origin}/api/doc`, {
+    headers: { Cookie: 'shared=local; extra=yes' },
+    signal: AbortSignal.timeout(2_000),
+  });
+  expect(await response.text()).toBe('forwarded');
+  expect(await received).toMatchObject({ cookie: 'authToken=selected; shared=local; extra=yes' });
+  const url = host!.getUpstreamOrigin();
+  expect(cookies.get).toHaveBeenCalledWith({ url });
+  expect(cookies.set).toHaveBeenCalledWith({
+    url, name: 'docSid', value: 'updated', path: '/', httpOnly: true, secure: true, sameSite: 'no_restriction',
+  });
+  expect(response.headers.getSetCookie()).toEqual(['docSid=updated; Path=/; HttpOnly; SameSite=Lax']);
+});
+
+test('WebSocket proxy forwards the requested path and selected session cookies in the upstream handshake', async () => {
+  const { cookies, getSession } = createCookieSession();
+  const origin = await startHost(300, (_req, res) => res.end(UPSTREAM_HTML), getSession);
+
+  const target = new URL(origin);
+  const client = net.connect({ host: target.hostname, port: Number(target.port) });
+  try {
+    await once(client, 'connect');
+    const request = once(upstream!, 'upgrade', { signal: AbortSignal.timeout(2_000) });
+    client.write([
+      'GET /collab?room=test HTTP/1.1', `Host: ${target.host}`, `Origin: ${origin}`,
+      'Upgrade: websocket', 'Connection: Upgrade', 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+      'Sec-WebSocket-Version: 13', 'Cookie: shared=local', '', '',
+    ].join('\r\n'));
+    const [req, socket] = await request;
+    socket.destroy();
+    const upstreamOrigin = host!.getUpstreamOrigin();
+    expect(req.url).toBe('/collab?room=test');
+    expect(req.headers).toMatchObject({ origin: upstreamOrigin, cookie: 'authToken=selected; shared=local' });
+    expect(cookies.get).toHaveBeenCalledWith({ url: upstreamOrigin });
+  } finally {
+    client.destroy();
+  }
+});
+
+test('Doc logout drains already issued cookie writes without waiting for or applying late upstream Set-Cookie', async () => {
+  const issued = Promise.withResolvers<void>();
+  const { cookies, getSession } = createCookieSession(() => issued.promise);
+  const late = Promise.withResolvers<http.ServerResponse>();
+  const origin = await startHost(300, (req, res) => {
+    if (req.url === '/') return res.end(UPSTREAM_HTML);
+    if (req.url === '/api/late') {
+      late.resolve(res);
+      return;
+    }
+    res.setHeader('Set-Cookie', 'docSid=issued');
+    res.end('issued');
+  }, getSession);
+
+  const issuedResponse = await fetch(`${origin}/api/issued`, { signal: AbortSignal.timeout(2_000) });
+  expect(await issuedResponse.text()).toBe('issued');
+  expect(cookies.set).toHaveBeenCalledTimes(1);
+
+  const lateResponse = fetch(`${origin}/api/late`, { signal: AbortSignal.timeout(2_000) });
+  const lateUpstream = await late.promise;
+  let drained = false;
+  const reset = host!.invalidateSessionCookies().then(() => { drained = true; });
+  await Promise.resolve();
+  expect(drained).toBe(false);
+  issued.resolve();
+  await reset;
+
+  lateUpstream.setHeader('Set-Cookie', 'docSid=late');
+  lateUpstream.end('late');
+  const response = await lateResponse;
+  expect(await response.text()).toBe('late');
+  expect(response.headers.getSetCookie()).toEqual([]);
+  expect(cookies.set).toHaveBeenCalledTimes(1);
+});
+
+test('Doc device grant skips challenge creation only; ordinary Doc OAuth and eligible silent bridge still run', async () => {
+  const { getSession } = createCookieSession();
+  const approval = mock(async (_id: string) => true);
+  let deviceGrant = true;
+  const wm = new WindowManager(
+    {} as never, {} as never, () => 'scope', () => true, '', '', new LocalDocHost({ getSession }),
+    { htmlPath: '' }, approval, { getSharedSession: getSession, canAutoBridgeDocSignIn: () => !deviceGrant },
+  );
+  const { docWebUrl, ssoEndpoint } = getOrbitEndpoints();
+  const signIn = `${ssoEndpoint}/sign-in?client=doc`;
+  wm.activateDoc({ x: 0, y: 0, width: 100, height: 100 }, `${docWebUrl}/login`);
+  const view = docViews[0]!;
+  const wc = view.webContents;
+  expect(view.options.webPreferences?.session).toBe(getSession());
+  wc.emit('did-stop-loading');
+  expect(wc.getURL()).toBe(`${docWebUrl}/api/auth/lec-sso/login?redirect=/`);
+
+  await wc.loadURL(signIn);
+  wc.emit('did-stop-loading');
+  expect(wc.executeJavaScript).not.toHaveBeenCalled();
+  expect(approval).not.toHaveBeenCalled();
+  expect(wc.getURL()).toBe(signIn);
+
+  deviceGrant = false;
+  wc.executeJavaScript
+    .mockResolvedValueOnce({ challengeId: 'doc-test', clientHost: new URL(docWebUrl).host, riskLevel: 'normal' })
+    .mockResolvedValueOnce({ status: 'approved', redirectTo: `${docWebUrl}/callback` });
+  const redirected = once(wc, 'loaded-url');
+  wm.onAuthSessionUpdated(true);
+  expect(await redirected).toEqual([`${docWebUrl}/callback`]);
+  expect(approval).toHaveBeenCalledWith('doc-test');
+  expect(wc.executeJavaScript).toHaveBeenCalledTimes(2);
+});
+
+test('Doc session reset closes the old WebContents and reopens an active Doc tab only after auth cleanup', async () => {
+  const { getSession } = createCookieSession();
+  const approval = mock(async (_id: string) => true);
+  const wm = new WindowManager(
+    {} as never, {} as never, () => 'scope', () => true, '', '', new LocalDocHost({ getSession }),
+    { htmlPath: '' }, approval, { getSharedSession: getSession, canAutoBridgeDocSignIn: () => true },
+  );
+  const { docWebUrl, ssoEndpoint } = getOrbitEndpoints();
+  const bounds = { x: 0, y: 0, width: 100, height: 100 };
+  wm.activateDoc(bounds, `${ssoEndpoint}/sign-in`);
+  const wc = docViews[0]!.webContents;
+  const challenge = Promise.withResolvers<unknown>();
+  wc.executeJavaScript.mockImplementationOnce(() => challenge.promise);
+  wc.emit('did-stop-loading');
+  expect(wc.executeJavaScript).toHaveBeenCalledTimes(1);
+
+  await wm.resetDocSession();
+  expect(wc.isDestroyed()).toBe(true);
+  expect(wm.activateDoc(bounds).mounted).toBe(false);
+  challenge.resolve({ challengeId: 'late-doc-test', clientHost: new URL(docWebUrl).host, riskLevel: 'normal' });
+  await Promise.resolve();
+  expect(approval).not.toHaveBeenCalled();
+
+  wm.onAuthSessionUpdated(false);
+  expect(wm.getDocState().mounted).toBe(true);
+  expect(docViews[1]!.webContents.getURL()).toBe(docWebUrl);
 });

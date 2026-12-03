@@ -1,13 +1,13 @@
 /** Orbit 登录弹窗：原生账号密码登录，内置 MFA 两步验证，以及 GitHub / 飞书 / 注册外部默认浏览器直达登录。 */
 import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react';
-import { Button, Dialog, Input, Message } from '@lec-space/liquidglass';
+import { Button, Checkbox, Dialog, Input, Message } from '@lec-space/liquidglass';
 import { User } from '@lec-space/icons';
 import { X } from 'lucide-react';
 import { SocialBrandGlyph } from '@/components/SocialBrandGlyph';
 import { getOrbitClient } from '@/services/orbitClient';
 import { notifyToast } from '@/services/orbitToast';
 import { useOrbitStore } from '@/stores/useOrbitStore';
-import type { SignInStepResult } from '@shared/ipc';
+import type { AuthState, ExternalSignInOptions, SignInStepResult } from '@shared/ipc';
 import styles from './LoginModal.module.css';
 
 export interface LoginModalProps {
@@ -24,12 +24,18 @@ const EXTERNAL_WAIT_COPY: Record<ExternalSignInTarget, string> = {
 };
 
 export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element {
+  const auth = useOrbitStore((s) => s.auth);
   const setAuthState = useOrbitStore((s) => s.setAuthState);
+  const authRestoreRetrying = useOrbitStore((s) => s.authRestoreRetrying);
+  const retryAuthRestore = useOrbitStore((s) => s.retryAuthRestore);
   const lastLoginHandle = useOrbitStore((s) => s.config.lastLoginHandle);
 
   const [step, setStep] = useState<'password' | 'mfa'>('password');
   const [handle, setHandle] = useState(() => lastLoginHandle ?? '');
   const [password, setPassword] = useState('');
+  const [rememberDevice, setRememberDevice] = useState(false);
+  const [showLoginForm, setShowLoginForm] = useState(false);
+  const [deviceSessionsError, setDeviceSessionsError] = useState(false);
   const [mfaMethod, setMfaMethod] = useState<'totp' | 'backup_code'>('totp');
   const [mfaCode, setMfaCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -43,6 +49,9 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
   const wasOpenRef = useRef(false);
 
   const waitingBrowser = waitingTarget !== null;
+  const canRememberDevice = auth.canRememberDevice === true;
+  const restoreStatus = auth.restoreStatus;
+  const bothSignOutWarnings = auth.notice === 'local-clear-and-device-revoke-failed';
 
   useEffect(() => {
     const justOpened = open && !wasOpenRef.current;
@@ -50,14 +59,43 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
     if (justOpened && lastLoginHandle) {
       setHandle((prev) => prev || lastLoginHandle);
     }
-    if (!open && waitingBrowser) {
+    if (!open) {
+      setStep('password');
+      setPassword('');
+      setMfaCode('');
+      setError(null);
+      setRememberDevice(false);
+      setShowLoginForm(false);
+      setDeviceSessionsError(false);
+    }
+    // 登录成功可能先由主进程推送；保留这一请求，等它返回后展示登录结果。
+    if (!open && waitingBrowser && !auth.authenticated) {
       externalRequestIdRef.current += 1;
       setWaitingTarget(null);
       setBrowserLink(null);
       setSubmitting(false);
       void getOrbitClient().auth.cancelExternalSignIn();
     }
-  }, [open, lastLoginHandle, waitingBrowser]);
+  }, [open, lastLoginHandle, waitingBrowser, auth.authenticated]);
+
+  const completeSignIn = (nextAuth: AuthState) => {
+    setAuthState(nextAuth);
+    onOpenChange(false);
+    if (nextAuth.notice === 'save-failed') {
+      notifyToast({
+        tone: 'warning',
+        title: '已登录。未能保存登录状态，退出 Orbit 后需要重新登录。',
+      });
+    } else {
+      notifyToast({
+        tone: 'success',
+        title: '登录成功',
+        description: nextAuth.notice === 'remembered'
+          ? '已记住这台设备。'
+          : `欢迎回来，${nextAuth.profile?.name || nextAuth.profile?.username || '伙伴'}`,
+      });
+    }
+  };
 
   const handlePasswordSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -68,19 +106,16 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
     }
     setSubmitting(true);
     setError(null);
-    const res = await getOrbitClient().auth.signInWithPassword({ handle: handle.trim(), password })
+    const res = await getOrbitClient().auth.signInWithPassword({
+      handle: handle.trim(),
+      password,
+      ...(canRememberDevice ? { rememberDevice } : {}),
+    })
       .catch((): SignInStepResult => ({ status: 'error', message: '无法提交登录请求，请重试。', canFallbackWeb: true }))
       .finally(() => setSubmitting(false));
 
     if (res.status === 'authenticated') {
-      setPassword('');
-      setAuthState(res.auth);
-      onOpenChange(false);
-      notifyToast({
-        tone: 'success',
-        title: '登录成功',
-        description: `欢迎回来，${res.auth.profile?.name || res.auth.profile?.username || '伙伴'}`,
-      });
+      completeSignIn(res.auth);
       return;
     }
     if (res.status === 'mfa_required') {
@@ -106,30 +141,24 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
       .finally(() => setSubmitting(false));
 
     if (res.status === 'authenticated') {
-      setPassword('');
-      setMfaCode('');
-      setStep('password');
-      setAuthState(res.auth);
-      onOpenChange(false);
-      notifyToast({
-        tone: 'success',
-        title: '登录成功',
-        description: `欢迎回来，${res.auth.profile?.name || res.auth.profile?.username || '伙伴'}`,
-      });
+      completeSignIn(res.auth);
       return;
     }
     setError(res.message);
   };
 
   const handleExternalSignIn = async (target: ExternalSignInTarget) => {
+    if (submitting) return;
     const requestId = ++externalRequestIdRef.current;
     setWaitingTarget(target);
     setBrowserLink(null);
     setCopyStatus(null);
     setSubmitting(true);
     setError(null);
-    const options =
-      target === 'register' ? { firstScreen: 'register' as const } : { provider: target };
+    const options: ExternalSignInOptions = {
+      ...(target === 'register' ? { firstScreen: target } : { provider: target }),
+      ...(canRememberDevice ? { rememberDevice } : {}),
+    };
     const res = await getOrbitClient().auth.signInWithEmbeddedWindow(options, (url) => {
       if (externalRequestIdRef.current === requestId) setBrowserLink(url);
     }).catch((): SignInStepResult => ({
@@ -144,13 +173,7 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
     setBrowserLink(null);
     setSubmitting(false);
     if (res.status === 'authenticated') {
-      setAuthState(res.auth);
-      onOpenChange(false);
-      notifyToast({
-        tone: 'success',
-        title: '登录成功',
-        description: `欢迎回来，${res.auth.profile?.name || res.auth.profile?.username || '伙伴'}`,
-      });
+      completeSignIn(res.auth);
       return;
     }
     if (res.status === 'error' && res.message !== '已取消浏览器登录。') {
@@ -192,8 +215,55 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
         </div>
       }
     >
-      {step === 'password' ? (
+      {(auth.notice === 'remote-revoke-failed' || bothSignOutWarnings) && (
+        <>
+          <Message
+            className={styles.deviceNotice}
+            tone="error"
+            action={{
+              label: '管理设备登录',
+              onClick: () => {
+                setDeviceSessionsError(false);
+                void getOrbitClient().auth.openDeviceSessions().catch((error) => {
+                  console.error('[orbit:auth] 无法打开设备登录', error);
+                  setDeviceSessionsError(true);
+                });
+              },
+            }}
+          >
+            已退出 Orbit。未能撤销此设备的登录，请到 LecSSO 的『设备登录』中撤销。
+          </Message>
+          {deviceSessionsError && (
+            <Message className={styles.deviceNotice} tone="error">无法打开设备登录，请重试。</Message>
+          )}
+        </>
+      )}
+      {(auth.notice === 'local-clear-failed' || bothSignOutWarnings) && (
+        <Message className={styles.deviceNotice} tone="error">未能清除本机保存的登录。</Message>
+      )}
+      {authRestoreRetrying || restoreStatus === 'restoring' ? (
+        <Message tone="info">正在恢复登录…</Message>
+      ) : !showLoginForm && (restoreStatus === 'unavailable' || restoreStatus === 'legacy-unreadable') ? (
+        <div className={styles.form}>
+          <Message tone="info">
+            {restoreStatus === 'unavailable'
+              ? '暂时无法连接 LecSSO，已保存的登录仍会保留。'
+              : '暂时无法读取之前保存的登录。'}
+          </Message>
+          <div className={styles.restoreActions}>
+            <Button variant="glass" size="small" type="button" onClick={() => void retryAuthRestore()}>
+              重试
+            </Button>
+            <Button variant="filled" size="small" type="button" onClick={() => setShowLoginForm(true)}>
+              重新登录
+            </Button>
+          </div>
+        </div>
+      ) : step === 'password' ? (
         <form className={styles.form} onSubmit={handlePasswordSubmit}>
+          {(restoreStatus === 'ended' || restoreStatus === 'invalid') && (
+            <Message tone="info">此设备的登录已失效，请重新登录。</Message>
+          )}
           <label className={styles.field}>
             <span className={styles.label}>账号</span>
             <Input
@@ -218,6 +288,11 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
               disabled={submitting}
             />
           </label>
+          {canRememberDevice && (
+            <Checkbox checked={rememberDevice} onCheckedChange={setRememberDevice} disabled={submitting}>
+              记住这台设备
+            </Checkbox>
+          )}
           {error && <Message tone="error">{error}</Message>}
           {waitingTarget && (
             <div className={styles.browserWaitBox}>

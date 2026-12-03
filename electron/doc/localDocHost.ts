@@ -3,7 +3,7 @@
  * - 开发态（ORBIT_DOC_DEV_URL）：直连本地 LecDoc Vite Dev Server（含 HMR WebSocket），改代码实时热更新，无需先发线上。
  * - 打包/本地构建态（bundled）：从安装包内置 resources/lec-doc-dist（或仓库 apps/lec-doc/apps/lec-doc/dist）秒开静态资源。
  * - 所有 /api、/socket.io、/collab（HTTP + WebSocket）透明转发到 https://doc.lecspace.top，
- *   并双向同步 persist:lec-orbit 分区下的认证 Cookie，确保 SSO 免登、附件读取与 Yjs 实时协同 100% 原生可用。
+ *   并双向同步与 LecDoc WebContentsView 共享的认证 Cookie，供 SSO、附件读取与 Yjs 实时协同使用。
  */
 import { nativeTheme, session } from 'electron';
 import fs from 'node:fs';
@@ -28,6 +28,7 @@ export type LocalDocHostMode = 'dev' | 'bundled' | 'remote';
 export interface LocalDocHostOptions {
   upstreamUrl?: string;
   distDir?: string;
+  getSession?: () => Electron.Session;
   /** 首次入口 HTML 等待线上配置的时间上限，单位毫秒。 */
   initialConfigWaitTimeoutMs?: number;
   /** 上游配置请求的总时限，单位毫秒。 */
@@ -156,6 +157,8 @@ export class LocalDocHost {
   private initialConfigReadyPromise: Promise<void> | null = null;
   private finishInitialConfigWait: (() => void) | null = null;
   private readonly upstreamUrl: URL;
+  private cookieEpoch = 0;
+  private readonly pendingCookieWrites = new Set<Promise<void>>();
 
   constructor(private readonly options: LocalDocHostOptions = {}) {
     this.upstreamUrl = new URL(options.upstreamUrl ?? getOrbitEndpoints().docWebUrl);
@@ -372,11 +375,20 @@ export class LocalDocHost {
     }
   }
 
-  private async buildMergedUpstreamCookie(incomingCookie?: string): Promise<string | undefined> {
+  async invalidateSessionCookies(): Promise<void> {
+    // Do not wait for upstream responses: only drain writes already handed to Electron before the cookie clear.
+    this.cookieEpoch += 1;
+    await Promise.all(this.pendingCookieWrites);
+  }
+
+  private getSession(): Electron.Session {
+    return this.options.getSession?.() ?? session.fromPartition(ORBIT_SHARED_PARTITION);
+  }
+
+  private async buildMergedUpstreamCookie(ses: Electron.Session, incomingCookie?: string): Promise<string | undefined> {
     const cookieMap = new Map<string, string>();
-    // 1. 先读取 persist:lec-orbit 中线上 doc.lecspace.top 的全部 Cookie（含 HttpOnly authToken）
+    // 1. 先读取共享会话中线上 doc.lecspace.top 的全部 Cookie（含 HttpOnly authToken）
     try {
-      const ses = session.fromPartition(ORBIT_SHARED_PARTITION);
       const stored = await ses.cookies.get({ url: this.upstreamUrl.origin });
       for (const c of stored) {
         cookieMap.set(c.name, c.value);
@@ -399,10 +411,8 @@ export class LocalDocHost {
     return [...cookieMap.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
   }
 
-  private async syncSetCookiesToPartition(setCookies: string[]): Promise<void> {
-    if (setCookies.length === 0) return;
+  private async syncSetCookiesToSession(ses: Electron.Session, setCookies: string[]): Promise<void> {
     try {
-      const ses = session.fromPartition(ORBIT_SHARED_PARTITION);
       await Promise.all(
         setCookies.map(async (raw) => {
           const parsed = parseSetCookieForSession(raw, this.upstreamUrl.origin);
@@ -449,7 +459,14 @@ export class LocalDocHost {
     res: http.ServerResponse,
     reqUrl: string,
   ): Promise<void> {
-    const mergedCookie = await this.buildMergedUpstreamCookie(req.headers.cookie);
+    const epoch = this.cookieEpoch;
+    const ses = this.getSession();
+    const mergedCookie = await this.buildMergedUpstreamCookie(ses, req.headers.cookie);
+    if (res.destroyed) return;
+    if (epoch !== this.cookieEpoch) {
+      res.destroy();
+      return;
+    }
     const headers: http.OutgoingHttpHeaders = { ...req.headers };
     delete headers['host'];
     delete headers['connection'];
@@ -475,13 +492,23 @@ export class LocalDocHost {
         headers,
       },
       (upstreamRes) => {
+        if (res.destroyed) {
+          upstreamRes.destroy();
+          return;
+        }
         const outHeaders: http.OutgoingHttpHeaders = { ...upstreamRes.headers };
         delete outHeaders['transfer-encoding'];
 
         const rawSetCookie = upstreamRes.headers['set-cookie'];
         if (rawSetCookie && rawSetCookie.length > 0) {
-          void this.syncSetCookiesToPartition(rawSetCookie);
-          outHeaders['set-cookie'] = rawSetCookie.map(sanitizeSetCookieForLocalhost);
+          if (epoch === this.cookieEpoch) {
+            const write = this.syncSetCookiesToSession(ses, rawSetCookie);
+            this.pendingCookieWrites.add(write);
+            void write.then(() => this.pendingCookieWrites.delete(write));
+            outHeaders['set-cookie'] = rawSetCookie.map(sanitizeSetCookieForLocalhost);
+          } else {
+            delete outHeaders['set-cookie'];
+          }
         }
 
         // 重定向回 doc.lecspace.top 前端路由时，自动切回本地托管源并迁移历史 /p/ 路径
@@ -635,9 +662,14 @@ export class LocalDocHost {
   ): Promise<void> {
     const reqUrl = req.url || '/';
 
-    // 1. /collab 与 /socket.io WebSocket 隧道 -> 直连 https://doc.lecspace.top（携带 persist:lec-orbit Cookie）
+    // 1. /collab 与 /socket.io WebSocket 隧道 -> 直连 https://doc.lecspace.top（携带共享会话 Cookie）
     if (isBackendProxyPath(reqUrl)) {
-      const mergedCookie = await this.buildMergedUpstreamCookie(req.headers.cookie);
+      const epoch = this.cookieEpoch;
+      const mergedCookie = await this.buildMergedUpstreamCookie(this.getSession(), req.headers.cookie);
+      if (clientSocket.destroyed || epoch !== this.cookieEpoch) {
+        clientSocket.destroy();
+        return;
+      }
       const isHttps = this.upstreamUrl.protocol === 'https:';
       const port = Number(this.upstreamUrl.port) || (isHttps ? 443 : 80);
 
@@ -673,6 +705,10 @@ export class LocalDocHost {
       clientSocket.on('error', onError);
 
       upstreamSocket.once(isHttps ? 'secureConnect' : 'connect', () => {
+        if (clientSocket.destroyed || epoch !== this.cookieEpoch) {
+          onError();
+          return;
+        }
         upstreamSocket.write(rawHandshake);
         if (head.length > 0) upstreamSocket.write(head);
         upstreamSocket.pipe(clientSocket);

@@ -70,8 +70,8 @@ export class ConfigStore {
       ...validated,
       schemaVersion: CURRENT_SCHEMA_VERSION,
     });
-    this.state = merged;
     this.saveAtomic(merged);
+    this.state = merged;
     return this.get();
   }
 }
