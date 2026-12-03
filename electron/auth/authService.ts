@@ -112,6 +112,10 @@ function decodeJwtPayload(token: string): Record<string, unknown> {
   }
 }
 
+function isProviderSubject(subject: unknown): subject is string {
+  return typeof subject === 'string' && subject.trim().length > 0;
+}
+
 function parseSetCookieHeaders(headers: Headers): ParsedSetCookie[] {
   const anyHeaders = headers as Headers & { getSetCookie?: () => string[] };
   const rawList =
@@ -384,7 +388,7 @@ export class AuthService {
     // Logto organization_roles 格式为 "<orgId>:<roleName>"，精确区分 captain 与 senior-captain
     const isAdmin = hasStudioRole(roles, cfg.ssoOrganizationId, ['captain', 'admin', 'lec-captain']);
     return {
-      authenticated: hasToken,
+      authenticated: hasToken && (!this.deviceRecord || isProviderSubject(this.profile?.subject)),
       profile: this.profile,
       isStudioMember,
       isAdmin,
@@ -392,6 +396,14 @@ export class AuthService {
       restoreStatus: this.restoreStatus,
       notice: this.notice,
     };
+  }
+
+  private updateDeviceRestoreStatus(): boolean {
+    if (!this.deviceRecord) return false;
+    const status = this.getState().authenticated ? undefined : 'unavailable';
+    if (this.restoreStatus === status) return false;
+    this.restoreStatus = status;
+    return true;
   }
 
   restoreSession(): Promise<AuthState> {
@@ -420,6 +432,7 @@ export class AuthService {
       if (token && this.authEpoch === epoch) {
         await this.refreshUserProfile(token, epoch).catch(() => undefined);
       }
+      if (this.authEpoch === epoch) this.updateDeviceRestoreStatus();
       const state = this.getState();
       if (this.authEpoch === epoch) this.emit(state);
       return state;
@@ -1068,7 +1081,6 @@ export class AuthService {
     this.cleanupPendingFlow();
     this.tokenCache.clear();
     this.notice = undefined;
-    this.restoreStatus = undefined;
     this.deviceRecord = null;
     if (enrolled && this.deviceStore) {
       try {
@@ -1101,7 +1113,9 @@ export class AuthService {
       this.notice = 'local-clear-failed';
     }
     this.cacheToken('orbit', tokens);
+    this.profile = null;
     this.setProfileFromClaims(tokens.id_token, discovery.issuer);
+    this.restoreStatus = this.deviceRecord && !this.profile ? 'restoring' : undefined;
     if (!cookiesCleared || !deviceCleared) this.notice = 'local-clear-failed';
     if (cookiesCleared && cookies?.size && (this.partition !== ORBIT_SHARED_PARTITION || this.nativePersisted)) {
       this.cookieChain = this.cookieChain.then(() => this.syncCookiesToSharedSession(cookies, nextEpoch)).catch(() => {
@@ -1152,8 +1166,15 @@ export class AuthService {
       if (this.authEpoch === epoch) await this.getApiToken('punch');
     }
     if (this.authEpoch !== epoch) throw new Error(cancellationMessage);
+    this.updateDeviceRestoreStatus();
     const auth = this.getState();
-    if (!auth.authenticated) throw new Error('登录会话已结束，请重新登录。');
+    if (!auth.authenticated) {
+      if (this.deviceRecord) {
+        this.emit(auth);
+        throw new Error('暂时无法确认 LecSSO 登录身份，请重试。');
+      }
+      throw new Error('登录会话已结束，请重新登录。');
+    }
     this.emit(auth);
     return { status: 'authenticated', auth };
   }
@@ -1165,6 +1186,7 @@ export class AuthService {
 
   private setProfileFromClaims(idToken: string | undefined, issuer: string): void {
     const idClaims = idToken ? decodeJwtPayload(idToken) : {};
+    if (this.deviceRecord && !isProviderSubject(idClaims?.sub)) return;
     const cfg = getOrbitEndpoints();
     this.profile = {
       issuer: String(idClaims.iss ?? issuer),
@@ -1193,6 +1215,7 @@ export class AuthService {
     if (!res.ok || this.authEpoch !== epoch) return;
     const data = (await res.json()) as Record<string, unknown>;
     if (this.authEpoch !== epoch) return;
+    if (this.deviceRecord && !isProviderSubject(data?.sub)) return;
     const cfg = getOrbitEndpoints();
     this.profile = {
       issuer: this.profile?.issuer ?? discovery.issuer,
@@ -1295,10 +1318,6 @@ export class AuthService {
               stateChanged = true;
             }
           }
-          if (this.restoreStatus) {
-            this.restoreStatus = undefined;
-            stateChanged = true;
-          }
           if (!this.profile && tokens.id_token) this.setProfileFromClaims(tokens.id_token, discovery.issuer);
         } else if (tokens.refresh_token) {
           this.nativeRefreshToken = tokens.refresh_token;
@@ -1313,6 +1332,9 @@ export class AuthService {
           }
         }
         this.cacheToken(target, tokens);
+        if (device && (this.profile || this.restoreFlight?.epoch !== epoch)) {
+          stateChanged = this.updateDeviceRestoreStatus() || stateChanged;
+        }
         if (stateChanged && this.restoreFlight?.epoch !== epoch) this.emit(this.getState());
         return this.authEpoch === epoch ? tokens.access_token : null;
       } catch (err) {

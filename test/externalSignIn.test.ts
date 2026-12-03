@@ -156,6 +156,8 @@ const devicePath = '/api/lec/orbit-device-sessions';
 const deviceId = 'a'.repeat(32);
 const credential = (index: number) => String(index).repeat(43);
 const savedDevice: DeviceSessionRecord = { version: 1, deviceId, deviceCredential: credential(1) };
+const idTokenFor = (sub: unknown) => `test.${Buffer.from(JSON.stringify({ sub })).toString('base64url')}.test`;
+const knownIdToken = idTokenFor('device-user');
 const token = (access_token: string, more: Record<string, string> = {}) =>
   Response.json({ access_token, expires_in: 3600, ...more });
 
@@ -176,6 +178,7 @@ function deviceSetup(options: {
   revoke?: () => Response;
   exchange?: () => Promise<Response>;
   refresh?: (params: URLSearchParams) => Response | Promise<Response>;
+  userinfo?: () => Response | Promise<Response>;
   beforeClearCookies?: () => Promise<void>;
   experience?: (url: URL, init?: RequestInit) => Response | undefined;
 } = {}) {
@@ -221,7 +224,12 @@ function deviceSetup(options: {
       return Response.json({
         issuer: sso, authorization_endpoint: `${sso}/authorize`, token_endpoint: `${sso}/token`,
         revocation_endpoint: `${sso}/revoke`,
+        userinfo_endpoint: options.userinfo ? `${sso}/userinfo` : undefined,
       });
+    }
+    if (url.pathname === '/userinfo' && options.userinfo) {
+      requests.push({ path: 'userinfo', body: new Headers(init?.headers).get('Authorization') });
+      return options.userinfo();
     }
     if (url.pathname === devicePath) {
       requests.push({ path: 'enroll', body: JSON.parse(String(init?.body)) });
@@ -239,11 +247,11 @@ function deviceSetup(options: {
       const params = new URLSearchParams(String(init?.body));
       if (params.get('grant_type') === 'authorization_code') {
         requests.push({ path: 'exchange' });
-        return options.exchange?.() ?? token('orbit', { refresh_token: 'initial-refresh' });
+        return options.exchange?.() ?? token('orbit', { refresh_token: 'initial-refresh', id_token: knownIdToken });
       }
       requests.push({ path: params.has('resource') ? 'punch' : 'orbit', body: params });
       return options.refresh?.(params) ?? (params.has('orbit_device_id')
-        ? token('device-token', { device_credential: credential(2) })
+        ? token('device-token', { device_credential: credential(2), id_token: knownIdToken })
         : token('native-token', { refresh_token: 'next-native-refresh' }));
     }
     const experience = options.experience?.(url, init);
@@ -308,7 +316,9 @@ test('offline and generic invalid_grant preserve the record; concurrent restore 
     if (requests.length === 2) return Response.json({ error: 'invalid_grant', error_description: 'other' }, { status: 400 });
     const used = params.get('refresh_token');
     expect(disk()?.deviceCredential).toBe(used);
-    return token(params.has('resource') ? 'punch' : 'orbit', { device_credential: credential(requests.length - 1) });
+    return token(params.has('resource') ? 'punch' : 'orbit', {
+      device_credential: credential(requests.length - 1), id_token: knownIdToken,
+    });
   } });
   expect(service.getState()).toMatchObject({ authenticated: false, restoreStatus: 'restoring' });
   expect(service.canAutoBridgeDocSignIn()).toBe(false);
@@ -329,6 +339,78 @@ test('offline and generic invalid_grant preserve the record; concurrent restore 
   expect(disk()?.deviceCredential).toBe(credential(4));
   expect(await service.getApiToken('punch')).toBe('punch');
   expect(requests).toHaveLength(5);
+});
+
+test.each([
+  { label: 'missing ID token', idToken: undefined },
+  { label: 'numeric ID subject', idToken: idTokenFor(123) },
+  { label: 'blank ID subject', idToken: idTokenFor('   ') },
+])('$label keeps device restore pending until userinfo confirms a subject', async ({ idToken }) => {
+  const firstUserinfo = deferred<Response>();
+  const userinfoStarted = deferred<void>();
+  const userinfo = mock(() => Promise.resolve(Response.json({ sub: 'confirmed-subject' })));
+  userinfo.mockImplementationOnce(() => {
+    userinfoStarted.resolve();
+    return firstUserinfo.promise;
+  });
+  const { restart, config, requests, disk } = deviceSetup({
+    saved: savedDevice,
+    refresh: () => token('orbit', { device_credential: credential(2), ...(idToken ? { id_token: idToken } : {}) }),
+    userinfo,
+  });
+  config.cachedProfile = { subject: 'stale-profile' };
+  const service = restart();
+  service.onStateChanged((state) => {
+    if (state.authenticated) expect(state.profile?.subject).toBe('confirmed-subject');
+  });
+  const restoring = service.restoreSession();
+  await userinfoStarted.promise;
+  expect(await service.getApiToken('orbit')).toBe('orbit');
+  expect(service.getState()).toMatchObject({ authenticated: false, profile: null, restoreStatus: 'restoring' });
+  firstUserinfo.resolve(new Response(null, { status: 503 }));
+  expect(await restoring).toMatchObject({ authenticated: false, profile: null, restoreStatus: 'unavailable' });
+  expect(disk()?.deviceCredential).toBe(credential(2));
+
+  userinfo.mockImplementationOnce(async () => Response.json({ sub: 123 }));
+  expect(await service.restoreSession()).toMatchObject({ authenticated: false, profile: null, restoreStatus: 'unavailable' });
+  expect(await service.restoreSession()).toMatchObject({
+    authenticated: true, profile: { subject: 'confirmed-subject' }, restoreStatus: undefined,
+  });
+  userinfo.mockImplementationOnce(async () => Response.json({ sub: '   ' }));
+  expect(await service.restoreSession()).toMatchObject({ authenticated: true, profile: { subject: 'confirmed-subject' } });
+  expect(requests.map(({ path }) => path)).toEqual(['orbit', 'userinfo', 'userinfo', 'userinfo', 'userinfo']);
+  expect(requests.slice(1).map(({ body }) => body)).toEqual(Array(4).fill('Bearer orbit'));
+});
+
+test('a lazy device token with a valid ID subject permits restore during a userinfo outage', async () => {
+  const { service, requests } = deviceSetup({
+    saved: savedDevice,
+    userinfo: () => { throw new Error('userinfo offline'); },
+  });
+  expect(await service.getApiToken('orbit')).toBe('device-token');
+  expect(service.getState()).toMatchObject({ authenticated: true, profile: { subject: 'device-user' }, restoreStatus: undefined });
+  expect(await service.restoreSession()).toMatchObject({ authenticated: true, profile: { subject: 'device-user' } });
+  expect(requests.map(({ path }) => path)).toEqual(['orbit', 'userinfo']);
+});
+
+test('a new remembered login without an ID subject cannot inherit the previous account', async () => {
+  const userinfo = mock(async (): Promise<Response> => { throw new Error('userinfo offline'); });
+  const { service, requests } = deviceSetup({
+    saved: savedDevice,
+    exchange: async () => token('new-orbit', { refresh_token: 'new-refresh' }),
+    refresh: (params) => params.has('resource')
+      ? token('punch', { device_credential: credential(2) })
+      : token('old-orbit', { device_credential: credential(2), id_token: knownIdToken }),
+    userinfo,
+  });
+  expect(await service.restoreSession()).toMatchObject({ authenticated: true, profile: { subject: 'device-user' } });
+  const { result } = await beginBrowserSignIn(service, true);
+  expect(await result).toMatchObject({ status: 'error' });
+  expect(service.getState()).toMatchObject({ authenticated: false, profile: null, restoreStatus: 'unavailable' });
+
+  userinfo.mockImplementationOnce(async () => Response.json({ sub: 'new-account' }));
+  expect(await service.restoreSession()).toMatchObject({ authenticated: true, profile: { subject: 'new-account' } });
+  expect(requests.at(-1)).toEqual({ path: 'userinfo', body: 'Bearer new-orbit' });
 });
 
 test.each([
@@ -395,7 +477,7 @@ test('MFA uses the remember choice from password login and syncs the SSO cookie 
 
 test('failed device rotation write clears stale disk and still rotates the in-memory credential', async () => {
   const { service, requests, disk, devices } = deviceSetup({ saved: savedDevice, failWrite: true, refresh: () =>
-    token('fresh', { device_credential: credential(requests.length + 1) }),
+    token('fresh', { device_credential: credential(requests.length + 1), id_token: knownIdToken }),
   });
   expect(await service.restoreSession()).toMatchObject({ authenticated: true, notice: 'save-failed' });
   expect(disk()).toBeNull();
@@ -434,7 +516,7 @@ test('cancelling replacement does not discard an in-flight rotation of the exist
   const replacing = service.signInWithEmbeddedWindow(null, undefined, () => {});
   service.cancelExternalSignIn();
   expect(await replacing).toMatchObject({ status: 'error', message: '已取消浏览器登录。' });
-  refresh.resolve(token('fresh', { device_credential: credential(2) }));
+  refresh.resolve(token('fresh', { device_credential: credential(2), id_token: knownIdToken }));
   expect(await restoring).toMatchObject({ authenticated: true });
   expect(disk()?.deviceCredential).toBe(credential(2));
 });
