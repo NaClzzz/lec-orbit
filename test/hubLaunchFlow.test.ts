@@ -304,6 +304,82 @@ describe('hubLaunchFlow Greptile regression fixes', () => {
     }
   });
 
+  test('consecutive room invites during startup and hot-join deliver the latest invite without dropping', async () => {
+    const harness = setupMockHub();
+    cleanupApps.push('multi-invite-game');
+
+    const secondJoinGate = Promise.withResolvers<void>();
+    const launchCalls: MiniAppLaunchInput[] = [];
+    harness.launch.mockImplementation(async (input: MiniAppLaunchInput) => {
+      launchCalls.push(input);
+      if (launchCalls.length === 1) {
+        const loadingState = makeRunningState({ appId: 'multi-invite-game', name: '象棋', loading: true });
+        harness.runtimeApps = [loadingState];
+        return loadingState;
+      }
+      if (launchCalls.length === 2) {
+        await secondJoinGate.promise;
+      }
+      const readyState = makeRunningState({ appId: 'multi-invite-game', name: '象棋', loading: false });
+      harness.runtimeApps = [readyState];
+      return readyState;
+    });
+
+    const invite1: MiniAppLaunchRoomContext = {
+      inviteId: 'inv-1',
+      appId: 'multi-invite-game',
+      roomId: 'room-1',
+      inviter: { userId: 'u-1', displayName: '队友A' },
+      acceptedAt: '2026-12-03T12:00:00.000Z',
+    };
+    const invite2: MiniAppLaunchRoomContext = {
+      inviteId: 'inv-2',
+      appId: 'multi-invite-game',
+      roomId: 'room-2',
+      inviter: { userId: 'u-2', displayName: '队友B' },
+      acceptedAt: '2026-12-03T12:00:05.000Z',
+    };
+
+    try {
+      const firstLaunch = launchHubApp(
+        { appId: 'multi-invite-game', mode: 'workspace' },
+        { appName: '象棋', version: '1.3.0', engine: 'web', type: 'minigame' },
+        harness.getHubState,
+      );
+
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // 邀请 1 在启动中到达
+      await launchHubApp(
+        { appId: 'multi-invite-game', mode: 'workspace', launchRoom: invite1 },
+        { appName: '象棋', version: '1.3.0', engine: 'web', type: 'minigame' },
+        harness.getHubState,
+      );
+
+      // 首次启动完成，开始执行邀请 1 的热进房
+      harness.emitRuntime([makeRunningState({ appId: 'multi-invite-game', name: '象棋', loading: false })]);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // 邀请 1 热进房进行中，又收到连续邀请 2
+      await launchHubApp(
+        { appId: 'multi-invite-game', mode: 'workspace', launchRoom: invite2 },
+        { appName: '象棋', version: '1.3.0', engine: 'web', type: 'minigame' },
+        harness.getHubState,
+      );
+
+      secondJoinGate.resolve();
+      await firstLaunch;
+
+      expect(launchCalls).toHaveLength(3);
+      expect(launchCalls[1]?.launchRoom).toEqual(invite1);
+      expect(launchCalls[2]?.launchRoom).toEqual(invite2);
+    } finally {
+      harness.cleanup();
+    }
+  });
+
   test('tray task ordering prioritizes active downloads/starts ahead of ready and error tasks', () => {
     const store = useHubLaunchStore.getState();
     cleanupApps.push('ready-app', 'downloading-app', 'error-app');

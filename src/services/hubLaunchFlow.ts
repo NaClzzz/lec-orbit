@@ -40,21 +40,24 @@ export async function launchHubApp(input: MiniAppLaunchInput, details: LaunchDet
   const { appId, launchRoom, remoteBundle } = input;
   const state = getLaunchState();
   const task = state.tasksByAppId.get(appId);
-  if (task && task.status !== 'cancelled') {
-    if (!launchRoom || state.launchingAppIds.has(appId)) {
-      if (launchRoom && !task.cancelling && isActiveLaunch(task.status) &&
-        (!remoteBundle || (task.version === remoteBundle.version &&
-          task.launchInput.remoteBundle?.bundleSha256 === remoteBundle.bundleSha256))) {
-        const mode = input.mode ?? task.mode;
+  const isInFlight = state.launchingAppIds.has(appId);
+  if (isInFlight || (task && task.status !== 'cancelled' && !launchRoom)) {
+    if (launchRoom && !task?.cancelling && (!task || isActiveLaunch(task.status)) &&
+      (!remoteBundle || !task || (task.version === remoteBundle.version &&
+        task.launchInput.remoteBundle?.bundleSha256 === remoteBundle.bundleSha256))) {
+      const mode = input.mode ?? task?.mode;
+      if (task) {
         state.updateTask(appId, { launchInput: { ...task.launchInput, mode, launchRoom }, mode });
-        const activeReq = requests.get(appId);
-        if (activeReq) {
-          activeReq.pendingRoom = { launchRoom, mode };
-        }
       }
-      state.openTaskModal(appId);
-      return;
+      const activeReq = requests.get(appId);
+      if (activeReq) {
+        activeReq.pendingRoom = { launchRoom, mode };
+      }
     }
+    if (task && task.status !== 'cancelled') {
+      state.openTaskModal(appId);
+    }
+    return;
   }
   await runLaunch(input, details, getHubState);
 }
@@ -138,7 +141,7 @@ async function runLaunch(input: MiniAppLaunchInput, details: LaunchDetails, getH
   const previous = store.tasksByAppId.get(appId);
   const request: LaunchRequest = { getHubState };
   if (previous?.status === 'cancelled') dismissHubLaunchTask(appId);
-  if (previous?.status === 'ready' || previous?.status === 'error') requests.set(appId, request);
+  requests.set(appId, request);
   const taskIsCancelled = () => getLaunchState().tasksByAppId.get(appId)?.status === 'cancelled';
   const refreshLocal = () => {
     void getHubState().refreshHubLocal().catch((error) => console.warn('[orbit:hub] refresh local apps failed', error));
@@ -210,8 +213,8 @@ async function runLaunch(input: MiniAppLaunchInput, details: LaunchDetails, getH
     if (request.cancellation) await request.cancellation;
     if (taskIsCancelled()) return;
 
-    // 启动中若收到新的组队邀请，补发一次热进房，确保客户端真正进入受邀房间
-    if (request.pendingRoom && request.pendingRoom.launchRoom !== launchInput.launchRoom) {
+    // 启动中若收到新的（甚至连续的）组队邀请，循环补发热进房，确保客户端最终进入最新受邀房间
+    while (request.pendingRoom && request.pendingRoom.launchRoom !== launchInput.launchRoom) {
       const { launchRoom: nextRoom, mode: nextMode } = request.pendingRoom;
       request.pendingRoom = undefined;
       launchInput = { ...launchInput, mode: nextMode ?? launchInput.mode, launchRoom: nextRoom };
