@@ -22,10 +22,14 @@ export function MiniAppLaunchProgressBar({ percent, label }: { percent: number |
 }
 
 export function MiniAppLaunchProgressModal() {
-  const task = useHubLaunchStore(({ activeModalAppId, tasksByAppId }) =>
-    activeModalAppId === null ? undefined : tasksByAppId.get(activeModalAppId));
+  const activeModalAppId = useHubLaunchStore((state) => state.activeModalAppId);
+  const tasksByAppId = useHubLaunchStore((state) => state.tasksByAppId);
+  const openTaskModal = useHubLaunchStore((state) => state.openTaskModal);
   const minimizeToBackground = useHubLaunchStore((state) => state.minimizeToBackground);
+  const task = activeModalAppId === null ? undefined : tasksByAppId.get(activeModalAppId);
   if (!task || task.status === 'cancelled') return null;
+
+  const visibleTasks = [...tasksByAppId.values()].filter((item) => item.status !== 'cancelled');
 
   const { appId, status, percent, receivedBytes, totalBytes, speedBytesPerSec, extractedFiles, totalFiles } = task;
   const active = isActiveLaunch(status);
@@ -73,6 +77,35 @@ export function MiniAppLaunchProgressModal() {
       )}
     >
       <div className={styles.body}>
+        {visibleTasks.length > 1 && (
+          <div className={styles.taskTabs} role="tablist" aria-label="切换加载任务">
+            {visibleTasks.map((item) => {
+              const selected = item.appId === appId;
+              return (
+                <button
+                  key={item.appId}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  className={styles.taskTab}
+                  data-active={selected}
+                  onClick={() => openTaskModal(item.appId)}
+                >
+                  <span>{item.appName}</span>
+                  <span className={styles.taskTabMeta}>
+                    {item.status === 'ready'
+                      ? '就绪'
+                      : item.status === 'error'
+                        ? '失败'
+                        : item.percent === null
+                          ? miniAppLaunchStatusLabels[item.status]
+                          : `${item.percent}%`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div className={styles.meta}>
           <Tag tone="neutral">v{task.version.replace(/^v/i, '')}</Tag>
           {task.engine && <Tag tone="neutral">{engineDisplayLabel(task.engine)}</Tag>}

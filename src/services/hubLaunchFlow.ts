@@ -1,13 +1,16 @@
 import {
   MINIAPP_INSTALL_CANCELLED_MESSAGE,
   modeDisplayLabel,
+  type MiniAppDisplayMode,
   type MiniAppLaunchInput,
+  type MiniAppLaunchRoomContext,
   type MiniAppRuntimeSnapshot,
   type RunningMiniAppState,
 } from '@shared/miniapp';
 import { getOrbitClient } from '@/services/orbitClient';
 import { notifyToast } from '@/services/orbitToast';
 import {
+  isActiveLaunch,
   isPreparingLaunch,
   useHubLaunchStore,
   type MiniAppLaunchTask,
@@ -24,6 +27,10 @@ type GetHubState = () => {
 interface LaunchRequest {
   getHubState: GetHubState;
   cancellation?: Promise<void>;
+  pendingRoom?: {
+    launchRoom: MiniAppLaunchRoomContext;
+    mode?: MiniAppDisplayMode;
+  };
 }
 
 const requests = new Map<string, LaunchRequest>();
@@ -35,11 +42,15 @@ export async function launchHubApp(input: MiniAppLaunchInput, details: LaunchDet
   const task = state.tasksByAppId.get(appId);
   if (task && task.status !== 'cancelled') {
     if (!launchRoom || state.launchingAppIds.has(appId)) {
-      if (launchRoom && !task.cancelling && isPreparingLaunch(task.status) &&
+      if (launchRoom && !task.cancelling && isActiveLaunch(task.status) &&
         (!remoteBundle || (task.version === remoteBundle.version &&
           task.launchInput.remoteBundle?.bundleSha256 === remoteBundle.bundleSha256))) {
         const mode = input.mode ?? task.mode;
         state.updateTask(appId, { launchInput: { ...task.launchInput, mode, launchRoom }, mode });
+        const activeReq = requests.get(appId);
+        if (activeReq) {
+          activeReq.pendingRoom = { launchRoom, mode };
+        }
       }
       state.openTaskModal(appId);
       return;
@@ -135,8 +146,12 @@ async function runLaunch(input: MiniAppLaunchInput, details: LaunchDetails, getH
   let launchInput = input;
   try {
     const running = getHubState().hubRuntime.apps.find((app) => app.appId === appId);
-    const canFocusRunning = running && (!remoteBundle || running.version === remoteBundle.version ||
-      running.source === 'local-dir' || running.source === 'dev-url');
+    const canFocusRunning = Boolean(
+      running &&
+      !running.error &&
+      (!remoteBundle || running.version === remoteBundle.version ||
+        running.source === 'local-dir' || running.source === 'dev-url'),
+    );
     const needsPrepare = remoteBundle && !canFocusRunning && !(await hub.listInstalled()).some((app) =>
       app.appId === appId && app.version === remoteBundle.version &&
       app.sha256.toLowerCase() === remoteBundle.bundleSha256.toLowerCase());
@@ -149,6 +164,7 @@ async function runLaunch(input: MiniAppLaunchInput, details: LaunchDetails, getH
       if (taskIsCancelled()) return;
 
       launchInput = getLaunchState().tasksByAppId.get(appId)!.launchInput;
+      request.pendingRoom = undefined;
       if (store.completePreparation(appId) === 'ready') {
         refreshLocal();
         notifyToast({
@@ -164,22 +180,79 @@ async function runLaunch(input: MiniAppLaunchInput, details: LaunchDetails, getH
         });
         return;
       }
-    } else if (previous?.status === 'ready' || previous?.status === 'error') {
-      store.updateTask(appId, {
-        appName, version, iconUrl, engine, type, status: 'starting', percent: null,
-        message: undefined, launchInput: input, mode: input.mode,
-      });
+    } else if (previous?.status === 'ready' && canFocusRunning) {
+      // 后台已启动完成且用户主动点击「立即进入」：直接聚焦容器并切到对应页面，不再弹加载小窗
+      store.updateTask(appId, { backgrounded: false });
+    } else if (!canFocusRunning) {
+      requests.set(appId, request);
+      if (previous?.status === 'ready' || previous?.status === 'error') {
+        store.updateTask(appId, {
+          appName, version, iconUrl, engine, type, status: 'starting', percent: null,
+          backgrounded: false, message: undefined, launchInput: input, mode: input.mode,
+        });
+        store.openTaskModal(appId);
+      } else {
+        store.registerTask({ appId, appName, version, iconUrl, engine, type, launchInput: input, mode: input.mode }, 'starting');
+      }
+    }
+
+    // 重试失败容器前先关闭残余的失败实例，避免重新聚焦到报错页面
+    if (running?.error) {
+      try {
+        await hub.close(appId);
+      } catch {
+        // 容器可能已关闭，忽略清理异常继续重建
+      }
     }
 
     const launched = await hub.launch(launchInput);
-    const app = canFocusRunning ? launched : await waitForStartup(launched);
+    let app = await waitForStartup(launched);
     if (request.cancellation) await request.cancellation;
     if (taskIsCancelled()) return;
 
-    dismissHubLaunchTask(appId);
-    if (app.mode === 'workspace') getHubState().setActiveTab('hub');
+    // 启动中若收到新的组队邀请，补发一次热进房，确保客户端真正进入受邀房间
+    if (request.pendingRoom && request.pendingRoom.launchRoom !== launchInput.launchRoom) {
+      const { launchRoom: nextRoom, mode: nextMode } = request.pendingRoom;
+      request.pendingRoom = undefined;
+      launchInput = { ...launchInput, mode: nextMode ?? launchInput.mode, launchRoom: nextRoom };
+      const joined = await hub.launch(launchInput);
+      app = await waitForStartup(joined);
+      if (request.cancellation) await request.cancellation;
+      if (taskIsCancelled()) return;
+    }
+
+    const backgrounded = Boolean(getLaunchState().tasksByAppId.get(appId)?.backgrounded);
     refreshLocal();
     void getHubState().refreshHubPresence();
+
+    if (backgrounded && app.mode === 'workspace') {
+      // 后台启动完成时不抢当前页面焦点，保留就绪态供侧栏或 Toast 随时进入
+      requests.set(appId, request);
+      store.updateTask(appId, {
+        status: 'ready',
+        percent: 100,
+        cancelling: false,
+        launchInput,
+        mode: app.mode,
+      });
+      notifyToast({
+        tone: 'success',
+        title: `《${app.name || appName}》已加载完成`,
+        description: '已在后台启动就绪，点击立即进入',
+        action: {
+          label: '立即进入',
+          onClick: () => {
+            if (requests.get(appId) === request) void enterHubLaunchTask(appId);
+          },
+        },
+      });
+      return;
+    }
+
+    dismissHubLaunchTask(appId);
+    if (app.mode === 'workspace' && !backgrounded) {
+      getHubState().setActiveTab('hub');
+    }
 
     const room = launchInput.launchRoom;
     notifyToast(room ? {
