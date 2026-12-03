@@ -5,6 +5,22 @@
 
 export type OrbitDocTheme = 'light' | 'dark' | 'system';
 
+export interface BundledDocPublicConfig {
+  ENV: string;
+  APP_URL: string;
+  CLOUD: boolean;
+  FILE_UPLOAD_SIZE_LIMIT: string;
+  FILE_IMPORT_SIZE_LIMIT: string;
+  DRAWIO_URL: string;
+  LEC_SSO_ENABLED: boolean;
+  SUBDOMAIN_HOST?: string;
+  BILLING_TRIAL_DAYS?: string | number;
+  BETA_PUBLIC_SPACES?: boolean;
+  POSTHOG_HOST?: string;
+  POSTHOG_KEY?: string;
+  AI_VECTOR_DRIVER?: string;
+}
+
 const WIKI_PAGE_PATH_REGEX = /^\/wiki\/([A-Za-z0-9]{10})\/?$/;
 const LEGACY_PAGE_PATH_REGEX = /^\/(?:s\/[^/]+\/)?p\/([^/]+)\/?$/;
 const LEGACY_SLUG_ID_REGEX = /^(?:.+-)?([A-Za-z0-9]{10})$/;
@@ -61,6 +77,102 @@ export function migrateLegacyDocUrl(rawUrl: string): string {
 }
 
 /**
+ * 从线上 LecDoc 首页 HTML 中安全解析公开的 `window.CONFIG` JSON：
+ * - 仅提取白名单内的公开运行配置（如 FILE_UPLOAD_SIZE_LIMIT、FILE_IMPORT_SIZE_LIMIT、DRAWIO_URL 等）；
+ * - 显式排除 COLLAB_URL，确保 Orbit 内置态的协同 WebSocket 继续走 LocalDocHost 本地隧道携带 Cookie。
+ */
+export function parseUpstreamWindowConfig(
+  html: string,
+): Partial<BundledDocPublicConfig> | null {
+  if (!html) return null;
+  const marker = 'window.CONFIG=';
+  const startIdx = html.indexOf(marker);
+  if (startIdx < 0) return null;
+
+  const jsonStart = html.indexOf('{', startIdx + marker.length);
+  if (jsonStart < 0) return null;
+
+  // 括号配对提取 JSON 对象，避免正则贪婪匹配或内部字符串分号截断
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let jsonEnd = -1;
+  for (let i = jsonStart; i < html.length; i += 1) {
+    const ch = html[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        jsonEnd = i + 1;
+        break;
+      }
+    }
+  }
+  if (jsonEnd < 0) return null;
+
+  try {
+    const parsed = JSON.parse(html.slice(jsonStart, jsonEnd));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    const raw = parsed as Record<string, unknown>;
+    const sanitized: Partial<BundledDocPublicConfig> = {};
+
+    if (typeof raw.APP_URL === 'string' && /^https?:\/\//i.test(raw.APP_URL)) {
+      sanitized.APP_URL = raw.APP_URL.replace(/\/+$/, '');
+    }
+    if (typeof raw.CLOUD === 'boolean') sanitized.CLOUD = raw.CLOUD;
+    if (typeof raw.FILE_UPLOAD_SIZE_LIMIT === 'string' && raw.FILE_UPLOAD_SIZE_LIMIT.trim()) {
+      sanitized.FILE_UPLOAD_SIZE_LIMIT = raw.FILE_UPLOAD_SIZE_LIMIT.trim();
+    }
+    if (typeof raw.FILE_IMPORT_SIZE_LIMIT === 'string' && raw.FILE_IMPORT_SIZE_LIMIT.trim()) {
+      sanitized.FILE_IMPORT_SIZE_LIMIT = raw.FILE_IMPORT_SIZE_LIMIT.trim();
+    }
+    if (typeof raw.DRAWIO_URL === 'string' && raw.DRAWIO_URL.trim()) {
+      sanitized.DRAWIO_URL = raw.DRAWIO_URL.trim();
+    }
+    if (typeof raw.SUBDOMAIN_HOST === 'string' && raw.SUBDOMAIN_HOST.trim()) {
+      sanitized.SUBDOMAIN_HOST = raw.SUBDOMAIN_HOST.trim();
+    }
+    if (typeof raw.BILLING_TRIAL_DAYS === 'string' || typeof raw.BILLING_TRIAL_DAYS === 'number') {
+      sanitized.BILLING_TRIAL_DAYS = raw.BILLING_TRIAL_DAYS;
+    }
+    if (typeof raw.BETA_PUBLIC_SPACES === 'boolean') {
+      sanitized.BETA_PUBLIC_SPACES = raw.BETA_PUBLIC_SPACES;
+    }
+    if (typeof raw.LEC_SSO_ENABLED === 'boolean') {
+      sanitized.LEC_SSO_ENABLED = raw.LEC_SSO_ENABLED;
+    }
+    if (typeof raw.POSTHOG_HOST === 'string' && raw.POSTHOG_HOST.trim()) {
+      sanitized.POSTHOG_HOST = raw.POSTHOG_HOST.trim();
+    }
+    if (typeof raw.POSTHOG_KEY === 'string' && raw.POSTHOG_KEY.trim()) {
+      sanitized.POSTHOG_KEY = raw.POSTHOG_KEY.trim();
+    }
+    if (typeof raw.AI_VECTOR_DRIVER === 'string' && raw.AI_VECTOR_DRIVER.trim()) {
+      sanitized.AI_VECTOR_DRIVER = raw.AI_VECTOR_DRIVER.trim();
+    }
+
+    return Object.keys(sanitized).length > 0 ? sanitized : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * 生成注入 LecDoc WebContentsView 的主题同步脚本：
  * - 同时写入新版 `@lec-space/ui`（`lec-doc-color-scheme` + `data-color-scheme` + `data-theme` + `colorScheme`）
  *   与旧版 Mantine（`mantine-color-scheme-value` + `data-mantine-color-scheme`）；
@@ -90,14 +202,15 @@ export function buildDocThemeSyncScript(
  * 为本地打包态（bundled）的 LecDoc `index.html` 注入首绘前主题引导与运行时 `window.CONFIG`：
  * 1. 将同步主题初始化脚本注入 `<head>` 末尾（早于 deferred `<script type="module">` 与首次绘制），
  *    彻底解决 LocalDocHost 每次随机端口启动导致的冷开主题闪烁；
- * 2. 将 `<!--window-config-->` 替换为含 `LEC_SSO_ENABLED` 与 `APP_URL` 的运行时配置
- *    （不注入 `COLLAB_URL`，使协同连接继续走 LocalDocHost 本地 WebSocket 隧道并自动携带 Cookie）。
+ * 2. 优先复用线上同步到的公开配置（如文件上传/导入大小上限），默认值仅作离线/超时回退，
+ *    且始终不注入 `COLLAB_URL`（保持协同走 LocalDocHost 本地 WebSocket 隧道携带 Cookie）。
  */
 export function injectBundledDocBootstrap(
   html: string,
   upstreamOrigin: string,
   theme: OrbitDocTheme,
   resolvedTheme: 'light' | 'dark',
+  upstreamConfig?: Partial<BundledDocPublicConfig> | null,
 ): string {
   let result = html;
 
@@ -111,7 +224,7 @@ export function injectBundledDocBootstrap(
   }
 
   if (result.includes(WINDOW_CONFIG_PLACEHOLDER)) {
-    const config = {
+    const config: BundledDocPublicConfig = {
       ENV: 'production',
       APP_URL: upstreamOrigin,
       CLOUD: false,
@@ -119,7 +232,10 @@ export function injectBundledDocBootstrap(
       FILE_IMPORT_SIZE_LIMIT: '200mb',
       DRAWIO_URL: 'https://embed.diagrams.net',
       LEC_SSO_ENABLED: true,
+      ...(upstreamConfig ?? {}),
     };
+    // 确保不误带 COLLAB_URL
+    delete (config as unknown as Record<string, unknown>).COLLAB_URL;
     const safeJson = JSON.stringify(config).replace(/</g, '\\u003c');
     result = result.replace(
       WINDOW_CONFIG_PLACEHOLDER,

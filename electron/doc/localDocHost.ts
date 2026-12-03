@@ -18,6 +18,8 @@ import { ORBIT_SHARED_PARTITION } from '../auth/authService';
 import {
   injectBundledDocBootstrap,
   migrateLegacyDocUrl,
+  parseUpstreamWindowConfig,
+  type BundledDocPublicConfig,
   type OrbitDocTheme,
 } from './docRoute';
 
@@ -135,6 +137,7 @@ export class LocalDocHost {
   private devUrl: URL | null = null;
   private distDir: string | null = null;
   private currentTheme: OrbitDocTheme = 'system';
+  private upstreamPublicConfig: Partial<BundledDocPublicConfig> | null = null;
   private readonly upstreamUrl: URL;
 
   constructor() {
@@ -249,10 +252,66 @@ export class LocalDocHost {
 
     this.server = server;
     this.localOrigin = `http://127.0.0.1:${addr.port}`;
+    if (this.mode === 'bundled') {
+      // 异步拉取线上 LecDoc 公开 window.CONFIG（如文件上传/导入上限），不阻塞启动，失败自动回退默认值
+      void this.refreshUpstreamPublicConfig();
+    }
     console.info(
       `[orbit:doc-host] started in ${this.mode} mode at ${this.localOrigin} -> upstream ${this.upstreamUrl.origin}${this.distDir ? ` (dist: ${this.distDir})` : ''}`,
     );
     return { mode: this.mode, origin: this.localOrigin };
+  }
+
+  /** 后台非阻塞同步线上公开 window.CONFIG，避免桌面端与网页版文件大小上限等配置漂移。 */
+  private refreshUpstreamPublicConfig(): Promise<void> {
+    return new Promise((resolve) => {
+      const isHttps = this.upstreamUrl.protocol === 'https:';
+      const transport = isHttps ? https : http;
+      const req = transport.request(
+        {
+          protocol: this.upstreamUrl.protocol,
+          hostname: this.upstreamUrl.hostname,
+          port: this.upstreamUrl.port || (isHttps ? 443 : 80),
+          method: 'GET',
+          path: '/',
+          headers: {
+            Accept: 'text/html',
+            'Cache-Control': 'no-cache',
+          },
+        },
+        (res) => {
+          if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+            res.resume();
+            resolve();
+            return;
+          }
+          let html = '';
+          let bytes = 0;
+          const maxBytes = 64 * 1024;
+          res.setEncoding('utf8');
+          res.on('data', (chunk: string) => {
+            bytes += Buffer.byteLength(chunk, 'utf8');
+            if (bytes <= maxBytes) {
+              html += chunk;
+            }
+          });
+          res.on('end', () => {
+            const parsed = parseUpstreamWindowConfig(html);
+            if (parsed) {
+              this.upstreamPublicConfig = parsed;
+            }
+            resolve();
+          });
+          res.on('error', () => resolve());
+        },
+      );
+      req.setTimeout(5_000, () => {
+        req.destroy();
+        resolve();
+      });
+      req.on('error', () => resolve());
+      req.end();
+    });
   }
 
   stop(): void {
@@ -493,6 +552,7 @@ export class LocalDocHost {
         this.upstreamUrl.origin,
         this.currentTheme,
         this.getResolvedTheme(),
+        this.upstreamPublicConfig,
       );
       const body = Buffer.from(renderedHtml, 'utf8');
       res.writeHead(200, {

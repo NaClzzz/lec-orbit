@@ -223,12 +223,11 @@ jobs:
         with:
           name: lec-doc-dist
           path: apps/lec-orbit/resources/lec-doc-dist
-      - name: 校验内置 LecDoc 入口文件
+      - name: 校验内置 LecDoc 入口文件与静态资源完整性
         working-directory: apps/lec-orbit
         shell: bash
         run: |
-          test -f resources/lec-doc-dist/index.html
-          ls -lh resources/lec-doc-dist/index.html
+          node -e "import('./scripts/bundle-lec-doc.mjs').then(({ validateBundledLecDocDir }) => { const r = validateBundledLecDocDir('resources/lec-doc-dist'); if (!r.ok) { console.error(r.reason); process.exit(1); } console.log('Validated bundled LecDoc assets:', r.checkedFiles.length); })"
       - name: 安装 Node 22
         uses: actions/setup-node@v4
         with:

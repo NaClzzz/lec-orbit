@@ -4,6 +4,7 @@ import {
   injectBundledDocBootstrap,
   isDocPageRoute,
   migrateLegacyDocUrl,
+  parseUpstreamWindowConfig,
 } from '../electron/doc/docRoute';
 
 describe('新版 LecDoc 页面路由判定（isDocPageRoute）', () => {
@@ -129,5 +130,31 @@ describe('LecDoc 主题同步脚本与打包态首绘前引导注入', () => {
     // 幂等性：重复调用不会重复注入主题脚本或破坏 window.CONFIG
     const second = injectBundledDocBootstrap(out, 'https://doc.lecspace.top', 'dark', 'dark');
     expect(second).toBe(out);
+  });
+
+  test('parseUpstreamWindowConfig 与 injectBundledDocBootstrap 复用线上公开配置并过滤 COLLAB_URL', () => {
+    const upstreamHtml = `<html><body><script>window.CONFIG={"ENV":"production","APP_URL":"https://doc.lecspace.top/","FILE_UPLOAD_SIZE_LIMIT":"120mb","FILE_IMPORT_SIZE_LIMIT":"500mb","DRAWIO_URL":"https://draw.lecspace.top","COLLAB_URL":"wss://doc.lecspace.top/collab","LEC_SSO_ENABLED":true,"EXTRA_SECRET":"should-ignore"};</script></body></html>`;
+    const parsed = parseUpstreamWindowConfig(upstreamHtml);
+    expect(parsed).toEqual({
+      APP_URL: 'https://doc.lecspace.top',
+      FILE_UPLOAD_SIZE_LIMIT: '120mb',
+      FILE_IMPORT_SIZE_LIMIT: '500mb',
+      DRAWIO_URL: 'https://draw.lecspace.top',
+      LEC_SSO_ENABLED: true,
+    });
+
+    const bundledHtml = '<html><head></head><body><!--window-config--></body></html>';
+    const injected = injectBundledDocBootstrap(
+      bundledHtml,
+      'https://doc.lecspace.top',
+      'light',
+      'light',
+      parsed,
+    );
+    expect(injected).toContain('"FILE_UPLOAD_SIZE_LIMIT":"120mb"');
+    expect(injected).toContain('"FILE_IMPORT_SIZE_LIMIT":"500mb"');
+    expect(injected).toContain('"DRAWIO_URL":"https://draw.lecspace.top"');
+    expect(injected).not.toContain('COLLAB_URL');
+    expect(injected).not.toContain('EXTRA_SECRET');
   });
 });
