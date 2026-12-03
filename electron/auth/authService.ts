@@ -1,15 +1,16 @@
 /**
  * LecSSO 桌面原生认证服务：
  * 1. 默认在主进程走 OIDC PKCE + Logto RFC 0004 Experience API v2，支持 Orbit 100% 原生 Liquid Glass 登录弹窗；
- * 2. 登录完成后将 sso.lecspace.top 的服务端会话 Cookie 同步写入 Electron 共享分区 persist:lec-orbit，
+ * 2. 登录完成后将 sso.lecspace.top 的服务端会话 Cookie 同步写入 Electron 共享分区，
  *    让内嵌 LecDoc 零二次登录直接进入工作区；
- * 3. 同时提供「Orbit 内置无边框子窗」兜底模式，全程不跳外部浏览器；
+ * 3. 同时提供系统浏览器 OAuth 登录；
  * 4. Stage 2 全机授权模式使用独立 OIDC Opaque Token 调用 /api/lec/orbit-auth/*。
  */
 import { BrowserWindow, powerMonitor, session, shell, type Session } from 'electron';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import { hostname } from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { getOrbitEndpoints } from '../../src/shared/env';
@@ -32,9 +33,14 @@ import type {
   StudioMembersResult,
 } from '../../src/shared/ipc';
 import type { ConfigStore } from '../storage/configStore';
+import { isDeviceCredential, isDeviceId, type DeviceSessionRecord, type DeviceSessionStore } from '../storage/deviceSessionStore';
 import type { SecretStore } from '../storage/secretStore';
 
 export const ORBIT_SHARED_PARTITION = 'persist:lec-orbit';
+const MEMORY_SHARED_PARTITION = 'lec-orbit';
+const DEVICE_SESSION_PATH = '/api/lec/orbit-device-sessions';
+const EXTERNAL_CANCELLED = '已取消浏览器登录。';
+const EXPERIENCE_CANCELLED = '登录会话已过期，请重新输入账号和密码。';
 
 interface OidcDiscovery {
   issuer: string;
@@ -49,6 +55,13 @@ interface TokenResponse {
   expires_in: number;
   refresh_token?: string;
   id_token?: string;
+  device_credential?: string;
+}
+
+class OAuthTokenError extends Error {
+  constructor(readonly status: number, readonly code?: string, readonly description?: string) {
+    super(`换取 LecSSO Token 失败（HTTP ${status}）`);
+  }
 }
 
 interface ParsedSetCookie {
@@ -62,12 +75,13 @@ interface ParsedSetCookie {
 }
 
 interface PendingExperienceFlow {
+  attempt: number;
+  rememberDevice: boolean;
   redirectUri: string;
   state: string;
   verifier: string;
   cookies: Map<string, ParsedSetCookie>;
   server: http.Server;
-  callbackPromise: Promise<string>;
 }
 
 interface CachedToken {
@@ -161,6 +175,21 @@ export class AuthService {
   private refreshChain: Promise<unknown> = Promise.resolve();
   /** 会话代际号：登出时递增，防止在途 refresh_token 请求回写已登出会话导致幽灵复活。 */
   private authEpoch = 0;
+  private signInAttempt = 0;
+  private restoreFlight: { epoch: number; promise: Promise<AuthState> } | null = null;
+  private restoreStatus: AuthState['restoreStatus'];
+  private notice: AuthState['notice'];
+  private secureAvailable: boolean;
+  private nativePersisted = false;
+  private ignoreLegacyLogin: boolean;
+  private nativeRefreshToken: string | null = null;
+  private deviceRecord: DeviceSessionRecord | null = null;
+  private deviceDisk: 'absent' | 'saved' | 'unusable' = 'absent';
+  private pendingEnrollment: { request: Promise<DeviceSessionRecord>; revokeOnLogout: boolean } | null = null;
+  private deviceRefresh: { deviceId: string; request: Promise<TokenResponse> } | null = null;
+  private readonly partition: string;
+  private sharedSession: Session | null = null;
+  private cookieChain: Promise<unknown> = Promise.resolve();
   private keepAliveTimer: NodeJS.Timeout | null = null;
   private resumeHandler: (() => void) | null = null;
   private readonly listeners = new Set<(state: AuthState) => void>();
@@ -168,15 +197,44 @@ export class AuthService {
   constructor(
     private readonly secrets: SecretStore,
     private readonly configStore?: ConfigStore,
+    private readonly deviceStore?: DeviceSessionStore,
+    private readonly beforeClearCookies?: () => Promise<void>,
   ) {
-    // 若本地已加密保存 refresh_token，启动瞬间即恢复上次缓存的用户资料，避免断网或冷启动闪现登录页
-    if (this.secrets.getRefreshToken(REFRESH_SECRET_KEY)) {
-      this.profile = this.configStore?.get().cachedProfile ?? null;
+    const config = this.configStore?.get();
+    this.ignoreLegacyLogin = config?.ignoreUnreadableSavedLogin === true;
+    const ignoreSavedDeviceLogin = config?.ignoreSavedDeviceLogin === true;
+    this.secureAvailable = this.secrets.isAvailable?.() ?? true;
+    if (ignoreSavedDeviceLogin) {
+      this.deviceDisk = 'unusable';
+    } else {
+      try {
+        this.deviceRecord = this.deviceStore?.read() ?? null;
+        if (this.deviceRecord) {
+          this.deviceDisk = 'saved';
+          this.restoreStatus = 'restoring';
+        }
+      } catch {
+        this.deviceDisk = 'unusable';
+        this.restoreStatus = 'invalid';
+      }
     }
+    const useNativeLogin = this.deviceDisk === 'absent' || ignoreSavedDeviceLogin;
+    try {
+      const saved = this.secrets.getRefreshToken(REFRESH_SECRET_KEY);
+      if (this.secureAvailable && useNativeLogin && !this.ignoreLegacyLogin) {
+        this.nativeRefreshToken = saved;
+        this.nativePersisted = Boolean(saved);
+        if (saved) this.profile = config?.cachedProfile ?? null;
+      }
+    } catch {
+      this.secureAvailable = false;
+      if (useNativeLogin && !this.ignoreLegacyLogin) this.restoreStatus = 'legacy-unreadable';
+    }
+    this.partition = this.secureAvailable && useNativeLogin ? ORBIT_SHARED_PARTITION : MEMORY_SHARED_PARTITION;
   }
 
-  private persistProfile(profile: AuthUserProfile | null, handleOverride?: string): void {
-    if (!this.configStore) return;
+  private persistProfile(profile: AuthUserProfile | null, handleOverride?: string): boolean {
+    if (!this.configStore) return true;
     const patch: { cachedProfile: AuthUserProfile | null; lastLoginHandle?: string } = {
       cachedProfile: profile,
     };
@@ -186,22 +244,72 @@ export class AuthService {
     }
     try {
       this.configStore.update(patch);
+      return true;
     } catch {
-      // 忽略配置写入异常，不影响主认证流程
+      return false;
     }
+  }
+
+  private setIgnoreLegacyLogin(ignore: boolean): boolean {
+    if (this.ignoreLegacyLogin === ignore) return true;
+    try {
+      if (!this.configStore) return false;
+      this.configStore.update({ ignoreUnreadableSavedLogin: ignore });
+      this.ignoreLegacyLogin = ignore;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private clearNativeLogin(): boolean {
+    this.nativePersisted = false;
+    try {
+      this.secrets.deleteRefreshToken?.(REFRESH_SECRET_KEY);
+      return this.setIgnoreLegacyLogin(false);
+    } catch {
+      // An unreadable encrypted file belongs to the OS keyring. Leave the original untouched.
+      this.secureAvailable = false;
+      return this.setIgnoreLegacyLogin(true);
+    }
+  }
+
+  private setIgnoreSavedDeviceLogin(ignore: boolean): boolean {
+    try {
+      if ((this.configStore?.get().ignoreSavedDeviceLogin === true) === ignore) return true;
+      if (!this.configStore) return false;
+      this.configStore.update({ ignoreSavedDeviceLogin: ignore });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private clearDeviceLogin(): boolean {
+    if (this.deviceDisk !== 'absent') {
+      if (!this.deviceStore) return false;
+      try {
+        this.deviceStore.clear();
+        this.deviceDisk = 'absent';
+      } catch {
+        this.deviceDisk = 'unusable';
+        // Do not allow the undeleted credential to sign the user back in on restart.
+        this.setIgnoreSavedDeviceLogin(true);
+        return false;
+      }
+    }
+    return this.setIgnoreSavedDeviceLogin(false);
   }
 
   /** 启动长效静默保活（每 4 小时 + 系统休眠唤醒），持续滑动续签 Logto refresh_token，减少二次登录。 */
   startKeepAlive(): void {
     if (!this.keepAliveTimer) {
       this.keepAliveTimer = setInterval(() => {
-        if (!this.secrets.getRefreshToken(REFRESH_SECRET_KEY)) return;
         void this.silentRefreshSession();
       }, 4 * 60 * 60 * 1000);
     }
     if (!this.resumeHandler && powerMonitor) {
       this.resumeHandler = () => {
-        if (!this.secrets.getRefreshToken(REFRESH_SECRET_KEY)) return;
         void this.silentRefreshSession();
       };
       powerMonitor.on('resume', this.resumeHandler);
@@ -209,6 +317,8 @@ export class AuthService {
   }
 
   dispose(): void {
+    this.authEpoch += 1;
+    this.signInAttempt += 1;
     if (this.keepAliveTimer) {
       clearInterval(this.keepAliveTimer);
       this.keepAliveTimer = null;
@@ -217,11 +327,16 @@ export class AuthService {
       powerMonitor.removeListener('resume', this.resumeHandler);
       this.resumeHandler = null;
     }
-    this.cancelExternalSignIn();
+    this.pendingExternalCancel?.();
     this.cleanupPendingFlow();
   }
 
   private async silentRefreshSession(): Promise<void> {
+    if (!this.nativeRefreshToken && (!this.deviceRecord || this.restoreStatus === 'invalid')) return;
+    if (this.deviceRecord && !this.getState().authenticated) {
+      await this.restoreSession();
+      return;
+    }
     const epoch = this.authEpoch;
     const token = await this.getApiToken('orbit', { forceRefresh: true });
     if (token && this.authEpoch === epoch) {
@@ -233,7 +348,19 @@ export class AuthService {
   }
 
   getSharedSession(): Session {
-    return session.fromPartition(ORBIT_SHARED_PARTITION);
+    return this.sharedSession ??= session.fromPartition(this.partition);
+  }
+
+  private isDeviceMode(): boolean {
+    return this.deviceRecord !== null;
+  }
+
+  canAutoBridgeDocSignIn(): boolean {
+    return !this.isDeviceMode() && (this.partition !== ORBIT_SHARED_PARTITION || this.nativePersisted);
+  }
+
+  private canRememberDevice(): boolean {
+    return Boolean(this.deviceStore && !this.secureAvailable);
   }
 
   onStateChanged(listener: (state: AuthState) => void): () => void {
@@ -249,11 +376,8 @@ export class AuthService {
 
   getState(): AuthState {
     const cfg = getOrbitEndpoints();
-    const hasToken = Boolean(
-      this.secrets.getRefreshToken(REFRESH_SECRET_KEY) ||
-        this.tokenCache.get('orbit') ||
-        this.tokenCache.get('punch'),
-    );
+    const hasToken = Boolean(this.nativeRefreshToken) ||
+      [...this.tokenCache.values()].some(({ expiresAt }) => expiresAt > Date.now());
     const orgs = this.profile?.organizations ?? [];
     const roles = this.profile?.organizationRoles ?? [];
     const isStudioMember = orgs.includes(cfg.ssoOrganizationId);
@@ -264,22 +388,46 @@ export class AuthService {
       profile: this.profile,
       isStudioMember,
       isAdmin,
+      canRememberDevice: this.canRememberDevice(),
+      restoreStatus: this.restoreStatus,
+      notice: this.notice,
     };
   }
 
-  async restoreSession(): Promise<AuthState> {
+  restoreSession(): Promise<AuthState> {
     this.startKeepAlive();
     const epoch = this.authEpoch;
-    const token = await this.getApiToken('orbit');
-    if (token && this.authEpoch === epoch) {
-      // 每次启动都在后台刷新最新资料（同步头像/角色变更），同时断网时保留 cachedProfile 不掉登录
-      await this.refreshUserProfile(token, epoch).catch(() => undefined);
-    }
-    const state = this.getState();
-    if (this.authEpoch === epoch) {
-      this.emit(state);
-    }
-    return state;
+    if (this.restoreFlight?.epoch === epoch) return this.restoreFlight.promise;
+    const promise = Promise.resolve().then(async () => {
+      if (this.authEpoch !== epoch || this.restoreStatus === 'invalid') return this.getState();
+      if (this.restoreStatus === 'legacy-unreadable' && !this.ignoreLegacyLogin &&
+        (this.secrets.isAvailable?.() ?? true)) {
+        try {
+          this.nativeRefreshToken = this.secrets.getRefreshToken(REFRESH_SECRET_KEY);
+          this.nativePersisted = Boolean(this.nativeRefreshToken);
+          if (this.nativePersisted) this.profile = this.configStore?.get().cachedProfile ?? null;
+          this.secureAvailable = true;
+          this.restoreStatus = undefined;
+        } catch {
+          // The keyring may still be locked; keep the original file and retry status.
+        }
+      }
+      if (this.deviceRecord && this.restoreStatus === 'unavailable') {
+        this.restoreStatus = 'restoring';
+        this.emit(this.getState());
+      }
+      const token = await this.getApiToken('orbit');
+      if (token && this.authEpoch === epoch) {
+        await this.refreshUserProfile(token, epoch).catch(() => undefined);
+      }
+      const state = this.getState();
+      if (this.authEpoch === epoch) this.emit(state);
+      return state;
+    }).finally(() => {
+      if (this.restoreFlight?.promise === promise) this.restoreFlight = null;
+    });
+    this.restoreFlight = { epoch, promise };
+    return promise;
   }
 
   private async getDiscovery(): Promise<OidcDiscovery> {
@@ -363,11 +511,23 @@ export class AuthService {
     this.pendingFlow = null;
   }
 
+  private beginSignIn(): number {
+    const attempt = ++this.signInAttempt;
+    this.pendingExternalCancel?.();
+    this.cleanupPendingFlow();
+    return attempt;
+  }
+
+  private assertSignInAttempt(attempt: number, message = EXPERIENCE_CANCELLED): void {
+    if (attempt !== this.signInAttempt) throw new Error(message);
+  }
+
   private async experienceRequest(
     flow: PendingExperienceFlow,
     pathOrUrl: string,
     init: { method?: string; body?: unknown } = {},
   ): Promise<{ status: number; json: Record<string, unknown>; location: string | null }> {
+    this.assertSignInAttempt(flow.attempt);
     const cfg = getOrbitEndpoints();
     const url = pathOrUrl.startsWith('http')
       ? pathOrUrl
@@ -388,6 +548,7 @@ export class AuthService {
       redirect: 'manual',
       signal: AbortSignal.timeout(12_000),
     });
+    this.assertSignInAttempt(flow.attempt);
     for (const c of parseSetCookieHeaders(response.headers)) {
       if (c.value && (c.expirationDate === undefined || c.expirationDate > Math.floor(Date.now() / 1000))) {
         flow.cookies.set(c.name, c);
@@ -404,16 +565,36 @@ export class AuthService {
         // 非 JSON 响应跳过解析
       }
     }
+    this.assertSignInAttempt(flow.attempt);
     return { status: response.status, json, location: response.headers.get('location') };
   }
 
-  private async syncCookiesToSharedSession(cookies: Map<string, ParsedSetCookie>): Promise<void> {
+  private queueCookieClear(): Promise<boolean> {
+    const clear = this.cookieChain.catch(() => undefined).then(async () => {
+      let ok = true;
+      try {
+        await this.beforeClearCookies?.();
+      } catch {
+        ok = false;
+      }
+      try {
+        await this.getSharedSession().clearStorageData({ storages: ['cookies'] });
+      } catch {
+        ok = false;
+      }
+      return ok;
+    });
+    this.cookieChain = clear;
+    return clear;
+  }
+
+  private async syncCookiesToSharedSession(cookies: Map<string, ParsedSetCookie>, epoch: number): Promise<void> {
     const cfg = getOrbitEndpoints();
     const ses = this.getSharedSession();
     const secure = cfg.ssoEndpoint.startsWith('https://');
     const defaultExp = Math.floor(Date.now() / 1000) + 14 * 24 * 3600;
-    const syncedNames: string[] = [];
     for (const cookie of cookies.values()) {
+      if (this.authEpoch !== epoch) return;
       // 仅同步 LecSSO 会话 Cookie（_session / _session.sig 等），避免写入 Orbit 专属 _logto 或临时 _interaction
       if (!cookie.value || (cookie.name !== '_session' && !cookie.name.startsWith('_session.'))) {
         continue;
@@ -429,32 +610,38 @@ export class AuthService {
           sameSite: cookie.sameSite ?? 'lax',
           expirationDate: cookie.expirationDate ?? defaultExp,
         })
-        .then(() => syncedNames.push(cookie.name))
-        .catch((err) => {
-          console.error(`[orbit:auth] failed to sync cookie ${cookie.name}:`, err);
+        .catch(() => {
+          console.warn('[orbit:auth] failed to sync an SSO cookie');
         });
     }
     await ses.cookies.flushStore().catch(() => undefined);
-    console.info('[orbit:auth] synced SSO cookies to shared session:', syncedNames.join(', '));
   }
 
   async signInWithPassword(input: PasswordSignInInput): Promise<SignInStepResult> {
-    this.cleanupPendingFlow();
+    const rememberDevice = input.rememberDevice === true && this.canRememberDevice();
+    const attempt = this.beginSignIn();
     try {
       const cfg = getOrbitEndpoints();
       const discovery = await this.getDiscovery();
+      this.assertSignInAttempt(attempt);
       const state = randomBytes(32).toString('base64url');
       const verifier = randomBytes(64).toString('base64url');
       const challenge = createHash('sha256').update(verifier).digest('base64url');
       const { server, redirectUri, callbackPromise } = await this.createLoopbackCallback(state);
+      void callbackPromise.catch(() => undefined);
+      if (attempt !== this.signInAttempt) {
+        server.close();
+        this.assertSignInAttempt(attempt);
+      }
 
       const flow: PendingExperienceFlow = {
+        attempt,
+        rememberDevice,
         redirectUri,
         state,
         verifier,
         cookies: new Map(),
         server,
-        callbackPromise,
       };
       this.pendingFlow = flow;
 
@@ -536,20 +723,25 @@ export class AuthService {
 
       return await this.submitExperienceFlow(flow);
     } catch (err) {
-      this.cleanupPendingFlow();
+      if (this.signInAttempt === attempt) this.cleanupPendingFlow();
       return {
         status: 'error',
-        message: err instanceof Error ? err.message : '登录请求失败，请检查网络连接。',
+        message: this.signInAttempt !== attempt
+          ? EXPERIENCE_CANCELLED
+          : err instanceof Error ? err.message : '登录请求失败，请检查网络连接。',
         canFallbackWeb: true,
       };
     }
   }
 
   async verifyMfa(input: MfaVerifyInput): Promise<SignInStepResult> {
-    const flow = this.pendingFlow;
-    if (!flow) {
-      return { status: 'error', message: '登录会话已过期，请重新输入账号和密码。', canFallbackWeb: true };
+    const pending = this.pendingFlow;
+    if (!pending || pending.attempt !== this.signInAttempt) {
+      return { status: 'error', message: EXPERIENCE_CANCELLED, canFallbackWeb: true };
     }
+    const attempt = ++this.signInAttempt;
+    const flow = { ...pending, attempt };
+    this.pendingFlow = flow;
     try {
       const endpoint =
         input.method === 'backup_code'
@@ -570,7 +762,9 @@ export class AuthService {
     } catch (err) {
       return {
         status: 'error',
-        message: err instanceof Error ? err.message : 'MFA 校验失败，请重试。',
+        message: this.signInAttempt !== attempt
+          ? EXPERIENCE_CANCELLED
+          : err instanceof Error ? err.message : 'MFA 校验失败，请重试。',
         canFallbackWeb: true,
       };
     }
@@ -653,7 +847,7 @@ export class AuthService {
           nextUrl = consentRes.json.redirectTo;
           continue;
         }
-        console.error('[orbit:auth] auto-consent failed:', consentRes.status, consentRes.json);
+        console.warn('[orbit:auth] auto-consent failed:', consentRes.status);
         consentFailure = {
           code: typeof consentRes.json.code === 'string' ? consentRes.json.code : '',
           message: typeof consentRes.json.message === 'string' ? consentRes.json.message : '',
@@ -666,7 +860,7 @@ export class AuthService {
     }
 
     if (!authCode) {
-      console.error('[orbit:auth] submitExperienceFlow ended without code, last nextUrl=', nextUrl);
+      console.warn('[orbit:auth] could not complete the OIDC callback');
       this.cleanupPendingFlow();
 
       // 将 Logto 常见的组织成员资格 / 账号停用错误翻译为明确中文提示，避免退化为笼统的回调失败
@@ -699,12 +893,9 @@ export class AuthService {
       };
     }
 
-    await this.syncCookiesToSharedSession(flow.cookies);
-    await this.exchangeCodeAndPersist(authCode, flow.redirectUri, flow.verifier);
-    this.cleanupPendingFlow();
-    const auth = this.getState();
-    this.emit(auth);
-    return { status: 'authenticated', auth };
+    const epoch = await this.exchangeCodeAndPersist(authCode, flow.redirectUri, flow.verifier, flow, flow.cookies);
+    if (this.authEpoch !== epoch) throw new Error(EXPERIENCE_CANCELLED);
+    return this.finishSignIn(epoch, EXPERIENCE_CANCELLED);
   }
 
   private pendingExternalCancel: (() => void) | null = null;
@@ -712,6 +903,7 @@ export class AuthService {
   /** 取消正在等待中的系统浏览器 OAuth 登录回调。 */
   cancelExternalSignIn(): void {
     if (this.pendingExternalCancel) {
+      this.signInAttempt += 1;
       const cancel = this.pendingExternalCancel;
       this.pendingExternalCancel = null;
       cancel();
@@ -727,14 +919,14 @@ export class AuthService {
     options: ExternalSignInOptions,
     onAuthorizationUrl: (url: string) => void,
   ): Promise<SignInStepResult> {
-    this.cleanupPendingFlow();
-    this.cancelExternalSignIn();
+    const rememberDevice = options?.rememberDevice === true && this.canRememberDevice();
+    const attempt = this.beginSignIn();
     let cancelError: Error | undefined;
     let rejectWait!: (error: Error) => void;
     const cancelPromise = new Promise<never>((_, reject) => { rejectWait = reject; });
     void cancelPromise.catch(() => undefined);
     const cancel = () => {
-      cancelError = new Error('已取消浏览器登录。');
+      cancelError = new Error(EXTERNAL_CANCELLED);
       rejectWait(cancelError);
     };
     this.pendingExternalCancel = cancel;
@@ -790,20 +982,21 @@ export class AuthService {
         const code = await Promise.race([callbackPromise, cancelPromise]);
         clearTimeout(timeoutHandle);
         timeoutHandle = undefined;
-        await this.exchangeCodeAndPersist(code, redirectUri, verifier, () => {
-          if (cancelError) throw cancelError;
-          if (this.pendingExternalCancel === cancel) this.pendingExternalCancel = null;
-        });
-        if (cancelError) throw cancelError;
-        const auth = this.getState();
-        if (!auth.authenticated) throw new Error('登录会话已结束，请重新登录。');
-        this.emit(auth);
+        const committedEpoch = await Promise.race([
+          this.exchangeCodeAndPersist(code, redirectUri, verifier, {
+            attempt, rememberDevice, cancellationMessage: EXTERNAL_CANCELLED,
+          }),
+          cancelPromise,
+        ]);
+        if (this.authEpoch !== committedEpoch) throw new Error(EXTERNAL_CANCELLED);
+        if (this.pendingExternalCancel === cancel) this.pendingExternalCancel = null;
+        const result = await this.finishSignIn(committedEpoch, EXTERNAL_CANCELLED);
         if (parentWindow && !parentWindow.isDestroyed()) {
           if (parentWindow.isMinimized()) parentWindow.restore();
           parentWindow.show();
           parentWindow.focus();
         }
-        return { status: 'authenticated', auth };
+        return result;
       } finally {
         server.close();
       }
@@ -823,13 +1016,17 @@ export class AuthService {
     code: string,
     redirectUri: string,
     verifier: string,
-    beforePersist?: () => void,
-  ): Promise<void> {
-    const epochAtStart = this.authEpoch;
+    { attempt, rememberDevice, cancellationMessage = EXPERIENCE_CANCELLED }: {
+      attempt: number;
+      rememberDevice: boolean;
+      cancellationMessage?: string;
+    },
+    cookies?: Map<string, ParsedSetCookie>,
+  ): Promise<number> {
     const cfg = getOrbitEndpoints();
     const discovery = await this.getDiscovery();
-    // 1. authorization_code 阶段换取 OIDC 基础令牌（opaque access_token + id_token + refresh_token）
-    //    organization_id 仅在 refresh_token 换取组织作用域业务 JWT 时传入
+    await this.cookieChain;
+    this.assertSignInAttempt(attempt, cancellationMessage);
     const tokens = await this.requestToken(discovery.token_endpoint, {
       grant_type: 'authorization_code',
       client_id: cfg.ssoClientId,
@@ -837,30 +1034,140 @@ export class AuthService {
       redirect_uri: redirectUri,
       code_verifier: verifier,
     });
+    this.assertSignInAttempt(attempt, cancellationMessage);
 
-    // 若换票期间发生登出或新的登录切号，直接丢弃旧回调结果，绝不覆盖新账号状态
-    if (this.authEpoch !== epochAtStart) {
-      return;
+    let enrolled: DeviceSessionRecord | null = null;
+    let enrollment: typeof this.pendingEnrollment = null;
+    let cookiesCleared = true;
+    try {
+      if (rememberDevice && tokens.refresh_token) {
+        // LecSSO requires the original, unconsumed authorization-code refresh token.
+        const request = this.enrollDevice(cfg.ssoClientId, tokens.refresh_token);
+        enrollment = { request, revokeOnLogout: false };
+        this.pendingEnrollment = enrollment;
+        enrolled = await request.catch(() => null);
+      }
+      this.assertSignInAttempt(attempt, cancellationMessage);
+      if (this.tokenCache.size || this.nativeRefreshToken || this.deviceDisk !== 'absent' || this.deviceRecord) {
+        const previousEpoch = this.authEpoch;
+        cookiesCleared = await this.queueCookieClear();
+        if (this.signInAttempt !== attempt && this.authEpoch === previousEpoch) this.emit(this.getState());
+        this.assertSignInAttempt(attempt, cancellationMessage);
+      }
+    } catch (error) {
+      if (enrolled && !enrollment?.revokeOnLogout) {
+        void this.revokeDevice(enrolled).catch(() => undefined);
+      }
+      throw error;
+    } finally {
+      if (this.pendingEnrollment === enrollment) this.pendingEnrollment = null;
     }
 
-    beforePersist?.();
-
-    // 正式落盘新会话前推进会话代际号，确保旧会话任何在途 refresh_token / userinfo 请求均无法再回写或误踢新账号
     const nextEpoch = ++this.authEpoch;
+    this.pendingExternalCancel = null;
+    this.cleanupPendingFlow();
     this.tokenCache.clear();
-
-    if (tokens.refresh_token) {
-      this.secrets.setRefreshToken(REFRESH_SECRET_KEY, tokens.refresh_token);
-    } else {
-      console.error('[orbit:auth] authorization_code response missing refresh_token!');
+    this.notice = undefined;
+    this.restoreStatus = undefined;
+    this.deviceRecord = null;
+    if (enrolled && this.deviceStore) {
+      try {
+        this.deviceStore.write(enrolled);
+        this.deviceDisk = 'unusable';
+        if (this.setIgnoreSavedDeviceLogin(false)) {
+          this.deviceRecord = enrolled;
+          this.deviceDisk = 'saved';
+          this.notice = 'remembered';
+        }
+      } catch {
+        // Keep the ordinary sign-in if this enrollment could not be saved.
+      }
+      if (!this.deviceRecord) void this.revokeDevice(enrolled).catch(() => undefined);
     }
+    if (rememberDevice && !this.deviceRecord) this.notice = 'save-failed';
+    const deviceCleared = this.deviceRecord !== null || this.clearDeviceLogin();
 
-    const expiresAt = Date.now() + Math.max(60, tokens.expires_in - 60) * 1000;
-    this.tokenCache.set('orbit', { accessToken: tokens.access_token, expiresAt });
+    this.nativeRefreshToken = this.deviceRecord ? null : tokens.refresh_token ?? null;
+    if (this.nativeRefreshToken && this.secureAvailable && !rememberDevice) {
+      try {
+        this.secrets.setRefreshToken(REFRESH_SECRET_KEY, this.nativeRefreshToken);
+        this.nativePersisted = true;
+        if (!this.setIgnoreLegacyLogin(false)) this.notice = 'local-clear-failed';
+      } catch {
+        this.secureAvailable = false;
+        this.notice = this.clearNativeLogin() ? 'save-failed' : 'local-clear-failed';
+      }
+    } else if (!this.clearNativeLogin()) {
+      this.notice = 'local-clear-failed';
+    }
+    this.cacheToken('orbit', tokens);
+    this.setProfileFromClaims(tokens.id_token, discovery.issuer);
+    if (!cookiesCleared || !deviceCleared) this.notice = 'local-clear-failed';
+    if (cookiesCleared && cookies?.size && (this.partition !== ORBIT_SHARED_PARTITION || this.nativePersisted)) {
+      this.cookieChain = this.cookieChain.then(() => this.syncCookiesToSharedSession(cookies, nextEpoch)).catch(() => {
+        console.warn('[orbit:auth] failed to sync SSO cookies');
+      });
+      await this.cookieChain;
+      if (this.authEpoch !== nextEpoch) throw new Error(cancellationMessage);
+    }
+    return nextEpoch;
+  }
 
-    const idClaims = tokens.id_token ? decodeJwtPayload(tokens.id_token) : {};
+  private async enrollDevice(clientId: string, refreshToken: string): Promise<DeviceSessionRecord> {
+    const deviceName = hostname().replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 128) || 'Orbit Desktop';
+    const res = await fetch(`${getOrbitEndpoints().ssoEndpoint}${DEVICE_SESSION_PATH}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientId, refreshToken, deviceName }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) throw new Error(`保存设备登录失败（HTTP ${res.status}）`);
+    const data: { deviceId?: unknown; deviceCredential?: unknown } | null = await res.json();
+    if (!isDeviceId(data?.deviceId) || !isDeviceCredential(data?.deviceCredential)) {
+      throw new Error('LecSSO 返回的设备登录凭据无效。');
+    }
+    return { version: 1, deviceId: data.deviceId, deviceCredential: data.deviceCredential };
+  }
+
+  private async revokeDevice(
+    { deviceId, deviceCredential }: DeviceSessionRecord,
+    rotation?: Promise<TokenResponse>,
+  ): Promise<void> {
+    // A rotation which arrived after invalidation may be used only for revocation.
+    const late = await rotation?.catch(() => null);
+    if (isDeviceCredential(late?.device_credential)) deviceCredential = late.device_credential;
+    const res = await fetch(`${getOrbitEndpoints().ssoEndpoint}${DEVICE_SESSION_PATH}/${deviceId}/revoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceCredential }),
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) throw new Error(`撤销设备登录失败（HTTP ${res.status}）`);
+  }
+
+  private async finishSignIn(epoch: number, cancellationMessage: string): Promise<SignInStepResult> {
+    const token = this.tokenCache.get('orbit');
+    if (this.authEpoch === epoch && token) {
+      await this.refreshUserProfile(token.accessToken, epoch).catch(() => undefined);
+      if (this.authEpoch === epoch) await this.getApiToken('punch');
+    }
+    if (this.authEpoch !== epoch) throw new Error(cancellationMessage);
+    const auth = this.getState();
+    if (!auth.authenticated) throw new Error('登录会话已结束，请重新登录。');
+    this.emit(auth);
+    return { status: 'authenticated', auth };
+  }
+
+  private cacheToken(target: 'punch' | 'orbit', tokens: TokenResponse): void {
+    const expiresAt = Date.now() + Math.max(0, tokens.expires_in - Math.min(60, tokens.expires_in / 2)) * 1000;
+    this.tokenCache.set(target, { accessToken: tokens.access_token, expiresAt });
+  }
+
+  private setProfileFromClaims(idToken: string | undefined, issuer: string): void {
+    const idClaims = idToken ? decodeJwtPayload(idToken) : {};
+    const cfg = getOrbitEndpoints();
     this.profile = {
-      issuer: String(idClaims.iss ?? discovery.issuer),
+      issuer: String(idClaims.iss ?? issuer),
       subject: String(idClaims.sub ?? ''),
       username: typeof idClaims.username === 'string' ? idClaims.username : undefined,
       name: typeof idClaims.name === 'string' ? idClaims.name : undefined,
@@ -873,24 +1180,12 @@ export class AuthService {
         : [],
     };
     this.persistProfile(this.profile);
-    await this.refreshUserProfile(tokens.access_token, nextEpoch).catch(() => undefined);
-    if (this.authEpoch !== nextEpoch) {
-      return;
-    }
-    // 2. 预热 LecPunch 组织级 API JWT（resource + organization_id）
-    const punchToken = await this.getApiToken('punch').catch((err) => {
-      console.error('[orbit:auth] prefetch punch token failed:', err);
-      return null;
-    });
-    console.info(
-      `[orbit:auth] sign-in persisted: hasRefreshToken=${Boolean(tokens.refresh_token)} hasPunchToken=${Boolean(punchToken)}`,
-    );
   }
 
   private async refreshUserProfile(accessToken: string, expectedEpoch?: number): Promise<void> {
     const epoch = expectedEpoch ?? this.authEpoch;
     const discovery = await this.getDiscovery();
-    if (!discovery.userinfo_endpoint) return;
+    if (!discovery.userinfo_endpoint || this.authEpoch !== epoch) return;
     const res = await fetch(discovery.userinfo_endpoint, {
       headers: { Authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.timeout(12_000),
@@ -927,82 +1222,129 @@ export class AuthService {
       signal: AbortSignal.timeout(12_000),
     });
     if (!res.ok) {
-      const detail = await res.text().catch(() => '');
-      const err = new Error(
-        `换取 LecSSO Token 失败（HTTP ${res.status}）${detail ? `：${detail.slice(0, 160)}` : ''}`,
-      ) as Error & { status?: number; isInvalidGrant?: boolean };
-      err.status = res.status;
-      err.isInvalidGrant = res.status === 400 && detail.includes('invalid_grant');
-      throw err;
+      const detail: { error?: string; error_description?: string } | null =
+        res.status === 400 ? await res.json().catch(() => null) : null;
+      throw new OAuthTokenError(res.status, detail?.error, detail?.error_description);
     }
-    return (await res.json()) as TokenResponse;
+    const tokens: TokenResponse | null = await res.json();
+    if (!tokens || typeof tokens.access_token !== 'string' || !tokens.access_token ||
+      typeof tokens.expires_in !== 'number' || !Number.isFinite(tokens.expires_in) || tokens.expires_in <= 0) {
+      throw new Error('LecSSO 返回的访问令牌无效。');
+    }
+    return tokens;
   }
 
   async getApiToken(
     target: 'punch' | 'orbit',
     options?: { forceRefresh?: boolean },
   ): Promise<string | null> {
+    const epoch = this.authEpoch;
     const cached = this.tokenCache.get(target);
     if (!options?.forceRefresh && cached && cached.expiresAt > Date.now()) {
       return cached.accessToken;
     }
 
     const run = async (): Promise<string | null> => {
+      if (this.authEpoch !== epoch) return null;
       // 进入串行锁后再次查缓存，避免并发请求重复消费同一个轮换中的 refresh_token
       const rechecked = this.tokenCache.get(target);
       if (!options?.forceRefresh && rechecked && rechecked.expiresAt > Date.now()) {
         return rechecked.accessToken;
       }
 
-      const refreshToken = this.secrets.getRefreshToken(REFRESH_SECRET_KEY);
+      const device = this.deviceRecord;
+      if (device && this.restoreStatus === 'invalid') return null;
+      const refreshToken = device?.deviceCredential ?? this.nativeRefreshToken;
       if (!refreshToken) return null;
-      const epochAtStart = this.authEpoch;
 
       try {
         const cfg = getOrbitEndpoints();
         const discovery = await this.getDiscovery();
+        if (this.authEpoch !== epoch) return null;
         const params: Record<string, string> = {
           grant_type: 'refresh_token',
           client_id: cfg.ssoClientId,
           refresh_token: refreshToken,
         };
+        if (device) params.orbit_device_id = device.deviceId;
         if (target === 'punch') {
           params.resource = cfg.punchApiResource;
           params.organization_id = cfg.ssoOrganizationId;
         }
-        const tokens = await this.requestToken(discovery.token_endpoint, params);
-        // 若刷新期间用户已点击登出，丢弃本次结果绝不回写缓存与 refresh_token
-        if (this.authEpoch !== epochAtStart) {
+        const request = this.requestToken(discovery.token_endpoint, params);
+        const rotation = device ? { deviceId: device.deviceId, request } : null;
+        if (rotation) this.deviceRefresh = rotation;
+        let tokens: TokenResponse;
+        try {
+          tokens = await request;
+        } finally {
+          if (rotation && this.deviceRefresh === rotation) this.deviceRefresh = null;
+        }
+        if (this.authEpoch !== epoch) return null;
+
+        let stateChanged = false;
+        if (device) {
+          if (!isDeviceCredential(tokens.device_credential)) throw new Error('LecSSO 未返回新的设备登录凭据。');
+          const rotated = { ...device, deviceCredential: tokens.device_credential };
+          this.deviceRecord = rotated;
+          if (this.deviceDisk === 'saved') {
+            try {
+              this.deviceStore?.write(rotated);
+            } catch {
+              this.notice = this.clearDeviceLogin() ? 'save-failed' : 'local-clear-failed';
+              stateChanged = true;
+            }
+          }
+          if (this.restoreStatus) {
+            this.restoreStatus = undefined;
+            stateChanged = true;
+          }
+          if (!this.profile && tokens.id_token) this.setProfileFromClaims(tokens.id_token, discovery.issuer);
+        } else if (tokens.refresh_token) {
+          this.nativeRefreshToken = tokens.refresh_token;
+          if (this.nativePersisted) {
+            try {
+              this.secrets.setRefreshToken(REFRESH_SECRET_KEY, tokens.refresh_token);
+            } catch {
+              this.secureAvailable = false;
+              this.notice = this.clearNativeLogin() ? 'save-failed' : 'local-clear-failed';
+              stateChanged = true;
+            }
+          }
+        }
+        this.cacheToken(target, tokens);
+        if (stateChanged && this.restoreFlight?.epoch !== epoch) this.emit(this.getState());
+        return this.authEpoch === epoch ? tokens.access_token : null;
+      } catch (err) {
+        if (this.authEpoch !== epoch) return null;
+        const invalidGrant = err instanceof OAuthTokenError && err.status === 400 && err.code === 'invalid_grant';
+        if (invalidGrant && device && [
+          'orbit_device_session_revoked', 'orbit_device_session_expired', 'orbit_device_session_ended',
+        ].includes(err.description ?? '')) {
+          this.deviceRecord = null;
+          this.restoreStatus = 'ended';
+          if (!this.clearDeviceLogin()) this.notice = 'local-clear-failed';
+        } else if (invalidGrant && device && err.description === 'orbit_device_credential_invalid') {
+          this.deviceRecord = null;
+          this.restoreStatus = 'invalid';
+          if (!this.clearDeviceLogin()) this.notice = 'local-clear-failed';
+        } else if (invalidGrant && !device) {
+          this.nativeRefreshToken = null;
+          if (!this.clearNativeLogin()) this.notice = 'local-clear-failed';
+        } else {
+          if (device && !this.getState().authenticated) {
+            this.restoreStatus = 'unavailable';
+            if (this.restoreFlight?.epoch !== epoch) this.emit(this.getState());
+          }
           return null;
         }
-        if (tokens.refresh_token) {
-          this.secrets.setRefreshToken(REFRESH_SECRET_KEY, tokens.refresh_token);
-        }
-        const expiresAt = Date.now() + Math.max(60, tokens.expires_in - 60) * 1000;
-        this.tokenCache.set(target, { accessToken: tokens.access_token, expiresAt });
-        if (target === 'punch') {
-          const isJwt = tokens.access_token.split('.').length === 3;
-          const claims = isJwt ? decodeJwtPayload(tokens.access_token) : {};
-          console.info('[orbit:auth] minted punch token metadata:', {
-            isJwt,
-            aud: claims.aud,
-            iss: claims.iss,
-            orgId: claims.organization_id,
-            scope: claims.scope,
-            claimKeys: Object.keys(claims),
-          });
-        }
-        return tokens.access_token;
-      } catch (err) {
-        const typed = err as { isInvalidGrant?: boolean };
-        console.error(`[orbit:auth] getApiToken(${target}) failed:`, err);
-        // 仅在 LecSSO 明确返回 invalid_grant 且未发生登出/切号（authEpoch 未变）时才清理登录态；
-        // 避免旧账号在途 refresh 返回 invalid_grant 误踢新登录账号，且网络抖动绝不清除 refresh_token
-        if (typed.isInvalidGrant && this.authEpoch === epochAtStart) {
-          this.secrets.deleteRefreshToken(REFRESH_SECRET_KEY);
-          this.tokenCache.clear();
-          this.profile = null;
-          this.persistProfile(null);
+        const endedEpoch = ++this.authEpoch;
+        this.tokenCache.clear();
+        this.profile = null;
+        const profileCleared = this.persistProfile(null);
+        const cookiesCleared = await this.queueCookieClear();
+        if (this.authEpoch === endedEpoch) {
+          if (!profileCleared || !cookiesCleared) this.notice = 'local-clear-failed';
           this.emit(this.getState());
         }
         return null;
@@ -1018,8 +1360,9 @@ export class AuthService {
   }
 
   async fetchApproveChallenge(challengeId: string): Promise<OrbitChallengeDetail> {
-    const token = await this.getApiToken('orbit');
-    if (!token) {
+    const epoch = this.authEpoch;
+    const token = await this.getApprovalToken();
+    if (!token || this.authEpoch !== epoch || this.isDeviceMode()) {
       throw new Error('请先在 Orbit 完成 LecSSO 登录，再批准外部浏览器登录请求。');
     }
     const cfg = getOrbitEndpoints();
@@ -1041,8 +1384,9 @@ export class AuthService {
     challengeId: string,
     action: 'approve' | 'deny',
   ): Promise<OrbitChallengeDetail> {
-    const token = await this.getApiToken('orbit');
-    if (!token) {
+    const epoch = this.authEpoch;
+    const token = await this.getApprovalToken();
+    if (!token || this.authEpoch !== epoch || this.isDeviceMode()) {
       throw new Error('登录状态已失效，请重新登录 Orbit。');
     }
     const cfg = getOrbitEndpoints();
@@ -1064,6 +1408,13 @@ export class AuthService {
       throw new Error(`提交授权决定失败（HTTP ${res.status}）${detail ? `：${detail.slice(0, 120)}` : ''}`);
     }
     return (await res.json()) as OrbitChallengeDetail;
+  }
+
+  private async getApprovalToken(): Promise<string | null> {
+    const epoch = this.authEpoch;
+    if (this.isDeviceMode()) throw new Error('设备记住登录不能批准外部浏览器登录请求。');
+    const token = await this.getApiToken('orbit');
+    return this.authEpoch === epoch && !this.isDeviceMode() ? token : null;
   }
 
   private async extractLogtoErrorMessage(res: Response, fallback: string): Promise<string> {
@@ -1520,36 +1871,57 @@ export class AuthService {
   }
 
   async signOut(): Promise<AuthState> {
-    this.authEpoch += 1;
-    this.cancelExternalSignIn();
+    const epoch = ++this.authEpoch;
+    this.signInAttempt += 1;
+    const cancel = this.pendingExternalCancel;
+    this.pendingExternalCancel = null;
+    cancel?.();
     this.cleanupPendingFlow();
-    const refreshToken = this.secrets.getRefreshToken(REFRESH_SECRET_KEY);
-    this.secrets.deleteRefreshToken(REFRESH_SECRET_KEY);
+    const device = this.deviceRecord;
+    const rotation = this.deviceRefresh?.deviceId === device?.deviceId ? this.deviceRefresh : null;
+    const enrollment = this.pendingEnrollment;
+    this.pendingEnrollment = null;
+    if (enrollment) enrollment.revokeOnLogout = true;
+    const nativeToken = this.nativeRefreshToken;
+    this.deviceRecord = null;
+    this.nativeRefreshToken = null;
     this.tokenCache.clear();
     this.profile = null;
-    this.persistProfile(null);
-    if (refreshToken) {
-      try {
-        const cfg = getOrbitEndpoints();
-        const discovery = await this.getDiscovery();
-        if (discovery.revocation_endpoint) {
-          await fetch(discovery.revocation_endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({
-              client_id: cfg.ssoClientId,
-              token: refreshToken,
-            }).toString(),
-            signal: AbortSignal.timeout(8_000),
-          });
-        }
-      } catch {
-        // 撤销失败不阻塞本地登出
-      }
+    this.restoreStatus = undefined;
+    this.notice = undefined;
+    const localClears = [this.clearDeviceLogin(), this.clearNativeLogin(), this.persistProfile(null)];
+
+    // Serialize behind any login cookie writes; Doc must drain its own writes before we clear.
+    const cookiesCleared = await this.queueCookieClear();
+    const localFailed = localClears.includes(false) || !cookiesCleared;
+    if (this.authEpoch === epoch) {
+      if (localFailed) this.notice = 'local-clear-failed';
+      this.emit(this.getState());
     }
-    await this.getSharedSession().clearStorageData({ storages: ['cookies'] }).catch(() => undefined);
-    const state = this.getState();
-    this.emit(state);
-    return state;
+
+    const deviceRevocations: Promise<void>[] = [];
+    if (device) deviceRevocations.push(this.revokeDevice(device, rotation?.request));
+    if (enrollment) {
+      deviceRevocations.push(enrollment.request.catch(() => null).then(async (late) => {
+        if (late) await this.revokeDevice(late);
+      }));
+    }
+    const revokeNative = nativeToken ? (async () => {
+      const discovery = await this.getDiscovery();
+      if (!discovery.revocation_endpoint) return;
+      await fetch(discovery.revocation_endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ client_id: getOrbitEndpoints().ssoClientId, token: nativeToken }).toString(),
+        signal: AbortSignal.timeout(8_000),
+      });
+    })().catch(() => undefined) : undefined;
+    const results = await Promise.allSettled(deviceRevocations);
+    if (this.authEpoch === epoch && results.some(({ status }) => status === 'rejected')) {
+      this.notice = localFailed ? 'local-clear-and-device-revoke-failed' : 'remote-revoke-failed';
+      this.emit(this.getState());
+    }
+    await revokeNative;
+    return this.getState();
   }
 }

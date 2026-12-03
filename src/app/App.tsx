@@ -164,6 +164,8 @@ export function App(): JSX.Element {
   const setActiveTab = useOrbitStore((s) => s.setActiveTab);
   const setCaptainAdminSection = useOrbitStore((s) => s.setCaptainAdminSection);
   const setAuthState = useOrbitStore((s) => s.setAuthState);
+  const retryAuthRestore = useOrbitStore((s) => s.retryAuthRestore);
+  const signOut = useOrbitStore((s) => s.signOut);
   const setDocState = useOrbitStore((s) => s.setDocState);
   const setHubRuntime = useOrbitStore((s) => s.setHubRuntime);
   const setBlogState = useOrbitStore((s) => s.setBlogState);
@@ -203,9 +205,9 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     if (isAuxiliaryWindow) return;
-    void bootstrap();
     const orbit = getOrbitClient();
     const offAuth = orbit.auth.onStateChanged(setAuthState);
+    void bootstrap();
     const offDoc = orbit.doc.onStateChanged(setDocState);
     const offHubRuntime = orbit.hub.onRuntimeChanged((snapshot) => {
       const prevWorkspace = useOrbitStore
@@ -371,7 +373,21 @@ export function App(): JSX.Element {
     return connectOrbitWebSocket(applyOrbitWsEvent);
   }, [isAuxiliaryWindow, auth.authenticated, applyOrbitWsEvent]);
 
-  // 应用主动静默同步：切回窗口、网络恢复及前台定时自动拉取，无需用户手动点刷新
+  useEffect(() => {
+    if (isAuxiliaryWindow) return;
+    const onOnline = () => {
+      const { auth: currentAuth } = useOrbitStore.getState();
+      if (currentAuth.restoreStatus === 'unavailable') {
+        void retryAuthRestore();
+      } else {
+        syncStaleData(3_000);
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [isAuxiliaryWindow, retryAuthRestore, syncStaleData]);
+
+  // 应用主动静默同步：切回窗口及前台定时自动拉取，无需用户手动点刷新
   useEffect(() => {
     if (isAuxiliaryWindow || !auth.authenticated) return;
     const onWake = () => {
@@ -379,10 +395,8 @@ export function App(): JSX.Element {
         syncStaleData(15_000);
       }
     };
-    const onOnline = () => syncStaleData(3_000);
     window.addEventListener('focus', onWake);
     document.addEventListener('visibilitychange', onWake);
-    window.addEventListener('online', onOnline);
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         syncStaleData(55_000);
@@ -391,10 +405,9 @@ export function App(): JSX.Element {
     return () => {
       window.removeEventListener('focus', onWake);
       document.removeEventListener('visibilitychange', onWake);
-      window.removeEventListener('online', onOnline);
       window.clearInterval(timer);
     };
-  }, [isFloatingBall, auth.authenticated, syncStaleData]);
+  }, [isAuxiliaryWindow, auth.authenticated, syncStaleData]);
 
   // 打卡中后台心跳：每 3 分钟自动上报 /attendance/keepalive（含周边 Wi-Fi 指纹），
   // 即使窗口最小化到托盘也持续校对在线状态、防 5 小时超时不同步并检测是否离开工作室环境
@@ -878,11 +891,9 @@ export function App(): JSX.Element {
         : 'Applicant'
     : '点击登录 LecSSO';
 
-  const handleSignOut = async () => {
+  const handleSignOut = () => {
     setProfileMenuOpen(false);
-    const next = await getOrbitClient().auth.signOut();
-    setAuthState(next);
-    notifyToast({ tone: 'info', title: '已退出登录' });
+    void signOut();
   };
 
   return (
@@ -922,6 +933,7 @@ export function App(): JSX.Element {
                 className={`${styles.avatarTrigger} ${
                   sidebarCollapsed ? styles.avatarTriggerCollapsed : ''
                 } orbit-no-drag ${profileMenuOpen ? styles.avatarTriggerOpen : ''}`}
+                disabled={!ready}
                 onClick={() => {
                   if (!auth.authenticated) {
                     setLoginModalOpen(true);
@@ -1012,7 +1024,7 @@ export function App(): JSX.Element {
                       destructive
                       icon={<LogOut size={14} />}
                       className={styles.popoverActionBtn}
-                      onClick={() => void handleSignOut()}
+                      onClick={handleSignOut}
                     >
                       退出登录
                     </Button>

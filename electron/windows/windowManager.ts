@@ -1,11 +1,11 @@
 /**
  * 集中式窗口管理器与布局协调器（借鉴 VS Code WindowsMainService + AFFiNE WebContentsView + Ferdium 休眠机制）：
  * - 管理主工作台窗口（自适应 macOS hiddenInset / Windows titleBarOverlay）
- * - 管理内嵌 LecDoc 的 WebContentsView（共享 persist:lec-orbit、闲置休眠、域名白名单）
+ * - 管理内嵌 LecDoc 的 WebContentsView（共享登录会话、闲置休眠、域名白名单）
  * - 解决 Electron 经典痛点：渲染层打开 Cmd+K / Dialog / Sheet 时自动隐藏 WebContentsView 避免层级遮挡
  * - 预热 Stage 2 独立全机 SSO 授权浮窗，做到光标所在显示器 <50ms 居中弹出
  */
-import { app, BrowserWindow, nativeTheme, screen, shell, WebContentsView } from 'electron';
+import { app, BrowserWindow, nativeTheme, screen, session, shell, WebContentsView } from 'electron';
 import path from 'node:path';
 import { getOrbitEndpoints } from '../../src/shared/env';
 import type {
@@ -46,6 +46,11 @@ import {
   resolveSafeWindowBounds,
 } from './windowState';
 
+interface WindowManagerDocAuthOptions {
+  getSharedSession: () => Electron.Session;
+  canAutoBridgeDocSignIn: () => boolean;
+}
+
 export class WindowManager {
   readonly blog: BlogBrowserView;
   private mainWindow: BrowserWindow | null = null;
@@ -77,6 +82,7 @@ export class WindowManager {
   private docAutoSsoAttempted = false;
   private docOrbitBridgeAttempted = false;
   private docOrbitBridgeInFlight = false;
+  private docSessionResetPending = false;
   private docPageContext: DocPageContext | null = null;
   private currentTheme: ThemePreference = 'system';
   private hibernateTimer: NodeJS.Timeout | null = null;
@@ -94,6 +100,7 @@ export class WindowManager {
     private readonly localDocHost: LocalDocHost,
     private readonly rendererEntry: { devUrl?: string; htmlPath: string; iconPath?: string },
     private readonly approveInternalDocSignIn?: (challengeId: string) => Promise<boolean>,
+    private readonly docAuthOptions?: WindowManagerDocAuthOptions,
   ) {
     this.docLastUrl = getOrbitEndpoints().docWebUrl;
     this.blog = new BlogBrowserView(
@@ -125,6 +132,15 @@ export class WindowManager {
     this.docAutoSsoAttempted = false;
     this.docOrbitBridgeAttempted = false;
     if (!authenticated) this.blog.destroy();
+    if (this.docSessionResetPending) {
+      this.docSessionResetPending = false;
+      if (this.docActive) {
+        this.ensureDocView();
+        this.attachAndSyncDocBounds();
+        this.emitDocState();
+      }
+      return;
+    }
     if (authenticated && this.docView && !this.docView.webContents.isDestroyed()) {
       const url = this.docView.webContents.getURL();
       const canonical = this.localDocHost.toCanonicalUrl(url);
@@ -140,10 +156,21 @@ export class WindowManager {
     }
   }
 
+  /** Close stale Doc contents and drain proxy cookie writes before auth clears the shared session. */
+  resetDocSession(): Promise<void> {
+    this.docSessionResetPending = true;
+    const drained = this.localDocHost.invalidateSessionCookies();
+    this.docLastUrl = getOrbitEndpoints().docWebUrl;
+    this.docTitle = 'LecDoc';
+    this.docPageContext = null;
+    this.destroyDocView(false, false);
+    return drained;
+  }
+
   /**
    * 自愈式静默 SSO 桥接：当内嵌 LecDoc 跳到 sso.lecspace.top/sign-in（例如 _session 过期、升级前未同步或 Cookie 丢失）
    * 且 Orbit 主进程本身已持有有效 LecSSO 凭证时，复用线上已启用的 /api/lec/orbit-auth/challenges 机制
-   * 仅针对 doc.lecspace.top 自动完成静默签发与消费，免去用户二次输入密码，同时顺带刷新 persist:lec-orbit 的 _session。
+   * 仅针对 doc.lecspace.top 自动完成静默签发与消费，免去用户二次输入密码，同时顺带刷新共享会话的 _session。
    */
   private async maybeAutoBridgeDocSignIn(wc: Electron.WebContents, currentUrl: string): Promise<boolean> {
     const endpoints = getOrbitEndpoints();
@@ -151,6 +178,7 @@ export class WindowManager {
       this.docOrbitBridgeAttempted ||
       this.docOrbitBridgeInFlight ||
       !this.isAuthenticated() ||
+      this.docAuthOptions?.canAutoBridgeDocSignIn() === false ||
       !this.approveInternalDocSignIn ||
       !currentUrl.startsWith(`${endpoints.ssoEndpoint}/sign-in`)
     ) {
@@ -172,7 +200,7 @@ export class WindowManager {
         })()`,
       )) as { challengeId?: string; clientHost?: string; riskLevel?: string } | null;
 
-      if (!challenge?.challengeId) {
+      if (!challenge?.challengeId || this.docView?.webContents !== wc || wc.isDestroyed()) {
         return false;
       }
 
@@ -187,7 +215,7 @@ export class WindowManager {
       }
 
       const approved = await this.approveInternalDocSignIn(challenge.challengeId);
-      if (!approved || wc.isDestroyed()) {
+      if (!approved || this.docView?.webContents !== wc || wc.isDestroyed()) {
         return false;
       }
 
@@ -203,7 +231,7 @@ export class WindowManager {
         })()`,
       )) as { status?: string; redirectTo?: string } | null;
 
-      if (consumed?.status === 'approved' && consumed.redirectTo && !wc.isDestroyed()) {
+      if (consumed?.status === 'approved' && consumed.redirectTo && this.docView?.webContents === wc && !wc.isDestroyed()) {
         console.info('[orbit:doc-sso] silently bridged LecDoc SSO via Orbit desktop token');
         void wc.loadURL(consumed.redirectTo);
         return true;
@@ -213,7 +241,7 @@ export class WindowManager {
       console.error('[orbit:doc-sso] silent SSO bridge failed:', err);
       return false;
     } finally {
-      this.docOrbitBridgeInFlight = false;
+      if (this.docView?.webContents === wc) this.docOrbitBridgeInFlight = false;
     }
   }
 
@@ -481,7 +509,7 @@ export class WindowManager {
 
     const view = new WebContentsView({
       webPreferences: {
-        partition: ORBIT_SHARED_PARTITION,
+        session: this.docAuthOptions?.getSharedSession() ?? session.fromPartition(ORBIT_SHARED_PARTITION),
         // 仅挂载极简只读 docPreload（仅暴露 window.orbitDocBridge），绝不暴露 Orbit 特权 Preload
         preload: this.docPreloadPath,
         contextIsolation: true,
@@ -524,6 +552,7 @@ export class WindowManager {
     });
 
     wc.on('did-start-loading', () => {
+      if (this.docView !== view) return;
       this.docLoading = true;
       this.emitDocState();
     });
@@ -553,6 +582,7 @@ export class WindowManager {
     };
 
     wc.on('did-navigate-in-page', (_event, currentUrl) => {
+      if (this.docView !== view) return;
       if (maybeAutoTriggerDocSso(currentUrl)) return;
       if (currentUrl) {
         this.docLastUrl = this.localDocHost.toCanonicalUrl(currentUrl);
@@ -564,6 +594,7 @@ export class WindowManager {
     });
 
     wc.on('did-stop-loading', () => {
+      if (this.docView !== view) return;
       this.docLoading = false;
       const currentUrl = wc.getURL();
       const title = wc.getTitle();
@@ -591,6 +622,7 @@ export class WindowManager {
     });
 
     wc.on('page-title-updated', (_e, title) => {
+      if (this.docView !== view) return;
       this.docTitle = title || 'LecDoc';
       this.emitDocState();
     });
@@ -658,22 +690,23 @@ export class WindowManager {
     }, minutes * 60 * 1000);
   }
 
-  private destroyDocView(markHibernated: boolean): void {
+  private destroyDocView(markHibernated: boolean, preserveUrl = true): void {
     this.clearHibernateTimer();
-    if (!this.docView) return;
-    try {
-      if (!this.docView.webContents.isDestroyed()) {
-        const currentUrl = this.docView.webContents.getURL();
-        if (currentUrl) this.docLastUrl = this.localDocHost.toCanonicalUrl(currentUrl);
-      }
-      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-        this.mainWindow.contentView.removeChildView(this.docView);
-      }
-      this.docView.webContents.close();
-    } catch {
-      // 忽略关闭异常
-    }
+    const view = this.docView;
     this.docView = null;
+    if (view) {
+      const win = this.mainWindow;
+      if (win && !win.isDestroyed() && win.contentView.children.includes(view)) {
+        win.contentView.removeChildView(view);
+      }
+      const wc = view.webContents;
+      if (!wc.isDestroyed()) {
+        const currentUrl = preserveUrl ? wc.getURL() : '';
+        if (currentUrl) this.docLastUrl = this.localDocHost.toCanonicalUrl(currentUrl);
+        wc.close({ waitForBeforeUnload: false });
+      }
+    }
+    this.docOrbitBridgeInFlight = false;
     this.docLastAppliedBounds = null;
     this.docLastBorderRadius = null;
     this.docHibernated = markHibernated;
@@ -686,7 +719,7 @@ export class WindowManager {
     this.clearHibernateTimer();
     this.docActive = true;
     this.docBounds = bounds;
-    this.ensureDocView(url);
+    if (!this.docSessionResetPending) this.ensureDocView(url);
     this.attachAndSyncDocBounds();
     this.emitDocState();
     return this.getDocState();
@@ -727,6 +760,7 @@ export class WindowManager {
       void shell.openExternal(url);
       return;
     }
+    if (this.docSessionResetPending) return;
     const mapped = this.localDocHost.toLocalUrl(url);
     const view = this.ensureDocView(mapped);
     void view.webContents.loadURL(mapped);

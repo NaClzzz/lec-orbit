@@ -10,8 +10,6 @@ interface SecretBundle {
   refreshTokens: Record<string, string>;
 }
 
-const emptyBundle = (): SecretBundle => ({ refreshTokens: {} });
-
 export class SecretStore {
   private readonly filePath: string;
   private cache: SecretBundle | null = null;
@@ -20,34 +18,40 @@ export class SecretStore {
     this.filePath = path.join(userDataDir, 'secrets.enc');
   }
 
+  /** Query Electron's backend after the app is ready. */
+  isAvailable(): boolean {
+    return safeStorage.isEncryptionAvailable() &&
+      (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text');
+  }
+
   private ensureAvailable(): void {
-    if (!safeStorage.isEncryptionAvailable()) {
+    if (!this.isAvailable()) {
       throw new Error('系统安全存储不可用，无法安全保存登录凭据。');
     }
   }
 
-  private load(): SecretBundle {
-    if (this.cache) return this.cache;
-    if (!fs.existsSync(this.filePath)) {
-      this.cache = emptyBundle();
-      return this.cache;
-    }
-    this.ensureAvailable();
+  private readBundle(): SecretBundle | null {
+    let cipher: Buffer;
     try {
-      const cipher = fs.readFileSync(this.filePath);
-      const plain = safeStorage.decryptString(cipher);
-      const parsed = JSON.parse(plain) as Partial<SecretBundle>;
-      this.cache = {
-        refreshTokens:
-          parsed.refreshTokens && typeof parsed.refreshTokens === 'object'
-            ? { ...parsed.refreshTokens }
-            : {},
-      };
-      return this.cache;
-    } catch {
-      this.cache = emptyBundle();
-      return this.cache;
+      cipher = fs.readFileSync(this.filePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw new Error('无法读取系统安全存储中的登录凭据。');
     }
+
+    this.ensureAvailable();
+    let parsed: Partial<SecretBundle> | null;
+    try {
+      parsed = JSON.parse(safeStorage.decryptString(cipher)) as Partial<SecretBundle> | null;
+    } catch {
+      throw new Error('无法解密或解析系统安全存储中的登录凭据。');
+    }
+    const tokens = parsed?.refreshTokens;
+    if (!tokens || typeof tokens !== 'object' || Array.isArray(tokens) ||
+        Object.values(tokens).some((token) => typeof token !== 'string')) {
+      throw new Error('系统安全存储中的登录凭据格式无效。');
+    }
+    return { refreshTokens: tokens };
   }
 
   private persist(bundle: SecretBundle): void {
@@ -56,36 +60,31 @@ export class SecretStore {
     const encrypted = safeStorage.encryptString(JSON.stringify(bundle));
     const tmp = `${this.filePath}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, encrypted, { mode: 0o600 });
+    if (process.platform !== 'win32') fs.chmodSync(tmp, 0o600);
     fs.renameSync(tmp, this.filePath);
-    try {
-      fs.chmodSync(this.filePath, 0o600);
-    } catch {
-      // Windows 忽略 POSIX chmod
-    }
     this.cache = bundle;
   }
 
   getRefreshToken(scopeKey: string): string | null {
-    return this.load().refreshTokens[scopeKey] ?? null;
+    const tokens = (this.cache ??= this.readBundle())?.refreshTokens;
+    return tokens && Object.hasOwn(tokens, scopeKey) ? tokens[scopeKey] : null;
   }
 
   setRefreshToken(scopeKey: string, token: string): void {
-    const bundle = this.load();
-    bundle.refreshTokens[scopeKey] = token;
-    this.persist(bundle);
+    // Check the file again before replacing it; a cached read may predate damage to the file.
+    const bundle = this.readBundle();
+    this.persist({ refreshTokens: { ...bundle?.refreshTokens, [scopeKey]: token } });
   }
 
   deleteRefreshToken(scopeKey: string): void {
-    const bundle = this.load();
-    if (!(scopeKey in bundle.refreshTokens)) return;
+    const bundle = this.readBundle();
+    if (!bundle || !Object.hasOwn(bundle.refreshTokens, scopeKey)) return;
     delete bundle.refreshTokens[scopeKey];
     this.persist(bundle);
   }
 
   clearAll(): void {
-    this.cache = emptyBundle();
-    if (fs.existsSync(this.filePath)) {
-      fs.rmSync(this.filePath, { force: true });
-    }
+    fs.rmSync(this.filePath, { force: true });
+    this.cache = null;
   }
 }

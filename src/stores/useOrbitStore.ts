@@ -82,6 +82,7 @@ interface OrbitStoreState {
   growthSegment: GrowthSegment;
   config: OrbitConfig;
   auth: AuthState;
+  authRestoreRetrying: boolean;
   docState: DocViewState;
   docRecents: DocRecentItem[];
   memberBlogs: MemberBlogItem[];
@@ -146,6 +147,8 @@ interface OrbitStoreState {
   setGrowthSegment: (segment: GrowthSegment) => void;
   openTitleCabinet: () => void;
   setAuthState: (auth: AuthState) => void;
+  retryAuthRestore: () => Promise<void>;
+  signOut: () => Promise<void>;
   setDocState: (docState: DocViewState) => void;
   setHubRuntime: (snapshot: MiniAppRuntimeSnapshot) => void;
   refreshHubLocal: () => Promise<void>;
@@ -231,6 +234,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   growthSegment: 'calendar',
   config: OrbitConfigSchema.parse({}),
   auth: initialAuth,
+  authRestoreRetrying: false,
   docState: initialDoc,
   docRecents: [],
   memberBlogs: [],
@@ -279,9 +283,10 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
 
   bootstrap: async () => {
     const orbit = getOrbitClient();
+    const authBeforeBootstrap = get().auth;
     const [
       config,
-      auth,
+      authSnapshot,
       docState,
       blogState,
       docRecents,
@@ -300,6 +305,9 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       orbit.hub.listBuiltins(),
       orbit.hub.listInstalled(),
     ]);
+    // 恢复结果可能在其他启动请求完成前已由主进程推送，不用较早的快照覆盖它。
+    const latestAuth = get().auth;
+    const auth = latestAuth === authBeforeBootstrap ? authSnapshot : latestAuth;
     set({
       ready: true,
       config,
@@ -339,7 +347,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
         punchApi.prefetchCardArt(ownedIds);
       }
     }
-    if (auth.authenticated) {
+    if (get().auth.authenticated) {
       void get().refreshPunchData();
       void get().refreshStudioMembers();
       void get().refreshMemberBlogs();
@@ -389,6 +397,10 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   },
 
   setAuthState: (auth) => {
+    if (!get().ready) {
+      set({ auth });
+      return;
+    }
     const previous = get().auth;
     if (auth.authenticated !== previous.authenticated || auth.profile?.subject !== previous.profile?.subject) {
       blogsRequestId++;
@@ -439,6 +451,42 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
         orbitServerOnline: false,
         orbitAnnouncements: [],
         orbitNotifications: [],
+      });
+    }
+  },
+
+  retryAuthRestore: async () => {
+    const { auth, authRestoreRetrying } = get();
+    if (auth.authenticated || authRestoreRetrying ||
+        (auth.restoreStatus !== 'unavailable' && auth.restoreStatus !== 'legacy-unreadable')) return;
+    set({ authRestoreRetrying: true });
+    try {
+      get().setAuthState(await getOrbitClient().auth.retryRestore());
+    } catch (error) {
+      console.error('[orbit:auth] 无法重试恢复登录', error);
+      notifyToast({ tone: 'error', title: '无法重试恢复登录，请再试一次。' });
+    } finally {
+      set({ authRestoreRetrying: false });
+    }
+  },
+
+  signOut: async () => {
+    const previousAuth = get().auth;
+    try {
+      const auth = await getOrbitClient().auth.signOut();
+      const currentAuth = get().auth;
+      // 等待撤销期间可能已重新登录，不用退出结果覆盖新会话。
+      if (auth.authenticated || (currentAuth.authenticated && currentAuth !== previousAuth)) return;
+      get().setAuthState(auth);
+      if (auth.notice !== 'remote-revoke-failed' && auth.notice !== 'local-clear-failed' &&
+          auth.notice !== 'local-clear-and-device-revoke-failed') {
+        notifyToast({ tone: 'info', title: '已退出登录' });
+      }
+    } catch (error) {
+      notifyToast({
+        tone: 'error',
+        title: '退出登录失败',
+        description: error instanceof Error ? error.message : '请稍后重试。',
       });
     }
   },
@@ -585,6 +633,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   },
 
   setLoginModalOpen: (open) => {
+    if (open && !get().ready) return;
     set({ loginModalOpen: open });
     syncOverlayWithMain(get());
   },

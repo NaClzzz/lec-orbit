@@ -52,6 +52,8 @@ const bridge: OrbitBridge = {
   isPackaged: process.env.NODE_ENV === 'production',
   auth: {
     getState: () => ipcRenderer.invoke('orbit:auth:getState'),
+    retryRestore: () => ipcRenderer.invoke('orbit:auth:retryRestore'),
+    openDeviceSessions: () => ipcRenderer.invoke('orbit:auth:openDeviceSessions'),
     signInWithPassword: (input: PasswordSignInInput) =>
       ipcRenderer.invoke('orbit:auth:signInWithPassword', input),
     verifyMfa: (input: MfaVerifyInput) => ipcRenderer.invoke('orbit:auth:verifyMfa', input),

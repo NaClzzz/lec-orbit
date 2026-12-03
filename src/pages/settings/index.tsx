@@ -36,6 +36,7 @@ export function SettingsPage(): JSX.Element {
   const feverThreshold = useOrbitStore((s) => s.feverThreshold);
   const updateConfig = useOrbitStore((s) => s.updateConfig);
   const setAuthState = useOrbitStore((s) => s.setAuthState);
+  const signOut = useOrbitStore((s) => s.signOut);
   const setLoginModalOpen = useOrbitStore((s) => s.setLoginModalOpen);
   const setActiveTab = useOrbitStore((s) => s.setActiveTab);
 
@@ -236,20 +237,6 @@ export function SettingsPage(): JSX.Element {
     }
   };
 
-  const handleSignOut = async () => {
-    try {
-      const next = await getOrbitClient().auth.signOut();
-      setAuthState(next);
-      notifyToast({ tone: 'info', title: '已退出 LecSSO 登录' });
-    } catch (err) {
-      notifyToast({
-        tone: 'error',
-        title: '退出登录失败',
-        description: err instanceof Error ? err.message : '请稍后重试。',
-      });
-    }
-  };
-
   const handleClearCache = async () => {
     try {
       await getOrbitClient().storage.clearUserCache();
@@ -383,7 +370,7 @@ export function SettingsPage(): JSX.Element {
                   size="small"
                   destructive
                   icon={<LogOut size={14} />}
-                  onClick={handleSignOut}
+                  onClick={() => void signOut()}
                 >
                   退出登录
                 </Button>

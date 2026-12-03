@@ -2,12 +2,18 @@ import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import type { AuthService as DesktopAuthService } from '../electron/auth/authService';
+import type { ConfigStore } from '../electron/storage/configStore';
+import type { DeviceSessionRecord, DeviceSessionStore } from '../electron/storage/deviceSessionStore';
 import type { SecretStore } from '../electron/storage/secretStore';
 import type { ExternalSignInOptions } from '../src/shared/ipc';
 
 const openExternal = mock(async (_url: string): Promise<void> => {});
+const cookies = { set: mock(async (_cookie: unknown) => {}), flushStore: async () => {} };
+const clearStorageData = mock(async (_options: unknown) => {});
+const fromPartition = mock((_partition: string) => ({ cookies, clearStorageData }));
 mock.module('electron', () => ({
-  BrowserWindow: class {}, powerMonitor: {}, session: {}, shell: { openExternal },
+  BrowserWindow: class {}, session: { fromPartition }, shell: { openExternal },
+  powerMonitor: { on: () => {}, removeListener: () => {} },
 }));
 const { AuthService } = await import('../electron/auth/authService');
 
@@ -62,6 +68,9 @@ afterEach(() => {
   activeService?.dispose();
   activeService = undefined;
   openExternal.mockReset();
+  fromPartition.mockClear();
+  clearStorageData.mockClear();
+  cookies.set.mockClear();
   mock.restore();
 });
 
@@ -141,4 +150,371 @@ test('cancelling during loopback setup closes the listener without publishing or
   expect(openExternal).not.toHaveBeenCalled();
   expect(servers).toHaveLength(1);
   expect(servers[0]!.listening).toBe(false);
+});
+
+const devicePath = '/api/lec/orbit-device-sessions';
+const deviceId = 'a'.repeat(32);
+const credential = (index: number) => String(index).repeat(43);
+const savedDevice: DeviceSessionRecord = { version: 1, deviceId, deviceCredential: credential(1) };
+const token = (access_token: string, more: Record<string, string> = {}) =>
+  Response.json({ access_token, expires_in: 3600, ...more });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolvePromise) => { resolve = resolvePromise; });
+  return { resolve, promise };
+}
+
+function deviceSetup(options: {
+  secure?: boolean;
+  saved?: DeviceSessionRecord;
+  failWrite?: boolean;
+  nativeSaved?: string;
+  unreadable?: boolean;
+  failNativeWrite?: boolean;
+  enroll?: () => Response;
+  revoke?: () => Response;
+  exchange?: () => Promise<Response>;
+  refresh?: (params: URLSearchParams) => Response | Promise<Response>;
+  beforeClearCookies?: () => Promise<void>;
+  experience?: (url: URL, init?: RequestInit) => Response | undefined;
+} = {}) {
+  let disk = options.saved ?? null;
+  let native = options.nativeSaved ?? null;
+  let unreadable = options.unreadable ?? false;
+  const config: Record<string, unknown> = {};
+  const secrets = {
+    isAvailable: () => options.secure === true,
+    getRefreshToken: () => {
+      if (unreadable) throw new Error('locked');
+      return native;
+    },
+    setRefreshToken: mock((_scope: string, value: string) => {
+      if (options.failNativeWrite) throw new Error('disk write');
+      native = value;
+    }),
+    deleteRefreshToken: () => {
+      if (unreadable) throw new Error('locked');
+      native = null;
+    },
+  };
+  const devices = {
+    read: () => disk,
+    write: mock((record: DeviceSessionRecord) => {
+      if (options.failWrite) throw new Error('disk write');
+      disk = record;
+    }),
+    clear: mock(() => { disk = null; }),
+  };
+  const updateConfig = mock((patch: Record<string, unknown>) => Object.assign(config, patch));
+  const restart = () => {
+    activeService?.dispose();
+    return activeService = new AuthService(secrets as unknown as SecretStore, {
+      get: () => config, update: updateConfig,
+    } as unknown as ConfigStore, devices as unknown as DeviceSessionStore, options.beforeClearCookies);
+  };
+  const service = restart();
+  const requests: Array<{ path: string; body?: unknown }> = [];
+  spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/.well-known/openid-configuration')) {
+      return Response.json({
+        issuer: sso, authorization_endpoint: `${sso}/authorize`, token_endpoint: `${sso}/token`,
+        revocation_endpoint: `${sso}/revoke`,
+      });
+    }
+    if (url.pathname === devicePath) {
+      requests.push({ path: 'enroll', body: JSON.parse(String(init?.body)) });
+      return options.enroll?.() ?? Response.json({ deviceId, deviceCredential: credential(1) }, { status: 201 });
+    }
+    if (url.pathname === `${devicePath}/${deviceId}/revoke`) {
+      requests.push({ path: 'revoke', body: JSON.parse(String(init?.body)) });
+      return options.revoke?.() ?? new Response(null, { status: 204 });
+    }
+    if (url.pathname === '/revoke') {
+      requests.push({ path: 'native-revoke' });
+      return options.revoke?.() ?? new Response(null, { status: 204 });
+    }
+    if (url.pathname === '/token') {
+      const params = new URLSearchParams(String(init?.body));
+      if (params.get('grant_type') === 'authorization_code') {
+        requests.push({ path: 'exchange' });
+        return options.exchange?.() ?? token('orbit', { refresh_token: 'initial-refresh' });
+      }
+      requests.push({ path: params.has('resource') ? 'punch' : 'orbit', body: params });
+      return options.refresh?.(params) ?? (params.has('orbit_device_id')
+        ? token('device-token', { device_credential: credential(2) })
+        : token('native-token', { refresh_token: 'next-native-refresh' }));
+    }
+    const experience = options.experience?.(url, init);
+    if (experience) return experience;
+    throw new Error(`Unexpected URL ${url.pathname}`);
+  });
+  return { service, devices, secrets, requests, config, updateConfig, restart, disk: () => disk, unlock: () => { unreadable = false; } };
+}
+
+async function beginBrowserSignIn(service: DesktopAuthService, rememberDevice: boolean) {
+  const published = deferred<string>();
+  const result = service.signInWithEmbeddedWindow(null, { rememberDevice }, published.resolve);
+  const url = new URL(await published.promise);
+  const callback = new URL(url.searchParams.get('redirect_uri')!);
+  callback.searchParams.set('state', url.searchParams.get('state')!);
+  callback.searchParams.set('code', 'browser-code');
+  await (await fetchLoopback(callback, { headers: { Connection: 'close' } })).text();
+  return { result };
+}
+
+test.each([
+  { name: 'healthy keyring ignores forged opt-in', secure: true, checked: true, persist: true, enroll: false },
+  { name: 'unchecked without keyring is memory-only', secure: false, checked: false, persist: false, enroll: false },
+  { name: 'checked without keyring enrolls before prefetch', secure: false, checked: true, persist: false, enroll: true },
+  { name: 'native write failure keeps memory without enrolling', secure: true, checked: true, persist: false, enroll: false, failNativeWrite: true },
+  { name: 'device write failure revokes and keeps memory', secure: false, checked: true, persist: false, enroll: true, failWrite: true },
+  { name: 'unavailable enrollment keeps the ordinary token in memory', secure: false, checked: true, persist: false, enroll: true, failEnroll: true },
+])('$name', async ({ secure, checked, persist, enroll, failWrite, failNativeWrite, failEnroll }) => {
+  const { service, requests, secrets, disk } = deviceSetup({
+    secure, failWrite, failNativeWrite, enroll: failEnroll ? () => new Response(null, { status: 503 }) : undefined,
+  });
+  const selected = service.getSharedSession();
+  expect(fromPartition).toHaveBeenCalledWith(secure ? 'persist:lec-orbit' : 'lec-orbit');
+  expect(service.getState().canRememberDevice).toBe(!secure);
+  const { result } = await beginBrowserSignIn(service, checked);
+  expect(await result).toMatchObject({ status: 'authenticated' });
+  expect(service.getSharedSession()).toBe(selected);
+  expect(fromPartition).toHaveBeenCalledTimes(1);
+  const labels = requests.map(({ path }) => path);
+  expect(labels).toEqual(enroll
+    ? ['exchange', 'enroll', ...(failWrite ? ['revoke'] : []), 'punch']
+    : ['exchange', 'punch']);
+  const punch = requests.at(-1)!.body as URLSearchParams;
+  const remembered = enroll && !failWrite && !failEnroll;
+  expect(punch.get('refresh_token')).toBe(remembered ? credential(1) : 'initial-refresh');
+  expect(punch.get('orbit_device_id')).toBe(remembered ? deviceId : null);
+  expect(secrets.setRefreshToken.mock.calls.filter(([, value]) => value === 'next-native-refresh')).toHaveLength(persist ? 1 : 0);
+  if (enroll) expect(requests[1]?.body).toMatchObject({ refreshToken: 'initial-refresh', clientId: expect.any(String), deviceName: expect.any(String) });
+  if (remembered) {
+    expect(disk()?.deviceCredential).toBe(credential(2));
+    expect(service.canAutoBridgeDocSignIn()).toBe(false);
+    await expect(service.submitApproveDecision('test-challenge', 'approve')).rejects.toThrow('设备记住登录不能批准');
+  } else {
+    expect(disk()).toBeNull();
+  }
+  if (failWrite || failNativeWrite || failEnroll) expect(service.getState().notice).toBe('save-failed');
+});
+
+test('offline and generic invalid_grant preserve the record; concurrent restore and rotation use the latest credential', async () => {
+  const { service, requests, disk } = deviceSetup({ saved: savedDevice, refresh: (params) => {
+    if (requests.length === 1) throw new Error('offline');
+    if (requests.length === 2) return Response.json({ error: 'invalid_grant', error_description: 'other' }, { status: 400 });
+    const used = params.get('refresh_token');
+    expect(disk()?.deviceCredential).toBe(used);
+    return token(params.has('resource') ? 'punch' : 'orbit', { device_credential: credential(requests.length - 1) });
+  } });
+  expect(service.getState()).toMatchObject({ authenticated: false, restoreStatus: 'restoring' });
+  expect(service.canAutoBridgeDocSignIn()).toBe(false);
+  await expect(service.fetchApproveChallenge('test-challenge')).rejects.toThrow('设备记住登录不能批准');
+  const first = service.restoreSession();
+  expect(service.restoreSession()).toBe(first);
+  expect(await first).toMatchObject({ authenticated: false, restoreStatus: 'unavailable' });
+  expect(disk()).toEqual(savedDevice);
+  expect(await service.restoreSession()).toMatchObject({ authenticated: false, restoreStatus: 'unavailable' });
+  expect(disk()).toEqual(savedDevice);
+  expect(await service.restoreSession()).toMatchObject({ authenticated: true, restoreStatus: undefined });
+  expect(await Promise.all([
+    service.getApiToken('punch'), service.getApiToken('orbit', { forceRefresh: true }),
+  ])).toEqual(['punch', 'orbit']);
+  expect(requests.map(({ body }) => (body as URLSearchParams).get('refresh_token'))).toEqual([
+    credential(1), credential(1), credential(1), credential(2), credential(3),
+  ]);
+  expect(disk()?.deviceCredential).toBe(credential(4));
+  expect(await service.getApiToken('punch')).toBe('punch');
+  expect(requests).toHaveLength(5);
+});
+
+test.each([
+  ['orbit_device_session_revoked', 'ended'],
+  ['orbit_device_session_expired', 'ended'],
+  ['orbit_device_session_ended', 'ended'],
+  ['orbit_device_credential_invalid', 'invalid'],
+] as const)('structured %s clears record and Doc cookies and stops retries', async (error_description, restoreStatus) => {
+  const order: string[] = [];
+  const { service, requests, disk } = deviceSetup({
+    saved: savedDevice,
+    beforeClearCookies: async () => { order.push('reset-doc'); },
+    refresh: () => Response.json({ error: 'invalid_grant', error_description }, { status: 400 }),
+  });
+  clearStorageData.mockImplementationOnce(async () => { order.push('clear-cookies'); });
+  service.onStateChanged(() => { order.push('publish'); });
+  expect(await service.restoreSession()).toMatchObject({ authenticated: false, restoreStatus });
+  expect(order).toEqual(['reset-doc', 'clear-cookies', 'publish']);
+  expect(disk()).toBeNull();
+  expect(await service.restoreSession()).toMatchObject({ authenticated: false, restoreStatus });
+  expect(requests).toHaveLength(1);
+});
+
+test('retry re-reads a locked keyring without changing the startup partition', async () => {
+  const { service, unlock, requests } = deviceSetup({ secure: true, unreadable: true, nativeSaved: 'existing-refresh' });
+  const selected = service.getSharedSession();
+  expect(fromPartition).toHaveBeenCalledWith('lec-orbit');
+  expect(await service.restoreSession()).toMatchObject({ authenticated: false, restoreStatus: 'legacy-unreadable' });
+  expect(requests).toHaveLength(0);
+  unlock();
+  expect(await service.restoreSession()).toMatchObject({ authenticated: true, restoreStatus: undefined });
+  expect(service.getSharedSession()).toBe(selected);
+  expect((requests[0]?.body as URLSearchParams).get('refresh_token')).toBe('existing-refresh');
+});
+
+test('MFA uses the remember choice from password login and syncs the SSO cookie only to memory', async () => {
+  let callback: URL;
+  let submissions = 0;
+  const { service, requests } = deviceSetup({ experience: (url) => {
+    if (url.pathname === '/authorize') {
+      callback = new URL(url.searchParams.get('redirect_uri')!);
+      callback.searchParams.set('state', url.searchParams.get('state')!);
+      callback.searchParams.set('code', 'mfa-code');
+      return new Response(null, { headers: { 'Set-Cookie': '_session=test-cookie; Path=/; HttpOnly' } });
+    }
+    if (url.pathname === '/api/experience/verification/password') return Response.json({ verificationId: 'verification' });
+    if (url.pathname === '/api/experience/submit') {
+      return ++submissions === 1
+        ? Response.json({ code: 'mfa.required' }, { status: 422 })
+        : Response.json({ redirectTo: callback.href });
+    }
+    if (url.pathname.startsWith('/api/experience')) return Response.json({});
+    return undefined;
+  } });
+  expect(await service.signInWithPassword({ handle: 'test', password: 'test-password', rememberDevice: true }))
+    .toMatchObject({ status: 'mfa_required' });
+  expect(requests).toHaveLength(0);
+  expect(await service.verifyMfa({ method: 'totp', code: '123456' })).toMatchObject({ status: 'authenticated' });
+  expect(requests.map(({ path }) => path)).toEqual(['exchange', 'enroll', 'punch']);
+  expect(fromPartition).toHaveBeenCalledWith('lec-orbit');
+  expect(cookies.set).toHaveBeenCalledWith(expect.objectContaining({ name: '_session', value: 'test-cookie' }));
+  expect(service.canAutoBridgeDocSignIn()).toBe(false);
+});
+
+test('failed device rotation write clears stale disk and still rotates the in-memory credential', async () => {
+  const { service, requests, disk, devices } = deviceSetup({ saved: savedDevice, failWrite: true, refresh: () =>
+    token('fresh', { device_credential: credential(requests.length + 1) }),
+  });
+  expect(await service.restoreSession()).toMatchObject({ authenticated: true, notice: 'save-failed' });
+  expect(disk()).toBeNull();
+  expect(await service.getApiToken('punch')).toBe('fresh');
+  expect((requests.at(-1)?.body as URLSearchParams).get('refresh_token')).toBe(credential(2));
+  expect(devices.write).toHaveBeenCalledTimes(1);
+});
+
+test('cancelling a stalled code exchange does not publish or persist the late result', async () => {
+  const exchange = deferred<Response>();
+  const started = deferred<void>();
+  const { service, requests, secrets } = deviceSetup({ secure: true, exchange: () => {
+    started.resolve();
+    return exchange.promise;
+  } });
+  const { result } = await beginBrowserSignIn(service, true);
+  await started.promise;
+  service.cancelExternalSignIn();
+  expect(await result).toMatchObject({ status: 'error', message: '已取消浏览器登录。' });
+  exchange.resolve(token('late', { refresh_token: 'late' }));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(service.getState().authenticated).toBe(false);
+  expect(secrets.setRefreshToken).not.toHaveBeenCalled();
+  expect(requests.map(({ path }) => path)).toEqual(['exchange']);
+});
+
+test('cancelling replacement does not discard an in-flight rotation of the existing device', async () => {
+  const refresh = deferred<Response>();
+  const started = deferred<void>();
+  const { service, disk } = deviceSetup({ saved: savedDevice, refresh: () => {
+    started.resolve();
+    return refresh.promise;
+  } });
+  const restoring = service.restoreSession();
+  await started.promise;
+  const replacing = service.signInWithEmbeddedWindow(null, undefined, () => {});
+  service.cancelExternalSignIn();
+  expect(await replacing).toMatchObject({ status: 'error', message: '已取消浏览器登录。' });
+  refresh.resolve(token('fresh', { device_credential: credential(2) }));
+  expect(await restoring).toMatchObject({ authenticated: true });
+  expect(disk()?.deviceCredential).toBe(credential(2));
+});
+
+test('logout publishes local clear before revoking the credential from a late rotation', async () => {
+  const refresh = deferred<Response>();
+  const started = deferred<void>();
+  const published = deferred<void>();
+  const order: string[] = [];
+  const { service, disk, devices, requests } = deviceSetup({
+    saved: savedDevice,
+    beforeClearCookies: async () => { order.push('reset-doc'); },
+    refresh: () => { started.resolve(); return refresh.promise; },
+  });
+  clearStorageData.mockImplementationOnce(async () => { order.push('clear-cookies'); });
+  service.onStateChanged(() => { order.push('publish'); published.resolve(); });
+  const restoring = service.restoreSession();
+  await started.promise;
+  const signedOut = service.signOut();
+  expect(disk()).toBeNull();
+  await published.promise;
+  expect(order).toEqual(['reset-doc', 'clear-cookies', 'publish']);
+  expect(requests.map(({ path }) => path)).toEqual(['orbit']);
+  refresh.resolve(token('late', { device_credential: credential(2) }));
+  expect(await signedOut).toMatchObject({ authenticated: false });
+  expect(await restoring).toMatchObject({ authenticated: false });
+  expect(devices.write).not.toHaveBeenCalled();
+  expect(requests.at(-1)).toEqual({ path: 'revoke', body: { deviceCredential: credential(2) } });
+});
+
+test.each(['delete', 'replace', 'failed marker reset'] as const)(
+  'failed local deletion and offline revoke suppress device restore until %s', async (action) => {
+    const { service, devices, disk, config, requests, restart, updateConfig } = deviceSetup({
+      saved: savedDevice, revoke: () => { throw new Error('offline'); },
+    });
+    devices.clear.mockImplementationOnce(() => { throw new Error('permission denied'); });
+    expect(await service.signOut()).toMatchObject({ authenticated: false, notice: 'local-clear-and-device-revoke-failed' });
+    expect(disk()).toEqual(savedDevice);
+    expect(config.ignoreSavedDeviceLogin).toBe(true);
+
+    const restarted = restart();
+    expect(await restarted.restoreSession()).toMatchObject({ authenticated: false });
+    expect(requests.map(({ path }) => path)).toEqual(['revoke']);
+    expect(config.ignoreSavedDeviceLogin).toBe(true);
+
+    if (action === 'delete') {
+      await restarted.signOut();
+      expect(disk()).toBeNull();
+      expect(config.ignoreSavedDeviceLogin).toBe(false);
+    } else {
+      if (action === 'failed marker reset') {
+        updateConfig.mockImplementationOnce(() => { throw new Error('config write'); });
+        devices.clear.mockImplementationOnce(() => { throw new Error('permission denied'); });
+      }
+      const { result } = await beginBrowserSignIn(restarted, true);
+      const auth = await result;
+      const punch = requests.at(-1)?.body as URLSearchParams;
+      if (action === 'replace') {
+        expect(auth).toMatchObject({ status: 'authenticated', auth: { notice: 'remembered' } });
+        expect(config.ignoreSavedDeviceLogin).toBe(false);
+        expect(punch.get('orbit_device_id')).toBe(deviceId);
+        expect(disk()?.deviceCredential).toBe(credential(2));
+      } else {
+        expect(auth).toMatchObject({ status: 'authenticated', auth: { notice: 'local-clear-failed' } });
+        expect(config.ignoreSavedDeviceLogin).toBe(true);
+        expect(requests.filter(({ path }) => path === 'revoke')).toHaveLength(2);
+        expect(punch.get('refresh_token')).toBe('initial-refresh');
+      }
+    }
+  },
+);
+
+test('suppressed stale device does not block a valid native login or surface native revoke failure', async () => {
+  const { config, restart, requests } = deviceSetup({
+    secure: true, nativeSaved: 'native-refresh', saved: savedDevice, revoke: () => { throw new Error('offline'); },
+  });
+  config.ignoreSavedDeviceLogin = true;
+  const service = restart();
+  expect(await service.restoreSession()).toMatchObject({ authenticated: true });
+  expect((requests[0]?.body as URLSearchParams).get('refresh_token')).toBe('native-refresh');
+  expect(await service.signOut()).toMatchObject({ authenticated: false, notice: undefined });
+  expect(requests.map(({ path }) => path)).toEqual(['orbit', 'native-revoke']);
 });
