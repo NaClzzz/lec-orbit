@@ -36,6 +36,8 @@ import { evaluateFocusReminder } from '@shared/reminders';
 import { evaluateCalendarReminders } from '@shared/calendar';
 import { evaluateClassReminder } from '@shared/schedule';
 import { compareOrbitSemver } from '@shared/updateChangelog';
+import { MiniAppBackgroundTray } from '@/components/MiniAppBackgroundTray';
+import { MiniAppLaunchProgressModal } from '@/components/MiniAppLaunchProgressModal';
 import { UpdateChangelogDialog } from '@/components/UpdateChangelogDialog';
 import { getOrbitClient } from '@/services/orbitClient';
 import { connectOrbitWebSocket } from '@/services/orbitServerApi';
@@ -211,8 +213,11 @@ export function App(): JSX.Element {
         .hubRuntime.apps.find((a) => a.mode === 'workspace');
       const nextWorkspace = snapshot.apps.find((a) => a.mode === 'workspace');
       setHubRuntime(snapshot);
-      // 独立窗或右侧栏切为主区展开时，自动切到「工坊」标签呈现主区容器
-      if (!prevWorkspace && nextWorkspace && useOrbitStore.getState().activeTab !== 'hub') {
+      // 独立窗或右侧栏切为主区展开时，自动切到「工坊」标签呈现主区容器（后台加载中的任务不抢焦点）
+      const isBackgroundLaunch = Boolean(
+        nextWorkspace && useHubLaunchStore.getState().tasksByAppId.get(nextWorkspace.appId)?.backgrounded,
+      );
+      if (!prevWorkspace && nextWorkspace && !isBackgroundLaunch && useOrbitStore.getState().activeTab !== 'hub') {
         setActiveTab('hub');
       }
     });
@@ -1056,6 +1061,8 @@ export function App(): JSX.Element {
               })}
             </nav>
 
+            <MiniAppBackgroundTray sidebarCollapsed={sidebarCollapsed} />
+
             {updateInfo &&
               (updateInfo.stage === 'downloading' ||
                 updateInfo.stage === 'downloaded' ||
@@ -1235,6 +1242,7 @@ export function App(): JSX.Element {
             />
           )}
 
+          <MiniAppLaunchProgressModal />
           <LoginModal open={loginModalOpen} onOpenChange={setLoginModalOpen} />
         </div>
       </ToastProvider>

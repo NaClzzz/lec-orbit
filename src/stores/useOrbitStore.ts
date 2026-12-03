@@ -19,6 +19,7 @@ import type {
   MiniAppBuiltinItem,
   MiniAppCatalogItem,
   MiniAppDisplayMode,
+  MiniAppLaunchInput,
   MiniAppLaunchRoomContext,
   MiniAppRuntimeSnapshot,
 } from '@shared/miniapp';
@@ -52,6 +53,7 @@ import {
   type OrbitWsEvent,
 } from '@/services/orbitServerApi';
 import { notifyToast } from '@/services/orbitToast';
+import { launchHubApp } from '@/services/hubLaunchFlow';
 import { punchApi, PunchApiError } from '@/services/punchApi';
 
 export type OrbitNavTab =
@@ -1067,23 +1069,12 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
 
       // 2. 自动解析应用包（内置示例 / 已缓存目录 / 线上最新上架版本，未安装会自动下载安装）
       const state = get();
-      const isBuiltin = state.hubBuiltins.some((b) => b.appId === appId);
-      let remoteBundle:
-        | {
-            version: string;
-            bundleUrl: string;
-            bundleSha256: string;
-            bundleSize?: number;
-            manifest?: MiniAppCatalogItem['activeVersion'] extends infer V
-              ? V extends { manifest: infer M }
-                ? M
-                : never
-              : never;
-            iconUrl?: string;
-          }
-        | undefined;
+      const builtin = state.hubBuiltins.find((b) => b.appId === appId);
+      const installed = state.hubInstalled.find((i) => i.appId === appId);
+      const running = state.hubRuntime.apps.find((r) => r.appId === appId);
+      let remoteBundle: MiniAppLaunchInput['remoteBundle'];
 
-      if (!isBuiltin) {
+      if (!builtin) {
         let catalogItem: MiniAppCatalogItem | null =
           state.hubCatalog.find((c) => c.id === appId) ?? null;
         if (!catalogItem?.activeVersion) {
@@ -1103,10 +1094,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
             manifest: activeVer.manifest,
             iconUrl: catalogItem?.iconUrl || activeVer.iconUrl,
           };
-        } else if (
-          !state.hubInstalled.some((i) => i.appId === appId) &&
-          !state.hubRuntime.apps.some((r) => r.appId === appId)
-        ) {
+        } else if (!installed && !running) {
           throw new Error(`未找到作品《${appName}》的可用版本，可能尚未正式发布或已下架`);
         }
       }
@@ -1128,24 +1116,19 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
         acceptedAt: new Date().toISOString(),
       };
 
-      const launched = await getOrbitClient().hub.launch({
+      const manifest = remoteBundle?.manifest ?? builtin?.manifest ?? installed?.manifest;
+      await launchHubApp({
         appId,
         mode,
         remoteBundle,
         launchRoom,
-      });
-
-      if (launched.mode === 'workspace') {
-        get().setActiveTab('hub');
-      }
-      void get().refreshHubLocal();
-      void get().refreshHubPresence();
-
-      notifyToast({
-        tone: 'success',
-        title: `正在进入《${launched.name || appName}》`,
-        description: `已连接 ${inviterName} 的房间：${roomName || roomId}`,
-      });
+      }, {
+        appName,
+        version: remoteBundle?.version ?? running?.version ?? manifest?.version ?? '',
+        iconUrl: remoteBundle?.iconUrl ?? running?.iconUrl,
+        engine: manifest?.engine ?? running?.engine,
+        type: manifest?.type ?? running?.type,
+      }, get);
     } catch (err) {
       void get().refreshOrbitCenter();
       notifyToast({

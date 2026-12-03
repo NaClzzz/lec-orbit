@@ -1,0 +1,112 @@
+.card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--orbit-accent) 22%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--orbit-accent) 10%, transparent);
+}
+
+.main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.summary {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  color: var(--orbit-text);
+  cursor: pointer;
+}
+
+.summary:focus-visible,
+.switcher:focus-visible {
+  outline: 2px solid var(--orbit-accent);
+  outline-offset: 2px;
+}
+
+.summary:hover .name {
+  color: var(--orbit-accent);
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+  padding: 2px 5px;
+  border: 1px solid color-mix(in srgb, var(--orbit-accent) 26%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--orbit-accent) 12%, transparent);
+  color: var(--orbit-accent);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.switcher:hover {
+  background: color-mix(in srgb, var(--orbit-accent) 22%, transparent);
+}
+
+.stage {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--orbit-text-muted);
+}
+
+.progress {
+  grid-column: 1 / -1;
+}
+
+.rail {
+  position: relative;
+  width: 40px;
+  height: 36px;
+  flex-shrink: 0;
+  justify-content: center;
+  padding: 0;
+  border-radius: 11px;
+  color: var(--orbit-accent);
+}
+
+.dot {
+  position: absolute;
+  top: 6px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--orbit-accent);
+}
+
+.dot[data-status='ready'] {
+  background: var(--orbit-success);
+}
+
+.dot[data-status='error'] {
+  background: var(--orbit-danger);
+}

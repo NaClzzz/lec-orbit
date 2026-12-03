@@ -135,7 +135,7 @@ test('uninstall waits for cleanup when an install has published its directory', 
       });
       const settled = Promise.allSettled([install]);
       await published.promise;
-      expect(fs.existsSync(path.join(installDir, 'index.html'))).toBe(true);
+      expect(fs.readdirSync(appDir).some((dir) => fs.existsSync(path.join(appDir, dir, 'index.html')))).toBe(true);
 
       const uninstall = manager.uninstall(request.appId);
       finishRemoving.resolve();
@@ -204,7 +204,7 @@ test('restores previous same-version install when DB upsert fails and serves old
       // DB still records old SHA and disk directory was rolled back to old content (with no leftover backup dir)
       expect(manager.getInstalled(request.appId)?.sha256).toBe(oldSha);
       expect(fs.readFileSync(path.join(first.installDir, 'index.html'), 'utf8')).toBe('<h1>old-build</h1>');
-      expect(fs.readdirSync(path.join(appsDir, request.appId))).toEqual([request.version]);
+      expect(fs.readdirSync(path.join(appsDir, request.appId))).toEqual([path.basename(first.installDir)]);
 
       // Reopening with old SHA hits cache and serves old content without re-downloading
       const fetchCountBeforeReopen = download.mock.calls.length;
@@ -218,6 +218,98 @@ test('restores previous same-version install when DB upsert fails and serves old
       expect(fs.readFileSync(path.join(reopened.installDir, 'index.html'), 'utf8')).toBe('<h1>old-build</h1>');
     } finally {
       upsert.mockRestore();
+      download.mockRestore();
+    }
+  });
+});
+
+test.each(['1.0.0', '2.0.0'])('mounted lazy assets survive background preparation of %s until release', async (version) => {
+  await withPackageManager(async (manager) => {
+    const bundle = (v: string, level: string) => new Uint8Array(buildTestZip([
+      { name: 'orbit.manifest.json', content: JSON.stringify({ ...JSON.parse(VALID_MANIFEST), version: v }) },
+      { name: 'index.html', content: 'game' }, { name: 'levels/next.js', content: level },
+    ]));
+    const { sha256Hex } = await import('../electron/miniapp/zipExtractor');
+    const download = spyOn(globalThis, 'fetch');
+    const prepare = (v: string, level: string) => {
+      const bytes = bundle(v, level);
+      download.mockImplementation(async () => new Response(bytes));
+      return manager.ensureRemoteInstalled({ ...request, version: v, bundleSha256: sha256Hex(Buffer.from(bytes)) });
+    };
+    try {
+      const old = await prepare(request.version, 'old');
+      manager.mountInstalledDir(request.appId, old.installDir);
+      const next = await prepare(version, 'new');
+      expect(fs.readFileSync(path.join(old.installDir, 'levels/next.js'), 'utf8')).toBe('old');
+      expect(fs.readFileSync(path.join(next.installDir, 'levels/next.js'), 'utf8')).toBe('new');
+      const released = manager.releaseInstalledDir(request.appId);
+      manager.mountInstalledDir(request.appId, next.installDir);
+      await released;
+      expect(fs.existsSync(old.installDir)).toBe(false);
+      await manager.releaseInstalledDir(request.appId);
+      expect(manager.getInstalled(request.appId)?.installDir).toBe(next.installDir);
+    } finally {
+      download.mockRestore();
+    }
+  });
+});
+
+test('cancelInstall aborts active download, emits cancelled stage, cleans temp files, and allows clean retry', async () => {
+  await withPackageManager(async (manager, db, appsDir) => {
+    const zip = new Uint8Array(buildTestZip([
+      { name: 'orbit.manifest.json', content: VALID_MANIFEST },
+      { name: 'index.html', content: '<h1>retry-ok</h1>', deflate: true },
+    ]));
+    const { sha256Hex } = await import('../electron/miniapp/zipExtractor');
+    const { isMiniAppInstallCancelledError } = await import('../electron/miniapp/packageManager');
+    const sha = sha256Hex(Buffer.from(zip));
+
+    const downloadStarted = Promise.withResolvers<void>();
+    let attempt = 0;
+    const download = spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      attempt += 1;
+      if (attempt === 1) {
+        downloadStarted.resolve();
+        return new Response(new ReadableStream({
+          start(controller) {
+            controller.enqueue(zip.subarray(0, 16));
+            init?.signal?.addEventListener('abort', () => {
+              controller.error(init.signal?.reason ?? new Error('aborted'));
+            }, { once: true });
+          },
+        }), { headers: { 'content-length': String(zip.length) } });
+      }
+      return new Response(zip, { headers: { 'content-length': String(zip.length) } });
+    });
+
+    const events: MiniAppInstallProgress[] = [];
+    try {
+      const firstInstall = manager.ensureRemoteInstalled(
+        { ...request, bundleSha256: sha },
+        (progress) => events.push(progress),
+      );
+      await downloadStarted.promise;
+
+      expect(manager.cancelInstall(request.appId)).toBe(true);
+      expect(manager.cancelInstall(request.appId)).toBe(false);
+
+      let caught: unknown;
+      try {
+        await firstInstall;
+      } catch (err) {
+        caught = err;
+      }
+      expect(isMiniAppInstallCancelledError(caught)).toBe(true);
+      expect(events.at(-1)?.stage).toBe('cancelled');
+      expect(db.listInstalledApps()).toEqual([]);
+      const appDir = path.join(appsDir, request.appId);
+      expect(fs.existsSync(appDir) ? fs.readdirSync(appDir) : []).toEqual([]);
+
+      // Retry after user cancel succeeds cleanly with a fresh AbortController
+      const retried = await manager.ensureRemoteInstalled({ ...request, bundleSha256: sha });
+      expect(retried.sha256).toBe(sha);
+      expect(fs.readFileSync(path.join(retried.installDir, 'index.html'), 'utf8')).toBe('<h1>retry-ok</h1>');
+    } finally {
       download.mockRestore();
     }
   });

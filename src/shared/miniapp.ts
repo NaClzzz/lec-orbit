@@ -185,6 +185,7 @@ export interface RunningMiniAppState {
   supportedModes: MiniAppDisplayMode[];
   sidepanelWidth: number;
   source: MiniAppLaunchSource;
+  bundleSha256?: string;
   crossOriginIsolated: boolean;
   loading: boolean;
   error?: string;
@@ -218,10 +219,12 @@ export interface InstalledMiniAppRecord {
   lastOpenedAt: number;
 }
 
+export const MINIAPP_INSTALL_CANCELLED_MESSAGE = '已中止加载';
+
 export interface MiniAppInstallProgress {
   appId: string;
   version: string;
-  stage: 'downloading' | 'verifying' | 'extracting' | 'done' | 'error';
+  stage: 'downloading' | 'verifying' | 'extracting' | 'done' | 'cancelled' | 'error';
   percent: number | null;
   receivedBytes?: number;
   totalBytes?: number;

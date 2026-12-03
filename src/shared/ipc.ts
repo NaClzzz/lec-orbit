@@ -502,6 +502,8 @@ export interface OrbitBridge {
     listBuiltins: () => Promise<MiniAppBuiltinItem[]>;
     listInstalled: () => Promise<InstalledMiniAppRecord[]>;
     getRuntimeSnapshot: () => Promise<MiniAppRuntimeSnapshot>;
+    prepare: (input: MiniAppLaunchInput) => Promise<InstalledMiniAppRecord | null>;
+    cancelLaunch: (appId: string) => Promise<boolean>;
     launch: (input: MiniAppLaunchInput) => Promise<RunningMiniAppState>;
     launchLocalDir: (input: MiniAppLaunchLocalDirInput) => Promise<RunningMiniAppState>;
     launchDevUrl: (input: MiniAppLaunchDevUrlInput) => Promise<RunningMiniAppState>;

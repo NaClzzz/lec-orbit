@@ -724,26 +724,25 @@ function registerIpcHandlers(): void {
   ipcMain.handle('orbit:hub:listInstalled', () => miniAppPackageManager.listInstalled());
   ipcMain.handle('orbit:hub:getRuntimeSnapshot', () => miniAppContainerManager.getRuntimeSnapshot());
 
-  ipcMain.handle('orbit:hub:launch', (_e, raw) => {
-    const payload = z
-      .object({
-        appId: MiniAppIdSchema,
-        mode: MiniAppDisplayModeSchema.optional(),
-        remoteBundle: z
-          .object({
-            version: z.string().min(1).max(64),
-            bundleUrl: z.string().url(),
-            bundleSha256: z.string().max(128).default(''),
-            bundleSize: z.number().int().min(0).optional(),
-            manifest: OrbitAppManifestSchema.optional(),
-            iconUrl: z.string().optional(),
-          })
-          .optional(),
-        launchRoom: MiniAppLaunchRoomContextSchema.optional(),
-      })
-      .parse(raw);
-    return miniAppContainerManager.launch(payload);
+  const hubLaunchSchema = z.object({
+    appId: MiniAppIdSchema,
+    mode: MiniAppDisplayModeSchema.optional(),
+    remoteBundle: z.object({
+      version: z.string().min(1).max(64),
+      bundleUrl: z.string().url(),
+      bundleSha256: z.string().max(128).default(''),
+      bundleSize: z.number().int().min(0).optional(),
+      manifest: OrbitAppManifestSchema.optional(),
+      iconUrl: z.string().optional(),
+    }).optional(),
+    launchRoom: MiniAppLaunchRoomContextSchema.optional(),
   });
+  ipcMain.handle('orbit:hub:prepare', (_e, raw) =>
+    miniAppContainerManager.prepareRemoteBundle(hubLaunchSchema.parse(raw)));
+  ipcMain.handle('orbit:hub:cancelLaunch', (_e, rawAppId) =>
+    miniAppContainerManager.cancelLaunch(MiniAppIdSchema.parse(rawAppId)));
+  ipcMain.handle('orbit:hub:launch', (_e, raw) =>
+    miniAppContainerManager.launch(hubLaunchSchema.parse(raw)));
 
   ipcMain.handle('orbit:hub:launchLocalDir', (_e, raw) => {
     const payload = z

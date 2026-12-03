@@ -11,6 +11,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import {
+  MINIAPP_INSTALL_CANCELLED_MESSAGE,
   MINIAPP_MAX_BUNDLE_BYTES,
   OrbitAppManifestSchema,
   type InstalledMiniAppRecord,
@@ -31,6 +32,17 @@ interface RemoteInstallParams {
 }
 
 type InstallProgressUpdate = Omit<MiniAppInstallProgress, 'appId' | 'version'>;
+
+export class MiniAppInstallCancelledError extends Error {
+  constructor(readonly appId: string) {
+    super(MINIAPP_INSTALL_CANCELLED_MESSAGE);
+    this.name = 'MiniAppInstallCancelledError';
+  }
+}
+
+export function isMiniAppInstallCancelledError(error: unknown): boolean {
+  return error instanceof MiniAppInstallCancelledError;
+}
 
 function isGitHubDownloadUrl(rawUrl: string): boolean {
   try {
@@ -64,6 +76,8 @@ function getDirSizeBytes(dirPath: string): number {
 }
 
 export class MiniAppPackageManager {
+  // The container manager mounts at most one installed build per app.
+  private readonly mountedDirs = new Map<string, string>();
   private readonly appsRootDir: string;
   private readonly pendingAppOperations = new Map<string, {
     controller?: AbortController;
@@ -187,13 +201,19 @@ export class MiniAppPackageManager {
     const reportProgress = onProgress && ((progress: InstallProgressUpdate) =>
       onProgress({ appId, version, ...progress }));
     // 同一应用连续排队的安装共享取消信号，卸载时一起取消。
-    const controller = this.pendingAppOperations.get(appId)?.controller ?? new AbortController();
+    const pending = this.pendingAppOperations.get(appId)?.controller;
+    const controller = pending && !pending.signal.aborted ? pending : new AbortController();
     return this.queueAppOperation(appId, async () => {
       try {
         const record = await this.installRemote(params, controller.signal, reportProgress);
+        controller.signal.throwIfAborted();
         reportProgress?.({ stage: 'done', percent: 100 });
         return record;
       } catch (error) {
+        if (isMiniAppInstallCancelledError(error) || isMiniAppInstallCancelledError(controller.signal.reason)) {
+          reportProgress?.({ stage: 'cancelled', percent: null, message: MINIAPP_INSTALL_CANCELLED_MESSAGE });
+          throw new MiniAppInstallCancelledError(appId);
+        }
         reportProgress?.({
           stage: 'error',
           percent: null,
@@ -202,6 +222,29 @@ export class MiniAppPackageManager {
         throw error;
       }
     }, controller);
+  }
+
+  cancelInstall(appId: string): boolean {
+    const controller = this.pendingAppOperations.get(appId)?.controller;
+    if (!controller || controller.signal.aborted) return false;
+    controller.abort(new MiniAppInstallCancelledError(appId));
+    return true;
+  }
+
+  mountInstalledDir(appId: string, dir: string): void {
+    this.mountedDirs.set(appId, dir);
+  }
+
+  releaseInstalledDir(appId: string): Promise<void> {
+    const dir = this.mountedDirs.get(appId);
+    if (!dir) return Promise.resolve();
+    this.mountedDirs.delete(appId);
+    // Serialize with installs, including one that hasn't committed its DB record yet.
+    return this.queueAppOperation(appId, async () => {
+      if (this.localDb.getInstalledApp(appId)?.installDir !== dir && this.mountedDirs.get(appId) !== dir) {
+        await fs.promises.rm(dir, { recursive: true, force: true });
+      }
+    }, this.pendingAppOperations.get(appId)?.controller);
   }
 
   private queueAppOperation<T>(
@@ -242,8 +285,9 @@ export class MiniAppPackageManager {
     const maxBytes = isGithub ? GITHUB_MAX_BUNDLE_BYTES : MINIAPP_MAX_BUNDLE_BYTES;
     const safeVersionDir = params.version.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/\.+$/, '_');
     const appBaseDir = path.join(this.appsRootDir, params.appId);
-    const installDir = path.join(appBaseDir, safeVersionDir);
-    const tempZipPath = `${installDir}.download.tmp`;
+    // Fresh publication path even for a republished version; never swap files under a live view.
+    const installDir = path.join(appBaseDir, `build-${crypto.randomUUID()}`);
+    const tempZipPath = path.join(appBaseDir, `${safeVersionDir}.download.tmp`);
 
     let record: InstalledMiniAppRecord | undefined;
     try {
@@ -252,6 +296,7 @@ export class MiniAppPackageManager {
       const actualSha256 = await this.downloadBundle(params.bundleUrl, tempZipPath, maxBytes, signal, onProgress);
       signal.throwIfAborted();
       onProgress?.({ stage: 'verifying', percent: null });
+      signal.throwIfAborted();
       if (expectedSha256 && expectedSha256 !== actualSha256) {
         throw new Error('构建包 SHA256 校验不匹配，已拒绝加载');
       }
@@ -289,8 +334,9 @@ export class MiniAppPackageManager {
     // 清理同应用旧版本目录，释放磁盘空间
     try {
       for (const item of await fs.promises.readdir(appBaseDir)) {
-        if (item !== safeVersionDir) {
-          await fs.promises.rm(path.join(appBaseDir, item), { recursive: true, force: true });
+        const dir = path.join(appBaseDir, item);
+        if (dir !== installDir && dir !== this.mountedDirs.get(params.appId)) {
+          await fs.promises.rm(dir, { recursive: true, force: true });
         }
       }
     } catch {
