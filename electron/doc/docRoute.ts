@@ -1,14 +1,19 @@
 /**
- * LecDoc 嵌入式页面路由判定与主题同步脚本工具：
+ * LecDoc 嵌入式页面路由判定、旧路径迁移与打包态 HTML 引导注入工具：
  * 独立为纯函数模块，便于在无 Electron 运行时环境中做单元测试覆盖。
  */
 
 export type OrbitDocTheme = 'light' | 'dark' | 'system';
 
+const WIKI_PAGE_PATH_REGEX = /^\/wiki\/([A-Za-z0-9]{10})\/?$/;
+const LEGACY_PAGE_PATH_REGEX = /^\/(?:s\/[^/]+\/)?p\/([^/]+)\/?$/;
+const LEGACY_SLUG_ID_REGEX = /^(?:.+-)?([A-Za-z0-9]{10})$/;
+const WINDOW_CONFIG_PLACEHOLDER = '<!--window-config-->';
+
 /**
- * 判断给定 URL（支持绝对 URL 或路径字符串）是否为 LecDoc 文档详情页路由：
- * - 新版乐程云文档统一路由：`/wiki/:pageSlug`（排除 `/wiki` 列表首页本身）
- * - 旧版 Docmost 兼容路由：`/s/:spaceSlug/p/:pageSlug` 或 `/p/:pageSlug`
+ * 判断给定 URL（支持绝对 URL 或路径字符串）是否为新版 LecDoc 文档详情页路由：
+ * 严格匹配 `WikiPage` 的 10 位字母数字 ID 规则（`/wiki/:pageSlug`），
+ * 避免 `/wiki/my-doc`、`/wiki/abc1234567/extra` 等无效路径误阻断上下文清理。
  */
 export function isDocPageRoute(rawUrl: string): boolean {
   if (!rawUrl) return false;
@@ -18,14 +23,49 @@ export function isDocPageRoute(rawUrl: string): boolean {
   } catch {
     pathname = rawUrl.split(/[?#]/)[0] || '';
   }
-  return /\/(?:wiki|p)\/[^/]+/.test(pathname);
+  return WIKI_PAGE_PATH_REGEX.test(pathname);
 }
 
 /**
- * 生成注入 LecDoc WebContentsView 的主题预同步脚本：
- * - 同时写入新版 `@lec-space/ui`（`lec-doc-color-scheme` + `data-color-scheme` + `data-theme`）
- *   与旧版 Mantine（`mantine-color-scheme-value` + `data-mantine-color-scheme`），
- *   消除冷启动时 `orbit:doc-bridge:themeChanged` 到达前的主题闪烁。
+ * 将升级前持久化的旧版 Docmost 文档链接迁移到新版 `/wiki/:pageSlug`：
+ * - 支持 `/s/:spaceSlug/p/:title-:id`、`/s/:spaceSlug/p/:id`、`/p/:title-:id`、`/p/:id`；
+ * - 完整保留原 `origin`、`search`（query）与 `hash`；
+ * - 无法提取合法 10 位文档 ID 或非旧文档路径时原样返回。
+ */
+export function migrateLegacyDocUrl(rawUrl: string): string {
+  if (!rawUrl) return rawUrl;
+
+  try {
+    const parsed = new URL(rawUrl);
+    const legacyMatch = LEGACY_PAGE_PATH_REGEX.exec(parsed.pathname);
+    if (!legacyMatch) return rawUrl;
+    const slugMatch = LEGACY_SLUG_ID_REGEX.exec(legacyMatch[1]!);
+    if (!slugMatch) return rawUrl;
+    parsed.pathname = `/wiki/${slugMatch[1]!}`;
+    return parsed.toString();
+  } catch {
+    // 兼容相对路径字符串（如 "/s/eng/p/arch-dbcuh6B1Se?tab=1#h2"）
+    const hashIdx = rawUrl.indexOf('#');
+    const withoutHash = hashIdx >= 0 ? rawUrl.slice(0, hashIdx) : rawUrl;
+    const hash = hashIdx >= 0 ? rawUrl.slice(hashIdx) : '';
+    const queryIdx = withoutHash.indexOf('?');
+    const pathname = queryIdx >= 0 ? withoutHash.slice(0, queryIdx) : withoutHash;
+    const search = queryIdx >= 0 ? withoutHash.slice(queryIdx) : '';
+
+    const legacyMatch = LEGACY_PAGE_PATH_REGEX.exec(pathname);
+    if (!legacyMatch) return rawUrl;
+    const slugMatch = LEGACY_SLUG_ID_REGEX.exec(legacyMatch[1]!);
+    if (!slugMatch) return rawUrl;
+    return `/wiki/${slugMatch[1]!}${search}${hash}`;
+  }
+}
+
+/**
+ * 生成注入 LecDoc WebContentsView 的主题同步脚本：
+ * - 同时写入新版 `@lec-space/ui`（`lec-doc-color-scheme` + `data-color-scheme` + `data-theme` + `colorScheme`）
+ *   与旧版 Mantine（`mantine-color-scheme-value` + `data-mantine-color-scheme`）；
+ * - 既用于在 bundled `index.html` 的 `<head>` 中同步预执行（首绘前生效），
+ *   也保留在运行期作为 `orbit:doc-bridge:themeChanged` 的兜底同步。
  */
 export function buildDocThemeSyncScript(
   theme: OrbitDocTheme,
@@ -37,6 +77,7 @@ export function buildDocThemeSyncScript(
         window.localStorage.setItem('lec-doc-color-scheme', ${JSON.stringify(theme)});
         document.documentElement.setAttribute('data-color-scheme', ${JSON.stringify(resolved)});
         document.documentElement.setAttribute('data-theme', ${JSON.stringify(resolved)});
+        document.documentElement.style.colorScheme = ${JSON.stringify(resolved)};
         window.localStorage.setItem('mantine-color-scheme-value', ${JSON.stringify(mantinePref)});
         document.documentElement.setAttribute('data-mantine-color-scheme', ${JSON.stringify(resolved)});
         window.dispatchEvent(new StorageEvent('storage', { key: 'lec-doc-color-scheme', newValue: ${JSON.stringify(theme)} }));
@@ -45,29 +86,46 @@ export function buildDocThemeSyncScript(
     })();`;
 }
 
-const WINDOW_CONFIG_PLACEHOLDER = '<!--window-config-->';
-
 /**
- * 为本地打包态（bundled）的 LecDoc index.html 注入运行时 window.CONFIG：
- * - 生产前端包在 !DEV 模式下从 window.CONFIG 读取 LEC_SSO_ENABLED 与 APP_URL；
- * - 不注入 COLLAB_URL，使协同连接继续走 LocalDocHost 本地 WebSocket 隧道并自动携带 persist:lec-orbit Cookie。
+ * 为本地打包态（bundled）的 LecDoc `index.html` 注入首绘前主题引导与运行时 `window.CONFIG`：
+ * 1. 将同步主题初始化脚本注入 `<head>` 末尾（早于 deferred `<script type="module">` 与首次绘制），
+ *    彻底解决 LocalDocHost 每次随机端口启动导致的冷开主题闪烁；
+ * 2. 将 `<!--window-config-->` 替换为含 `LEC_SSO_ENABLED` 与 `APP_URL` 的运行时配置
+ *    （不注入 `COLLAB_URL`，使协同连接继续走 LocalDocHost 本地 WebSocket 隧道并自动携带 Cookie）。
  */
-export function injectBundledDocWindowConfig(html: string, upstreamOrigin: string): string {
-  if (!html.includes(WINDOW_CONFIG_PLACEHOLDER)) {
-    return html;
+export function injectBundledDocBootstrap(
+  html: string,
+  upstreamOrigin: string,
+  theme: OrbitDocTheme,
+  resolvedTheme: 'light' | 'dark',
+): string {
+  let result = html;
+
+  const themeScript = `<script data-orbit-theme-init="true">${buildDocThemeSyncScript(theme, resolvedTheme).replace(/<\//g, '<\\/')}</script>`;
+  if (!result.includes('data-orbit-theme-init="true"')) {
+    if (/<\/head>/i.test(result)) {
+      result = result.replace(/<\/head>/i, `${themeScript}\n  </head>`);
+    } else {
+      result = `${themeScript}${result}`;
+    }
   }
-  const config = {
-    ENV: 'production',
-    APP_URL: upstreamOrigin,
-    CLOUD: false,
-    FILE_UPLOAD_SIZE_LIMIT: '50mb',
-    FILE_IMPORT_SIZE_LIMIT: '200mb',
-    DRAWIO_URL: 'https://embed.diagrams.net',
-    LEC_SSO_ENABLED: true,
-  };
-  const safeJson = JSON.stringify(config).replace(/</g, '\\u003c');
-  return html.replace(
-    WINDOW_CONFIG_PLACEHOLDER,
-    `<script>window.CONFIG=${safeJson};</script>`,
-  );
+
+  if (result.includes(WINDOW_CONFIG_PLACEHOLDER)) {
+    const config = {
+      ENV: 'production',
+      APP_URL: upstreamOrigin,
+      CLOUD: false,
+      FILE_UPLOAD_SIZE_LIMIT: '50mb',
+      FILE_IMPORT_SIZE_LIMIT: '200mb',
+      DRAWIO_URL: 'https://embed.diagrams.net',
+      LEC_SSO_ENABLED: true,
+    };
+    const safeJson = JSON.stringify(config).replace(/</g, '\\u003c');
+    result = result.replace(
+      WINDOW_CONFIG_PLACEHOLDER,
+      `<script>window.CONFIG=${safeJson};</script>`,
+    );
+  }
+
+  return result;
 }

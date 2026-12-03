@@ -5,7 +5,7 @@
  * - 所有 /api、/socket.io、/collab（HTTP + WebSocket）透明转发到 https://doc.lecspace.top，
  *   并双向同步 persist:lec-orbit 分区下的认证 Cookie，确保 SSO 免登、附件读取与 Yjs 实时协同 100% 原生可用。
  */
-import { session } from 'electron';
+import { nativeTheme, session } from 'electron';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -15,7 +15,11 @@ import type { Duplex } from 'node:stream';
 import tls from 'node:tls';
 import { getOrbitEndpoints } from '../../src/shared/env';
 import { ORBIT_SHARED_PARTITION } from '../auth/authService';
-import { injectBundledDocWindowConfig } from './docRoute';
+import {
+  injectBundledDocBootstrap,
+  migrateLegacyDocUrl,
+  type OrbitDocTheme,
+} from './docRoute';
 
 export type LocalDocHostMode = 'dev' | 'bundled' | 'remote';
 
@@ -130,10 +134,23 @@ export class LocalDocHost {
   private mode: LocalDocHostMode = 'remote';
   private devUrl: URL | null = null;
   private distDir: string | null = null;
+  private currentTheme: OrbitDocTheme = 'system';
   private readonly upstreamUrl: URL;
 
   constructor() {
     this.upstreamUrl = new URL(getOrbitEndpoints().docWebUrl);
+  }
+
+  /** 同步 Orbit 当前主题偏好，供 bundled HTML 在客户端脚本执行前注入初始主题，消除随机端口冷开闪烁。 */
+  setTheme(theme: OrbitDocTheme): void {
+    this.currentTheme = theme;
+  }
+
+  private getResolvedTheme(): 'light' | 'dark' {
+    if (this.currentTheme === 'system') {
+      return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+    }
+    return this.currentTheme;
   }
 
   getMode(): LocalDocHostMode {
@@ -148,22 +165,37 @@ export class LocalDocHost {
     return this.upstreamUrl.origin;
   }
 
-  /** 将本地托管 URL 还原为规范的线上公开链接（用于复制、浏览器打开、访问历史与编辑权申请）。 */
+  /** 将本地托管 URL 还原为规范的线上公开链接（同时将历史 /p/ 路径迁移为新版 /wiki/:id）。 */
   toCanonicalUrl(rawUrl: string): string {
-    if (!this.localOrigin) return rawUrl;
-    if (rawUrl.startsWith(this.localOrigin)) {
-      return `${this.upstreamUrl.origin}${rawUrl.slice(this.localOrigin.length)}`;
+    let canonical = rawUrl;
+    if (this.localOrigin && rawUrl.startsWith(this.localOrigin)) {
+      canonical = `${this.upstreamUrl.origin}${rawUrl.slice(this.localOrigin.length)}`;
     }
-    return rawUrl;
+    if (canonical.startsWith(this.upstreamUrl.origin)) {
+      const suffix = canonical.slice(this.upstreamUrl.origin.length) || '/';
+      if (!isBackendProxyPath(suffix)) {
+        return migrateLegacyDocUrl(canonical);
+      }
+    }
+    return canonical;
   }
 
-  /** 将规范线上文档链接映射为本地托管 URL（保持 /api 以外的页面留在本地前端包内渲染）。 */
+  /** 将规范线上文档链接映射为本地托管 URL（自动迁移历史 /p/ 路径，保持非 /api 路由在本地渲染）。 */
   toLocalUrl(rawUrl: string): string {
-    if (!this.localOrigin) return rawUrl;
+    if (this.localOrigin && rawUrl.startsWith(this.localOrigin)) {
+      const suffix = rawUrl.slice(this.localOrigin.length) || '/';
+      if (!isBackendProxyPath(suffix)) {
+        return migrateLegacyDocUrl(rawUrl);
+      }
+      return rawUrl;
+    }
     if (rawUrl.startsWith(this.upstreamUrl.origin)) {
       const suffix = rawUrl.slice(this.upstreamUrl.origin.length) || '/';
       if (!isBackendProxyPath(suffix)) {
-        return `${this.localOrigin}${suffix}`;
+        const migrated = migrateLegacyDocUrl(rawUrl);
+        if (!this.localOrigin) return migrated;
+        const migratedSuffix = migrated.slice(this.upstreamUrl.origin.length) || '/';
+        return `${this.localOrigin}${migratedSuffix}`;
       }
     }
     return rawUrl;
@@ -346,13 +378,13 @@ export class LocalDocHost {
           outHeaders['set-cookie'] = rawSetCookie.map(sanitizeSetCookieForLocalhost);
         }
 
-        // 重定向回 doc.lecspace.top 前端路由时，自动切回本地托管源
+        // 重定向回 doc.lecspace.top 前端路由时，自动切回本地托管源并迁移历史 /p/ 路径
         const loc = upstreamRes.headers['location'];
         if (typeof loc === 'string' && this.localOrigin) {
           if (loc.startsWith(this.upstreamUrl.origin)) {
             const suffix = loc.slice(this.upstreamUrl.origin.length) || '/';
             if (!isBackendProxyPath(suffix)) {
-              outHeaders['location'] = `${this.localOrigin}${suffix}`;
+              outHeaders['location'] = this.toLocalUrl(loc);
             }
           }
         }
@@ -456,7 +488,12 @@ export class LocalDocHost {
 
     if (ext === '.html' && path.basename(targetFile) === 'index.html') {
       const rawHtml = fs.readFileSync(targetFile, 'utf8');
-      const renderedHtml = injectBundledDocWindowConfig(rawHtml, this.upstreamUrl.origin);
+      const renderedHtml = injectBundledDocBootstrap(
+        rawHtml,
+        this.upstreamUrl.origin,
+        this.currentTheme,
+        this.getResolvedTheme(),
+      );
       const body = Buffer.from(renderedHtml, 'utf8');
       res.writeHead(200, {
         'Content-Type': contentType,

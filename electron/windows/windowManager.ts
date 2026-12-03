@@ -217,6 +217,7 @@ export class WindowManager {
   syncTheme(theme: ThemePreference): void {
     this.currentTheme = theme;
     nativeTheme.themeSource = theme;
+    this.localDocHost.setTheme(theme);
     this.applyTitleBarOverlay();
     this.applyThemeToDocView();
     this.emitFloatingState();
