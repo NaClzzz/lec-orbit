@@ -62,7 +62,7 @@ describe('miniapp zipExtractor & LocalDB v2', () => {
         percent: 100,
       });
       expect(progress.at(-1)?.stage).toBe('done');
-      expect(fs.readdirSync(path.dirname(record.installDir))).toEqual([request.version]);
+      expect(fs.readdirSync(path.dirname(record.installDir))).toEqual([path.basename(record.installDir)]);
 
       download.mockImplementationOnce(async () => new Response(new Uint8Array(zip)));
       const failureProgress: MiniAppInstallProgress[] = [];
@@ -81,7 +81,7 @@ describe('miniapp zipExtractor & LocalDB v2', () => {
         percent: null,
         message: expect.stringContaining('SHA256'),
       });
-      expect(fs.readdirSync(path.dirname(record.installDir))).toEqual([request.version]);
+      expect(fs.readdirSync(path.dirname(record.installDir))).toEqual([path.basename(record.installDir)]);
     } finally {
       download.mockRestore();
       db.close();

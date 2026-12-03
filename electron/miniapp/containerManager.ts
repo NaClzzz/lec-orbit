@@ -1465,6 +1465,9 @@ export class MiniAppContainerManager {
 
     const wc = view.webContents;
     this.instances.set(appId, instance);
+    if (params.source === 'installed' && params.rootDir) {
+      this.deps.packageManager.mountInstalledDir(appId, params.rootDir);
+    }
     this.webContentsToAppId.set(wc.id, appId);
 
     // 仅针对正式安装作品与官方示例上报在线在玩状态（每 30 秒续期心跳）
@@ -1842,6 +1845,7 @@ export class MiniAppContainerManager {
     const inst = this.instances.get(appId);
     if (!inst) return;
     this.instances.delete(appId);
+    this.protocolTargets.delete(appId);
 
     if (inst.presenceTimer) {
       clearInterval(inst.presenceTimer);
@@ -1890,6 +1894,10 @@ export class MiniAppContainerManager {
       // 忽略关闭异常
     }
 
+    if (inst.source === 'installed') {
+      void this.deps.packageManager.releaseInstalledDir(appId).catch((error) =>
+        console.warn('[orbit:hub] obsolete build cleanup failed', error));
+    }
     this.emitRuntimeChanged();
   }
 
