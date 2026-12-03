@@ -185,6 +185,7 @@ export interface RunningMiniAppState {
   supportedModes: MiniAppDisplayMode[];
   sidepanelWidth: number;
   source: MiniAppLaunchSource;
+  bundleSha256?: string;
   crossOriginIsolated: boolean;
   loading: boolean;
   error?: string;

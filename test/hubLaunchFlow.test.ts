@@ -11,6 +11,7 @@ import {
   enterHubLaunchTask,
   launchHubApp,
 } from '../src/services/hubLaunchFlow';
+import { registerOrbitToast } from '../src/services/orbitToast';
 import { useHubLaunchStore } from '../src/stores/useHubLaunchStore';
 
 function makeRunningState(overrides: Partial<RunningMiniAppState> = {}): RunningMiniAppState {
@@ -524,6 +525,132 @@ describe('hubLaunchFlow Greptile regression fixes', () => {
       expect(harness.prepare).toHaveBeenCalledTimes(2);
       expect(launchCalls).toHaveLength(1);
       expect(launchCalls[0]?.remoteBundle).toEqual(bundleV2);
+    } finally {
+      harness.cleanup();
+    }
+  });
+
+  test('mismatched-build room invite during delayed listInstalled is not merged into v1 and warns user explicitly', async () => {
+    const harness = setupMockHub();
+    cleanupApps.push('cross-build-invite');
+
+    const listInstalledGate = Promise.withResolvers<Array<{ appId: string; version: string; sha256: string }>>();
+    harness.listInstalled.mockImplementation(() => listInstalledGate.promise);
+
+    const launchCalls: MiniAppLaunchInput[] = [];
+    harness.launch.mockImplementation(async (input: MiniAppLaunchInput) => {
+      launchCalls.push(input);
+      const ready = makeRunningState({
+        appId: 'cross-build-invite',
+        name: '象棋',
+        version: input.remoteBundle?.version ?? '1.0.0',
+        bundleSha256: input.remoteBundle?.bundleSha256,
+        loading: false,
+      });
+      harness.runtimeApps = [ready];
+      return ready;
+    });
+
+    const toasts: Array<{ tone?: string; title?: unknown }> = [];
+    registerOrbitToast({
+      toast: (payload) => {
+        toasts.push(payload);
+        return 'toast-1';
+      },
+    } as Parameters<typeof registerOrbitToast>[0]);
+
+    const bundleV1 = { version: '1.0.0', bundleUrl: 'https://example.com/v1.zip', bundleSha256: 'aa' };
+    const bundleV2 = { version: '2.0.0', bundleUrl: 'https://example.com/v2.zip', bundleSha256: 'bb' };
+    const inviteV2: MiniAppLaunchRoomContext = {
+      inviteId: 'inv-v2',
+      appId: 'cross-build-invite',
+      roomId: 'room-v2',
+      inviter: { userId: 'u-2', displayName: '队友' },
+      acceptedAt: '2026-12-03T14:50:00.000Z',
+    };
+
+    try {
+      const firstLaunch = launchHubApp(
+        { appId: 'cross-build-invite', mode: 'workspace', remoteBundle: bundleV1 },
+        { appName: '象棋', version: '1.0.0', engine: 'web', type: 'minigame' },
+        harness.getHubState,
+      );
+
+      // listInstalled 尚未返回时收到不同构建 v2/bb 的房间邀请
+      await launchHubApp(
+        { appId: 'cross-build-invite', mode: 'workspace', remoteBundle: bundleV2, launchRoom: inviteV2 },
+        { appName: '象棋', version: '2.0.0', engine: 'web', type: 'minigame' },
+        harness.getHubState,
+      );
+
+      listInstalledGate.resolve([]);
+      await firstLaunch;
+
+      expect(launchCalls).toHaveLength(1);
+      expect(launchCalls[0]?.remoteBundle).toEqual(bundleV1);
+      expect(launchCalls[0]?.launchRoom).toBeUndefined();
+      expect(toasts.some((t) => t.tone === 'warning')).toBe(true);
+    } finally {
+      registerOrbitToast(null);
+      harness.cleanup();
+    }
+  });
+
+  test('same-version running installed instance with different SHA triggers prepare/relaunch, while dev-url still focuses', async () => {
+    const harness = setupMockHub();
+    cleanupApps.push('sha-hotfix-game', 'dev-game');
+
+    harness.runtimeApps = [
+      makeRunningState({
+        appId: 'sha-hotfix-game',
+        name: '象棋',
+        version: '1.0.0',
+        source: 'installed',
+        bundleSha256: 'sha-old',
+        loading: false,
+      }),
+      makeRunningState({
+        appId: 'dev-game',
+        name: '本地调试',
+        version: '1.0.0',
+        source: 'dev-url',
+        loading: false,
+      }),
+    ];
+
+    const launchCalls: MiniAppLaunchInput[] = [];
+    harness.launch.mockImplementation(async (input: MiniAppLaunchInput) => {
+      launchCalls.push(input);
+      const ready = makeRunningState({
+        appId: input.appId,
+        name: '象棋',
+        version: input.remoteBundle?.version ?? '1.0.0',
+        bundleSha256: input.remoteBundle?.bundleSha256,
+        loading: false,
+      });
+      return ready;
+    });
+
+    const newShaBundle = { version: '1.0.0', bundleUrl: 'https://example.com/1.0.0-new.zip', bundleSha256: 'sha-new' };
+
+    try {
+      // 1. installed 同版本新 SHA -> 不应跳过 prepare
+      await launchHubApp(
+        { appId: 'sha-hotfix-game', mode: 'workspace', remoteBundle: newShaBundle },
+        { appName: '象棋', version: '1.0.0', engine: 'web', type: 'minigame' },
+        harness.getHubState,
+      );
+      expect(harness.prepare).toHaveBeenCalledTimes(1);
+      expect(launchCalls[0]?.remoteBundle).toEqual(newShaBundle);
+
+      // 2. dev-url 特例 -> 直接聚焦，不触发 prepare
+      await launchHubApp(
+        { appId: 'dev-game', mode: 'workspace', remoteBundle: newShaBundle },
+        { appName: '本地调试', version: '1.0.0', engine: 'web', type: 'minigame' },
+        harness.getHubState,
+      );
+      expect(harness.prepare).toHaveBeenCalledTimes(1);
+      expect(launchCalls).toHaveLength(2);
     } finally {
       harness.cleanup();
     }

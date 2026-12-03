@@ -24,8 +24,14 @@ type GetHubState = () => {
   setActiveTab: (tab: 'hub') => void;
 };
 
+interface LaunchTargetIdentity {
+  version: string;
+  bundleSha256?: string;
+}
+
 interface LaunchRequest {
   getHubState: GetHubState;
+  target: LaunchTargetIdentity;
   cancellation?: Promise<void>;
   pendingRoom?: {
     launchRoom: MiniAppLaunchRoomContext;
@@ -36,21 +42,30 @@ interface LaunchRequest {
 const requests = new Map<string, LaunchRequest>();
 const getLaunchState = useHubLaunchStore.getState;
 
+function getLaunchTarget(input: MiniAppLaunchInput, version: string): LaunchTargetIdentity {
+  return {
+    version: input.remoteBundle?.version ?? version,
+    bundleSha256: input.remoteBundle?.bundleSha256?.toLowerCase(),
+  };
+}
+
+function isSameTargetIdentity(a: LaunchTargetIdentity, b: LaunchTargetIdentity): boolean {
+  if (a.bundleSha256 || b.bundleSha256) {
+    if (!a.bundleSha256 || !b.bundleSha256) return false;
+    return a.version === b.version && a.bundleSha256 === b.bundleSha256;
+  }
+  return a.version === b.version;
+}
+
 function isSameLaunchTarget(
   task: MiniAppLaunchTask,
   input: MiniAppLaunchInput,
   details: LaunchDetails,
 ): boolean {
-  const prevBundle = task.launchInput.remoteBundle;
-  const nextBundle = input.remoteBundle;
-  if (prevBundle || nextBundle) {
-    if (!prevBundle || !nextBundle) return false;
-    return (
-      prevBundle.version === nextBundle.version &&
-      prevBundle.bundleSha256.toLowerCase() === nextBundle.bundleSha256.toLowerCase()
-    );
-  }
-  return task.version === details.version;
+  return isSameTargetIdentity(
+    getLaunchTarget(task.launchInput, task.version),
+    getLaunchTarget(input, details.version),
+  );
 }
 
 function applyPendingRoom(
@@ -69,20 +84,30 @@ export async function launchHubApp(input: MiniAppLaunchInput, details: LaunchDet
   const task = state.tasksByAppId.get(appId);
   const isInFlight = state.launchingAppIds.has(appId);
   if (isInFlight) {
-    if (launchRoom && !task?.cancelling && (!task || isActiveLaunch(task.status)) &&
-      (!remoteBundle || !task || isSameLaunchTarget(task, input, details))) {
-      const mode = input.mode ?? task?.mode;
-      if (task) {
-        state.updateTask(appId, { launchInput: { ...task.launchInput, mode, launchRoom }, mode });
+    const activeReq = requests.get(appId);
+    const activeTarget = activeReq?.target ?? (task ? getLaunchTarget(task.launchInput, task.version) : undefined);
+    const incomingTarget = getLaunchTarget(input, details.version);
+    const sameTarget = !remoteBundle || (activeTarget ? isSameTargetIdentity(activeTarget, incomingTarget) : false);
+    if (launchRoom) {
+      if (!task?.cancelling && (!task || isActiveLaunch(task.status)) && sameTarget) {
+        const mode = input.mode ?? task?.mode;
+        if (task) {
+          state.updateTask(appId, { launchInput: { ...task.launchInput, mode, launchRoom }, mode });
+        }
+        if (activeReq) {
+          activeReq.pendingRoom = { launchRoom, mode };
+        }
+      } else if (!sameTarget) {
+        notifyToast({
+          tone: 'warning',
+          title: `《${details.appName}》正在加载其他构建（v${activeTarget?.version ?? task?.version ?? ''}）`,
+          description: '受邀房间对应构建版本不同，请先等待当前加载完成或中止后再进房。',
+        });
       }
-      const activeReq = requests.get(appId);
-      if (activeReq) {
-        activeReq.pendingRoom = { launchRoom, mode };
-      }
-    } else if (!launchRoom && task && !isSameLaunchTarget(task, input, details)) {
+    } else if (!sameTarget) {
       notifyToast({
         tone: 'info',
-        title: `《${details.appName}》正在加载 v${task.version}`,
+        title: `《${details.appName}》正在加载 v${activeTarget?.version ?? task?.version ?? ''}`,
         description: '请先等待当前版本加载完成或中止后，再切换启动其他版本。',
       });
     }
@@ -182,7 +207,7 @@ async function runLaunch(input: MiniAppLaunchInput, details: LaunchDetails, getH
   if (!store.startLaunch(appId)) return;
 
   const previous = store.tasksByAppId.get(appId);
-  const request: LaunchRequest = { getHubState };
+  const request: LaunchRequest = { getHubState, target: getLaunchTarget(input, version) };
   if (previous?.status === 'cancelled') dismissHubLaunchTask(appId);
   requests.set(appId, request);
   const taskIsCancelled = () => getLaunchState().tasksByAppId.get(appId)?.status === 'cancelled';
@@ -195,8 +220,13 @@ async function runLaunch(input: MiniAppLaunchInput, details: LaunchDetails, getH
     const canFocusRunning = Boolean(
       running &&
       !running.error &&
-      (!remoteBundle || running.version === remoteBundle.version ||
-        running.source === 'local-dir' || running.source === 'dev-url'),
+      (!remoteBundle ||
+        running.source === 'local-dir' ||
+        running.source === 'dev-url' ||
+        (running.version === remoteBundle.version &&
+          (running.source !== 'installed' ||
+            (Boolean(running.bundleSha256) &&
+              running.bundleSha256!.toLowerCase() === remoteBundle.bundleSha256.toLowerCase())))),
     );
     const needsPrepare = remoteBundle && !canFocusRunning && !(await hub.listInstalled()).some((app) =>
       app.appId === appId && app.version === remoteBundle.version &&

@@ -81,6 +81,7 @@ interface RunningMiniAppInstance {
   appId: string;
   manifest: OrbitAppManifest;
   source: MiniAppLaunchSource;
+  bundleSha256?: string;
   mode: MiniAppDisplayMode;
   sidepanelWidth: number;
   iconUrl?: string;
@@ -175,6 +176,7 @@ export class MiniAppContainerManager {
       supportedModes: inst.manifest.window.supportedModes,
       sidepanelWidth: inst.sidepanelWidth,
       source: inst.source,
+      bundleSha256: inst.bundleSha256,
       crossOriginIsolated: inst.manifest.runtime.crossOriginIsolated,
       loading: inst.loading,
       error: inst.error,
@@ -1305,9 +1307,12 @@ export class MiniAppContainerManager {
     const sameRunningVersion =
       existing &&
       (!input.remoteBundle ||
-        existing.manifest.version === input.remoteBundle.version ||
         existing.source === 'local-dir' ||
-        existing.source === 'dev-url');
+        existing.source === 'dev-url' ||
+        (existing.manifest.version === input.remoteBundle.version &&
+          (existing.source !== 'installed' ||
+            (Boolean(existing.bundleSha256) &&
+              existing.bundleSha256!.toLowerCase() === input.remoteBundle.bundleSha256.toLowerCase()))));
     if (sameRunningVersion) {
       if (input.mode && input.mode !== existing.mode) {
         this.switchMode(existing.appId, input.mode);
@@ -1345,6 +1350,7 @@ export class MiniAppContainerManager {
       manifest: installed.manifest,
       rootDir: installed.installDir,
       source: 'installed',
+      bundleSha256: installed.sha256.toLowerCase(),
       requestedMode: input.mode,
       iconUrl: input.remoteBundle?.iconUrl,
       launchRoom: input.launchRoom,
@@ -1402,6 +1408,7 @@ export class MiniAppContainerManager {
     localDir?: string;
     iconUrl?: string;
     source: MiniAppLaunchSource;
+    bundleSha256?: string;
     requestedMode?: MiniAppDisplayMode;
     launchRoom?: MiniAppLaunchRoomContext;
   }): RunningMiniAppState {
@@ -1443,6 +1450,7 @@ export class MiniAppContainerManager {
       appId,
       manifest,
       source: params.source,
+      bundleSha256: params.bundleSha256,
       mode: targetMode,
       sidepanelWidth,
       iconUrl: params.iconUrl,
