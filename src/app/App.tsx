@@ -36,6 +36,8 @@ import { evaluateFocusReminder } from '@shared/reminders';
 import { evaluateCalendarReminders } from '@shared/calendar';
 import { evaluateClassReminder } from '@shared/schedule';
 import { compareOrbitSemver } from '@shared/updateChangelog';
+import { MiniAppBackgroundTray } from '@/components/MiniAppBackgroundTray';
+import { MiniAppLaunchProgressModal } from '@/components/MiniAppLaunchProgressModal';
 import { UpdateChangelogDialog } from '@/components/UpdateChangelogDialog';
 import { getOrbitClient } from '@/services/orbitClient';
 import { connectOrbitWebSocket } from '@/services/orbitServerApi';
@@ -1056,6 +1058,8 @@ export function App(): JSX.Element {
               })}
             </nav>
 
+            <MiniAppBackgroundTray sidebarCollapsed={sidebarCollapsed} />
+
             {updateInfo &&
               (updateInfo.stage === 'downloading' ||
                 updateInfo.stage === 'downloaded' ||
@@ -1235,6 +1239,7 @@ export function App(): JSX.Element {
             />
           )}
 
+          <MiniAppLaunchProgressModal />
           <LoginModal open={loginModalOpen} onOpenChange={setLoginModalOpen} />
         </div>
       </ToastProvider>

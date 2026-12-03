@@ -174,6 +174,11 @@ const browserFallback: OrbitBridge = {
     listBuiltins: async () => [],
     listInstalled: async () => [],
     getRuntimeSnapshot: async () => ({ apps: [] }),
+    prepare: async (input) => {
+      if (!input.remoteBundle) return null;
+      throw new Error('工坊容器仅在 Orbit 桌面客户端中运行。');
+    },
+    cancelLaunch: async () => false,
     launch: async () => {
       throw new Error('工坊容器仅在 Orbit 桌面客户端中运行。');
     },

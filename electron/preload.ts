@@ -210,6 +210,8 @@ const bridge: OrbitBridge = {
     listBuiltins: () => ipcRenderer.invoke('orbit:hub:listBuiltins'),
     listInstalled: () => ipcRenderer.invoke('orbit:hub:listInstalled'),
     getRuntimeSnapshot: () => ipcRenderer.invoke('orbit:hub:getRuntimeSnapshot'),
+    prepare: (input: MiniAppLaunchInput) => ipcRenderer.invoke('orbit:hub:prepare', input),
+    cancelLaunch: (appId: string) => ipcRenderer.invoke('orbit:hub:cancelLaunch', appId),
     launch: (input: MiniAppLaunchInput) => ipcRenderer.invoke('orbit:hub:launch', input),
     launchLocalDir: (input: MiniAppLaunchLocalDirInput) =>
       ipcRenderer.invoke('orbit:hub:launchLocalDir', input),

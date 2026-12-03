@@ -222,3 +222,64 @@ test('restores previous same-version install when DB upsert fails and serves old
     }
   });
 });
+
+test('cancelInstall aborts active download, emits cancelled stage, cleans temp files, and allows clean retry', async () => {
+  await withPackageManager(async (manager, db, appsDir) => {
+    const zip = new Uint8Array(buildTestZip([
+      { name: 'orbit.manifest.json', content: VALID_MANIFEST },
+      { name: 'index.html', content: '<h1>retry-ok</h1>', deflate: true },
+    ]));
+    const { sha256Hex } = await import('../electron/miniapp/zipExtractor');
+    const { isMiniAppInstallCancelledError } = await import('../electron/miniapp/packageManager');
+    const sha = sha256Hex(Buffer.from(zip));
+
+    const downloadStarted = Promise.withResolvers<void>();
+    let attempt = 0;
+    const download = spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      attempt += 1;
+      if (attempt === 1) {
+        downloadStarted.resolve();
+        return new Response(new ReadableStream({
+          start(controller) {
+            controller.enqueue(zip.subarray(0, 16));
+            init?.signal?.addEventListener('abort', () => {
+              controller.error(init.signal?.reason ?? new Error('aborted'));
+            }, { once: true });
+          },
+        }), { headers: { 'content-length': String(zip.length) } });
+      }
+      return new Response(zip, { headers: { 'content-length': String(zip.length) } });
+    });
+
+    const events: MiniAppInstallProgress[] = [];
+    try {
+      const firstInstall = manager.ensureRemoteInstalled(
+        { ...request, bundleSha256: sha },
+        (progress) => events.push(progress),
+      );
+      await downloadStarted.promise;
+
+      expect(manager.cancelInstall(request.appId)).toBe(true);
+      expect(manager.cancelInstall(request.appId)).toBe(false);
+
+      let caught: unknown;
+      try {
+        await firstInstall;
+      } catch (err) {
+        caught = err;
+      }
+      expect(isMiniAppInstallCancelledError(caught)).toBe(true);
+      expect(events.at(-1)?.stage).toBe('cancelled');
+      expect(db.listInstalledApps()).toEqual([]);
+      const appDir = path.join(appsDir, request.appId);
+      expect(fs.existsSync(appDir) ? fs.readdirSync(appDir) : []).toEqual([]);
+
+      // Retry after user cancel succeeds cleanly with a fresh AbortController
+      const retried = await manager.ensureRemoteInstalled({ ...request, bundleSha256: sha });
+      expect(retried.sha256).toBe(sha);
+      expect(fs.readFileSync(path.join(retried.installDir, 'index.html'), 'utf8')).toBe('<h1>retry-ok</h1>');
+    } finally {
+      download.mockRestore();
+    }
+  });
+});

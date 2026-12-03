@@ -30,8 +30,10 @@ import {
   MiniAppTipInputSchema,
   MiniAppWagerCreateInputSchema,
   OrbitAppManifestSchema,
+  type InstalledMiniAppRecord,
   type MiniAppBounds,
   type MiniAppDisplayMode,
+  type MiniAppInstallProgress,
   type MiniAppLaunchDevUrlInput,
   type MiniAppLaunchInput,
   type MiniAppLaunchLocalDirInput,
@@ -128,6 +130,7 @@ function isLocalhostDevUrl(rawUrl: string): boolean {
 
 export class MiniAppContainerManager {
   private readonly instances = new Map<string, RunningMiniAppInstance>();
+  private readonly activeInstallProgress = new Map<string, MiniAppInstallProgress>();
   private readonly webContentsToAppId = new Map<number, string>();
   private readonly protocolTargets = new Map<string, ActiveProtocolTarget>();
   private readonly registeredSessions = new Set<string>();
@@ -1251,6 +1254,52 @@ export class MiniAppContainerManager {
       : supported[0] ?? 'workspace';
   }
 
+  async prepareRemoteBundle(input: MiniAppLaunchInput): Promise<InstalledMiniAppRecord | null> {
+    const { appId, remoteBundle } = input;
+    if (!remoteBundle) return null;
+    return this.deps.packageManager.ensureRemoteInstalled(
+      {
+        appId,
+        version: remoteBundle.version,
+        bundleUrl: remoteBundle.bundleUrl,
+        bundleSha256: remoteBundle.bundleSha256,
+      },
+      (progress) => this.reportInstallProgress(progress),
+    );
+  }
+
+  async cancelLaunch(appId: string): Promise<boolean> {
+    const cancelled = this.deps.packageManager.cancelInstall(appId);
+    if (this.instances.get(appId)?.loading) {
+      await this.close(appId);
+      return true;
+    }
+    return cancelled;
+  }
+
+  private reportInstallProgress(progress: MiniAppInstallProgress): void {
+    const { appId, stage } = progress;
+    if (stage === 'done' || stage === 'cancelled' || stage === 'error') {
+      this.activeInstallProgress.delete(appId);
+    } else {
+      this.activeInstallProgress.set(appId, progress);
+    }
+
+    const mainWindow = this.deps.getMainWindow();
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    safeSendToWindow(mainWindow, 'orbit:hub:installProgress', progress);
+
+    const active = [...this.activeInstallProgress.values()];
+    if (active.length === 0) {
+      mainWindow.setProgressBar(-1);
+    } else if (active.some((item) => item.stage === 'verifying' || item.percent === null)) {
+      mainWindow.setProgressBar(2, { mode: 'indeterminate' });
+    } else {
+      const total = active.reduce((sum, item) => sum + (item.percent ?? 0), 0);
+      mainWindow.setProgressBar(total / active.length / 100);
+    }
+  }
+
   async launch(input: MiniAppLaunchInput): Promise<RunningMiniAppState> {
     const existing = this.instances.get(input.appId);
     const sameRunningVersion =
@@ -1286,27 +1335,9 @@ export class MiniAppContainerManager {
       });
     }
 
-    if (input.remoteBundle) {
-      const installed = await this.deps.packageManager.ensureRemoteInstalled(
-        {
-          appId: input.appId,
-          version: input.remoteBundle.version,
-          bundleUrl: input.remoteBundle.bundleUrl,
-          bundleSha256: input.remoteBundle.bundleSha256,
-        },
-        (progress) => safeSendToWindow(this.deps.getMainWindow(), 'orbit:hub:installProgress', progress),
-      );
-      return this.mountBundle({
-        manifest: installed.manifest,
-        rootDir: installed.installDir,
-        source: 'installed',
-        requestedMode: input.mode,
-        iconUrl: input.remoteBundle.iconUrl,
-        launchRoom: input.launchRoom,
-      });
-    }
-
-    const installed = this.deps.packageManager.getInstalled(input.appId);
+    const installed = input.remoteBundle
+      ? await this.prepareRemoteBundle(input)
+      : this.deps.packageManager.getInstalled(input.appId);
     if (!installed) {
       throw new Error(`未找到已安装的应用：${input.appId}`);
     }
@@ -1315,6 +1346,7 @@ export class MiniAppContainerManager {
       rootDir: installed.installDir,
       source: 'installed',
       requestedMode: input.mode,
+      iconUrl: input.remoteBundle?.iconUrl,
       launchRoom: input.launchRoom,
     });
   }

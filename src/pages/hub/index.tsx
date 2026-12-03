@@ -55,6 +55,7 @@ import {
 } from '@shared/miniapp';
 import { MemberMention } from '@/components/MemberMention';
 import { MemberProfileDialog, type MemberProfileSeed } from '@/components/MemberProfileDialog';
+import { launchHubApp } from '@/services/hubLaunchFlow';
 import { getOrbitClient, isDesktopRuntime } from '@/services/orbitClient';
 import { orbitServerApi, type MiniAppLeaderboardItem } from '@/services/orbitServerApi';
 import { notifyToast } from '@/services/orbitToast';
@@ -281,6 +282,7 @@ function InstallProgress({ progress }: { progress: MiniAppInstallProgress }): JS
       break;
     }
     case 'done':
+    case 'cancelled':
     case 'error':
       return null;
   }
@@ -309,6 +311,7 @@ export function HubPage(): JSX.Element {
   const popOverlay = useOrbitStore((s) => s.popOverlay);
   const launchingAppIds = useHubLaunchStore((s) => s.launchingAppIds);
   const installProgressByAppId = useHubLaunchStore((s) => s.installProgressByAppId);
+  const launchTasks = useHubLaunchStore((s) => s.tasksByAppId);
 
   const [tab, setTab] = useState<HubFilterTab>('all');
   const [engineFilter, setEngineFilter] = useState<EngineFilter>('all');
@@ -514,44 +517,28 @@ export function HubPage(): JSX.Element {
     return <MiniAppWorkspaceHost app={workspaceApp} />;
   }
 
-  const handleLaunchCard = async (card: UnifiedHubCard, explicitMode?: MiniAppDisplayMode) => {
-    const { startLaunch, finishLaunch } = useHubLaunchStore.getState();
-    if (!startLaunch(card.appId)) return;
-    try {
-      const targetVer = card.catalogItem ? getCardVersion(card.catalogItem, tab) : undefined;
-
-      const launched = await getOrbitClient().hub.launch({
-        appId: card.appId,
-        mode: explicitMode,
-        ...(targetVer && !card.isBuiltin
-          ? {
-              remoteBundle: {
-                version: targetVer.version,
-                bundleUrl: targetVer.bundleUrl,
-                bundleSha256: targetVer.bundleSha256,
-                bundleSize: targetVer.bundleSize,
-                manifest: targetVer.manifest,
-                iconUrl: card.iconUrl,
-              },
-            }
-          : {}),
-      });
-      await refreshHubLocal();
-      void refreshHubPresence();
-      notifyToast({
-        tone: 'success',
-        title: `已启动「${launched.name}」`,
-        description: `当前形态：${modeDisplayLabel(launched.mode)}（关闭后自动结算本局并获得评分机会）`,
-      });
-    } catch (err) {
-      notifyToast({
-        tone: 'error',
-        title: `启动「${card.name}」失败`,
-        description: err instanceof Error ? err.message : '请检查网络或构建包完整性',
-      });
-    } finally {
-      finishLaunch(card.appId);
-    }
+  const handleLaunchCard = (card: UnifiedHubCard, explicitMode?: MiniAppDisplayMode) => {
+    const targetVer = card.catalogItem && !card.isBuiltin ? getCardVersion(card.catalogItem, tab) : undefined;
+    return launchHubApp({
+      appId: card.appId,
+      mode: explicitMode,
+      remoteBundle: targetVer
+        ? {
+            version: targetVer.version,
+            bundleUrl: targetVer.bundleUrl,
+            bundleSha256: targetVer.bundleSha256,
+            bundleSize: targetVer.bundleSize,
+            manifest: targetVer.manifest,
+            iconUrl: card.iconUrl,
+          }
+        : undefined,
+    }, {
+      appName: card.name,
+      version: targetVer?.version ?? card.version,
+      engine: targetVer?.manifest?.engine ?? card.engine,
+      type: card.type,
+      iconUrl: card.iconUrl,
+    }, useOrbitStore.getState);
   };
 
   const handlePickLocalDir = async () => {
@@ -958,7 +945,9 @@ export function HubPage(): JSX.Element {
             const opensPendingBuild = pendingVersion && launchVersion?.id === pendingVersion.id;
             const canOpen = !auth.isAdmin || isReviewTab || isMyWork || !opensPendingBuild;
             const running = hubRuntime.apps.find((a) => a.appId === card.appId);
-            const installProgress = installProgressByAppId.get(card.appId);
+            const task = launchTasks.get(card.appId);
+            const hasLaunchTask = task && task.status !== 'cancelled';
+            const installProgress = hasLaunchTask ? undefined : installProgressByAppId.get(card.appId);
             const isLaunching = launchingAppIds.has(card.appId) || Boolean(installProgress);
             return (
               <article key={card.appId} className={styles.card}>
@@ -1094,10 +1083,12 @@ export function HubPage(): JSX.Element {
                     variant="filled"
                     size="small"
                     icon={<Play size={13} />}
-                    loading={isLaunching}
+                    loading={isLaunching && !hasLaunchTask}
                     onClick={() => void handleLaunchCard(card)}
                   >
-                    {running ? '聚焦运行' : '打开'}
+                    {hasLaunchTask
+                      ? task.status === 'ready' ? '已就绪' : task.status === 'error' ? '查看详情' : '查看进度'
+                      : running ? '聚焦运行' : '打开'}
                   </Button>
 
                   {card.supportedModes.includes('sidepanel') && (
@@ -1432,7 +1423,8 @@ export function HubPage(): JSX.Element {
                       <button
                         type="button"
                         className={styles.lbQuickPlayBtn}
-                        disabled={launchingAppIds.has(item.appId) || installProgressByAppId.has(item.appId)}
+                        disabled={!launchTasks.has(item.appId) &&
+                          (launchingAppIds.has(item.appId) || installProgressByAppId.has(item.appId))}
                         title={`打开《${item.name}》`}
                         onClick={() => void handleLaunchCard(targetCard)}
                       >

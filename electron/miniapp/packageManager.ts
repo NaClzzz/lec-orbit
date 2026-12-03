@@ -11,6 +11,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import {
+  MINIAPP_INSTALL_CANCELLED_MESSAGE,
   MINIAPP_MAX_BUNDLE_BYTES,
   OrbitAppManifestSchema,
   type InstalledMiniAppRecord,
@@ -31,6 +32,17 @@ interface RemoteInstallParams {
 }
 
 type InstallProgressUpdate = Omit<MiniAppInstallProgress, 'appId' | 'version'>;
+
+export class MiniAppInstallCancelledError extends Error {
+  constructor(readonly appId: string) {
+    super(MINIAPP_INSTALL_CANCELLED_MESSAGE);
+    this.name = 'MiniAppInstallCancelledError';
+  }
+}
+
+export function isMiniAppInstallCancelledError(error: unknown): boolean {
+  return error instanceof MiniAppInstallCancelledError;
+}
 
 function isGitHubDownloadUrl(rawUrl: string): boolean {
   try {
@@ -187,13 +199,19 @@ export class MiniAppPackageManager {
     const reportProgress = onProgress && ((progress: InstallProgressUpdate) =>
       onProgress({ appId, version, ...progress }));
     // 同一应用连续排队的安装共享取消信号，卸载时一起取消。
-    const controller = this.pendingAppOperations.get(appId)?.controller ?? new AbortController();
+    const pending = this.pendingAppOperations.get(appId)?.controller;
+    const controller = pending && !pending.signal.aborted ? pending : new AbortController();
     return this.queueAppOperation(appId, async () => {
       try {
         const record = await this.installRemote(params, controller.signal, reportProgress);
+        controller.signal.throwIfAborted();
         reportProgress?.({ stage: 'done', percent: 100 });
         return record;
       } catch (error) {
+        if (isMiniAppInstallCancelledError(error) || isMiniAppInstallCancelledError(controller.signal.reason)) {
+          reportProgress?.({ stage: 'cancelled', percent: null, message: MINIAPP_INSTALL_CANCELLED_MESSAGE });
+          throw new MiniAppInstallCancelledError(appId);
+        }
         reportProgress?.({
           stage: 'error',
           percent: null,
@@ -202,6 +220,13 @@ export class MiniAppPackageManager {
         throw error;
       }
     }, controller);
+  }
+
+  cancelInstall(appId: string): boolean {
+    const controller = this.pendingAppOperations.get(appId)?.controller;
+    if (!controller || controller.signal.aborted) return false;
+    controller.abort(new MiniAppInstallCancelledError(appId));
+    return true;
   }
 
   private queueAppOperation<T>(
@@ -252,6 +277,7 @@ export class MiniAppPackageManager {
       const actualSha256 = await this.downloadBundle(params.bundleUrl, tempZipPath, maxBytes, signal, onProgress);
       signal.throwIfAborted();
       onProgress?.({ stage: 'verifying', percent: null });
+      signal.throwIfAborted();
       if (expectedSha256 && expectedSha256 !== actualSha256) {
         throw new Error('构建包 SHA256 校验不匹配，已拒绝加载');
       }
