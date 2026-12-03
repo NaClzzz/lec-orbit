@@ -15,6 +15,7 @@ import type { Duplex } from 'node:stream';
 import tls from 'node:tls';
 import { getOrbitEndpoints } from '../../src/shared/env';
 import { ORBIT_SHARED_PARTITION } from '../auth/authService';
+import { injectBundledDocWindowConfig } from './docRoute';
 
 export type LocalDocHostMode = 'dev' | 'bundled' | 'remote';
 
@@ -452,6 +453,24 @@ export class LocalDocHost {
     const ext = path.extname(targetFile).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
     const isHashedAsset = pathname.startsWith('/assets/');
+
+    if (ext === '.html' && path.basename(targetFile) === 'index.html') {
+      const rawHtml = fs.readFileSync(targetFile, 'utf8');
+      const renderedHtml = injectBundledDocWindowConfig(rawHtml, this.upstreamUrl.origin);
+      const body = Buffer.from(renderedHtml, 'utf8');
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Length': String(body.byteLength),
+        'Cache-Control': 'no-cache',
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+      res.end(body);
+      return;
+    }
+
     res.writeHead(200, {
       'Content-Type': contentType,
       'Cache-Control': isHashedAsset ? 'public, max-age=31536000, immutable' : 'no-cache',

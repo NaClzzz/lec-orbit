@@ -19,6 +19,7 @@ import type {
   TrayPunchSummary,
 } from '../../src/shared/ipc';
 import { ORBIT_SHARED_PARTITION } from '../auth/authService';
+import { buildDocThemeSyncScript, isDocPageRoute } from '../doc/docRoute';
 import type { LocalDocHost } from '../doc/localDocHost';
 import type { ConfigStore } from '../storage/configStore';
 import type { LocalDB } from '../storage/localDb';
@@ -244,7 +245,6 @@ export class WindowManager {
 
     wc.send('orbit:doc-bridge:themeChanged', this.currentTheme);
 
-    const mantinePref = this.currentTheme === 'system' ? 'auto' : this.currentTheme;
     const resolved =
       this.currentTheme === 'system'
         ? nativeTheme.shouldUseDarkColors
@@ -252,13 +252,7 @@ export class WindowManager {
           : 'light'
         : this.currentTheme;
 
-    const script = `(() => {
-      try {
-        window.localStorage.setItem('mantine-color-scheme-value', ${JSON.stringify(mantinePref)});
-        document.documentElement.setAttribute('data-mantine-color-scheme', ${JSON.stringify(resolved)});
-        window.dispatchEvent(new StorageEvent('storage', { key: 'mantine-color-scheme-value', newValue: ${JSON.stringify(mantinePref)} }));
-      } catch {}
-    })();`;
+    const script = buildDocThemeSyncScript(this.currentTheme, resolved);
     void wc.executeJavaScript(script).catch(() => undefined);
   }
 
@@ -557,7 +551,7 @@ export class WindowManager {
       if (maybeAutoTriggerDocSso(currentUrl)) return;
       if (currentUrl) {
         this.docLastUrl = this.localDocHost.toCanonicalUrl(currentUrl);
-        if (!/\/p\//.test(currentUrl)) {
+        if (!isDocPageRoute(currentUrl)) {
           this.docPageContext = null;
         }
       }
@@ -575,7 +569,7 @@ export class WindowManager {
       }
       if (currentUrl) {
         this.docLastUrl = this.localDocHost.toCanonicalUrl(currentUrl);
-        if (!/\/p\//.test(currentUrl)) {
+        if (!isDocPageRoute(currentUrl)) {
           this.docPageContext = null;
         }
       }
@@ -665,7 +659,7 @@ export class WindowManager {
     try {
       if (!this.docView.webContents.isDestroyed()) {
         const currentUrl = this.docView.webContents.getURL();
-        if (currentUrl) this.docLastUrl = currentUrl;
+        if (currentUrl) this.docLastUrl = this.localDocHost.toCanonicalUrl(currentUrl);
       }
       if (this.mainWindow && !this.mainWindow.isDestroyed()) {
         this.mainWindow.contentView.removeChildView(this.docView);

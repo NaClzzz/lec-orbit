@@ -168,10 +168,10 @@ jobs:
         uses: pnpm/action-setup@v4
         with:
           version: 11.25.0
-      - name: 安装 Node 22
+      - name: 安装 Node 24
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
           cache-dependency-path: apps/lec-doc/deploy/lec-doc/pnpm-lock.yaml
       - name: 安装 LecDoc 前端及工作区依赖
