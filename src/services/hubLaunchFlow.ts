@@ -36,15 +36,41 @@ interface LaunchRequest {
 const requests = new Map<string, LaunchRequest>();
 const getLaunchState = useHubLaunchStore.getState;
 
+function isSameLaunchTarget(
+  task: MiniAppLaunchTask,
+  input: MiniAppLaunchInput,
+  details: LaunchDetails,
+): boolean {
+  const prevBundle = task.launchInput.remoteBundle;
+  const nextBundle = input.remoteBundle;
+  if (prevBundle || nextBundle) {
+    if (!prevBundle || !nextBundle) return false;
+    return (
+      prevBundle.version === nextBundle.version &&
+      prevBundle.bundleSha256.toLowerCase() === nextBundle.bundleSha256.toLowerCase()
+    );
+  }
+  return task.version === details.version;
+}
+
+function applyPendingRoom(
+  baseInput: MiniAppLaunchInput,
+  request: LaunchRequest,
+): MiniAppLaunchInput {
+  if (!request.pendingRoom) return baseInput;
+  const { launchRoom, mode } = request.pendingRoom;
+  request.pendingRoom = undefined;
+  return { ...baseInput, mode: mode ?? baseInput.mode, launchRoom };
+}
+
 export async function launchHubApp(input: MiniAppLaunchInput, details: LaunchDetails, getHubState: GetHubState) {
   const { appId, launchRoom, remoteBundle } = input;
   const state = getLaunchState();
   const task = state.tasksByAppId.get(appId);
   const isInFlight = state.launchingAppIds.has(appId);
-  if (isInFlight || (task && task.status !== 'cancelled' && !launchRoom)) {
+  if (isInFlight) {
     if (launchRoom && !task?.cancelling && (!task || isActiveLaunch(task.status)) &&
-      (!remoteBundle || !task || (task.version === remoteBundle.version &&
-        task.launchInput.remoteBundle?.bundleSha256 === remoteBundle.bundleSha256))) {
+      (!remoteBundle || !task || isSameLaunchTarget(task, input, details))) {
       const mode = input.mode ?? task?.mode;
       if (task) {
         state.updateTask(appId, { launchInput: { ...task.launchInput, mode, launchRoom }, mode });
@@ -53,11 +79,28 @@ export async function launchHubApp(input: MiniAppLaunchInput, details: LaunchDet
       if (activeReq) {
         activeReq.pendingRoom = { launchRoom, mode };
       }
+    } else if (!launchRoom && task && !isSameLaunchTarget(task, input, details)) {
+      notifyToast({
+        tone: 'info',
+        title: `《${details.appName}》正在加载 v${task.version}`,
+        description: '请先等待当前版本加载完成或中止后，再切换启动其他版本。',
+      });
     }
     if (task && task.status !== 'cancelled') {
       state.openTaskModal(appId);
     }
     return;
+  }
+
+  if (task && task.status !== 'cancelled') {
+    if (!launchRoom && isSameLaunchTarget(task, input, details)) {
+      state.openTaskModal(appId);
+      return;
+    }
+    // 终态（ready/error）任务若目标构建不同（如正式版/待审版切换），替换旧任务而非复用旧构建
+    if (!isSameLaunchTarget(task, input, details)) {
+      dismissHubLaunchTask(appId);
+    }
   }
   await runLaunch(input, details, getHubState);
 }
@@ -159,15 +202,19 @@ async function runLaunch(input: MiniAppLaunchInput, details: LaunchDetails, getH
       app.appId === appId && app.version === remoteBundle.version &&
       app.sha256.toLowerCase() === remoteBundle.bundleSha256.toLowerCase());
 
+    // 合并在 await hub.listInstalled() 窗口期间到达的房间邀请，避免 registerTask/prepare 使用旧 input 丢失 launchRoom
+    launchInput = applyPendingRoom(launchInput, request);
+
     if (needsPrepare) {
       requests.set(appId, request);
-      store.registerTask({ appId, appName, version, iconUrl, engine, type, launchInput: input, mode: input.mode }, 'preparing');
-      await hub.prepare(input);
+      store.registerTask({ appId, appName, version, iconUrl, engine, type, launchInput, mode: launchInput.mode }, 'preparing');
+      await hub.prepare(launchInput);
       if (request.cancellation) await request.cancellation;
       if (taskIsCancelled()) return;
 
-      launchInput = getLaunchState().tasksByAppId.get(appId)!.launchInput;
-      request.pendingRoom = undefined;
+      const latestTaskInput = getLaunchState().tasksByAppId.get(appId)?.launchInput ?? launchInput;
+      launchInput = applyPendingRoom(latestTaskInput, request);
+      store.updateTask(appId, { launchInput, mode: launchInput.mode });
       if (store.completePreparation(appId) === 'ready') {
         refreshLocal();
         notifyToast({
@@ -185,17 +232,17 @@ async function runLaunch(input: MiniAppLaunchInput, details: LaunchDetails, getH
       }
     } else if (previous?.status === 'ready' && canFocusRunning) {
       // 后台已启动完成且用户主动点击「立即进入」：直接聚焦容器并切到对应页面，不再弹加载小窗
-      store.updateTask(appId, { backgrounded: false });
+      store.updateTask(appId, { backgrounded: false, launchInput, mode: launchInput.mode });
     } else if (!canFocusRunning) {
       requests.set(appId, request);
       if (previous?.status === 'ready' || previous?.status === 'error') {
         store.updateTask(appId, {
           appName, version, iconUrl, engine, type, status: 'starting', percent: null,
-          backgrounded: false, message: undefined, launchInput: input, mode: input.mode,
+          backgrounded: false, message: undefined, launchInput, mode: launchInput.mode,
         });
         store.openTaskModal(appId);
       } else {
-        store.registerTask({ appId, appName, version, iconUrl, engine, type, launchInput: input, mode: input.mode }, 'starting');
+        store.registerTask({ appId, appName, version, iconUrl, engine, type, launchInput, mode: launchInput.mode }, 'starting');
       }
     }
 

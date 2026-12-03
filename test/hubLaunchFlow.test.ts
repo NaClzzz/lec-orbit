@@ -34,6 +34,8 @@ function makeRunningState(overrides: Partial<RunningMiniAppState> = {}): Running
 interface MockHubHarness {
   runtimeApps: RunningMiniAppState[];
   setActiveTab: ReturnType<typeof mock>;
+  listInstalled: ReturnType<typeof mock>;
+  prepare: ReturnType<typeof mock>;
   launch: ReturnType<typeof mock>;
   close: ReturnType<typeof mock>;
   emitRuntime: (apps: RunningMiniAppState[]) => void;
@@ -57,6 +59,8 @@ function setupMockHub(): MockHubHarness {
     }
   };
 
+  const listInstalled = mock(async () => [] as Array<{ appId: string; version: string; sha256: string }>);
+  const prepare = mock(async (_input: MiniAppLaunchInput) => null);
   const launch = mock(async (_input: MiniAppLaunchInput) => makeRunningState({ loading: false }));
   const close = mock(async (appId: string) => {
     runtimeApps = runtimeApps.filter((app) => app.appId !== appId);
@@ -68,8 +72,8 @@ function setupMockHub(): MockHubHarness {
   (globalThis as { window: unknown }).window = {
     orbit: {
       hub: {
-        listInstalled: async () => [],
-        prepare: async () => null,
+        listInstalled,
+        prepare,
         launch,
         close,
         cancelLaunch: async () => true,
@@ -90,6 +94,8 @@ function setupMockHub(): MockHubHarness {
       runtimeApps = apps;
     },
     setActiveTab,
+    listInstalled,
+    prepare,
     launch,
     close,
     emitRuntime,
@@ -404,5 +410,122 @@ describe('hubLaunchFlow Greptile regression fixes', () => {
 
     const ordered = getOrderedTrayTasks(useHubLaunchStore.getState().tasksByAppId);
     expect(ordered.map((t) => t.appId)).toEqual(['downloading-app', 'ready-app', 'error-app']);
+  });
+
+  test('room invite accepted while remote cold start is awaiting listInstalled is preserved into launch', async () => {
+    const harness = setupMockHub();
+    cleanupApps.push('remote-race-game');
+
+    const listInstalledGate = Promise.withResolvers<Array<{ appId: string; version: string; sha256: string }>>();
+    harness.listInstalled.mockImplementation(() => listInstalledGate.promise);
+
+    const launchCalls: MiniAppLaunchInput[] = [];
+    harness.launch.mockImplementation(async (input: MiniAppLaunchInput) => {
+      launchCalls.push(input);
+      const ready = makeRunningState({ appId: 'remote-race-game', name: '象棋', version: '1.3.0', loading: false });
+      harness.runtimeApps = [ready];
+      return ready;
+    });
+
+    const remoteBundle = {
+      version: '1.3.0',
+      bundleUrl: 'https://example.com/xiangqi-1.3.0.zip',
+      bundleSha256: 'sha-130',
+    };
+    const roomInvite: MiniAppLaunchRoomContext = {
+      inviteId: 'inv-race',
+      appId: 'remote-race-game',
+      roomId: 'room-race',
+      inviter: { userId: 'u-1', displayName: '队友' },
+      acceptedAt: '2026-12-03T14:00:00.000Z',
+    };
+
+    try {
+      const firstLaunch = launchHubApp(
+        { appId: 'remote-race-game', mode: 'workspace', remoteBundle },
+        { appName: '象棋', version: '1.3.0', engine: 'web', type: 'minigame' },
+        harness.getHubState,
+      );
+
+      // listInstalled 尚未返回时，尚无 task，仅存在 request
+      expect(useHubLaunchStore.getState().tasksByAppId.has('remote-race-game')).toBe(false);
+
+      // 此时接受同应用房间邀请
+      await launchHubApp(
+        { appId: 'remote-race-game', mode: 'workspace', remoteBundle, launchRoom: roomInvite },
+        { appName: '象棋', version: '1.3.0', engine: 'web', type: 'minigame' },
+        harness.getHubState,
+      );
+
+      listInstalledGate.resolve([]);
+      await firstLaunch;
+
+      expect(harness.prepare).toHaveBeenCalledTimes(1);
+      expect(launchCalls).toHaveLength(1);
+      expect(launchCalls[0]?.launchRoom).toEqual(roomInvite);
+    } finally {
+      harness.cleanup();
+    }
+  });
+
+  test('launching a newer target version replaces an existing background ready task instead of launching the stale build', async () => {
+    const harness = setupMockHub();
+    cleanupApps.push('versioned-game');
+
+    const prepareGate = Promise.withResolvers<null>();
+    let prepareCall = 0;
+    harness.prepare.mockImplementation(async () => {
+      prepareCall += 1;
+      if (prepareCall === 1) return prepareGate.promise;
+      return null;
+    });
+
+    const launchCalls: MiniAppLaunchInput[] = [];
+    harness.launch.mockImplementation(async (input: MiniAppLaunchInput) => {
+      launchCalls.push(input);
+      const ready = makeRunningState({
+        appId: 'versioned-game',
+        name: '杂交版',
+        version: input.remoteBundle?.version ?? '2.0.0',
+        loading: false,
+      });
+      harness.runtimeApps = [ready];
+      return ready;
+    });
+
+    const bundleV1 = { version: '1.0.0', bundleUrl: 'https://example.com/v1.zip', bundleSha256: 'sha-v1' };
+    const bundleV2 = { version: '2.0.0', bundleUrl: 'https://example.com/v2.zip', bundleSha256: 'sha-v2' };
+
+    try {
+      // 1. 后台准备 1.0.0，使其停留在 ready 终态
+      const launchV1 = launchHubApp(
+        { appId: 'versioned-game', mode: 'workspace', remoteBundle: bundleV1 },
+        { appName: '杂交版', version: '1.0.0', engine: 'godot', type: 'minigame' },
+        harness.getHubState,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      useHubLaunchStore.getState().minimizeToBackground('versioned-game');
+      prepareGate.resolve(null);
+      await launchV1;
+
+      expect(useHubLaunchStore.getState().tasksByAppId.get('versioned-game')).toMatchObject({
+        status: 'ready',
+        version: '1.0.0',
+      });
+
+      // 2. 切换启动同 appId 的 2.0.0（如待审版/新版）：应替换旧 ready 任务并启动 2.0.0
+      await launchHubApp(
+        { appId: 'versioned-game', mode: 'workspace', remoteBundle: bundleV2 },
+        { appName: '杂交版', version: '2.0.0', engine: 'godot', type: 'minigame' },
+        harness.getHubState,
+      );
+
+      expect(harness.prepare).toHaveBeenCalledTimes(2);
+      expect(launchCalls).toHaveLength(1);
+      expect(launchCalls[0]?.remoteBundle).toEqual(bundleV2);
+    } finally {
+      harness.cleanup();
+    }
   });
 });
