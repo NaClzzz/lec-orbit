@@ -365,7 +365,7 @@ describe('打卡悬浮窗 DPI 固定尺寸与几何计算', () => {
     ).toEqual(primary.workArea);
   });
 
-  it('启动恢复：正确恢复扩展屏负 Y / 拼接缝边缘位置，外接屏断开时回退主屏右上', () => {
+  it('启动恢复：正确恢复扩展屏负 Y / 拼接缝边缘位置，外接屏断开（含拼接缝溢出 10 DIP）时回退主屏右上', () => {
     const primary: FloatingDisplayInfo = {
       bounds: { x: 0, y: 0, width: 1280, height: 720 },
       workArea: { x: 0, y: 0, width: 1280, height: 680 },
@@ -374,23 +374,42 @@ describe('打卡悬浮窗 DPI 固定尺寸与几何计算', () => {
       bounds: { x: 1280, y: -360, width: 1920, height: 1080 },
       workArea: { x: 1280, y: -360, width: 1920, height: 1040 },
     };
+    const primaryDefault = {
+      x: 1280 - 172 - 4,
+      y: Math.round(680 * 0.14),
+    };
 
     // 恢复扩展屏负 Y 位置
     expect(
       resolveSavedFloatingBallPosition({ x: 1800, y: -250 }, [primary, extended], primary.workArea),
     ).toEqual({ x: 1800, y: -250 });
 
-    // 保存在扩展屏左边缘拼接缝（x=1272，大部分面积在扩展屏 x>=1280）-> 归属扩展屏而非被主屏抢走
+    // 保存在扩展屏左边缘拼接缝（x=1270 允许溢出 10 DIP，大部分面积在扩展屏 x>=1280）-> 归属扩展屏而非被主屏抢走
     expect(
-      resolveSavedFloatingBallPosition({ x: 1272, y: 120 }, [primary, extended], primary.workArea),
-    ).toEqual({ x: 1278, y: 120 });
+      resolveSavedFloatingBallPosition({ x: 1270, y: 400 }, [primary, extended], primary.workArea),
+    ).toEqual({ x: 1278, y: 400 });
 
-    // 外接屏已断开（仅剩主屏）-> 安全回退主屏右上默认位置
+    // 拔掉右侧副屏后：原贴副屏左缘保存的 (1270, 400) 与主屏交集仅 5.8% (<25%) -> 安全回退主屏右上默认位 (1104, 95)
+    expect(
+      resolveSavedFloatingBallPosition({ x: 1270, y: 400 }, [primary], primary.workArea),
+    ).toEqual(primaryDefault);
+
+    // 拔掉上方副屏后：原贴上方副屏底缘保存的 (400, -60) 与主屏交集仅 14.3% (<25%) -> 安全回退主屏右上默认位
+    expect(
+      resolveSavedFloatingBallPosition({ x: 400, y: -60 }, [primary], primary.workArea),
+    ).toEqual(primaryDefault);
+
+    // 外接屏完全断开（无交集）-> 安全回退主屏右上默认位置
     expect(
       resolveSavedFloatingBallPosition({ x: 1800, y: -250 }, [primary], primary.workArea),
+    ).toEqual(primaryDefault);
+
+    // 对照：确实停在主屏自身右下角并允许最大 10 DIP 溢出（交集 >80%）-> 仍保留在主屏右下
+    expect(
+      resolveSavedFloatingBallPosition({ x: 1118, y: 620 }, [primary], primary.workArea),
     ).toEqual({
-      x: 1280 - 172 - 4,
-      y: Math.round(680 * 0.14),
+      x: 1280 - 172 + 2,
+      y: 680 - 70 + 2,
     });
   });
 
@@ -559,7 +578,7 @@ describe('WindowManager 悬浮窗真实行为测试（延迟 IPC、多屏异 DPI
     expect(getDisplayMatchingCalls).toBe(0);
   });
 
-  it('启动恢复：扩展屏左边缘拼接缝归属扩展屏；外接屏断开后安全回退主屏', () => {
+  it('启动恢复：扩展屏左边缘拼接缝归属扩展屏；外接屏断开（含拼接缝溢出 10 DIP）后安全回退主屏右上', () => {
     const primary: MockDisplay = {
       bounds: { x: 0, y: 0, width: 1280, height: 720 },
       workArea: { x: 0, y: 0, width: 1280, height: 680 },
@@ -570,20 +589,24 @@ describe('WindowManager 悬浮窗真实行为测试（延迟 IPC、多屏异 DPI
       workArea: { x: 1280, y: -360, width: 1920, height: 1040 },
       scaleFactor: 1,
     };
-
-    mockDisplays = [primary, extended];
-    const restored = createFloatingWindowManager({ x: 1272, y: -220 });
-    expect(restored.win.bounds).toEqual({ x: 1278, y: -220, width: 172, height: 70 });
-
-    // 断开外接屏后重启恢复：原扩展屏坐标安全回退主屏右上默认位
-    mockDisplays = [primary];
-    const fallback = createFloatingWindowManager({ x: 1800, y: -250 });
-    expect(fallback.win.bounds).toEqual({
+    const primaryDefaultBounds = {
       x: 1280 - 172 - 4,
       y: Math.round(680 * 0.14),
       width: 172,
       height: 70,
-    });
+    };
+
+    mockDisplays = [primary, extended];
+    const restored = createFloatingWindowManager({ x: 1270, y: 400 });
+    expect(restored.win.bounds).toEqual({ x: 1278, y: 400, width: 172, height: 70 });
+
+    // 拔掉外接屏后重启恢复：贴副屏左缘溢出 10 DIP 的 (1270, 400) 与远端 (-250) 均回退主屏右上默认位
+    mockDisplays = [primary];
+    const seamFallback = createFloatingWindowManager({ x: 1270, y: 400 });
+    expect(seamFallback.win.bounds).toEqual(primaryDefaultBounds);
+
+    const farFallback = createFloatingWindowManager({ x: 1800, y: -250 });
+    expect(farFallback.win.bounds).toEqual(primaryDefaultBounds);
     expect(getDisplayMatchingCalls).toBe(0);
   });
 

@@ -127,10 +127,13 @@ function squaredDistanceToRect(x: number, y: number, rect: FloatingRect): number
   return dx * dx + dy * dy;
 }
 
+/** 与 windowState.ts 保持一致：启动恢复至少需有 25% 面积落在在线显示器内，避免副屏拼接缝溢出 10 DIP 误命主屏。 */
+const MIN_SAVED_VISIBLE_AREA_RATIO = 0.25;
+
 function findBestOverlappingDisplay(
   rect: FloatingRect,
   displays: readonly FloatingDisplayInfo[],
-): FloatingDisplayInfo | null {
+): { display: FloatingDisplayInfo; area: number } | null {
   const centerX = rect.x + rect.width / 2;
   const centerY = rect.y + rect.height / 2;
   let best: FloatingDisplayInfo | null = null;
@@ -150,7 +153,7 @@ function findBestOverlappingDisplay(
       bestContainsCenter = containsCenter;
     }
   }
-  return best;
+  return best ? { display: best, area: bestArea } : null;
 }
 
 /**
@@ -167,7 +170,7 @@ export function resolveFloatingDisplayWorkArea(
 ): FloatingRect {
   if (displays.length === 0) return primaryWorkArea;
   const overlapping = findBestOverlappingDisplay(rect, displays);
-  if (overlapping) return overlapping.workArea;
+  if (overlapping) return overlapping.display.workArea;
 
   const centerX = rect.x + rect.width / 2;
   const centerY = rect.y + rect.height / 2;
@@ -186,8 +189,9 @@ export function resolveFloatingDisplayWorkArea(
 
 /**
  * 启动恢复持久化悬浮球坐标：
- * - 仅匹配当前在线显示器 `bounds` 中相交面积最大的一块，避免拼接缝边缘误命主屏；
- * - 若保存坐标与全部在线显示器无交集（如外接屏已断开），安全回退主屏右上默认位置。
+ * - 匹配当前在线显示器 `bounds` 中相交面积最大且占比不低于 25% 的一块（与主窗口恢复阈值一致），
+ *   避免拼接缝边缘（最多溢出 10 DIP）在副屏断开后被主屏边缘误匹配；
+ * - 若保存坐标与全部在线显示器的最大可见占比不足 25%（如外接屏已断开），安全回退主屏右上默认位置。
  */
 export function resolveSavedFloatingBallPosition(
   saved: FloatingPoint | undefined,
@@ -208,15 +212,16 @@ export function resolveSavedFloatingBallPosition(
     width: FLOATING_BALL_COLLAPSED_SIZE.width,
     height: FLOATING_BALL_COLLAPSED_SIZE.height,
   };
-  const matchedDisplay = findBestOverlappingDisplay(candidate, displays);
-  if (!matchedDisplay) {
+  const minVisibleArea = candidate.width * candidate.height * MIN_SAVED_VISIBLE_AREA_RATIO;
+  const matched = findBestOverlappingDisplay(candidate, displays);
+  if (!matched || matched.area < minVisibleArea) {
     return defaultOrigin;
   }
 
   const clamped = clampFloatingBoundsToWorkArea(
     { x: candidate.x, y: candidate.y },
     false,
-    matchedDisplay.workArea,
+    matched.display.workArea,
     2,
   );
   return { x: clamped.x, y: clamped.y };
