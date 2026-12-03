@@ -5,7 +5,7 @@
  * - 所有 /api、/socket.io、/collab（HTTP + WebSocket）透明转发到 https://doc.lecspace.top，
  *   并双向同步 persist:lec-orbit 分区下的认证 Cookie，确保 SSO 免登、附件读取与 Yjs 实时协同 100% 原生可用。
  */
-import { session } from 'electron';
+import { nativeTheme, session } from 'electron';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -15,8 +15,24 @@ import type { Duplex } from 'node:stream';
 import tls from 'node:tls';
 import { getOrbitEndpoints } from '../../src/shared/env';
 import { ORBIT_SHARED_PARTITION } from '../auth/authService';
+import {
+  injectBundledDocBootstrap,
+  migrateLegacyDocUrl,
+  parseUpstreamWindowConfig,
+  type BundledDocPublicConfig,
+  type OrbitDocTheme,
+} from './docRoute';
 
 export type LocalDocHostMode = 'dev' | 'bundled' | 'remote';
+
+export interface LocalDocHostOptions {
+  upstreamUrl?: string;
+  distDir?: string;
+  /** 首次入口 HTML 等待线上配置的时间上限，单位毫秒。 */
+  initialConfigWaitTimeoutMs?: number;
+  /** 上游配置请求的总时限，单位毫秒。 */
+  upstreamConfigRequestTimeoutMs?: number;
+}
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -55,17 +71,22 @@ function isBackendProxyPath(urlPath: string): boolean {
   );
 }
 
-function resolveBundledDocDistDir(): string | null {
-  const candidates = [
-    process.env.ORBIT_DOC_DIST_DIR?.trim(),
-    process.resourcesPath ? path.join(process.resourcesPath, 'lec-doc-dist') : undefined,
-    path.resolve(__dirname, '../../resources/lec-doc-dist'),
-    path.resolve(__dirname, '../../../lec-doc/apps/lec-doc/dist'),
-  ].filter((p): p is string => Boolean(p));
+function resolveBundledDocDistDir(customDir?: string): string | null {
+  const trimmed = customDir?.trim();
+  const candidates = trimmed === undefined
+    ? [
+        process.env.ORBIT_DOC_DIST_DIR?.trim(),
+        process.resourcesPath ? path.join(process.resourcesPath, 'lec-doc-dist') : undefined,
+        path.resolve(__dirname, '../../resources/lec-doc-dist'),
+        path.resolve(__dirname, '../../../lec-doc/apps/lec-doc/dist'),
+      ]
+    : [];
+  if (trimmed) candidates.push(path.resolve(trimmed));
 
   for (const dir of candidates) {
+    if (!dir) continue;
     try {
-      if (fs.existsSync(path.join(dir, 'index.html'))) {
+      if (fs.statSync(path.join(dir, 'index.html'), { throwIfNoEntry: false })?.isFile()) {
         return dir;
       }
     } catch {
@@ -129,10 +150,27 @@ export class LocalDocHost {
   private mode: LocalDocHostMode = 'remote';
   private devUrl: URL | null = null;
   private distDir: string | null = null;
+  private currentTheme: OrbitDocTheme = 'system';
+  private upstreamPublicConfig: Partial<BundledDocPublicConfig> | null = null;
+  private cancelUpstreamConfigRequest: (() => void) | null = null;
+  private initialConfigReadyPromise: Promise<void> | null = null;
+  private finishInitialConfigWait: (() => void) | null = null;
   private readonly upstreamUrl: URL;
 
-  constructor() {
-    this.upstreamUrl = new URL(getOrbitEndpoints().docWebUrl);
+  constructor(private readonly options: LocalDocHostOptions = {}) {
+    this.upstreamUrl = new URL(options.upstreamUrl ?? getOrbitEndpoints().docWebUrl);
+  }
+
+  /** 同步 Orbit 当前主题偏好，供 bundled HTML 在客户端脚本执行前注入初始主题，消除随机端口冷开闪烁。 */
+  setTheme(theme: OrbitDocTheme): void {
+    this.currentTheme = theme;
+  }
+
+  private getResolvedTheme(): 'light' | 'dark' {
+    if (this.currentTheme === 'system') {
+      return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+    }
+    return this.currentTheme;
   }
 
   getMode(): LocalDocHostMode {
@@ -147,22 +185,37 @@ export class LocalDocHost {
     return this.upstreamUrl.origin;
   }
 
-  /** 将本地托管 URL 还原为规范的线上公开链接（用于复制、浏览器打开、访问历史与编辑权申请）。 */
+  /** 将本地托管 URL 还原为规范的线上公开链接（同时将历史 /p/ 路径迁移为新版 /wiki/:id）。 */
   toCanonicalUrl(rawUrl: string): string {
-    if (!this.localOrigin) return rawUrl;
-    if (rawUrl.startsWith(this.localOrigin)) {
-      return `${this.upstreamUrl.origin}${rawUrl.slice(this.localOrigin.length)}`;
+    let canonical = rawUrl;
+    if (this.localOrigin && rawUrl.startsWith(this.localOrigin)) {
+      canonical = `${this.upstreamUrl.origin}${rawUrl.slice(this.localOrigin.length)}`;
     }
-    return rawUrl;
+    if (canonical.startsWith(this.upstreamUrl.origin)) {
+      const suffix = canonical.slice(this.upstreamUrl.origin.length) || '/';
+      if (!isBackendProxyPath(suffix)) {
+        return migrateLegacyDocUrl(canonical);
+      }
+    }
+    return canonical;
   }
 
-  /** 将规范线上文档链接映射为本地托管 URL（保持 /api 以外的页面留在本地前端包内渲染）。 */
+  /** 将规范线上文档链接映射为本地托管 URL（自动迁移历史 /p/ 路径，保持非 /api 路由在本地渲染）。 */
   toLocalUrl(rawUrl: string): string {
-    if (!this.localOrigin) return rawUrl;
+    if (this.localOrigin && rawUrl.startsWith(this.localOrigin)) {
+      const suffix = rawUrl.slice(this.localOrigin.length) || '/';
+      if (!isBackendProxyPath(suffix)) {
+        return migrateLegacyDocUrl(rawUrl);
+      }
+      return rawUrl;
+    }
     if (rawUrl.startsWith(this.upstreamUrl.origin)) {
       const suffix = rawUrl.slice(this.upstreamUrl.origin.length) || '/';
       if (!isBackendProxyPath(suffix)) {
-        return `${this.localOrigin}${suffix}`;
+        const migrated = migrateLegacyDocUrl(rawUrl);
+        if (!this.localOrigin) return migrated;
+        const migratedSuffix = migrated.slice(this.upstreamUrl.origin.length) || '/';
+        return `${this.localOrigin}${migratedSuffix}`;
       }
     }
     return rawUrl;
@@ -180,7 +233,7 @@ export class LocalDocHost {
     }
 
     if (!this.devUrl) {
-      this.distDir = resolveBundledDocDistDir();
+      this.distDir = resolveBundledDocDistDir(this.options.distDir);
       if (this.distDir) {
         this.mode = 'bundled';
       } else {
@@ -216,13 +269,99 @@ export class LocalDocHost {
 
     this.server = server;
     this.localOrigin = `http://127.0.0.1:${addr.port}`;
+    if (this.mode === 'bundled') {
+      this.upstreamPublicConfig = null;
+      // 所有入口 HTML 共用一次短等待。超时后先用默认值，原请求继续拉取配置供后续加载使用。
+      this.initialConfigReadyPromise = new Promise<void>((resolve) => {
+        const finish = () => {
+          clearTimeout(timer);
+          if (this.finishInitialConfigWait === finish) this.finishInitialConfigWait = null;
+          resolve();
+        };
+        const timer = setTimeout(finish, this.options.initialConfigWaitTimeoutMs ?? 800);
+        timer.unref?.();
+        this.finishInitialConfigWait = finish;
+        void this.refreshUpstreamPublicConfig().then(finish, finish);
+      });
+    }
     console.info(
       `[orbit:doc-host] started in ${this.mode} mode at ${this.localOrigin} -> upstream ${this.upstreamUrl.origin}${this.distDir ? ` (dist: ${this.distDir})` : ''}`,
     );
     return { mode: this.mode, origin: this.localOrigin };
   }
 
+  /** 后台非阻塞同步线上公开 window.CONFIG，避免桌面端与网页版文件大小上限等配置漂移。 */
+  private refreshUpstreamPublicConfig(): Promise<void> {
+    return new Promise((resolve) => {
+      let response: http.IncomingMessage | null = null;
+      let cancelled = false;
+      const finish = () => {
+        clearTimeout(timer);
+        if (this.cancelUpstreamConfigRequest === cancel) this.cancelUpstreamConfigRequest = null;
+        resolve();
+      };
+      const cancel = () => {
+        cancelled = true;
+        finish();
+        req.destroy();
+        response?.destroy();
+      };
+      const isHttps = this.upstreamUrl.protocol === 'https:';
+      const transport = isHttps ? https : http;
+      const req = transport.request(
+        {
+          protocol: this.upstreamUrl.protocol,
+          hostname: this.upstreamUrl.hostname,
+          port: this.upstreamUrl.port || (isHttps ? 443 : 80),
+          method: 'GET',
+          path: '/',
+          headers: {
+            Accept: 'text/html',
+            'Cache-Control': 'no-cache',
+          },
+        },
+        (res) => {
+          response = res;
+          if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+            cancel();
+            return;
+          }
+          let html = '';
+          let bytes = 0;
+          const maxBytes = 64 * 1024;
+          res.setEncoding('utf8');
+          res.on('data', (chunk: string) => {
+            bytes += Buffer.byteLength(chunk, 'utf8');
+            if (bytes <= maxBytes) {
+              html += chunk;
+            }
+          });
+          res.on('end', () => {
+            const parsed = parseUpstreamWindowConfig(html);
+            if (parsed && !cancelled) {
+              this.upstreamPublicConfig = parsed;
+            }
+            finish();
+          });
+          res.on('close', finish);
+          res.on('error', finish);
+        },
+      );
+      this.cancelUpstreamConfigRequest = cancel;
+      const timer = setTimeout(cancel, this.options.upstreamConfigRequestTimeoutMs ?? 5_000);
+      timer.unref?.();
+      req.once('close', () => {
+        // Bun 可能在响应体读取结束前关闭 ClientRequest，此时继续等待响应流。
+        if (!response) finish();
+      });
+      req.on('error', finish);
+      req.end();
+    });
+  }
+
   stop(): void {
+    this.cancelUpstreamConfigRequest?.();
+    this.finishInitialConfigWait?.();
     if (this.server) {
       try {
         this.server.close();
@@ -295,9 +434,9 @@ export class LocalDocHost {
       return;
     }
 
-    // 3. 本地打包静态产物态：直接从 distDir 零延迟吐出文件（支持 SPA 路由回退 index.html）
+    // 3. 本地打包静态产物态：直接从 distDir 提供文件，SPA 路由回退到 index.html。
     if (this.mode === 'bundled' && this.distDir) {
-      this.serveStaticFile(req, res, reqUrl, this.distDir);
+      await this.serveStaticFile(req, res, reqUrl, this.distDir);
       return;
     }
 
@@ -345,13 +484,13 @@ export class LocalDocHost {
           outHeaders['set-cookie'] = rawSetCookie.map(sanitizeSetCookieForLocalhost);
         }
 
-        // 重定向回 doc.lecspace.top 前端路由时，自动切回本地托管源
+        // 重定向回 doc.lecspace.top 前端路由时，自动切回本地托管源并迁移历史 /p/ 路径
         const loc = upstreamRes.headers['location'];
         if (typeof loc === 'string' && this.localOrigin) {
           if (loc.startsWith(this.upstreamUrl.origin)) {
             const suffix = loc.slice(this.upstreamUrl.origin.length) || '/';
             if (!isBackendProxyPath(suffix)) {
-              outHeaders['location'] = `${this.localOrigin}${suffix}`;
+              outHeaders['location'] = this.toLocalUrl(loc);
             }
           }
         }
@@ -417,12 +556,12 @@ export class LocalDocHost {
     req.resume();
   }
 
-  private serveStaticFile(
+  private async serveStaticFile(
     req: http.IncomingMessage,
     res: http.ServerResponse,
     reqUrl: string,
     distDir: string,
-  ): void {
+  ): Promise<void> {
     const pathname = decodeURIComponent(reqUrl.split('?')[0] || '/');
     const safeRel = pathname.replace(/^\/+/, '');
     const candidate = path.resolve(distDir, safeRel);
@@ -452,6 +591,32 @@ export class LocalDocHost {
     const ext = path.extname(targetFile).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
     const isHashedAsset = pathname.startsWith('/assets/');
+
+    if (ext === '.html' && path.basename(targetFile) === 'index.html') {
+      await this.initialConfigReadyPromise;
+      if (res.writableEnded || res.destroyed) return;
+      const rawHtml = fs.readFileSync(targetFile, 'utf8');
+      const renderedHtml = injectBundledDocBootstrap(
+        rawHtml,
+        this.upstreamUrl.origin,
+        this.currentTheme,
+        this.getResolvedTheme(),
+        this.upstreamPublicConfig,
+      );
+      const body = Buffer.from(renderedHtml, 'utf8');
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Length': String(body.byteLength),
+        'Cache-Control': 'no-cache',
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+      res.end(body);
+      return;
+    }
+
     res.writeHead(200, {
       'Content-Type': contentType,
       'Cache-Control': isHashedAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
