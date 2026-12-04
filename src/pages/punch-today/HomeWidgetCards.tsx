@@ -1,10 +1,17 @@
 /**
- * Orbit「今日专注」9 大首页小组件内容渲染器：
+ * Orbit「今日专注」10 类首页小组件内容渲染器：
  * 每个小组件均感知自身当前在网格中的占位 `(w, h)`，自动在紧凑 / 标准 / 宽大密度间切换排版，
  * 列表类小组件内部采用局部滚动，确保外层首页画布零离屏滚动。
  */
 import { lazy, Suspense, useMemo, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react';
-import { Avatar, Button, Progress, SegmentedControl, Switch, Tag } from '@lec-space/liquidglass';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Badge } from '@lec-space/ui/plain-badge';
+import { Button } from '@lec-space/ui/plain-button';
+import { Progress, ProgressTrack, ProgressIndicator } from '@lec-space/ui/progress';
+import { Statistic } from '@lec-space/ui/statistic';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Switch } from '@lec-space/ui/plain-switch';
+import { Tag } from '@lec-space/ui/tag';
 import { Clock3, Flame, Users } from '@lec-space/icons';
 import {
   Bell,
@@ -78,7 +85,7 @@ export interface HomeWidgetRenderContext {
 
   teamActive: TeamActiveMember[];
   selectedMemberId: string | null;
-  onSelectMember: (member: TeamActiveMember, e: ReactMouseEvent<HTMLButtonElement>) => void;
+  onSelectMember: (member: TeamActiveMember, e: ReactMouseEvent<HTMLElement>) => void;
 
   duty: { index: number; dates: string };
   dutySchedule: DutySchedule | null;
@@ -145,6 +152,14 @@ function PunchTimerWidget({ placement, ctx }: WidgetProps): JSX.Element {
   const checksWifi = Boolean(ctx.networkStatus?.wifiFingerprintEnabled);
   const legacyNetworkBlock = ctx.networkStatus?.isAllowlisted === undefined && networkDenied && !checksWifi;
   const showEnvHint = ctx.authenticated && networkDenied && checksWifi;
+  // 0.7.0 的玻璃引擎卸载后仍常驻；普通态用静态高光，点燃时撤掉高光，只为火焰申请 WebGL2。
+  const showEmber = ctx.frenzyActive && ctx.frenzyFlamesEnabled;
+  const actionLabel = !ctx.authenticated ? '登录 LecSSO 签到' : ctx.attendance?.isCheckedIn ? '结束专注并签退' : '开始今日签到';
+  const actionProps = {
+    onClick: ctx.onTogglePunch,
+    disabled: ctx.editMode || ctx.punchBusy || (ctx.authenticated && !ctx.attendance?.isCheckedIn && legacyNetworkBlock),
+    'aria-busy': ctx.punchBusy,
+  };
   const hintText =
     ctx.networkStatus?.scanError ||
     ctx.networkStatus?.reason ||
@@ -152,11 +167,11 @@ function PunchTimerWidget({ placement, ctx }: WidgetProps): JSX.Element {
 
   return (
     <div className={`${styles.widgetFill} ${styles.punchWidget}`}>
-      {ctx.frenzyActive && ctx.frenzyFlamesEnabled && (
+      {showEmber && (
         <Suspense fallback={null}>
           <GlyphEmber
             className={styles.emberBackground}
-            backgroundColor={ctx.resolvedTheme === 'dark' ? '#161b26' : '#faf5ff'}
+            backgroundColor="var(--lg-surface)"
             mode={ctx.resolvedTheme === 'dark' ? 'glow' : 'ink'}
             interactive={false}
             glyphSize={8.8}
@@ -192,22 +207,10 @@ function PunchTimerWidget({ placement, ctx }: WidgetProps): JSX.Element {
       </div>
 
       <div className={styles.heroFooter}>
-        <Button
-          variant="filled"
-          size={compact ? 'regular' : 'large'}
-          destructive={Boolean(ctx.attendance?.isCheckedIn)}
-          loading={ctx.punchBusy}
-          onClick={ctx.onTogglePunch}
-          disabled={
-            ctx.editMode ||
-            (ctx.authenticated && !ctx.attendance?.isCheckedIn && legacyNetworkBlock)
-          }
-        >
-          {!ctx.authenticated
-            ? '登录 LecSSO 签到'
-            : ctx.attendance?.isCheckedIn
-              ? '结束专注并签退'
-              : '开始今日签到'}
+        <Button {...actionProps} size={compact ? 'md' : 'lg'} shape="pill"
+          variant={ctx.attendance?.isCheckedIn ? 'destructive' : 'primary'}
+          className={showEmber ? undefined : styles.focusAction}>
+          {actionLabel}
         </Button>
 
         {showEnvHint && (
@@ -217,8 +220,8 @@ function PunchTimerWidget({ placement, ctx }: WidgetProps): JSX.Element {
             </span>
             {ctx.networkStatus?.scanPermissionDenied && (
               <Button
-                variant="glass"
-                size="small"
+                variant="secondary"
+                size="sm"
                 disabled={ctx.editMode}
                 onClick={() => void getOrbitClient().system.openLocationSettings()}
               >
@@ -349,7 +352,7 @@ function DutyRosterWidget({ placement, ctx }: WidgetProps): JSX.Element {
         title={`${name}${isMe ? '（我）' : ''}${isOnline ? ' · 当前在岗' : ' · 暂未打卡'}`}
       >
         <span className={styles.dutyAvatarWrap}>
-          <Avatar src={meta?.avatar} name={name} size={mini ? 18 : 26} />
+          <Avatar src={meta?.avatar ?? undefined} alt={name} fallback={name.slice(0, 1)} size="sm" style={{ width: mini ? 20 : 28, height: mini ? 20 : 28 }} />
           {isOnline && <span className={styles.dutyOnlineDot} aria-label="当前在岗" />}
         </span>
         <span className={styles.dutyMemberMeta}>
@@ -391,7 +394,7 @@ function DutyRosterWidget({ placement, ctx }: WidgetProps): JSX.Element {
             </span>
           )}
           {hasSchedule && !singleRow && (
-            <Tag tone={isCurrentUserOnDuty ? 'success' : 'info'}>
+            <Tag tone={isCurrentUserOnDuty ? 'success' : 'brand'}>
               {isCurrentUserOnDuty ? '你在本组中' : `共 ${groups.length} 组`}
             </Tag>
           )}
@@ -403,7 +406,8 @@ function DutyRosterWidget({ placement, ctx }: WidgetProps): JSX.Element {
         {hasSchedule ? (
           <SegmentedControl
             className={`${styles.dutySegmented} ${singleRow ? styles.dutySegmentedCompact : ''}`}
-            items={segmentItems}
+            size={singleRow ? "sm" : "md"}
+            options={segmentItems}
             value={activeTab}
             onValueChange={(next: string) => setTab(next as DutyRosterTab)}
             aria-label="值日排班视图切换"
@@ -448,7 +452,7 @@ function DutyRosterWidget({ placement, ctx }: WidgetProps): JSX.Element {
                 <div className={styles.dutyAllItemHead}>
                   <span className={styles.dutyAllGroupLabel}>第 {idx + 1} 组</span>
                   {isThisWeek ? (
-                    <Tag tone="info">本周</Tag>
+                    <Tag tone="brand">本周</Tag>
                   ) : isNextWeek ? (
                     <Tag tone="neutral">下周</Tag>
                   ) : (
@@ -505,9 +509,9 @@ function DutyRosterWidget({ placement, ctx }: WidgetProps): JSX.Element {
           <div className={`${styles.dutyProgressFooter} ${singleRow ? styles.dutyProgressCompact : ''}`}>
             <Progress
               className={styles.dutyProgressBar}
-              value={showingThis ? details.progress : 0}
+              max={1} value={showingThis ? details.progress : 0}
               aria-label="本周值日进度"
-            />
+            ><ProgressTrack><ProgressIndicator /></ProgressTrack></Progress>
             <span className={styles.dutyProgressText}>
               {ultraCompact ? activeDates : `${activeDates} · ${progressSummary}`}
             </span>
@@ -555,7 +559,7 @@ function StudioPresenceWidget({ placement, ctx }: WidgetProps): JSX.Element {
         ) : (
           <div className={styles.presenceList}>
             {ctx.teamActive.map((member) => (
-              <button
+              <Button variant="ghost" size="sm"
                 key={member.userId}
                 type="button"
                 data-presence-chip="true"
@@ -565,7 +569,7 @@ function StudioPresenceWidget({ placement, ctx }: WidgetProps): JSX.Element {
                 }`}
                 onClick={(e) => ctx.onSelectMember(member, e)}
               >
-                <Avatar src={member.avatar} name={member.realName || member.displayName} size="small" />
+                <Avatar src={member.avatar ?? undefined} alt={member.realName || member.displayName} fallback={member.displayName.slice(0, 1)} size="sm" />
                 <div className={styles.presenceMeta}>
                   <div className={styles.presenceNameRow}>
                     <span className={styles.presenceName}>{member.displayName}</span>
@@ -575,7 +579,7 @@ function StudioPresenceWidget({ placement, ctx }: WidgetProps): JSX.Element {
                     <Flame size={11} /> {member.teamName || '工作室成员'}
                   </span>
                 </div>
-              </button>
+              </Button>
             ))}
           </div>
         )}
@@ -590,7 +594,7 @@ function WeeklyProgressWidget({ placement, ctx }: WidgetProps): JSX.Element {
     <div className={styles.widgetFill}>
       <div className={styles.widgetHeaderRow}>
         <span className={styles.widgetTitle}>本周考核</span>
-        <Tag tone={ctx.weekPercent >= 100 ? 'success' : 'info'}>{ctx.weekTotalSeconds === null ? '待同步' : `${ctx.weekPercent}%`}</Tag>
+        <Tag tone={ctx.weekPercent >= 100 ? 'success' : 'brand'}>{ctx.weekTotalSeconds === null ? '待同步' : `${ctx.weekPercent}%`}</Tag>
       </div>
 
       <div className={styles.kpiMainRow}>
@@ -600,9 +604,7 @@ function WeeklyProgressWidget({ placement, ctx }: WidgetProps): JSX.Element {
         <span className={styles.kpiSub}>/ 目标 {formatReadableDuration(ctx.weekTargetSeconds)}</span>
       </div>
 
-      <div className={styles.progressTrack} aria-label="本周考核完成比例">
-        <div className={styles.progressFill} style={{ width: `${ctx.weekPercent}%` }} />
-      </div>
+      {ctx.weekTotalSeconds !== null && <Progress value={ctx.weekPercent} aria-label="本周考核完成比例"><ProgressTrack><ProgressIndicator /></ProgressTrack></Progress>}
 
       {tall && ctx.weekTotalSeconds !== null && (
         <p className={styles.widgetSubHint} style={{ marginTop: 'auto' }}>
@@ -619,7 +621,7 @@ function WeeklyProgressWidget({ placement, ctx }: WidgetProps): JSX.Element {
 
 function CoinBalanceWidget({ placement, ctx }: WidgetProps): JSX.Element {
   const mini = placement.w === 1 && placement.h === 1;
-  const total = ctx.points?.totalPoints ?? 0;
+  const total = ctx.points?.totalPoints ?? '—';
 
   if (mini) {
     return (
@@ -647,8 +649,7 @@ function CoinBalanceWidget({ placement, ctx }: WidgetProps): JSX.Element {
         )}
       </div>
       <div className={styles.kpiMainRow}>
-        <strong className={styles.kpiValueLarge}>{total}</strong>
-        <span className={styles.kpiSub}>枚可用</span>
+        <Statistic size="md" value={total} label="可用乐币" suffix="枚" />
       </div>
     </div>
   );
@@ -669,7 +670,7 @@ function FocusReminderWidget({ placement, ctx }: WidgetProps): JSX.Element {
           <span className={styles.miniTileLabel}>提醒</span>
         </div>
         <div className={styles.miniSwitchWrap}>
-          <Switch
+          <Switch aria-label="专注提醒"
             checked={ctx.remindersEnabled}
             disabled={ctx.editMode}
             onCheckedChange={ctx.onToggleReminders}
@@ -685,7 +686,7 @@ function FocusReminderWidget({ placement, ctx }: WidgetProps): JSX.Element {
         <span className={styles.widgetTitle}>
           {ctx.remindersEnabled ? <Bell size={15} /> : <BellOff size={15} />} 专注提醒
         </span>
-        <Switch
+        <Switch aria-label="专注提醒"
           checked={ctx.remindersEnabled}
           disabled={ctx.editMode}
           onCheckedChange={ctx.onToggleReminders}
@@ -713,16 +714,16 @@ function TodayCoursesWidget({ ctx }: WidgetProps): JSX.Element {
       <div className={styles.widgetHeaderRow}>
         <span className={styles.widgetTitle}>
           <BookOpen size={15} /> 今日课表
-          {courses.length > 0 && <span className={styles.countPill}>{courses.length}</span>}
+          {courses.length > 0 && <Badge size="sm" count={courses.length} />}
         </span>
-        <button
+        <Button variant="ghost" size="sm"
           type="button"
           className={styles.widgetLinkBtn}
           disabled={ctx.editMode}
           onClick={() => ctx.onNavigateTab('schedule')}
         >
           完整课表 <ChevronRight size={13} />
-        </button>
+        </Button>
       </div>
 
       <div className={styles.widgetScrollArea}>
@@ -735,9 +736,9 @@ function TodayCoursesWidget({ ctx }: WidgetProps): JSX.Element {
               {ctx.onRetrySchedule && (
                 <div style={{ marginTop: 8 }}>
                   <Button
-                    size="small"
-                    variant="glass"
-                    loading={Boolean(ctx.scheduleLoading)}
+                    size="sm"
+                    variant="secondary"
+                    aria-busy={Boolean(ctx.scheduleLoading)}
                     disabled={ctx.editMode}
                     onClick={ctx.onRetrySchedule}
                   >
@@ -777,7 +778,7 @@ function TodayCoursesWidget({ ctx }: WidgetProps): JSX.Element {
                 >
                   <span
                     className={styles.courseColorBar}
-                    style={{ backgroundColor: item.course.color || 'var(--orbit-accent)' }}
+                    style={{ backgroundColor: item.course.color || 'var(--lg-brand)' }}
                   />
                   <div className={styles.listItemMain}>
                     <div className={styles.listItemTitleRow}>
@@ -848,14 +849,14 @@ function TodayAgendaWidget({ ctx }: WidgetProps): JSX.Element {
           <Calendar size={15} /> 今日日程与任务
           {totalCount > 0 && <span className={styles.countPill}>{totalCount}</span>}
         </span>
-        <button
+        <Button variant="ghost" size="sm"
           type="button"
           className={styles.widgetLinkBtn}
           disabled={ctx.editMode}
           onClick={() => ctx.onNavigateTab('schedule')}
         >
           全部 <ChevronRight size={13} />
-        </button>
+        </Button>
       </div>
 
       <div className={styles.widgetScrollArea}>
@@ -868,9 +869,9 @@ function TodayAgendaWidget({ ctx }: WidgetProps): JSX.Element {
               {ctx.onRetryCalendar && (
                 <div style={{ marginTop: 8 }}>
                   <Button
-                    size="small"
-                    variant="glass"
-                    loading={Boolean(ctx.calendarLoading)}
+                    size="sm"
+                    variant="secondary"
+                    aria-busy={Boolean(ctx.calendarLoading)}
                     disabled={ctx.editMode}
                     onClick={ctx.onRetryCalendar}
                   >
@@ -898,7 +899,7 @@ function TodayAgendaWidget({ ctx }: WidgetProps): JSX.Element {
                 <div className={styles.listItemMain}>
                   <div className={styles.listItemTitleRow}>
                     <span className={styles.listItemTitle}>{ev.title}</span>
-                    {ev.source === 'studio' && <Tag tone="info">工作室</Tag>}
+                    {ev.source === 'studio' && <Tag tone="brand">工作室</Tag>}
                   </div>
                   {ev.location && (
                     <div className={styles.listItemMeta}>
@@ -912,7 +913,7 @@ function TodayAgendaWidget({ ctx }: WidgetProps): JSX.Element {
             {displayTasks.map((task) => {
               const overdue = Boolean(!task.completed && task.dueDate && task.dueDate < todayStr);
               return (
-                <button
+                <Button variant="ghost" size="sm"
                   key={`task-${task.id}`}
                   type="button"
                   disabled={ctx.editMode}
@@ -937,7 +938,7 @@ function TodayAgendaWidget({ ctx }: WidgetProps): JSX.Element {
                       {task.dueDate === todayStr ? task.dueTime || '今日' : task.dueDate.slice(5)}
                     </span>
                   )}
-                </button>
+                </Button>
               );
             })}
           </div>
@@ -987,14 +988,14 @@ function WeeklyRankingWidget({ ctx }: WidgetProps): JSX.Element {
             <span className={styles.countPill}>{rankingList.length}</span>
           )}
         </span>
-        <button
+        <Button variant="ghost" size="sm"
           type="button"
           className={styles.widgetLinkBtn}
           disabled={ctx.editMode}
           onClick={() => ctx.onNavigateTab('punch-studio')}
         >
           完整榜单 <ChevronRight size={13} />
-        </button>
+        </Button>
       </div>
 
       <div ref={scrollAreaRef} className={styles.widgetScrollArea}>
@@ -1033,9 +1034,9 @@ function WeeklyRankingWidget({ ctx }: WidgetProps): JSX.Element {
                     {rank}
                   </span>
                   <Avatar
-                    src={member.avatar}
-                    name={member.realName || member.displayName}
-                    size="small"
+                    src={member.avatar ?? undefined}
+                    alt={member.realName || member.displayName} fallback={member.displayName.slice(0, 1)}
+                    size="sm"
                   />
                   <span className={styles.rankName}>{member.displayName}</span>
                   <span className={styles.rankDuration}>
@@ -1049,7 +1050,7 @@ function WeeklyRankingWidget({ ctx }: WidgetProps): JSX.Element {
       </div>
 
       {myEntry && (
-        <button
+        <Button variant="ghost" size="sm"
           type="button"
           className={styles.myRankFooter}
           disabled={ctx.editMode}
@@ -1058,7 +1059,7 @@ function WeeklyRankingWidget({ ctx }: WidgetProps): JSX.Element {
         >
           <span>我的排名：第 {myEntry.rank} 名</span>
           <strong>{formatReadableDuration(myEntry.item.totalDurationSeconds)}</strong>
-        </button>
+        </Button>
       )}
     </div>
   );

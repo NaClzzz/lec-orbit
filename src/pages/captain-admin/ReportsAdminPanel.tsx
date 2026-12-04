@@ -1,6 +1,12 @@
-import { OrbitDialog } from '@/components/OrbitDialog';
+import { Table } from '@lec-space/ui/table';
+import { Textarea } from '@lec-space/ui/input';
+import { Tag } from '@lec-space/ui/tag';
+import { Select } from '@lec-space/ui/plain-select';
+import { Callout } from '@lec-space/ui/callout';
+import { Button } from '@lec-space/ui/plain-button';
+import { OrbitModalDialog } from '@/components/ui';
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Message, Select, Tag, TextArea } from '@lec-space/liquidglass';
+
 import type { AdminReportImage, AdminReportItem } from '@shared/punch';
 import { punchApi, PunchApiError } from '@/services/punchApi';
 import { AdminEmpty, AdminQueryState, formatAdminTime, useAdminAction, useAdminQuery } from './adminPanelShared';
@@ -19,7 +25,7 @@ export function ReportsAdminPanel() {
 
   return <div className={surfaceStyles.adminStack}>
     <AdminQueryState {...reports}>
-      {data?.items.length ? <table className={styles.adminTable} aria-label="反馈与举报">
+      {data?.items.length ? <Table className={styles.adminTable} aria-label="反馈与举报">
         <thead><tr><th>提交人</th><th>正文</th><th>图片</th><th>状态</th><th>处理人</th><th className={styles.adminActionsCol}>操作</th></tr></thead>
         <tbody>{data.items.map((item) => <tr key={item.id}>
           <td data-label="提交人">{item.reporterDisplayName || item.reporterUsername}<br />{formatAdminTime(item.createdAt)}</td>
@@ -29,13 +35,13 @@ export function ReportsAdminPanel() {
             {item.processingStatus === 'processed' ? '已处理' : '待处理'}
           </Tag></td>
           <td data-label="处理人">{item.processedByDisplayName || item.processedBy || '—'}<br />{formatAdminTime(item.processedAt)}</td>
-          <td data-label="操作"><Button size="small" onClick={() => setSelected(item)}>查看反馈</Button></td>
+          <td data-label="操作"><Button size="sm" onClick={() => setSelected(item)}>查看反馈</Button></td>
         </tr>)}</tbody>
-      </table> : <AdminEmpty title="暂无反馈" />}
+      </Table> : <AdminEmpty title="暂无反馈" />}
       {data && <div className={surfaceStyles.adminToolbar}>
-        <Button size="small" disabled={page <= 1} onClick={() => setPage(page - 1)}>上一页</Button>
+        <Button size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>上一页</Button>
         <span>第 {page} / {pages} 页，共 {data.total} 条</span>
-        <Button size="small" disabled={page >= pages} onClick={() => setPage(page + 1)}>下一页</Button>
+        <Button size="sm" disabled={page >= pages} onClick={() => setPage(page + 1)}>下一页</Button>
       </div>}
     </AdminQueryState>
     {selected && <ReportDetails key={selected.id} item={selected} onClose={() => setSelected(null)}
@@ -49,10 +55,10 @@ function ReportDetails({ item, onClose, onSaved }: { item: AdminReportItem; onCl
   const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
   const action = useAdminAction();
   const expired = Boolean(item.imagesPurgedAt || (item.imagesExpireAt && Date.parse(item.imagesExpireAt) <= Date.now()));
-  return <OrbitDialog open title={`反馈 · ${item.reporterDisplayName || item.reporterUsername}`} onOpenChange={(open) => { if (!open) onClose(); }}
-    dismissible={!action.busy} size="large" footer={<>
+  return <OrbitModalDialog open title={`反馈 · ${item.reporterDisplayName || item.reporterUsername}`} onOpenChange={(open) => { if (!open) onClose(); }}
+    dismissible={!action.busy} size="lg" footer={<>
       <Button disabled={action.busy} onClick={onClose}>关闭</Button>
-      <Button variant="filled" loading={action.busy} onClick={() => void action.run(async () => {
+      <Button variant="primary" aria-busy={action.busy} disabled={action.busy} onClick={() => void action.run(async () => {
         await punchApi.processAdminReport(item.id, { processingStatus: status, processingNote: note.trim() });
         onSaved();
       }, '处理反馈失败', '反馈已更新')}>保存处理结果</Button>
@@ -60,17 +66,17 @@ function ReportDetails({ item, onClose, onSaved }: { item: AdminReportItem; onCl
     <div className={surfaceStyles.adminStack}>
       <p className={styles.adminLongText}>{item.description}</p>
       {item.processingNote && <p className={styles.adminLongText}>上次处理备注：{item.processingNote}</p>}
-      {expired ? <Message tone="info">图片已过期清理</Message> : item.images.length > 0 && <div className={surfaceStyles.phase2Images}>
+      {expired ? <Callout tone="info">图片已过期清理</Callout> : item.images.length > 0 && <div className={surfaceStyles.phase2Images}>
         {item.images.map((image) => <ReportThumbnail key={image.id} reportId={item.id} image={image} onPreview={setPreview} />)}
       </div>}
       {preview && <div className={surfaceStyles.adminStack}>
         <img className={styles.phase2LargeImage} src={preview.url} alt={preview.name} />
-        <div><Button size="small" onClick={() => setPreview(null)}>收起大图</Button></div>
+        <div><Button size="sm" onClick={() => setPreview(null)}>收起大图</Button></div>
       </div>}
       <label>处理状态<Select disabled={action.busy} options={states} value={status} onValueChange={(value) => setStatus(value === 'processed' ? 'processed' : 'open')} /></label>
-      <label>处理备注<TextArea disabled={action.busy} value={note} onValueChange={setNote} rows={3} /></label>
+      <label>处理备注<Textarea disabled={action.busy} value={note} onValueChange={setNote} rows={3} /></label>
     </div>
-  </OrbitDialog>;
+  </OrbitModalDialog>;
 }
 
 function ReportThumbnail({ reportId, image, onPreview }: {

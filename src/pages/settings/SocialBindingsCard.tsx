@@ -1,6 +1,10 @@
+import { Tag } from '@lec-space/ui/tag';
+import { Callout } from '@lec-space/ui/callout';
+import { Card } from '@lec-space/ui/plain-card';
+import { Button } from '@lec-space/ui/plain-button';
 /** 第三方账号绑定管理卡片：实时读取 LecSSO 已启用的 GitHub / 飞书绑定状态，展示头像、@用户名/主页链接，并支持跳转系统浏览器完成绑定、换绑与解绑。 */
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
-import { Button, Card, Message, Tag } from '@lec-space/liquidglass';
+
 import { RefreshCw } from '@lec-space/icons';
 import { ArrowUpRight, ExternalLink, Link2, Unlink } from 'lucide-react';
 import { getOrbitEndpoints } from '@shared/env';
@@ -151,20 +155,20 @@ export function SocialBindingsCard(): JSX.Element {
     <Card
       title="第三方账号绑定"
       description="绑定后可在 LecSSO 登录页一键快捷登录"
-      extra={
+      action={
         <div className={styles.accountActions}>
           <Button
-            variant="glass"
-            size="small"
+            variant="default"
+            size="sm"
             icon={<RefreshCw size={13} />}
-            loading={loading}
+            aria-busy={loading} disabled={loading}
             onClick={() => void loadConnections()}
           >
             刷新
           </Button>
           <Button
-            variant="glass"
-            size="small"
+            variant="default"
+            size="sm"
             icon={<ExternalLink size={13} />}
             onClick={() => void openAccountSecurity()}
           >
@@ -175,12 +179,12 @@ export function SocialBindingsCard(): JSX.Element {
     >
       {error && (
         <div className={styles.socialMessage}>
-          <Message
-            tone="error"
-            action={{ label: '重试', onClick: () => void loadConnections() }}
+          <Callout
+            tone="danger"
+            action={<Button size="sm" onClick={() => void loadConnections()}>重试</Button>}
           >
             {error}
-          </Message>
+          </Callout>
         </div>
       )}
 
@@ -234,17 +238,16 @@ export function SocialBindingsCard(): JSX.Element {
                   {item.linked ? (
                     <>
                       <Button
-                        variant="glass"
-                        size="small"
+                        variant="default"
+                        size="sm"
                         icon={<ExternalLink size={13} />}
                         onClick={() => void openSocialAction(item, 'change')}
                       >
                         换绑
                       </Button>
                       <Button
-                        variant="glass"
-                        size="small"
-                        destructive
+                        variant="default"
+                        size="sm"
                         icon={<Unlink size={13} />}
                         onClick={() => void openSocialAction(item, 'remove')}
                       >
@@ -253,8 +256,8 @@ export function SocialBindingsCard(): JSX.Element {
                     </>
                   ) : (
                     <Button
-                      variant="filled"
-                      size="small"
+                      variant="primary"
+                      size="sm"
                       icon={<Link2 size={13} />}
                       onClick={() => void openSocialAction(item, 'add')}
                     >

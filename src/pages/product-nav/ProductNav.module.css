@@ -1,7 +1,7 @@
 .page {
   height: 100%;
   overflow-y: auto;
-  padding: 28px 30px 44px;
+  padding: 28px 32px 44px;
   display: flex;
   flex-direction: column;
   gap: 22px;
@@ -20,20 +20,20 @@
   font-size: 26px;
   font-weight: 700;
   letter-spacing: -0.025em;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .subheading {
   margin: 5px 0 0;
   font-size: 13.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
   flex-wrap: wrap;
 }
 
@@ -70,26 +70,26 @@
   margin: 0;
   font-size: 14.5px;
   font-weight: 650;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   letter-spacing: -0.01em;
 }
 
 .sectionCaption {
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .sectionCount {
   margin-left: auto;
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 
 .card {
@@ -97,13 +97,11 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 16px 17px 14px;
-  border-radius: 18px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--lg-fg) 4%, transparent);
   cursor: pointer;
   text-align: left;
   transition:
@@ -115,17 +113,17 @@
 
 .card:hover {
   transform: translateY(-2px);
-  background: var(--orbit-surface-strong);
-  border-color: color-mix(in srgb, var(--card-accent, #0a84ff) 42%, var(--orbit-border));
-  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
+  background: var(--lg-surface-elevated);
+  border-color: color-mix(in srgb, var(--card-accent, var(--lg-brand)) 42%, var(--lg-border));
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--lg-fg) 8%, transparent);
 }
 
 .card:active {
   transform: translateY(0);
 }
 
-.card:focus-visible {
-  outline: 2px solid var(--orbit-accent);
+.productLink:focus-visible::after {
+  outline: 2px solid var(--lg-brand);
   outline-offset: 2px;
 }
 
@@ -142,16 +140,16 @@
   flex: none;
   display: grid;
   place-items: center;
-  color: var(--card-accent, #0a84ff);
-  background: color-mix(in srgb, var(--card-accent, #0a84ff) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--card-accent, #0a84ff) 18%, transparent);
+  color: var(--card-accent, var(--lg-brand));
+  background: color-mix(in srgb, var(--card-accent, var(--lg-brand)) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--card-accent, var(--lg-brand)) 18%, transparent);
   overflow: hidden;
 }
 
 .iconTileBrand {
   background: transparent;
   border-color: transparent;
-  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--lg-fg) 16%, transparent);
 }
 
 .brandImg {
@@ -180,20 +178,20 @@
   margin: 0;
   font-size: 15px;
   font-weight: 650;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   line-height: 1.3;
   letter-spacing: -0.01em;
 }
 
 .subtitle {
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   line-height: 1.3;
 }
 
 .openArrow {
   flex: none;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   opacity: 0.55;
   margin-top: 2px;
   transition: transform 160ms ease, opacity 160ms ease, color 160ms ease;
@@ -201,7 +199,7 @@
 
 .card:hover .openArrow {
   opacity: 1;
-  color: var(--card-accent, var(--orbit-accent));
+  color: var(--card-accent, var(--lg-brand));
   transform: translate(1.5px, -1.5px);
 }
 
@@ -209,7 +207,7 @@
   margin: 0;
   font-size: 12.8px;
   line-height: 1.58;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -223,13 +221,13 @@
   justify-content: space-between;
   gap: 8px;
   padding-top: 10px;
-  border-top: 1px solid color-mix(in srgb, var(--orbit-border) 72%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--lg-border) 72%, transparent);
 }
 
 .hostLabel {
   font-size: 11.5px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -237,48 +235,28 @@
 }
 
 .footerActions {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
   flex: none;
 }
 
-.actionIconBtn {
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--orbit-text-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
-}
-
-.actionIconBtn:hover {
-  background: rgba(148, 163, 184, 0.16);
-  color: var(--orbit-text);
-  border-color: var(--orbit-border);
-}
-
-.inAppChip {
-  font-size: 11px;
-  font-weight: 500;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--orbit-accent) 28%, transparent);
-  background: color-mix(in srgb, var(--orbit-accent) 10%, transparent);
-  color: var(--orbit-accent);
-  cursor: pointer;
-  transition: background-color 140ms ease;
-}
-
-.inAppChip:hover {
-  background: color-mix(in srgb, var(--orbit-accent) 18%, transparent);
-}
-
 .emptyWrap {
   padding: 48px 16px;
+}
+
+.productLink {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.productLink::after { content: ''; position: absolute; inset: 0; border-radius: 16px; }
+@media (prefers-reduced-motion: reduce) {
+  .card, .openArrow { transition: none; }
+  .card:hover { transform: none; }
 }

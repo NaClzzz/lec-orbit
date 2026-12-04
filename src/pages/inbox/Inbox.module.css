@@ -13,9 +13,8 @@
   height: 100%;
   min-height: 0;
   padding: 18px 12px 16px;
-  border-right: 1px solid var(--orbit-border);
+  border-right: 1px solid var(--lg-border);
   background: rgba(255, 255, 255, 0.34);
-  backdrop-filter: blur(20px);
   overflow-y: auto;
   user-select: none;
 }
@@ -49,10 +48,12 @@
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.03em;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .channelItem {
+  height: auto;
+  justify-content: flex-start;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -61,7 +62,7 @@
   border: 1px solid transparent;
   border-radius: 12px;
   background: transparent;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   text-align: left;
   cursor: pointer;
   transition: background 140ms ease, border-color 140ms ease;
@@ -72,7 +73,7 @@
 }
 
 .channelItemActive {
-  background: var(--orbit-surface-strong);
+  background: var(--lg-muted);
   border-color: rgba(10, 132, 255, 0.25);
   box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
 }
@@ -115,7 +116,7 @@
 }
 
 .iconBlog {
-  background: linear-gradient(135deg, var(--orbit-accent), var(--orbit-success));
+  background: linear-gradient(135deg, var(--lg-brand), var(--lg-success));
 }
 
 .iconPunch {
@@ -166,7 +167,7 @@
 
 .channelSub {
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -187,7 +188,7 @@
   justify-content: space-between;
   gap: 16px;
   padding: 18px 24px 14px;
-  border-bottom: 1px solid var(--orbit-border);
+  border-bottom: 1px solid var(--lg-border);
 }
 
 .paneTitleGroup {
@@ -207,7 +208,7 @@
 .subheading {
   margin: 2px 0 0;
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .headerActions {
@@ -222,7 +223,7 @@
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .paneBody {
@@ -239,16 +240,8 @@
   padding: 6px 16px;
 }
 
-/* 长消息流专用轻量容器（零 useRefraction / 零大面积 backdrop-filter，保证 60fps 丝滑滚动） */
-.feedSurface {
-  padding: 6px 16px;
-  border-radius: 18px;
-  background: var(--orbit-surface-strong, rgba(255, 255, 255, 0.86));
-  border: 1px solid var(--orbit-border);
-  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
-}
-
 .list {
+  gap: 8px;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -261,59 +254,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 8px;
-  margin: 0 -8px;
+  padding: 12px;
+  margin: 0;
   border-radius: 10px;
-  border-bottom: 1px solid var(--orbit-border);
+  border-bottom: 1px solid var(--lg-border);
   transition: background 120ms ease;
   content-visibility: auto;
   contain-intrinsic-size: auto 74px;
-}
-
-.liteTag {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.5;
-  white-space: nowrap;
-}
-
-.liteTagInfo {
-  background: rgba(59, 130, 246, 0.13);
-  color: #1d4ed8;
-}
-
-:global([data-theme='dark']) .liteTagInfo {
-  background: rgba(96, 165, 250, 0.2);
-  color: #93c5fd;
-}
-
-.liteTagSuccess {
-  background: rgba(16, 185, 129, 0.14);
-  color: #047857;
-}
-
-:global([data-theme='dark']) .liteTagSuccess {
-  background: rgba(52, 211, 153, 0.2);
-  color: #6ee7b7;
-}
-
-.liteTagDanger {
-  background: rgba(239, 68, 68, 0.14);
-  color: #b91c1c;
-}
-
-:global([data-theme='dark']) .liteTagDanger {
-  background: rgba(248, 113, 113, 0.2);
-  color: #fca5a5;
-}
-
-.liteTagNeutral {
-  background: rgba(148, 163, 184, 0.16);
-  color: var(--orbit-text-muted);
 }
 
 .liteActionBtn {
@@ -322,9 +269,9 @@
   gap: 4px;
   padding: 5px 11px;
   border-radius: 999px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
-  color: var(--orbit-text);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
+  color: var(--lg-fg);
   font-size: 12px;
   font-weight: 550;
   white-space: nowrap;
@@ -346,7 +293,7 @@
   background: rgba(148, 163, 184, 0.08);
 }
 
-.item:last-child {
+.list li:last-child .item {
   border-bottom: none;
 }
 
@@ -375,9 +322,9 @@
   font-family: var(--orbit-mono);
   font-size: 11px;
   font-weight: 600;
-  color: var(--orbit-text-muted);
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  color: var(--lg-fg-muted);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
 }
 
 .itemDiffHint {
@@ -411,8 +358,8 @@
   gap: 10px;
   padding: 12px 14px;
   border-radius: 12px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
 }
 
 .releaseHeroTop {
@@ -426,7 +373,7 @@
 .releaseTitle {
   font-size: 15px;
   font-weight: 650;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .versionFlowRow {
@@ -448,9 +395,9 @@
 }
 
 .shaChipMuted {
-  color: var(--orbit-text-muted);
-  background: var(--orbit-surface-strong);
-  border: 1px solid var(--orbit-border);
+  color: var(--lg-fg-muted);
+  background: var(--lg-muted);
+  border: 1px solid var(--lg-border);
 }
 
 .shaChipActive {
@@ -460,12 +407,12 @@
 }
 
 .flowArrow {
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .diffStatText {
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .diffAdd {
@@ -492,7 +439,7 @@
   gap: 6px;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .commitList {
@@ -510,8 +457,8 @@
   gap: 3px;
   padding: 9px 11px;
   border-radius: 10px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
 }
 
 .commitHead {
@@ -523,7 +470,7 @@
 .commitMsg {
   font-size: 13px;
   font-weight: 550;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   flex: 1;
   min-width: 0;
   word-break: break-word;
@@ -552,13 +499,13 @@
   gap: 8px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
 }
 
 .contributorHint {
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .commitSub {
@@ -568,20 +515,20 @@
   gap: 8px;
   margin-top: 2px;
   font-size: 11.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .changelogBox {
   padding: 12px 14px;
   border-radius: 10px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
 }
 
 .changelogTitle {
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .changelogPre {
@@ -590,14 +537,14 @@
   font-family: inherit;
   font-size: 12.5px;
   line-height: 1.55;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .changelogEmpty {
   padding: 12px 14px;
   border-radius: 10px;
-  background: var(--orbit-surface);
-  border: 1px dashed var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px dashed var(--lg-border);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -606,13 +553,13 @@
 .changelogEmpty p {
   margin: 0;
   font-size: 13px;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .changelogEmpty span {
   font-size: 12px;
   line-height: 1.5;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .detailMetaGrid {
@@ -627,19 +574,19 @@
   gap: 2px;
   padding: 9px 11px;
   border-radius: 10px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
 }
 
 .metaCell span {
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .metaCell strong {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   word-break: break-all;
 }
 
@@ -656,11 +603,11 @@
 
 .rawPayloadDetails {
   border-radius: 10px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
   padding: 8px 12px;
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .rawPayloadDetails summary {
@@ -675,7 +622,7 @@
   font-family: var(--orbit-mono);
   font-size: 11px;
   line-height: 1.45;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .itemLeft {
@@ -708,12 +655,12 @@
   margin: 0;
   font-size: 13px;
   line-height: 1.5;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .itemTime {
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .itemActions {
@@ -749,14 +696,6 @@
   gap: 8px;
 }
 
-.unreadDot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--orbit-accent);
-  flex-shrink: 0;
-}
-
 .annTitle {
   margin: 0;
   font-size: 16px;
@@ -767,7 +706,7 @@
   margin: 0;
   font-size: 13px;
   line-height: 1.55;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -781,7 +720,7 @@
   flex-wrap: wrap;
   gap: 10px;
   padding-top: 10px;
-  border-top: 1px solid var(--orbit-border);
+  border-top: 1px solid var(--lg-border);
 }
 
 .annAuthor {
@@ -789,7 +728,7 @@
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .dotSep {
@@ -810,7 +749,7 @@
   border-radius: 999px;
   border: 1px solid rgba(10, 132, 255, 0.28);
   background: rgba(10, 132, 255, 0.08);
-  color: var(--orbit-accent);
+  color: var(--lg-brand);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -831,13 +770,13 @@
   align-items: center;
   justify-content: space-between;
   padding-top: 12px;
-  border-top: 1px solid var(--orbit-border);
+  border-top: 1px solid var(--lg-border);
 }
 
 .richContent {
   font-size: 14px;
   line-height: 1.7;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   word-break: break-word;
 }
 
@@ -849,7 +788,7 @@
 .richContent blockquote {
   margin: 10px 0;
   padding: 8px 12px;
-  border-left: 3px solid var(--orbit-accent);
+  border-left: 3px solid var(--lg-brand);
   background: rgba(148, 163, 184, 0.1);
   border-radius: 0 8px 8px 0;
 }
@@ -873,7 +812,7 @@
   padding: 24px;
   text-align: center;
   font-size: 13px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .receiptModalBody {
@@ -920,12 +859,12 @@
 
 .receiptUserHandle {
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .receiptTime {
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .editorWrap {
@@ -941,8 +880,8 @@
   gap: 4px;
   padding: 6px 8px;
   border-radius: 10px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
 }
 
 .toolBtn {
@@ -954,7 +893,7 @@
   border: none;
   border-radius: 7px;
   background: transparent;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   cursor: pointer;
 }
 
@@ -968,7 +907,7 @@
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .editorSurface {
@@ -977,17 +916,33 @@
   overflow-y: auto;
   padding: 12px 14px;
   border-radius: 12px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
   outline: none;
 }
 
 .editorSurface:focus {
-  border-color: var(--orbit-accent);
+  border-color: var(--lg-brand);
 }
 
 .editorFooter {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.richContent, .detailBody, .itemBody, .annExcerpt, .changelogPre {
+  max-inline-size: 70ch;
+  overflow-wrap: anywhere;
+}
+
+.receiptStats, .linkForm {
+  display: flex;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.linkForm {
+  flex-direction: column;
+  width: min(300px, 75vw);
 }

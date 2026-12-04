@@ -1,19 +1,22 @@
+import { Badge } from '@lec-space/ui/plain-badge';
+import { Empty } from '@lec-space/ui/empty';
+import { Card } from '@lec-space/ui/plain-card';
+import { Callout } from '@lec-space/ui/callout';
 /**
  * 日程课表右侧联动双栏组件（对齐「左主画布 + 右上迷你月历 + 右下当日/待办/图层」黄金布局）：
  * - 上半卡：基于组件库官方 `<Calendar />` 实现迷你月历导航，点选任意日期即联动主画布与下方当日议程；
  * - 下半卡：通过 `<SegmentedControl />` 在「当日议程」「全部待办」「图层筛选」三个高价值面板间切换，
  *   支持课程/日程/订阅日历/任务同日混排、图层增删改刷新与底部回车速记待办。
  */
-import { useMemo, useState, type CSSProperties, type FormEvent, type JSX } from 'react';
-import {
-  Button,
-  Calendar,
-  Checkbox,
-  Input,
-  SearchField,
-  SegmentedControl,
-  Tag,
-} from '@lec-space/liquidglass';
+import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type JSX } from 'react';
+import { Button } from '@lec-space/ui/plain-button';
+import { Calendar } from '@lec-space/ui/calendar';
+import { Checkbox } from '@lec-space/ui/plain-checkbox';
+import { Switch } from '@lec-space/ui/plain-switch';
+import { Input } from '@lec-space/ui/input';
+import { OrbitSearchField } from '@/components/ui';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Tag } from '@lec-space/ui/tag';
 import {
   BookOpen,
   CalendarPlus,
@@ -29,6 +32,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_STUDIO_CALENDAR_ID,
+  buildMonthGrid,
   eventCoversDate,
   expandCoursesForDate,
   type CalendarCategory,
@@ -177,6 +181,7 @@ export function ScheduleRightRail({
 }: ScheduleRightRailProps): JSX.Element {
   const [activeTab, setActiveTab] = useState<RightRailTab>('agenda');
   const [quickTitle, setQuickTitle] = useState('');
+  const [quickError, setQuickError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
 
@@ -193,6 +198,25 @@ export function ScheduleRightRail({
     [subscriptions],
   );
   const syncingSet = useMemo(() => new Set(syncingSubscriptionIds), [syncingSubscriptionIds]);
+
+  const [browseMonth, setBrowseMonth] = useState(selectedDate.slice(0, 7));
+  useEffect(() => setBrowseMonth(selectedDate.slice(0, 7)), [selectedDate]);
+  // 仅展开迷你月历当前显示的六周，避免长学期订阅生成无界日期集合。
+  const weekStart = activeDetail?.schedule.weekStartDay ?? 1;
+  const markers = useMemo(() => {
+    const [year, month] = browseMonth.split('-').map(Number);
+    const result: Record<string, { color: string; label: string }[]> = {};
+    for (const { dateStr } of buildMonthGrid(year, month, weekStart)) {
+      const marks = [];
+      if (showCoursesLayer && activeDetail && expandCoursesForDate(activeDetail, dateStr, holidayOffDateSet).length)
+        marks.push({ color: 'var(--lg-brand)', label: '有课' });
+      if (events.some(e => visibleCatIds.has(e.calendarId) && eventCoversDate(e, dateStr)) ||
+          subscriptionItems.some(e => subscriptionById.get(e.subscriptionId)?.visible && eventCoversDate(e, dateStr)))
+        marks.push({ color: 'var(--lg-success)', label: '有日程' });
+      if (marks.length) result[dateStr] = marks;
+    }
+    return result;
+  }, [browseMonth, weekStart, activeDetail, events, subscriptionItems, subscriptionById, visibleCatIds, holidayOffDateSet, showCoursesLayer]);
 
   // 选中日期的可读标题（如「11月27日 · 周五」）
   const selectedDayMeta = useMemo(() => {
@@ -346,10 +370,13 @@ export function ScheduleRightRail({
     e.preventDefault();
     const title = quickTitle.trim();
     if (!title || submitting) return;
+    setQuickError(null);
     setSubmitting(true);
     try {
       await onQuickAddTask(title, activeTab === 'agenda' ? selectedDate : null);
       setQuickTitle('');
+    } catch (error) {
+      setQuickError(error instanceof Error ? error.message : '添加待办失败，请重试');
     } finally {
       setSubmitting(false);
     }
@@ -365,8 +392,8 @@ export function ScheduleRightRail({
       >
         <span onClick={(e) => e.stopPropagation()} className={styles.railTaskCheck}>
           <Checkbox
-            checked={task.completed}
-            onCheckedChange={(checked) => void onToggleTask(task.id, checked)}
+            aria-label={'完成状态：' + task.title} checked={task.completed}
+            onCheckedChange={state => void onToggleTask(task.id, state === true)}
           />
         </span>
         <div className={styles.railTaskMain}>
@@ -386,7 +413,7 @@ export function ScheduleRightRail({
             </div>
           )}
         </div>
-        <button
+        <Button variant="ghost" size="sm"
           type="button"
           className={styles.railRowDelete}
           aria-label="删除待办"
@@ -396,7 +423,7 @@ export function ScheduleRightRail({
           }}
         >
           <Trash2 size={12} />
-        </button>
+        </Button>
       </div>
     );
   };
@@ -404,11 +431,11 @@ export function ScheduleRightRail({
   return (
     <aside className={styles.rightRail} aria-label="迷你月历与当日联动面板">
       {/* 右上卡片：迷你月历（复用官方 Calendar 组件） */}
-      <section className={styles.railCard}>
+      <Card padding="none" className={styles.railCard}>
         <div className={styles.railMiniTop}>
           <div className={styles.railMiniMeta}>
             {focusTeachWeek != null ? (
-              <Tag tone="info">第 {focusTeachWeek} 周</Tag>
+              <Tag tone="brand">第 {focusTeachWeek} 周</Tag>
             ) : (
               <span className={styles.railCardCaption}>月历定位</span>
             )}
@@ -422,28 +449,30 @@ export function ScheduleRightRail({
 
         <div className={styles.railMiniCalendarWrap}>
           <Calendar
-            key={selectedDate.slice(0, 7)}
-            variant="plain"
+            month={browseMonth} onMonthChange={setBrowseMonth}
+            markers={markers} bordered={false} size="sm" locale="zh-CN" weekStartsOn={weekStart === 7 ? 0 : 1}
+
             value={selectedDate}
             today={todayStr}
             onValueChange={(next) => {
-              if (next) onSelectDate(next);
+              if (typeof next === 'string') onSelectDate(next);
             }}
           />
         </div>
-      </section>
+      </Card>
 
+      {quickError && <Callout tone="danger">{quickError}</Callout>}
       {/* 右下卡片：当日议程 / 全部待办 / 图层筛选 */}
-      <section className={`${styles.railCard} ${styles.railPanelCard}`}>
+      <Card padding="none" className={`${styles.railCard} ${styles.railPanelCard}`}>
         <div className={styles.railTabsWrap}>
           <SegmentedControl
             value={activeTab}
             onValueChange={(v) => setActiveTab(v as RightRailTab)}
-            items={[
+            options={[
               { value: 'agenda', label: '当日' },
               {
                 value: 'tasks',
-                label: taskGroups.openCount > 0 ? `待办 ${taskGroups.openCount}` : '待办',
+                label: <>待办 <Badge count={taskGroups.openCount} tone="neutral" /></>,
               },
               { value: 'layers', label: '日历' },
             ]}
@@ -457,11 +486,11 @@ export function ScheduleRightRail({
               <div className={styles.railAgendaDate}>
                 <strong>{selectedDayMeta.label}</strong>
                 <span>{selectedDayMeta.weekday}</span>
-                {selectedDayMeta.isToday && <Tag tone="info">今天</Tag>}
+                {selectedDayMeta.isToday && <Tag tone="brand">今天</Tag>}
                 {selectedDayHolidayBadge === 'off' && <Tag tone="warning">休</Tag>}
                 {selectedDayHolidayBadge === 'work' && <Tag tone="danger">班</Tag>}
               </div>
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 className={styles.railIconAction}
                 title="在选中日新建日程"
@@ -469,25 +498,25 @@ export function ScheduleRightRail({
                 onClick={() => onCreateEventForDate(selectedDate)}
               >
                 <CalendarPlus size={14} />
-              </button>
+              </Button>
             </div>
 
             <div className={styles.railScrollBody}>
               {agendaEntries.length === 0 && selectedDayTasks.length === 0 ? (
                 <div className={styles.railEmptyHint}>
                   <span>{selectedDayMeta.isToday ? '今天暂无排课或日程' : '当日暂无安排'}</span>
-                  <button
+                  <Button variant="ghost" size="sm"
                     type="button"
                     className={styles.railEmptyBtn}
                     onClick={() => onCreateEventForDate(selectedDate)}
                   >
                     + 添加一条日程
-                  </button>
+                  </Button>
                 </div>
               ) : (
                 <>
                   {agendaEntries.map((entry) => (
-                    <button
+                    <Button variant="ghost" size="sm"
                       key={entry.key}
                       type="button"
                       className={`${styles.railAgendaItem} ${
@@ -523,7 +552,7 @@ export function ScheduleRightRail({
                           </div>
                         )}
                       </div>
-                    </button>
+                    </Button>
                   ))}
 
                   {selectedDayTasks.length > 0 && (
@@ -541,14 +570,14 @@ export function ScheduleRightRail({
 
             <form className={styles.railQuickForm} onSubmit={(e) => void handleQuickSubmit(e)}>
               <Input
-                value={quickTitle}
+                aria-label="快速添加待办" value={quickTitle}
                 onValueChange={setQuickTitle}
                 placeholder={`添加 ${selectedDayMeta.label} 待办，回车创建`}
               />
               <Button
                 type="submit"
-                variant="filled"
-                size="small"
+                variant="primary"
+                size="sm"
                 icon={<Plus size={14} />}
                 disabled={!quickTitle.trim() || submitting}
                 aria-label="添加当日待办"
@@ -562,9 +591,7 @@ export function ScheduleRightRail({
           <>
             <div className={styles.railScrollBody}>
               {taskGroups.openCount === 0 && taskGroups.completed.length === 0 ? (
-                <div className={styles.railEmptyHint}>
-                  <span>暂无待办任务，在下方输入即可快速记一条</span>
-                </div>
+                <Empty size="sm" title="暂无待办任务" description="在下方输入即可快速记一条" />
               ) : (
                 <>
                   {taskGroups.overdueOrToday.length > 0 && (
@@ -596,14 +623,14 @@ export function ScheduleRightRail({
 
                   {taskGroups.completed.length > 0 && (
                     <div className={styles.railSubSection}>
-                      <button
+                      <Button variant="ghost" size="sm"
                         type="button"
                         className={styles.railCollapseBtn}
                         onClick={() => setShowCompleted((v) => !v)}
                       >
                         {showCompleted ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                         <span>已完成（{taskGroups.completed.length}）</span>
-                      </button>
+                      </Button>
                       {showCompleted && taskGroups.completed.map((t) => renderTaskRow(t, true))}
                     </div>
                   )}
@@ -613,14 +640,14 @@ export function ScheduleRightRail({
 
             <form className={styles.railQuickForm} onSubmit={(e) => void handleQuickSubmit(e)}>
               <Input
-                value={quickTitle}
+                aria-label="快速添加待办" value={quickTitle}
                 onValueChange={setQuickTitle}
                 placeholder="快速记一条待办到收集箱，回车创建"
               />
               <Button
                 type="submit"
-                variant="filled"
-                size="small"
+                variant="primary"
+                size="sm"
                 icon={<Plus size={14} />}
                 disabled={!quickTitle.trim() || submitting}
                 aria-label="添加待办"
@@ -633,10 +660,10 @@ export function ScheduleRightRail({
         {activeTab === 'layers' && (
           <>
             <div className={styles.railSearchWrap}>
-              <SearchField
+              <OrbitSearchField
                 value={searchQuery}
                 onValueChange={onSearchChange}
-                placeholder="筛选课程、日程或待办..."
+                aria-label="筛选课程、日程或待办..." placeholder="筛选课程、日程或待办..."
               />
             </div>
 
@@ -649,8 +676,8 @@ export function ScheduleRightRail({
                     <div key={cat.id} className={styles.railLayerRow}>
                       <label className={styles.railLayerLabel}>
                         <Checkbox
-                          checked={cat.visible}
-                          onCheckedChange={(checked) => onToggleCategory(cat.id, checked)}
+                          aria-label={'显示' + cat.name} checked={cat.visible}
+                          onCheckedChange={state => onToggleCategory(cat.id, state === true)}
                         />
                         <span className={styles.colorDot} style={{ backgroundColor: cat.color }} />
                         <span className={styles.railLayerName}>{cat.name}</span>
@@ -658,7 +685,7 @@ export function ScheduleRightRail({
                       </label>
                       <div className={styles.railLayerActions}>
                         {isStudioCal && onRefreshStudioEvents && (
-                          <button
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={styles.railLayerBtn}
                             title="同步工作室共享日程"
@@ -670,9 +697,9 @@ export function ScheduleRightRail({
                               size={11}
                               className={studioSyncing ? styles.spinIcon : undefined}
                             />
-                          </button>
+                          </Button>
                         )}
-                        <button
+                        <Button variant="ghost" size="sm"
                           type="button"
                           className={styles.railLayerBtn}
                           title={`在「${cat.name}」下新建日程`}
@@ -680,8 +707,8 @@ export function ScheduleRightRail({
                           onClick={() => onCreateEventInCategory(cat.id)}
                         >
                           <Plus size={12} />
-                        </button>
-                        <button
+                        </Button>
+                        <Button variant="ghost" size="sm"
                           type="button"
                           className={styles.railLayerBtn}
                           title="编辑名称与配色"
@@ -689,9 +716,9 @@ export function ScheduleRightRail({
                           onClick={() => onEditCategory(cat)}
                         >
                           <Pencil size={11} />
-                        </button>
+                        </Button>
                         {!cat.isBuiltin && (
-                          <button
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={`${styles.railLayerBtn} ${styles.railLayerBtnDanger}`}
                             title="删除该日历分组"
@@ -699,7 +726,7 @@ export function ScheduleRightRail({
                             onClick={() => onDeleteCategory(cat)}
                           >
                             <Trash2 size={11} />
-                          </button>
+                          </Button>
                         )}
                       </div>
                     </div>
@@ -708,9 +735,9 @@ export function ScheduleRightRail({
 
                 <div className={styles.railLayerRow}>
                   <label className={styles.railLayerLabel}>
-                    <Checkbox
-                      checked={showTasksLayer}
-                      onCheckedChange={(checked) => onToggleTasksLayer(checked)}
+                    <Switch
+                      aria-label="显示待办任务" checked={showTasksLayer}
+                      onCheckedChange={onToggleTasksLayer}
                     />
                     <span className={styles.colorDot} style={{ backgroundColor: '#10B981' }} />
                     <span className={styles.railLayerName}>
@@ -728,14 +755,14 @@ export function ScheduleRightRail({
                     <div key={sub.id} className={styles.railLayerRow}>
                       <label className={styles.railLayerLabel} title={sub.lastError || sub.url}>
                         <Checkbox
-                          checked={sub.visible}
-                          onCheckedChange={(checked) => onToggleSubscription(sub.id, checked)}
+                          aria-label={'显示' + sub.name} checked={sub.visible}
+                          onCheckedChange={state => onToggleSubscription(sub.id, state === true)}
                         />
                         <span className={styles.colorDot} style={{ backgroundColor: sub.color }} />
                         <span className={styles.railLayerName}>{sub.name}</span>
                       </label>
                       <div className={styles.railLayerActions}>
-                        <button
+                        <Button variant="ghost" size="sm"
                           type="button"
                           className={styles.railLayerBtn}
                           title="立即刷新同步"
@@ -747,8 +774,8 @@ export function ScheduleRightRail({
                             size={11}
                             className={isSyncing ? styles.spinIcon : undefined}
                           />
-                        </button>
-                        <button
+                        </Button>
+                        <Button variant="ghost" size="sm"
                           type="button"
                           className={styles.railLayerBtn}
                           title="管理订阅日历"
@@ -756,9 +783,9 @@ export function ScheduleRightRail({
                           onClick={() => onEditSubscription(sub)}
                         >
                           <Pencil size={11} />
-                        </button>
+                        </Button>
                         {!sub.isBuiltin && (
-                          <button
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={`${styles.railLayerBtn} ${styles.railLayerBtnDanger}`}
                             title="退订并删除"
@@ -766,7 +793,7 @@ export function ScheduleRightRail({
                             onClick={() => onDeleteSubscription(sub)}
                           >
                             <Trash2 size={11} />
-                          </button>
+                          </Button>
                         )}
                       </div>
                     </div>
@@ -779,9 +806,9 @@ export function ScheduleRightRail({
                   <div className={styles.railSubTitle}>课程表</div>
                   <div className={styles.railLayerRow}>
                     <label className={styles.railLayerLabel}>
-                      <Checkbox
-                        checked={showCoursesLayer}
-                        onCheckedChange={(checked) => onToggleCoursesLayer(checked)}
+                      <Switch
+                        aria-label="显示课程" checked={showCoursesLayer}
+                        onCheckedChange={onToggleCoursesLayer}
                       />
                       <span className={styles.colorDot} style={{ backgroundColor: '#6366F1' }} />
                       <span className={styles.railLayerName}>{activeDetail.schedule.name}</span>
@@ -793,16 +820,16 @@ export function ScheduleRightRail({
 
             <div className={styles.railLayerFooter}>
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 icon={<Plus size={13} />}
                 onClick={onOpenAddCategory}
               >
                 添加日历
               </Button>
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 icon={<FolderKanban size={13} />}
                 onClick={onOpenManageSchedules}
               >
@@ -811,7 +838,7 @@ export function ScheduleRightRail({
             </div>
           </>
         )}
-      </section>
+      </Card>
     </aside>
   );
 }

@@ -3,24 +3,30 @@
  * - 主区一页呈现：顶部 4 项核心指标条 + 左栏月度打卡热力图 + 右栏本周周报工作台（SQLite 防丢草稿）；
  * - 右边缘提供飞书风格竖排图标栏，按需滑出「打卡明细」「称号图鉴」「历史周考核」三类侧栏，避免多 Tab 分散与大片留白。
  */
-import { useEffect, useMemo, useState, type JSX } from 'react';
-import {
-  ActivityCalendar,
-  Button,
-  Empty,
-  Tag,
-  TextArea,
-  type ActivityDay,
-} from '@lec-space/liquidglass';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { Button } from '@lec-space/ui/plain-button';
+import { Card } from '@lec-space/ui/plain-card';
+import { Empty } from '@lec-space/ui/empty';
+import { Tag } from '@lec-space/ui/tag';
+import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle } from '@lec-space/ui/drawer';
+import { Field, FieldLabel } from '@lec-space/ui/field';
+import { Textarea } from '@lec-space/ui/input';
+import { Callout } from '@lec-space/ui/callout';
+import { Skeleton } from '@lec-space/ui/skeleton';
+import { Statistic } from '@lec-space/ui/statistic';
+import { Progress, ProgressTrack, ProgressIndicator } from '@lec-space/ui/progress';
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@lec-space/ui/table';
+import { LineChart } from '@lec-space/ui/charts/line';
+import { GrowthCalendar } from './GrowthCalendar';
+import { belongsToWeek, dailyMinutes, loadRecordsSince, punchDay, trendHours, type GrowthResult } from './growthData';
+import { useGrowthRows } from './useGrowthRows';
 import { Save } from '@lec-space/icons';
 import {
   Award,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
-  Coins,
   Crown,
   FileText,
   Info,
@@ -28,7 +34,6 @@ import {
   Sparkles,
   Star,
   Sun,
-  Target,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -47,27 +52,27 @@ import styles from './PunchGrowth.module.css';
 
 type GrowthDrawerKind = 'records' | 'titles' | 'history' | null;
 
-interface WeeklyHistoryItem {
-  weekKey: string;
-  totalDurationSeconds: number;
-  weeklyGoalSeconds: number;
-  assessmentComplete: boolean;
-  sessionsCount: number;
+/** 只在请求成功后显示空态；失败保留请求原因和重试入口。 */
+function Status({ result, retry }: { result: GrowthResult<unknown>; retry: () => void }) {
+  if (result.state === 'error') return <Callout tone="danger" title="加载失败" action={<Button size="sm" onClick={retry}>重试</Button>}>{result.message}</Callout>;
+  if (result.state === 'loading') return <Skeleton height={96} aria-label="正在加载" />;
+  if (result.state === 'signed-out') return <Empty title="登录后查看" />;
+  return <Empty title="暂无记录" />;
 }
 
-function currentYearMonth(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
-
-function todayIso(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
+const fetchHistory = () => punchApi.fetchMyWeeklyHistory(12);
+const todayIso = () => punchDay(new Date().toISOString());
 
 export function PunchGrowthPage(): JSX.Element {
   const auth = useOrbitStore((s) => s.auth);
-  const records = useOrbitStore((s) => s.records);
+  const shell = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(true);
+  useEffect(() => {
+    if (!shell.current) return;
+    const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width < 1040));
+    observer.observe(shell.current);
+    return () => observer.disconnect();
+  }, []);
   const weeklyStats = useOrbitStore((s) => s.weeklyStats);
   const points = useOrbitStore((s) => s.points);
   const myTitles = useOrbitStore((s) => s.myTitles);
@@ -80,13 +85,24 @@ export function PunchGrowthPage(): JSX.Element {
   const [recordFilterDate, setRecordFilterDate] = useState<string | null>(null);
   const [equippingId, setEquippingId] = useState<string | null>(null);
   const [tierRulesOpen, setTierRulesOpen] = useState(true);
-  const [month, setMonth] = useState(currentYearMonth);
+  const [month, setMonth] = useState(() => todayIso().slice(0, 7));
   const [selectedDate, setSelectedDate] = useState(todayIso);
 
-  const [weeklyHistory, setWeeklyHistory] = useState<WeeklyHistoryItem[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
+  const [recordWeek, setRecordWeek] = useState<string | null>(null);
+  const account = auth.authenticated ? auth.profile?.subject ?? 'authenticated' : null;
+  const history = useGrowthRows(account, fetchHistory);
+  const chartRows = useMemo(() => trendHours(history.result.state === 'ready' ? history.result.rows : []), [history.result]);
+  // 查看全部才拉完分页；翻月、按周下钻只翻到视图所需的最早日期。
+  const rangeStart = drawer === 'records' && !recordFilterDate && !recordWeek ? '' : [month + '-01', recordWeek ?? month + '-01', recordFilterDate ?? month + '-01'].sort()[0];
+  const fetchRecords = useCallback((active: () => boolean) => loadRecordsSince(rangeStart, page => punchApi.fetchMyRecords(100, page), active), [rangeStart]);
+  const detail = useGrowthRows(account === null ? null : `${account}:${rangeStart}`, fetchRecords);
+  const records = detail.result.state === 'ready' ? detail.result.rows : [];
 
   const currentWeek = useMemo(() => getCurrentPunchIsoWeek(), []);
+  const draftKey = `orbit:growth-draft:${account ?? 'guest'}:${currentWeek}`;
+  const draftRevision = useRef(0);
+  const [draftDirty, setDraftDirty] = useState(false);
+  const [draftError, setDraftError] = useState(false);
   const [reportText, setReportText] = useState('');
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
   const [submittedAt, setSubmittedAt] = useState<string | null>(null);
@@ -105,100 +121,79 @@ export function PunchGrowthPage(): JSX.Element {
 
   // Esc 快捷键收起右侧滑出侧栏
   useEffect(() => {
-    if (!drawer) return;
+    if (!drawer || narrow) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setDrawer(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [drawer]);
+  }, [drawer, narrow]);
 
-  // 展开历史周考核侧栏时按需加载多周历史数据
-  useEffect(() => {
-    if (drawer !== 'history' || !auth.authenticated) return;
-    let cancelled = false;
-    setHistoryLoading(true);
-    void punchApi
-      .fetchMyWeeklyHistory(12)
-      .then((items) => {
-        if (!cancelled) setWeeklyHistory(items);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setHistoryLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [drawer, auth.authenticated]);
-
-  // 加载本地 SQLite 周报草稿（断网/关机防丢失）并尝试与远端合并
+  // 输入先写账号隔离的恢复副本，再防抖同步 SQLite；关闭页面不丢最后一次输入（包括清空正文）。
+  const updateReport = (text: string) => {
+    draftRevision.current++;
+    setReportText(text);
+    setDraftDirty(true);
+    try { localStorage.setItem(draftKey, text); } catch { setDraftError(true); }
+  };
   useEffect(() => {
     let active = true;
+    const revision = ++draftRevision.current;
+    let recovery: string | null = null;
+    try { recovery = localStorage.getItem(draftKey); } catch { /* 仍可从 SQLite 恢复。 */ }
+    setReportText(recovery ?? '');
     setSubmittedAt(null);
+    setDraftSavedAt(null);
+    setDraftDirty(recovery !== null);
+    setDraftError(false);
     void (async () => {
-      const local = await getOrbitClient().storage.getWeeklyDraft(currentWeek);
-      if (active && local) {
+      const local = await getOrbitClient().storage.getWeeklyDraft(currentWeek).catch(() => null);
+      if (!active) return;
+      if (local && recovery === null && draftRevision.current === revision) {
         setReportText(local.content);
         setDraftSavedAt(local.updatedAt);
       }
-      if (auth.authenticated) {
-        const remote = await punchApi.fetchWeeklyReport(currentWeek).catch(() => null);
-        if (active && remote) {
-          if (remote.status === 'generated') {
-            setSubmittedAt(remote.submittedAt ?? remote.generatedAt ?? remote.updatedAt ?? null);
-          }
-          if (remote.content && (!local || !local.content.trim())) {
-            setReportText(remote.content);
-          }
-        }
-      }
+      if (!account) return;
+      const remote = await punchApi.fetchWeeklyReport(currentWeek).catch(() => null);
+      if (!active || !remote) return;
+      if (remote.status === 'generated') setSubmittedAt(remote.submittedAt ?? remote.generatedAt ?? remote.updatedAt ?? null);
+      if (recovery === null && !local && draftRevision.current === revision && remote.content) setReportText(remote.content);
     })();
-    return () => {
-      active = false;
-    };
-  }, [currentWeek, auth.authenticated]);
+    return () => { active = false; };
+  }, [draftKey, currentWeek, account]);
 
-  // 防抖自动写入 L3 SQLite 本地草稿
   useEffect(() => {
-    if (!reportText) return;
-    const timer = window.setTimeout(() => {
-      void getOrbitClient()
-        .storage.saveWeeklyDraft(currentWeek, reportText)
-        .then((saved) => setDraftSavedAt(saved.updatedAt));
+    if (!draftDirty) return;
+    let active = true;
+    const revision = draftRevision.current;
+    const timer = window.setTimeout(async () => {
+      try {
+        const saved = await getOrbitClient().storage.saveWeeklyDraft(currentWeek, reportText);
+        if (!active || revision !== draftRevision.current) return;
+        setDraftSavedAt(saved.updatedAt);
+        setDraftDirty(false);
+        setDraftError(false);
+        if (window.orbit) localStorage.removeItem(draftKey);
+      } catch { if (active) setDraftError(true); }
     }, 600);
-    return () => window.clearTimeout(timer);
-  }, [reportText, currentWeek]);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [reportText, currentWeek, draftKey, draftDirty]);
 
-  const calendarDays = useMemo<ActivityDay[]>(() => {
-    const byDate = new Map<string, number>();
-    for (const rec of records) {
-      const key = (rec.date ?? rec.checkInTime).slice(0, 10);
-      byDate.set(key, (byDate.get(key) ?? 0) + rec.durationSeconds);
-    }
-    return [...byDate.entries()].map(([date, secs]) => ({
-      date,
-      value: Math.round(secs / 60),
-      label: `${date} · ${formatReadableDuration(secs)}`,
-    }));
-  }, [records]);
-
-  const selectedDayRecords = useMemo(
-    () => records.filter((rec) => (rec.date ?? rec.checkInTime).slice(0, 10) === selectedDate),
-    [records, selectedDate],
-  );
-
-  const drawerRecords = useMemo(() => {
-    if (!recordFilterDate) return records;
-    return records.filter((rec) => (rec.date ?? rec.checkInTime).slice(0, 10) === recordFilterDate);
-  }, [records, recordFilterDate]);
+  const calendarDays = useMemo(() => dailyMinutes(records), [records]);
+  const selectedDayRecords = records.filter(rec => punchDay(rec.checkInTime) === selectedDate);
+  const drawerRecords = records.filter(rec => {
+    const day = punchDay(rec.checkInTime);
+    return recordWeek ? belongsToWeek(day, recordWeek) : !recordFilterDate || day === recordFilterDate;
+  });
+  /** 周考核的实际时长还可能包含人工调整；这里只下钻原始打卡明细。 */
+  const openWeek = (week: string) => { setRecordFilterDate(null); setRecordWeek(week); setDrawer('records'); };
 
   const weekTotalSeconds = weeklyStats?.totalDurationSeconds ?? 0;
-  const weekTargetSeconds = weeklyStats?.targetDurationSeconds ?? 18 * 3600;
+  const weekTargetSeconds = weeklyStats?.targetDurationSeconds ?? 0;
   const progressPct =
     weekTargetSeconds > 0
       ? Math.min(100, Math.round((weekTotalSeconds / weekTargetSeconds) * 100))
-      : 100;
+      : null;
   const remainingSeconds = Math.max(0, weekTargetSeconds - weekTotalSeconds);
   const unlockedTitleCount = myTitles?.catalog.filter((c) => c.unlocked).length ?? 0;
   const everAchievedTitleCount =
@@ -213,17 +208,16 @@ export function PunchGrowthPage(): JSX.Element {
     }
     if (kind === 'records') {
       setRecordFilterDate(null);
+      setRecordWeek(null);
     }
     setDrawer(kind);
   };
 
   const handleCalendarSelect = (date: string) => {
     setSelectedDate(date);
-    const hasRecords = records.some((rec) => (rec.date ?? rec.checkInTime).slice(0, 10) === date);
-    if (hasRecords) {
-      setRecordFilterDate(date);
-      setDrawer('records');
-    }
+    setRecordWeek(null);
+    setRecordFilterDate(date);
+    setDrawer('records');
   };
 
   const handleSubmitReport = async () => {
@@ -252,252 +246,14 @@ export function PunchGrowthPage(): JSX.Element {
     }
   };
 
-  return (
-    <div className={styles.shell}>
-      {/* 主区：高密度一页总览 */}
-      <div className={styles.workspace}>
-        <header className={styles.header}>
-          <div>
-            <div className={styles.titleRow}>
-              <h1 className={styles.heading}>成长与记录</h1>
-              <span className={styles.weekPill}>{weeklyStats?.week ?? currentWeek}</span>
-            </div>
-            <p className={styles.subheading}>
-              本周考核进度、打卡热力图与防丢周报一页总览 · 点击右上角或卡片可滑出右侧明细、称号图鉴与历史考核
-            </p>
-          </div>
-          <div className={styles.headerQuickActions}>
-            <button
-              type="button"
-              className={`${styles.quickChip} ${drawer === 'records' ? styles.quickChipActive : ''}`}
-              onClick={() => toggleDrawer('records')}
-            >
-              <Clock size={13} />
-              <span>打卡明细 ({records.length})</span>
-            </button>
-            <button
-              type="button"
-              className={`${styles.quickChip} ${drawer === 'titles' ? styles.quickChipActive : ''}`}
-              onClick={() => toggleDrawer('titles')}
-            >
-              <Award size={13} />
-              <span>称号图鉴</span>
-            </button>
-            <button
-              type="button"
-              className={`${styles.quickChip} ${drawer === 'history' ? styles.quickChipActive : ''}`}
-              onClick={() => toggleDrawer('history')}
-            >
-              <TrendingUp size={13} />
-              <span>历史考核</span>
-            </button>
-          </div>
-        </header>
-
-        {/* 顶部 4 卡紧凑指标条 */}
-        <section className={styles.kpiStrip} aria-label="核心成长指标">
-          <div className={styles.kpiCard}>
-            <div className={styles.kpiHead}>
-              <span className={styles.kpiLabel}>
-                <Clock size={13} /> 本周累计专注
-              </span>
-              <span className={styles.kpiPct}>{progressPct}%</span>
-            </div>
-            <div className={styles.kpiValue}>{formatReadableDuration(weekTotalSeconds)}</div>
-            <div className={styles.progressTrack} aria-hidden="true">
-              <div
-                className={`${styles.progressFill} ${weeklyStats?.qualified ? styles.progressFillDone : ''}`}
-                style={{ width: `${progressPct}%` }}
-              />
-            </div>
-          </div>
-
-          <div className={styles.kpiCard}>
-            <div className={styles.kpiHead}>
-              <span className={styles.kpiLabel}>
-                <Target size={13} /> 考核状态
-              </span>
-              <span
-                className={`${styles.statusPill} ${
-                  weeklyStats?.qualified ? styles.statusPillDone : styles.statusPillPending
-                }`}
-              >
-                {weeklyStats?.qualified ? '已达标' : '冲刺中'}
-              </span>
-            </div>
-            <div className={styles.kpiValueSmall}>
-              {weeklyStats?.qualified
-                ? '本周考核已完成'
-                : `距目标还差 ${formatReadableDuration(remainingSeconds)}`}
-            </div>
-            <div className={styles.kpiSub}>
-              周目标 {formatReadableDuration(weekTargetSeconds)} · 点击右上查看历史
-            </div>
-          </div>
-
-          <div className={styles.kpiCard}>
-            <div className={styles.kpiHead}>
-              <span className={styles.kpiLabel}>
-                <Coins size={13} /> 乐币与卡牌
-              </span>
-            </div>
-            <div className={styles.kpiValue}>
-              {points?.totalPoints ?? 0}
-              <span className={styles.kpiUnit}> 枚</span>
-            </div>
-            <div className={styles.kpiSub}>当前持有卡牌 {points?.cardsCount ?? 0} 张</div>
-          </div>
-
-          <button
-            type="button"
-            className={`${styles.kpiCard} ${styles.kpiCardClickable}`}
-            onClick={() => toggleDrawer('titles')}
-          >
-            <div className={styles.kpiHead}>
-              <span className={styles.kpiLabel}>
-                <Award size={13} /> 对外亮牌称号
-              </span>
-              {totalTitleCount > 0 && (
-                <span className={styles.kpiHint}>
-                  {isTitleEligible ? `${unlockedTitleCount}/${totalTitleCount}` : `图鉴 ${totalTitleCount} 项`}
-                </span>
-              )}
-            </div>
-            <div className={styles.kpiBadgesRow}>
-              {myTitles && myTitles.displayTitles.length > 0 ? (
-                <TitleBadgeList titles={myTitles.displayTitles} size="xs" maxVisible={2} />
-              ) : (
-                <span className={styles.kpiMuted}>
-                  {!isTitleEligible ? '仅大一至大三参与评选' : '暂未点亮称号'}
-                </span>
-              )}
-            </div>
-            <div className={styles.kpiSub}>
-              {isTitleEligible ? '点击展开右侧称号图鉴与佩戴设置 →' : '点击展开右侧浏览全部称号图鉴 →'}
-            </div>
-          </button>
-        </section>
-
-        {/* 主区双栏：左打卡热力图 + 右周报工作台 */}
-        <div className={styles.bentoGrid}>
-          <section className={`${styles.panel} ${styles.calendarPanel}`}>
-            <div className={styles.panelHead}>
-              <span className={styles.panelTitle}>月度打卡热力图</span>
-              <button
-                type="button"
-                className={styles.panelLink}
-                onClick={() => {
-                  setRecordFilterDate(null);
-                  setDrawer('records');
-                }}
-              >
-                全部明细 ({records.length}) →
-              </button>
-            </div>
-            <ActivityCalendar
-              month={month}
-              days={calendarDays}
-              today={todayIso()}
-              selectedDate={selectedDate}
-              onDateSelect={handleCalendarSelect}
-              onMonthChange={setMonth}
-              aria-label="月度考勤打卡热力图"
-            />
-            <div className={styles.dayPreview}>
-              <div className={styles.dayPreviewHead}>
-                <span className={styles.dayPreviewTitle}>{selectedDate} 打卡摘要</span>
-                {selectedDayRecords.length > 0 && (
-                  <button
-                    type="button"
-                    className={styles.panelLink}
-                    onClick={() => {
-                      setRecordFilterDate(selectedDate);
-                      setDrawer('records');
-                    }}
-                  >
-                    侧栏展开 ({selectedDayRecords.length})
-                  </button>
-                )}
-              </div>
-              {selectedDayRecords.length === 0 ? (
-                <div className={styles.dayPreviewEmpty}>当天暂无打卡记录，点击有色日期可快速查看</div>
-              ) : (
-                <div className={styles.dayPreviewList}>
-                  {selectedDayRecords.slice(0, 3).map((rec) => (
-                    <div key={rec.id} className={styles.dayPreviewRow}>
-                      <span className={styles.dayPreviewTime}>
-                        {new Date(rec.checkInTime).toLocaleTimeString('zh-CN', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                        {' — '}
-                        {rec.checkOutTime
-                          ? new Date(rec.checkOutTime).toLocaleTimeString('zh-CN', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })
-                          : '进行中'}
-                      </span>
-                      <span className={styles.dayPreviewDur}>
-                        {formatReadableDuration(rec.durationSeconds)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </section>
-
-          <section className={`${styles.panel} ${styles.reportPanel}`}>
-            <div className={styles.panelHead}>
-              <div className={styles.panelTitleWrap}>
-                <span className={styles.panelTitle}>
-                  <FileText size={14} /> 本周周报工作台（{currentWeek}）
-                </span>
-                <span className={styles.draftHint}>
-                  {submittedAt
-                    ? `已提交于 ${new Date(submittedAt).toLocaleString('zh-CN')}${
-                        draftSavedAt
-                          ? ` · 本地草稿保存于 ${new Date(draftSavedAt).toLocaleTimeString('zh-CN')}`
-                          : ''
-                      }`
-                    : draftSavedAt
-                      ? `SQLite 本地草稿自动保存于 ${new Date(draftSavedAt).toLocaleTimeString('zh-CN')}`
-                      : '输入自动防抖保存至本地 SQLite，断网或重启不丢字'}
-                </span>
-              </div>
-              <Button
-                variant="filled"
-                size="small"
-                icon={<Save size={14} />}
-                loading={submittingReport}
-                disabled={!auth.authenticated || !reportText.trim()}
-                onClick={() => void handleSubmitReport()}
-              >
-                提交周报
-              </Button>
-            </div>
-            <div className={styles.reportBody}>
-              <TextArea
-                rows={13}
-                placeholder="记录本周完成的代码提交、算法训练、文档沉淀与下周计划..."
-                value={reportText}
-                onValueChange={setReportText}
-              />
-            </div>
-          </section>
-        </div>
-      </div>
-
-      {/* 飞书式滑出右侧抽屉（点击右缘图标展开） */}
-      {drawer !== null && (
-        <aside className={styles.sideDrawer} aria-label="成长详情侧栏">
+  const pending = account ? '待同步' : '未登录';
+  const details = <>
           <div className={styles.drawerHead}>
             <div className={styles.drawerTitle}>
               {drawer === 'records' && (
                 <>
                   <Clock size={15} />
-                  <span>{recordFilterDate ? `${recordFilterDate} 打卡明细` : '全部打卡明细'}</span>
+                  <span>{recordWeek ? `${recordWeek} 当周打卡` : recordFilterDate ? `${recordFilterDate} 打卡明细` : '全部打卡明细'}</span>
                 </>
               )}
               {drawer === 'titles' && (
@@ -514,21 +270,21 @@ export function PunchGrowthPage(): JSX.Element {
               )}
             </div>
             <div className={styles.drawerHeadRight}>
-              {drawer === 'records' && recordFilterDate && (
-                <button
+              {drawer === 'records' && (recordFilterDate || recordWeek) && (
+                <Button variant="ghost" size="sm"
                   type="button"
                   className={styles.panelLink}
-                  onClick={() => setRecordFilterDate(null)}
+                  onClick={() => { setRecordFilterDate(null); setRecordWeek(null); }}
                 >
                   看全部
-                </button>
+                </Button>
               )}
               {drawer === 'titles' && myTitles?.equippedTitleId && (
                 <Button
-                  variant="glass"
-                  size="small"
-                  loading={equippingId === '__auto__'}
-                  disabled={equippingId !== null && equippingId !== '__auto__'}
+                  variant="secondary"
+                  size="sm"
+                  aria-busy={equippingId === '__auto__'}
+                  disabled={equippingId !== null}
                   onClick={async () => {
                     if (equippingId !== null) return;
                     setEquippingId('__auto__');
@@ -542,20 +298,20 @@ export function PunchGrowthPage(): JSX.Element {
                   恢复自动
                 </Button>
               )}
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 className={styles.drawerCloseBtn}
                 aria-label="收起侧栏"
                 onClick={() => setDrawer(null)}
               >
                 <X size={15} />
-              </button>
+              </Button>
             </div>
           </div>
 
           <div className={styles.drawerBody}>
             {drawer === 'records' && (
-              drawerRecords.length === 0 ? (
+              detail.result.state !== 'ready' ? <Status {...detail} /> : drawerRecords.length === 0 ? (
                 <Empty
                   title="暂无打卡记录"
                   description={recordFilterDate ? '该日期下暂无签退记录' : '完成一次签退后将在此展示'}
@@ -563,19 +319,21 @@ export function PunchGrowthPage(): JSX.Element {
               ) : (
                 <ul className={styles.recordList}>
                   {drawerRecords.map((item) => (
-                    <li key={item.id} className={styles.recordRow}>
+                    <li key={item.id}><Card variant="muted" padding="none" className={styles.recordRow}>
                       <div>
                         <div className={styles.recordDate}>
-                          {new Date(item.checkInTime).toLocaleDateString('zh-CN')}
+                          {punchDay(item.checkInTime)}
                         </div>
                         <div className={styles.recordTime}>
                           {new Date(item.checkInTime).toLocaleTimeString('zh-CN', {
+                            timeZone: 'Asia/Shanghai',
                             hour: '2-digit',
                             minute: '2-digit',
                           })}
                           {' — '}
                           {item.checkOutTime
                             ? new Date(item.checkOutTime).toLocaleTimeString('zh-CN', {
+                                timeZone: 'Asia/Shanghai',
                                 hour: '2-digit',
                                 minute: '2-digit',
                               })
@@ -585,16 +343,16 @@ export function PunchGrowthPage(): JSX.Element {
                       <span className={styles.durationPill}>
                         {formatReadableDuration(item.durationSeconds)}
                       </span>
-                    </li>
+                    </Card></li>
                   ))}
                 </ul>
               )
             )}
 
             {drawer === 'titles' && (
-              !myTitles || myTitles.catalog.length === 0 ? (
+              !account || !myTitles || myTitles.catalog.length === 0 ? (
                 <Empty
-                  title={auth.authenticated ? '正在同步工作室称号图鉴…' : '登录后查看称号图鉴'}
+                  title={!account ? '登录后查看称号图鉴' : !myTitles ? '称号图鉴待同步' : '暂无称号'}
                   description="同步完成后即可浏览工作室全部称号说明与达成条件"
                 />
               ) : (
@@ -609,8 +367,8 @@ export function PunchGrowthPage(): JSX.Element {
                   </div>
 
                   {/* 成就升阶规则说明卡（标准 5 进制：逢 5 进 1，星 → 月亮 → 太阳 → 皇冠） */}
-                  <section className={styles.tierRulesCard} aria-label="称号成就升阶规则">
-                    <button
+                  <Card className={styles.tierRulesCard} aria-label="称号成就升阶规则">
+                    <Button variant="ghost" size="sm"
                       type="button"
                       className={styles.tierRulesHead}
                       onClick={() => setTierRulesOpen((v) => !v)}
@@ -623,7 +381,7 @@ export function PunchGrowthPage(): JSX.Element {
                       <span className={styles.tierRulesToggle}>
                         {tierRulesOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                       </span>
-                    </button>
+                    </Button>
                     <div className={styles.tierLadderRow}>
                       <span className={styles.tierLadderChip}>第 1 次 · 解锁</span>
                       <span className={styles.tierLadderArrow}>→</span>
@@ -667,7 +425,7 @@ export function PunchGrowthPage(): JSX.Element {
                         </li>
                       </ul>
                     )}
-                  </section>
+                  </Card>
 
                   {myTitles.catalog.map((item) => {
                     const isBusy = equippingId === item.id;
@@ -680,7 +438,7 @@ export function PunchGrowthPage(): JSX.Element {
                         ? Math.max(0, tier.nextMajorTierCount - unlockCount)
                         : null;
                     return (
-                      <div
+                      <Card
                         key={item.id}
                         className={`${styles.titleCard} ${
                           item.unlocked
@@ -733,10 +491,10 @@ export function PunchGrowthPage(): JSX.Element {
                           <div className={styles.titleCardActions}>
                             {isTitleEligible && item.unlocked && item.hideable && (
                               <Button
-                                variant="glass"
-                                size="small"
-                                loading={equippingId === `vis:${item.id}`}
-                                disabled={equippingId !== null && equippingId !== `vis:${item.id}`}
+                                variant="secondary"
+                                size="sm"
+                                aria-busy={equippingId === `vis:${item.id}`}
+                                disabled={equippingId !== null}
                                 onClick={async () => {
                                   if (equippingId !== null) return;
                                   setEquippingId(`vis:${item.id}`);
@@ -764,10 +522,10 @@ export function PunchGrowthPage(): JSX.Element {
                               </Tag>
                             ) : item.unlocked ? (
                               <Button
-                                variant="filled"
-                                size="small"
-                                loading={isBusy}
-                                disabled={equippingId !== null && !isBusy}
+                                variant="primary"
+                                size="sm"
+                                aria-busy={isBusy}
+                                disabled={equippingId !== null}
                                 onClick={async () => {
                                   if (equippingId !== null) return;
                                   setEquippingId(item.id);
@@ -785,7 +543,7 @@ export function PunchGrowthPage(): JSX.Element {
                             )}
                           </div>
                         </div>
-                      </div>
+                      </Card>
                     );
                   })}
                 </div>
@@ -793,58 +551,198 @@ export function PunchGrowthPage(): JSX.Element {
             )}
 
             {drawer === 'history' && (
-              historyLoading && weeklyHistory.length === 0 ? (
-                <Empty title="正在拉取历史周考核…" />
-              ) : weeklyHistory.length === 0 ? (
-                <Empty title="暂无历史周考核记录" description="产生有效打卡记录后将按周汇总展示" />
-              ) : (
-                <ul className={styles.historyList}>
-                  {weeklyHistory.map((row) => {
-                    const pct =
-                      row.weeklyGoalSeconds > 0
-                        ? Math.min(100, Math.round((row.totalDurationSeconds / row.weeklyGoalSeconds) * 100))
-                        : 100;
-                    return (
-                      <li key={row.weekKey} className={styles.historyRow}>
-                        <div className={styles.historyTop}>
-                          <span className={styles.historyWeek}>{row.weekKey}</span>
-                          <span
-                            className={`${styles.statusPill} ${
-                              row.assessmentComplete ? styles.statusPillDone : styles.statusPillPending
-                            }`}
-                          >
-                            {row.assessmentComplete ? (
-                              <>
-                                <CheckCircle2 size={11} /> 达标
-                              </>
-                            ) : (
-                              `${pct}%`
-                            )}
-                          </span>
-                        </div>
-                        <div className={styles.historyMeta}>
-                          <strong>{formatReadableDuration(row.totalDurationSeconds)}</strong>
-                          <span>
-                            目标 {formatReadableDuration(row.weeklyGoalSeconds)} · {row.sessionsCount} 次打卡
-                          </span>
-                        </div>
-                        <div className={styles.progressTrack} aria-hidden="true">
-                          <div
-                            className={`${styles.progressFill} ${
-                              row.assessmentComplete ? styles.progressFillDone : ''
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )
+              history.result.state !== 'ready' || !history.result.rows.length ? <Status {...history} /> :
+              <Table compact aria-label="各周考核原始汇总"><TableHeader><TableRow><TableHead>考核周</TableHead><TableHead>实际 / 目标</TableHead><TableHead>结果</TableHead></TableRow></TableHeader>
+                <TableBody>{history.result.rows.map(row => <TableRow key={row.weekKey}>
+                  <TableCell><Button size="sm" variant="ghost" onClick={() => openWeek(row.weekKey)}>{row.weekKey}</Button></TableCell>
+                  <TableCell>{formatReadableDuration(row.totalDurationSeconds)} / {formatReadableDuration(row.weeklyGoalSeconds)}</TableCell>
+                  <TableCell><Tag tone={row.assessmentComplete ? 'success' : 'neutral'}>{row.assessmentComplete ? '达标' : '未达标'}</Tag></TableCell>
+                </TableRow>)}</TableBody></Table>
             )}
           </div>
-        </aside>
-      )}
+  </>;
+
+  return (
+    <div ref={shell} className={styles.shell}>
+      {/* 主区：高密度一页总览 */}
+      <div className={styles.workspace}>
+        <header className={styles.header}>
+          <div>
+            <div className={styles.titleRow}>
+              <h1 className={styles.heading}>成长与记录</h1>
+              <span className={styles.weekPill}>{weeklyStats?.week ?? currentWeek}</span>
+            </div>
+            <p className={styles.subheading}>
+              本周考核进度、打卡热力图与防丢周报一页总览 · 点击右上角或卡片可滑出右侧明细、称号图鉴与历史考核
+            </p>
+          </div>
+          <div className={styles.headerQuickActions}>
+            <Button variant="ghost" size="sm"
+              type="button"
+              className={`${styles.quickChip} ${drawer === 'records' ? styles.quickChipActive : ''}`}
+              onClick={() => toggleDrawer('records')}
+            >
+              <Clock size={13} />
+              <span>打卡明细</span>
+            </Button>
+            <Button variant="ghost" size="sm"
+              type="button"
+              className={`${styles.quickChip} ${drawer === 'titles' ? styles.quickChipActive : ''}`}
+              onClick={() => toggleDrawer('titles')}
+            >
+              <Award size={13} />
+              <span>称号图鉴</span>
+            </Button>
+            <Button variant="ghost" size="sm"
+              type="button"
+              className={`${styles.quickChip} ${drawer === 'history' ? styles.quickChipActive : ''}`}
+              onClick={() => toggleDrawer('history')}
+            >
+              <TrendingUp size={13} />
+              <span>历史考核</span>
+            </Button>
+          </div>
+        </header>
+
+        {/* 顶部 4 卡紧凑指标条 */}
+        <section className={styles.kpiStrip} aria-label="核心成长指标">
+          <Card className={styles.kpiCard}>
+            <Statistic label="本周累计专注" value={account && weeklyStats ? formatReadableDuration(weekTotalSeconds) : pending} />
+            {account && weeklyStats && progressPct !== null && <Progress value={progressPct} aria-label={`考核进度 ${progressPct}%`}><ProgressTrack><ProgressIndicator /></ProgressTrack></Progress>}
+          </Card>
+          <Card className={styles.kpiCard}>
+            <Statistic label="考核状态" value={account && weeklyStats ? weeklyStats.qualified ? '已达标' : '未达标' : pending}
+              description={account && weeklyStats ? (weekTargetSeconds > 0 ? `周目标 ${formatReadableDuration(weekTargetSeconds)} · 还差 ${formatReadableDuration(remainingSeconds)}` : '本周未设置时长目标') : undefined} />
+          </Card>
+          <Card className={styles.kpiCard}><Statistic label="可用乐币" value={account && points ? points.totalPoints : pending}
+            suffix={account && points ? '枚' : undefined} description={account && points ? `持有卡牌 ${points.cardsCount} 张` : undefined} /></Card>
+          <Card className={styles.kpiCard}>
+            <Statistic size="sm" label="对外亮牌称号" value={account && myTitles ? myTitles.displayTitles.length : pending}
+              description={account && myTitles && <TitleBadgeList titles={myTitles.displayTitles} size="xs" maxVisible={2} />} />
+            <Button size="sm" variant="ghost" onClick={() => toggleDrawer('titles')}>查看称号图鉴</Button>
+          </Card>
+        </section>
+
+        {/* 主区双栏：左打卡热力图 + 右周报工作台 */}
+        <div className={styles.bentoGrid}>
+          <Card className={`${styles.panel} ${styles.calendarPanel}`}>
+            <div className={styles.panelHead}>
+              <span className={styles.panelTitle}>月度打卡热力图</span>
+              <Button variant="ghost" size="sm"
+                type="button"
+                className={styles.panelLink}
+                onClick={() => {
+                  setRecordFilterDate(null);
+                  setRecordWeek(null);
+                  setDrawer('records');
+                }}
+              >
+                全部明细 →
+              </Button>
+            </div>
+            {account && <GrowthCalendar month={month} minutes={detail.result.state === 'ready' ? calendarDays : undefined} today={todayIso()}
+              selected={selectedDate} onSelect={handleCalendarSelect} onMonth={setMonth} />}
+            {detail.result.state !== 'ready' && <Status {...detail} />}
+            {detail.result.state === 'ready' && <div className={styles.dayPreview}>
+              <div className={styles.dayPreviewHead}>
+                <span className={styles.dayPreviewTitle}>{selectedDate} 打卡摘要</span>
+                {selectedDayRecords.length > 0 && (
+                  <Button variant="ghost" size="sm"
+                    type="button"
+                    className={styles.panelLink}
+                    onClick={() => {
+                      setRecordWeek(null);
+                      setRecordFilterDate(selectedDate);
+                      setDrawer('records');
+                    }}
+                  >
+                    侧栏展开 ({selectedDayRecords.length})
+                  </Button>
+                )}
+              </div>
+              {selectedDayRecords.length === 0 ? (
+                <div className={styles.dayPreviewEmpty}>当天暂无打卡记录，点击有色日期可快速查看</div>
+              ) : (
+                <div className={styles.dayPreviewList}>
+                  {selectedDayRecords.slice(0, 3).map((rec) => (
+                    <div key={rec.id} className={styles.dayPreviewRow}>
+                      <span className={styles.dayPreviewTime}>
+                        {new Date(rec.checkInTime).toLocaleTimeString('zh-CN', {
+                          timeZone: 'Asia/Shanghai',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                        {' — '}
+                        {rec.checkOutTime
+                          ? new Date(rec.checkOutTime).toLocaleTimeString('zh-CN', {
+                              timeZone: 'Asia/Shanghai',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : '进行中'}
+                      </span>
+                      <span className={styles.dayPreviewDur}>
+                        {formatReadableDuration(rec.durationSeconds)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>}
+          </Card>
+
+          <Card className={`${styles.panel} ${styles.reportPanel}`}>
+            <div className={styles.panelHead}>
+              <div className={styles.panelTitleWrap}>
+                <span className={styles.panelTitle}>
+                  <FileText size={14} /> 本周周报工作台（{currentWeek}）
+                </span>
+                <span className={styles.draftHint}>
+                  {submittedAt
+                    ? `已提交于 ${new Date(submittedAt).toLocaleString('zh-CN')}${
+                        draftSavedAt
+                          ? ` · 本地草稿保存于 ${new Date(draftSavedAt).toLocaleTimeString('zh-CN')}`
+                          : ''
+                      }`
+                    : draftSavedAt
+                      ? `SQLite 本地草稿自动保存于 ${new Date(draftSavedAt).toLocaleTimeString('zh-CN')}`
+                      : '输入自动防抖保存至本地 SQLite，断网或重启不丢字'}
+                </span>
+              </div>
+              <Button
+                variant="primary"
+                size="sm"
+                icon={<Save size={14} />}
+                aria-busy={submittingReport}
+                disabled={submittingReport || !auth.authenticated || !reportText.trim()}
+                onClick={() => void handleSubmitReport()}
+              >
+                提交周报
+              </Button>
+            </div>
+            <div className={styles.reportBody}>
+              <Field><FieldLabel>周报正文</FieldLabel>
+              <Textarea
+                rows={13}
+                placeholder="记录本周完成的代码提交、算法训练、文档沉淀与下周计划..."
+                value={reportText}
+                onValueChange={updateReport}
+              /></Field>
+              {draftError && <Callout tone="warning">未能确认本地草稿已保存，请先复制正文备份。</Callout>}
+            </div>
+          </Card>
+        </div>
+        <Card className={styles.panel} title="历史 12 周考核趋势">
+          {history.result.state === 'ready' && chartRows.length ? <LineChart data={chartRows} xKey="week" renderer="svg" yAxisSide="right" unit="小时" yAxisLabel="时长（小时）"
+            ariaLabel="各周实际与目标时长（小时）" showSymbols showDataTableToggle enableDashChannel
+            series={[{ key: 'actual', label: '实际时长' }, { key: 'goal', label: '目标时长', dash: '5 4' }]}
+            valueFormatter={value => `${Number(value.toFixed(2))} 小时`} onSelectDatum={row => openWeek(String(row.week))} /> : <Status {...history} />}
+        </Card>
+      </div>
+
+      {narrow ? <Drawer side="right" open={drawer !== null} onOpenChange={open => { if (!open) setDrawer(null); }}>
+        <DrawerBackdrop /><DrawerContent className={styles.narrowDrawer}><DrawerTitle className={styles.srOnly}>成长详情</DrawerTitle>{details}</DrawerContent>
+      </Drawer> : drawer && <aside className={styles.sideDrawer} aria-label="成长详情侧栏">{details}</aside>}
     </div>
   );
 }

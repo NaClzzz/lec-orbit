@@ -47,17 +47,13 @@ test('成员打卡记录使用紧凑表格和分页，时间与操作保持单�
     new URL('../src/pages/captain-admin/AttendanceAdminPanel.tsx', import.meta.url),
     'utf8',
   );
-  const liquidGlassImports = source.match(/import\s+\{([^}]+)\}\s+from '@lec-space\/liquidglass'/)?.[1] ?? '';
-  for (const component of ['Table', 'Pagination', 'Flex']) {
-    expect(liquidGlassImports.split(',').map((name) => name.trim())).toContain(component);
-  }
-
+  expect(source).toContain("from '@lec-space/ui/table'");
+  expect(source).toContain("from '@lec-space/ui/pagination'");
   const records = source.slice(source.indexOf('function MemberRecords('));
-  expect(records).toContain('data-lg-density="compact"');
-  expect(records).toContain('<Table<AdminAttendanceRecord>');
+  expect(records).toContain('<Table compact');
   expect(records).toContain('<Pagination');
-  expect(records).toMatch(/<Flex\b[^>]*wrap="nowrap"[^>]*className=\{styles\.recordActions\}/);
-  expect(records).toMatch(/<Flex\b[^>]*wrap="nowrap"[^>]*className=\{styles\.recordStatusGroup\}/);
+  expect(records).toContain('styles.recordActions');
+  expect(records).toContain('styles.recordStatusGroup');
   expect(records).toContain('formatAdminTimeRange(record.checkInAt, record.checkOutAt)');
   expect(records).not.toMatch(/<br\s*\/?>/);
 });

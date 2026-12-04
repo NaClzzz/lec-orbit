@@ -1,12 +1,17 @@
+import { Spinner } from '@lec-space/ui/progress';
+import { Skeleton } from '@lec-space/ui/skeleton';
+import { Callout } from '@lec-space/ui/callout';
+import { Input } from '@lec-space/ui/input';
+import { Empty } from '@lec-space/ui/empty';
+import { OrbitAlertDialog } from '@/components/ui';
+import { Button } from '@lec-space/ui/plain-button';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Button, Dialog, Empty, Input, Message } from '@lec-space/liquidglass';
+
 import { getCurrentIsoWeek, getCurrentPunchIsoWeek, isoWeekToMondayKey } from '@shared/punch';
 import { notifyToast } from '@/services/orbitToast';
 import { PunchApiError } from '@/services/punchApi';
 import { OrbitHttpError } from '@/services/dutySync';
-import { useOrbitOverlay } from '@/components/OrbitDialog';
 
-export { useOrbitOverlay };
 export { formatAdminAdjustment } from '@shared/punch';
 import styles from '@/components/AdminSurface.module.css';
 
@@ -70,17 +75,18 @@ export function useAdminAction() {
   return { busy, run };
 }
 
+/** 根据当前请求展示加载、错误重试或已加载的内容。 */
 export function AdminQueryState({ loading, error, reload, children }: {
   loading: boolean;
   error?: string;
   reload: () => void;
   children: ReactNode;
 }) {
-  if (loading) return <p role="status" className={styles.adminHint}>正在加载…</p>;
+  if (loading) return <div className={styles.adminStack}><Spinner label="正在加载" /><Skeleton /></div>;
   if (error) {
     return <div className={styles.adminStack}>
-      <Message tone="error">{error}</Message>
-      <div><Button size="small" onClick={reload}>重试</Button></div>
+      <Callout tone="danger">{error}</Callout>
+      <div><Button size="sm" onClick={reload}>重试</Button></div>
     </div>;
   }
   return <>{children}</>;
@@ -90,6 +96,7 @@ export function AdminEmpty({ title }: { title: string }) {
   return <Empty title={title} />;
 }
 
+/** 提交期间禁止重复操作，成功后由调用方关闭。 */
 export function AdminConfirm({ title, description, confirmLabel, destructive = true, busy, onClose, onConfirm }: {
   title: string;
   description: string;
@@ -99,15 +106,10 @@ export function AdminConfirm({ title, description, confirmLabel, destructive = t
   onClose: () => void;
   onConfirm: () => void;
 }) {
-  useOrbitOverlay();
   return (
-    <Dialog open title={title} description={description} dismissible={!busy}
-      onOpenChange={(open) => { if (!open) onClose(); }}
-      footer={<>
-        <Button disabled={busy} onClick={onClose}>取消</Button>
-        <Button destructive={destructive} variant="filled" loading={busy} disabled={busy} onClick={onConfirm}>{confirmLabel}</Button>
-      </>}
-    />
+    <OrbitAlertDialog open title={title} description={description} confirmLabel={confirmLabel}
+      confirmVariant={destructive ? 'destructive' : 'primary'} busy={busy}
+      onOpenChange={(open) => { if (!open && !busy) onClose(); }} onConfirm={onConfirm} />
   );
 }
 
@@ -123,12 +125,12 @@ export function AdminWeekPicker({ week, onChange, label = '周次' }: {
   };
   return (
     <div className={styles.adminToolbar} role="group" aria-label={label}>
-      <Button size="small" onClick={() => shift(-7)}>上一周</Button>
+      <Button size="sm" onClick={() => shift(-7)}>上一周</Button>
       <Input type="week" aria-label={label} value={week} onValueChange={(value) => {
         if (isoWeekToMondayKey(value)) onChange(value);
       }} />
-      <Button size="small" onClick={() => onChange(getCurrentPunchIsoWeek())}>本周</Button>
-      <Button size="small" onClick={() => shift(7)}>下一周</Button>
+      <Button size="sm" onClick={() => onChange(getCurrentPunchIsoWeek())}>本周</Button>
+      <Button size="sm" onClick={() => shift(7)}>下一周</Button>
     </div>
   );
 }

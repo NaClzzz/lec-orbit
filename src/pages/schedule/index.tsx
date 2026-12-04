@@ -1,7 +1,12 @@
+import { Card } from '@lec-space/ui/plain-card';
+import { useScheduleConfirmation } from './useScheduleConfirmation';
+import { DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@lec-space/ui/plain-dropdown-menu';
+import { PopoverContent, PopoverTrigger } from '@lec-space/ui/plain-popover';
+import { OrbitDropdownMenu, OrbitPopover } from '@/components/ui';
 /**
  * Orbit 统一「日程课表」工作台（左主画布 + 右侧上下双栏联动布局）：
  * - 左/中主画布：
- *   - 默认「周」视图基于 `@lec-space/liquidglass` 官方 `<ScheduleCalendar showSidebar={false} />`，
+ *   - 默认「周」视图使用 Orbit 组合式排程器，
  *     将西南石油大学课程、个人/工作室日程、待办任务与节假日融于同一 7 天时间轴画布（同时支持月/日视图）；
  *   - 「节次」模式保留 WakeUp 1–12 节离散作息周视图与本周日程提示条，并依然与右侧联动面板无缝共存；
  * - 右侧可折叠联动双栏（ScheduleRightRail）：
@@ -9,21 +14,13 @@
  *   - 右下：三合一联动面板（当日议程 / 全部待办 / 搜索与图层筛选），支持直接勾选与回车速记待办。
  */
 import { useEffect, useMemo, useState, type JSX } from 'react';
-import {
-  Button,
-  CloseButton,
-  Dialog,
-  Empty,
-  Menu,
-  ScheduleCalendar,
-  SegmentedControl,
-  Slider,
-  Tag,
-  type MenuEntry,
-  type ScheduleCalendarView,
-  type ScheduleEvent,
-  type ScheduleSlotSelection,
-} from '@lec-space/liquidglass';
+import { Button, CloseButton } from '@lec-space/ui/plain-button';
+import { OrbitModalDialog } from '@/components/ui';
+import { Empty } from '@lec-space/ui/empty';
+import { OrbitScheduleCalendar, type ScheduleCalendarView, type ScheduleEvent, type ScheduleSlotSelection } from './OrbitScheduleCalendar';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Slider } from '@lec-space/ui/plain-slider';
+import { Tag } from '@lec-space/ui/tag';
 import { layoutOverlappingIntervals } from '@shared/overlapLayout';
 import {
   Bell,
@@ -101,13 +98,12 @@ interface RenderMeetingCard {
 }
 
 export function SchedulePage(): JSX.Element {
+  const { confirm, dialog } = useScheduleConfirmation();
   const auth = useOrbitStore((s) => s.auth);
   const config = useOrbitStore((s) => s.config);
   const studioMembers = useOrbitStore((s) => s.studioMembers);
   const refreshStudioMembers = useOrbitStore((s) => s.refreshStudioMembers);
   const updateConfig = useOrbitStore((s) => s.updateConfig);
-  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
-  const popOverlay = useOrbitStore((s) => s.popOverlay);
 
   // ── 课表 Store ──
   const scheduleLoaded = useScheduleStore((s) => s.loaded);
@@ -175,7 +171,7 @@ export function SchedulePage(): JSX.Element {
   const deleteSubscription = useCalendarStore((s) => s.deleteSubscription);
   const importIcsFile = useCalendarStore((s) => s.importIcsFile);
 
-  // 记住组件库 ScheduleCalendar 的子视图（week / month / day），默认周视图以便课表与日程直接同框
+  // 记住排程器的子视图（week / month / day），默认周视图以便课表与日程直接同框
   const [calSubView, setCalSubView] = useState<ScheduleCalendarView>(() =>
     viewMode === 'month' || viewMode === 'day' ? viewMode : 'week',
   );
@@ -321,34 +317,6 @@ export function SchedulePage(): JSX.Element {
     localEvents,
     categories,
   ]);
-
-  const anyModalOpen =
-    quickPanelOpen ||
-    importDialogOpen ||
-    courseEditorOpen ||
-    courseListOpen ||
-    timetableDialogOpen ||
-    settingsDialogOpen ||
-    scheduleListOpen ||
-    shareDialogOpen ||
-    itemDialogOpen ||
-    categoryDialogOpen ||
-    Boolean(importSuccessNotice?.open);
-
-  useEffect(() => {
-    if (!anyModalOpen) return;
-    pushOverlay();
-    return () => popOverlay();
-  }, [anyModalOpen, pushOverlay, popOverlay]);
-
-  useEffect(() => {
-    if (!quickPanelOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setQuickPanelOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [quickPanelOpen]);
 
   const [nowMinutes, setNowMinutes] = useState<number>(() => {
     const d = new Date();
@@ -685,6 +653,7 @@ export function SchedulePage(): JSX.Element {
     startTime?: string,
     endTime?: string,
     defaultCalendarId?: string,
+    defaultAllDay = false,
   ) => {
     setItemDraft({
       kind,
@@ -692,6 +661,7 @@ export function SchedulePage(): JSX.Element {
       defaultStartTime: startTime,
       defaultEndTime: endTime,
       defaultCalendarId,
+      defaultAllDay,
     });
     setItemDialogOpen(true);
   };
@@ -778,7 +748,7 @@ export function SchedulePage(): JSX.Element {
     handleSelectDateSynced(slot.date);
     const startTime = slot.time;
     const endTime = startTime ? addMinutesToTime(startTime, 60) : undefined;
-    openCreateItem('event', slot.date, startTime, endTime);
+    openCreateItem('event', slot.date, startTime, endTime, undefined, slot.allDay);
   };
 
   const handleQuickAddTask = async (title: string, dueDate: string | null) => {
@@ -817,7 +787,7 @@ export function SchedulePage(): JSX.Element {
   };
 
   // 统一收拢顶栏「+ 新建」下拉菜单（减少按钮拥挤感，一键创建日程/任务/课程/导入西柚课表）
-  const createMenuItems = useMemo<MenuEntry[]>(
+  const createMenuItems = useMemo(
     () => [
       {
         label: '新建日程',
@@ -834,7 +804,6 @@ export function SchedulePage(): JSX.Element {
         icon: <BookOpen size={14} />,
         onSelect: () => openNewCourse(),
       },
-      'separator',
       {
         label: '导入西柚课表',
         icon: <Download size={14} />,
@@ -850,7 +819,7 @@ export function SchedulePage(): JSX.Element {
     [selectedDate, activeDetail],
   );
 
-  // 自定义 ScheduleCalendar 玻璃详情浮层：按 课程 / 日程 / 任务 提供原生操作
+  // 日程详情浮层：按 课程 / 日程 / 任务 提供原生操作
   const renderEventPopover = (
     ev: ScheduleEvent,
     { close }: { close: () => void },
@@ -864,7 +833,7 @@ export function SchedulePage(): JSX.Element {
           <div className={styles.popoverCardHead}>
             <span className={styles.colorDot} style={{ backgroundColor: color }} />
             <strong className={styles.popoverCardTitle}>{ev.title}</strong>
-            <CloseButton size="small" variant="subtle" onClick={close} />
+            <CloseButton size="sm" variant="ghost" onClick={close} />
           </div>
           <div className={styles.popoverCardMeta}>
             <div>
@@ -908,8 +877,8 @@ export function SchedulePage(): JSX.Element {
                 return (
                   <Button
                     key={opt.value}
-                    variant={curStatus === opt.value ? 'filled' : 'glass'}
-                    size="small"
+                    variant={curStatus === opt.value ? 'primary' : 'default'}
+                    size="sm"
                     onClick={async () => {
                       try {
                         await rsvpStudioEvent(real.id, opt.value);
@@ -934,8 +903,8 @@ export function SchedulePage(): JSX.Element {
               {editable ? (
                 <>
                   <Button
-                    variant="glass"
-                    size="small"
+                    variant="default"
+                    size="sm"
                     icon={<Pencil size={12} />}
                     onClick={() => {
                       close();
@@ -945,21 +914,12 @@ export function SchedulePage(): JSX.Element {
                     编辑日程
                   </Button>
                   <Button
-                    variant="glass"
-                    size="small"
-                    destructive
+                    size="sm"
+                    variant="destructive"
                     icon={<Trash2 size={12} />}
-                    onClick={async () => {
+                    onClick={() => {
                       close();
-                      try {
-                        await deleteEvent(real.id);
-                      } catch (err) {
-                        notifyToast({
-                          tone: 'error',
-                          title: '删除日程失败',
-                          description: err instanceof Error ? err.message : '请稍后重试',
-                        });
-                      }
+                      confirm('删除日程', `将永久删除「${real.title}」。`, () => deleteEvent(real.id));
                     }}
                   >
                     删除
@@ -981,7 +941,7 @@ export function SchedulePage(): JSX.Element {
           <div className={styles.popoverCardHead}>
             <span className={styles.colorDot} style={{ backgroundColor: '#10B981' }} />
             <strong className={styles.popoverCardTitle}>{real?.title ?? ev.title}</strong>
-            <CloseButton size="small" variant="subtle" onClick={close} />
+            <CloseButton size="sm" variant="ghost" onClick={close} />
           </div>
           <div className={styles.popoverCardMeta}>
             <div>
@@ -992,8 +952,8 @@ export function SchedulePage(): JSX.Element {
           {real && (
             <div className={styles.popoverCardActions}>
               <Button
-                variant="filled"
-                size="small"
+                variant="primary"
+                size="sm"
                 icon={<Check size={12} />}
                 onClick={() => {
                   void toggleTask(real.id, !real.completed);
@@ -1003,8 +963,8 @@ export function SchedulePage(): JSX.Element {
                 {real.completed ? '标记未完成' : '标记完成'}
               </Button>
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 icon={<Pencil size={12} />}
                 onClick={() => {
                   close();
@@ -1014,13 +974,12 @@ export function SchedulePage(): JSX.Element {
                 编辑
               </Button>
               <Button
-                variant="glass"
-                size="small"
-                destructive
+                size="sm"
+                variant="destructive"
                 icon={<Trash2 size={12} />}
                 onClick={() => {
                   close();
-                  void deleteTask(real.id);
+                  confirm('删除待办', `将永久删除「${real.title}」。`, () => deleteTask(real.id));
                 }}
               >
                 删除
@@ -1039,7 +998,7 @@ export function SchedulePage(): JSX.Element {
           <div className={styles.popoverCardHead}>
             <span className={styles.colorDot} style={{ backgroundColor: ev.color ?? '#6366F1' }} />
             <strong className={styles.popoverCardTitle}>{ev.title}</strong>
-            <CloseButton size="small" variant="subtle" onClick={close} />
+            <CloseButton size="sm" variant="ghost" onClick={close} />
           </div>
           <div className={styles.popoverCardMeta}>
             {ev.description && <div>{ev.description}</div>}
@@ -1049,8 +1008,8 @@ export function SchedulePage(): JSX.Element {
           {course && (
             <div className={styles.popoverCardActions}>
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 icon={<Pencil size={12} />}
                 onClick={() => {
                   close();
@@ -1060,8 +1019,8 @@ export function SchedulePage(): JSX.Element {
                 编辑课程
               </Button>
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 onClick={() => {
                   close();
                   setViewMode('schedule');
@@ -1083,7 +1042,7 @@ export function SchedulePage(): JSX.Element {
           <div className={styles.popoverCardHead}>
             <span className={styles.colorDot} style={{ backgroundColor: ev.color ?? '#F59E0B' }} />
             <strong className={styles.popoverCardTitle}>{ev.title}</strong>
-            <CloseButton size="small" variant="subtle" onClick={close} />
+            <CloseButton size="sm" variant="ghost" onClick={close} />
           </div>
           <div className={styles.popoverCardMeta}>
             <div>
@@ -1098,8 +1057,8 @@ export function SchedulePage(): JSX.Element {
           {sub && (
             <div className={styles.popoverCardActions}>
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 onClick={() => {
                   close();
                   void handleRefreshSubscriptionQuick(sub.id);
@@ -1108,8 +1067,8 @@ export function SchedulePage(): JSX.Element {
                 刷新同步
               </Button>
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 onClick={() => {
                   close();
                   openCategoryDialog({ editingSubscription: sub });
@@ -1128,7 +1087,7 @@ export function SchedulePage(): JSX.Element {
         <div className={styles.popoverCardHead}>
           <span className={styles.colorDot} style={{ backgroundColor: '#F59E0B' }} />
           <strong className={styles.popoverCardTitle}>{ev.title}</strong>
-          <CloseButton size="small" variant="subtle" onClick={close} />
+          <CloseButton size="sm" variant="ghost" onClick={close} />
         </div>
         <div className={styles.popoverCardMeta}>
           <div>{ev.start} · 当日自动跳过课表提醒</div>
@@ -1244,8 +1203,8 @@ export function SchedulePage(): JSX.Element {
 
   const rightRailToggleBtn = (
     <Button
-      variant="glass"
-      size="small"
+      variant="default"
+      size="sm"
       icon={rightRailOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
       aria-label={rightRailOpen ? '收起右侧联动栏' : '展开右侧联动栏'}
       title={rightRailOpen ? '收起右侧月历与议程' : '展开右侧月历与议程'}
@@ -1259,6 +1218,7 @@ export function SchedulePage(): JSX.Element {
 
   return (
     <div className={styles.page}>
+      {dialog}
       <div className={styles.workspaceSplit}>
         {/* 左侧主画布：展开时预留右侧 300px 空间（单次重排，避免逐帧 width 动画触发全屏折射重绘导致掉帧） */}
         <main
@@ -1266,14 +1226,14 @@ export function SchedulePage(): JSX.Element {
             rightRailOpen ? styles.mainCanvasWithRail : ''
           }`}
         >
-          <div className={styles.mainBoardCard}>
+          <Card padding="none" className={styles.mainBoardCard}>
             <header className={styles.unifiedToolbar}>
               <div className={styles.unifiedToolbarLeft}>
-                <Button variant="glass" size="small" onClick={handleJumpTodaySynced}>
+                <Button variant="default" size="sm" onClick={handleJumpTodaySynced}>
                   今天
                 </Button>
                 <div className={styles.unifiedNavArrows}>
-                  <button
+                  <Button variant="ghost" size="sm"
                     type="button"
                     className={styles.unifiedNavBtn}
                     disabled={!canStepPrev}
@@ -1281,8 +1241,8 @@ export function SchedulePage(): JSX.Element {
                     onClick={() => handleStepPeriod(-1)}
                   >
                     <ChevronLeft size={16} />
-                  </button>
-                  <button
+                  </Button>
+                  <Button variant="ghost" size="sm"
                     type="button"
                     className={styles.unifiedNavBtn}
                     disabled={!canStepNext}
@@ -1290,11 +1250,11 @@ export function SchedulePage(): JSX.Element {
                     onClick={() => handleStepPeriod(1)}
                   >
                     <ChevronRight size={16} />
-                  </button>
+                  </Button>
                 </div>
                 <h2 className={styles.unifiedHeading}>{toolbarHeading}</h2>
                 {activeTeachWeekBadge != null && (
-                  <Tag tone={workspaceMode === 'schedule' && !isViewingActualWeek ? 'warning' : 'info'}>
+                  <Tag tone={workspaceMode === 'schedule' && !isViewingActualWeek ? 'warning' : 'brand'}>
                     第 {activeTeachWeekBadge} 周
                   </Tag>
                 )}
@@ -1314,49 +1274,37 @@ export function SchedulePage(): JSX.Element {
                       setViewMode(next);
                     }
                   }}
-                  items={[
+                  options={[
                     { value: 'day', label: '日' },
                     { value: 'week', label: '周' },
                     { value: 'month', label: '月' },
                     { value: 'schedule', label: '节次' },
                   ]}
                 />
-                <Menu
-                  aria-label="新建日程、待办或导入课表"
-                  label="新建"
-                  icon={<Plus size={14} />}
-                  chevron
-                  align="end"
-                  trigger={{ variant: 'filled', size: 'small' }}
-                  items={createMenuItems}
-                />
+                <OrbitDropdownMenu avoidNativeView>
+                  <DropdownMenuTrigger render={<Button variant="primary" size="sm" icon={<Plus size={14} />} />} aria-label="新建日程、待办或导入课表">新建</DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    {createMenuItems.map(item => <DropdownMenuItem key={item.label} onClick={item.onSelect}>{item.icon} {item.label}</DropdownMenuItem>)}
+                  </DropdownMenuContent>
+                </OrbitDropdownMenu>
                 {activeDetail && (
-                  <Menu
-                    aria-label="课表快捷设置"
-                    icon={<SlidersHorizontal size={14} />}
-                    align="end"
-                    open={quickPanelOpen}
-                    onOpenChange={setQuickPanelOpen}
-                    trigger={{
-                      variant: 'glass',
-                      size: 'small',
-                      title: '课表快捷设置',
-                    }}
-                    renderContent={({ close }) => (
+                  <OrbitPopover avoidNativeView open={quickPanelOpen} onOpenChange={setQuickPanelOpen}>
+                    <PopoverTrigger render={<Button size="sm" />} aria-label="课表快捷设置"><SlidersHorizontal size={14} /></PopoverTrigger>
+                    <PopoverContent align="end" aria-label="课表快捷设置">
                       <div className={styles.quickPanelInner}>
                         <div className={styles.panelSection}>
                           <div className={styles.panelSectionHead}>
                             <span className={styles.panelSectionTitle}>周数</span>
-                            <button
+                            <Button variant="ghost" size="sm"
                               type="button"
                               className={styles.panelLinkBtn}
                               onClick={() => {
-                                close();
+                                setQuickPanelOpen(false);
                                 setShareDialogOpen(true);
                               }}
                             >
                               分享当前课表 / 导出 .ics
-                            </button>
+                            </Button>
                           </div>
                           <div className={styles.sliderRow}>
                             <div className={styles.sliderWrap}>
@@ -1377,22 +1325,22 @@ export function SchedulePage(): JSX.Element {
                         <div className={styles.panelSection}>
                           <div className={styles.panelSectionHead}>
                             <span className={styles.panelSectionTitle}>切换课表</span>
-                            <button
+                            <Button variant="ghost" size="sm"
                               type="button"
                               className={styles.panelLinkBtn}
                               onClick={() => {
-                                close();
+                                setQuickPanelOpen(false);
                                 setScheduleListOpen(true);
                               }}
                             >
                               新建 / 管理课表
-                            </button>
+                            </Button>
                           </div>
                           <div className={styles.scheduleCardsRow}>
                             {schedules.map((item) => {
                               const active = item.id === activeDetail.schedule.id;
                               return (
-                                <button
+                                <Button variant="ghost" size="sm"
                                   key={item.id}
                                   type="button"
                                   className={`${styles.scheduleTile} ${active ? styles.scheduleTileActive : ''}`}
@@ -1402,47 +1350,47 @@ export function SchedulePage(): JSX.Element {
                                     {active ? <Check size={20} /> : <CalendarDays size={18} />}
                                   </span>
                                   <span className={styles.scheduleTileName}>{item.name}</span>
-                                </button>
+                                </Button>
                               );
                             })}
                           </div>
                         </div>
 
                         <div className={styles.toolGrid}>
-                          <button
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={styles.toolTile}
                             onClick={() => {
-                              close();
+                              setQuickPanelOpen(false);
                               setTimetableDialogOpen(true);
                             }}
                           >
                             <Clock3 size={17} />
                             <span>上课时间</span>
-                          </button>
-                          <button
+                          </Button>
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={styles.toolTile}
                             onClick={() => {
-                              close();
+                              setQuickPanelOpen(false);
                               setSettingsDialogOpen(true);
                             }}
                           >
                             <SlidersHorizontal size={17} />
                             <span>课表设置</span>
-                          </button>
-                          <button
+                          </Button>
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={styles.toolTile}
                             onClick={() => {
-                              close();
+                              setQuickPanelOpen(false);
                               setCourseListOpen(true);
                             }}
                           >
                             <FolderKanban size={17} />
                             <span>已添课程 ({activeDetail.courses.length})</span>
-                          </button>
-                          <button
+                          </Button>
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={`${styles.toolTile} ${
                               activeDetail.schedule.reminderEnabled ? styles.toolTileActive : ''
@@ -1455,16 +1403,16 @@ export function SchedulePage(): JSX.Element {
                               <BellOff size={17} />
                             )}
                             <span>上课提醒</span>
-                          </button>
-                          <button
+                          </Button>
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={`${styles.toolTile} ${isDarkTheme ? styles.toolTileActive : ''}`}
                             onClick={handleToggleTheme}
                           >
                             {isDarkTheme ? <Moon size={17} /> : <Sun size={17} />}
                             <span>{isDarkTheme ? '浅色模式' : '夜间模式'}</span>
-                          </button>
-                          <button
+                          </Button>
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={`${styles.toolTile} ${
                               activeDetail.schedule.compactMode ? styles.toolTileActive : ''
@@ -1473,11 +1421,11 @@ export function SchedulePage(): JSX.Element {
                           >
                             <EyeOff size={17} />
                             <span>简洁模式</span>
-                          </button>
+                          </Button>
                         </div>
                       </div>
-                    )}
-                  />
+                    </PopoverContent>
+                  </OrbitPopover>
                 )}
                 {rightRailToggleBtn}
               </div>
@@ -1486,8 +1434,9 @@ export function SchedulePage(): JSX.Element {
             <div className={styles.mainBoardBody}>
               {workspaceMode === 'calendar' ? (
                 <div className={styles.scheduleCalendarHost}>
-                  <ScheduleCalendar
-                    height="100%"
+                  <OrbitScheduleCalendar
+                    externalToolbar
+                    nowMinutes={nowMinutes}
                     events={unifiedEvents}
                     view={calSubView}
                     onViewChange={(next) => {
@@ -1498,7 +1447,6 @@ export function SchedulePage(): JSX.Element {
                     onDateChange={handleSelectDateSynced}
                     today={todayStr}
                     weekStartsOn={activeDetail?.schedule.weekStartDay === 7 ? 0 : 1}
-                    showSidebar={false}
                     maxEventsPerDay={4}
                     onSlotClick={handleSlotClick}
                     renderEventPopover={renderEventPopover}
@@ -1512,14 +1460,14 @@ export function SchedulePage(): JSX.Element {
                   >
                     <div className={styles.emptyActions}>
                       <Button
-                        variant="filled"
+                        variant="primary"
                         icon={<Download size={15} />}
                         onClick={() => setImportDialogOpen(true)}
                       >
                         一键导入西柚课表
                       </Button>
                       <Button
-                        variant="glass"
+                        variant="default"
                         icon={<Plus size={15} />}
                         onClick={() => openNewCourse()}
                       >
@@ -1568,7 +1516,7 @@ export function SchedulePage(): JSX.Element {
                           {extras && (
                             <div className={styles.scheduleHeaderPills}>
                               {extras.subs.map((entry) => (
-                                <button
+                                <Button variant="ghost" size="sm"
                                   key={entry.id}
                                   type="button"
                                   className={styles.scheduleHeaderPill}
@@ -1585,13 +1533,13 @@ export function SchedulePage(): JSX.Element {
                                   }}
                                 >
                                   <span>{entry.title}</span>
-                                </button>
+                                </Button>
                               ))}
 
                               {extras.evs.map((ev) => {
                                 const color = categoryColorMap.get(ev.calendarId) ?? '#2563EB';
                                 return (
-                                  <button
+                                  <Button variant="ghost" size="sm"
                                     key={ev.id}
                                     type="button"
                                     className={styles.scheduleHeaderPill}
@@ -1607,7 +1555,7 @@ export function SchedulePage(): JSX.Element {
                                       {ev.allDay ? '' : `${ev.startTime} `}
                                       {ev.title}
                                     </span>
-                                  </button>
+                                  </Button>
                                 );
                               })}
 
@@ -1623,7 +1571,7 @@ export function SchedulePage(): JSX.Element {
                                     openEditTask(t);
                                   }}
                                 >
-                                  <button
+                                  <Button variant="ghost" size="sm"
                                     type="button"
                                     className={`${styles.miniTaskCheck} ${
                                       t.completed ? styles.miniTaskCheckDone : ''
@@ -1634,7 +1582,7 @@ export function SchedulePage(): JSX.Element {
                                     }}
                                   >
                                     {t.completed && <Check size={9} strokeWidth={3} />}
-                                  </button>
+                                  </Button>
                                   <span className={styles.monthItemText}>{t.title}</span>
                                 </div>
                               ))}
@@ -1715,7 +1663,7 @@ export function SchedulePage(): JSX.Element {
                               const leftPct = box?.leftPercent ?? 0;
                               const widthPct = box?.widthPercent ?? 100;
                               return (
-                                <button
+                                <Button variant="ghost" size="sm"
                                   key={meeting.id}
                                   type="button"
                                   className={styles.courseCard}
@@ -1745,7 +1693,7 @@ export function SchedulePage(): JSX.Element {
                                         {meeting.teacher}
                                       </span>
                                     )}
-                                </button>
+                                </Button>
                               );
                             })}
 
@@ -1764,7 +1712,7 @@ export function SchedulePage(): JSX.Element {
                 </>
               )}
             </div>
-          </div>
+          </Card>
         </main>
 
         {/* 右侧可折叠双栏：定宽内层 + 外层宽度/透明度/位移平滑过渡，收起时内容不挤压变形 */}
@@ -1794,7 +1742,7 @@ export function SchedulePage(): JSX.Element {
             onSearchChange={setSearchQuery}
             onToggleCategory={(id, visible) => void setCategoryVisible(id, visible)}
             onEditCategory={(cat) => openCategoryDialog({ editingCategory: cat })}
-            onDeleteCategory={(cat) => void handleDeleteCategoryQuick(cat)}
+            onDeleteCategory={cat => confirm('删除日历', `「${cat.name}」将被删除，其中的日程将移入个人日程。`, () => handleDeleteCategoryQuick(cat))}
             onCreateEventInCategory={(categoryId) =>
               openCreateItem('event', selectedDate, undefined, undefined, categoryId)
             }
@@ -1802,12 +1750,12 @@ export function SchedulePage(): JSX.Element {
             onToggleSubscription={(id, visible) => void setSubscriptionVisible(id, visible)}
             onRefreshSubscription={(id) => void handleRefreshSubscriptionQuick(id)}
             onEditSubscription={(sub) => openCategoryDialog({ editingSubscription: sub })}
-            onDeleteSubscription={(sub) => void handleDeleteSubscriptionQuick(sub)}
+            onDeleteSubscription={sub => confirm('退订日历', `将删除「${sub.name}」及已同步的日程。`, () => handleDeleteSubscriptionQuick(sub))}
             onToggleCoursesLayer={setShowCoursesLayer}
             onToggleTasksLayer={setShowTasksLayer}
             onQuickAddTask={handleQuickAddTask}
             onToggleTask={toggleTask}
-            onDeleteTask={deleteTask}
+            onDeleteTask={async id => confirm('删除待办', '将永久删除这条待办任务。', () => deleteTask(id))}
             onEditTask={openEditTask}
             onEditEvent={openEditEvent}
             onEditCourse={openEditCourse}
@@ -1895,12 +1843,12 @@ export function SchedulePage(): JSX.Element {
         }}
       />
 
-      <Dialog
+      <OrbitModalDialog
         open={Boolean(importSuccessNotice?.open)}
         onOpenChange={(open) => {
           if (!open) dismissImportSuccessNotice();
         }}
-        size="small"
+        size="sm"
         title="导课成功"
       >
         <div className={styles.dialogContainer}>
@@ -1917,11 +1865,11 @@ export function SchedulePage(): JSX.Element {
           </div>
           <div className={styles.dialogFooter}>
             <div className={styles.dialogFooterRight}>
-              <Button variant="glass" onClick={dismissImportSuccessNotice}>
+              <Button variant="default" onClick={dismissImportSuccessNotice}>
                 我知道了
               </Button>
               <Button
-                variant="filled"
+                variant="primary"
                 onClick={() => {
                   dismissImportSuccessNotice();
                   setSettingsDialogOpen(true);
@@ -1932,7 +1880,7 @@ export function SchedulePage(): JSX.Element {
             </div>
           </div>
         </div>
-      </Dialog>
+      </OrbitModalDialog>
 
       {activeDetail && (
         <>

@@ -1,3 +1,7 @@
+import { useOrbitOverlay } from '@/components/ui';
+import { Button, IconButton, type IconButtonProps } from '@lec-space/ui/plain-button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@lec-space/ui/tooltip';
+import { Input } from '@lec-space/ui/input';
 /**
  * 基于 TipTap (ProseMirror) 的连续所见即所得邮件正文与单行主题编辑器：
  * - 正文支持连续自然分段、加粗/斜体/下划线/删除线、左/中/右对齐、无序/有序列表、引用、分割线、超链接（可绑定链接变量）；
@@ -139,6 +143,7 @@ function VariableSlashPopover({
   onClose: () => void;
   onCreateNew?: () => void;
 }) {
+  useOrbitOverlay(popup.open);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -188,7 +193,7 @@ function VariableSlashPopover({
           <div className={styles.ttSlashEmpty}>未匹配到变量</div>
         ) : (
           filtered.map((v, idx) => (
-            <button
+            <Button
               key={v.key}
               type="button"
               className={`${styles.ttSlashItem} ${
@@ -204,15 +209,15 @@ function VariableSlashPopover({
                 {v.required && <span className={styles.requiredMark}>*</span>}
               </span>
               <span className={styles.ttSlashItemSample}>{v.sample || v.key}</span>
-            </button>
+            </Button>
           ))
         )}
       </div>
       {onCreateNew && (
-        <button type="button" className={styles.ttSlashCreateBtn} onClick={onCreateNew}>
+        <Button type="button" className={styles.ttSlashCreateBtn} onClick={onCreateNew}>
           <Plus size={12} />
           <span>新建模板变量</span>
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -492,6 +497,7 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
     slashRef.current = slash;
 
     const [linkPopover, setLinkPopover] = useState<LinkPopoverState>(CLOSED_LINK_POPOVER);
+    useOrbitOverlay(linkPopover.open);
     const linkPopoverRef = useRef<HTMLDivElement | null>(null);
 
     // 点击外部或按 Escape 自动关闭链接悬浮气泡
@@ -851,19 +857,19 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
           >
             <div className={styles.ttSlashHeader}>
               <span>{linkPopover.isEditingExisting ? '编辑超链接' : '插入超链接'}</span>
-              <button
+              <FormatButton
                 type="button"
                 className={styles.ttPopoverCloseBtn}
                 onClick={() => setLinkPopover(CLOSED_LINK_POPOVER)}
-                title="关闭"
+                label="关闭"
               >
                 <X size={12} />
-              </button>
+              </FormatButton>
             </div>
             <div className={styles.ttLinkPopoverBody}>
               <label className={styles.ttLinkField}>
                 <span>显示文字</span>
-                <input
+                <Input
                   type="text"
                   className={styles.ttLinkPopoverInput}
                   placeholder="例如：录用确认链接"
@@ -879,7 +885,7 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
               </label>
               <label className={styles.ttLinkField}>
                 <span>链接地址（支持固定 URL 或绑定变量）</span>
-                <input
+                <Input
                   type="text"
                   className={styles.ttLinkPopoverInput}
                   placeholder="https://... 或 {{confirmUrl}}"
@@ -897,7 +903,7 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
               {urlVars.length > 0 && (
                 <div className={styles.ttLinkVarRow}>
                   {urlVars.map((uv) => (
-                    <button
+                    <Button
                       key={uv.key}
                       type="button"
                       className={`${styles.ttLinkVarChip} ${
@@ -913,29 +919,29 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
                     >
                       <span className={styles.ttVarDot} />
                       <span>绑定「{uv.label}」</span>
-                    </button>
+                    </Button>
                   ))}
                 </div>
               )}
 
               <div className={styles.ttLinkPopoverFooter}>
                 {linkPopover.isEditingExisting && (
-                  <button
+                  <Button
                     type="button"
                     className={styles.ttUnlinkBtn}
                     onClick={handleUnlink}
                   >
                     <Unlink size={12} />
                     <span>移除链接</span>
-                  </button>
+                  </Button>
                 )}
-                <button
+                <Button
                   type="button"
                   className={styles.ttLinkConfirmBtn}
                   onClick={() => handleApplyLink(linkPopover.text, linkPopover.href)}
                 >
                   应用
-                </button>
+                </Button>
               </div>
             </div>
           </div>
@@ -977,128 +983,139 @@ export function MailFormattingToolbar({
   return (
     <div className={styles.ttDockToolbar} role="toolbar" aria-label="邮件正文排版工具栏">
       <div className={styles.ttToolGroup}>
-        <button
+        <FormatButton
           type="button"
-          className={`${styles.ttToolBtn} ${editor?.isActive('bold') ? styles.ttToolBtnActive : ''}`}
+          className={styles.ttToolBtn}
+          active={editor?.isActive('bold') ?? false} aria-pressed={editor?.isActive('bold') ?? false}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => editor?.chain().focus().toggleBold().run()}
-          title="加粗 (Cmd+B)"
+          label="加粗 (Cmd+B)"
         >
           <Bold size={14} />
-        </button>
-        <button
+        </FormatButton>
+        <FormatButton
           type="button"
-          className={`${styles.ttToolBtn} ${editor?.isActive('italic') ? styles.ttToolBtnActive : ''}`}
+          className={styles.ttToolBtn}
+          active={editor?.isActive('italic') ?? false} aria-pressed={editor?.isActive('italic') ?? false}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => editor?.chain().focus().toggleItalic().run()}
-          title="斜体 (Cmd+I)"
+          label="斜体 (Cmd+I)"
         >
           <Italic size={14} />
-        </button>
-        <button
+        </FormatButton>
+        <FormatButton
           type="button"
-          className={`${styles.ttToolBtn} ${editor?.isActive('underline') ? styles.ttToolBtnActive : ''}`}
+          className={styles.ttToolBtn}
+          active={editor?.isActive('underline') ?? false} aria-pressed={editor?.isActive('underline') ?? false}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => editor?.chain().focus().toggleUnderline().run()}
-          title="下划线 (Cmd+U)"
+          label="下划线 (Cmd+U)"
         >
           <UnderlineIcon size={14} />
-        </button>
-        <button
+        </FormatButton>
+        <FormatButton
           type="button"
-          className={`${styles.ttToolBtn} ${editor?.isActive('strike') ? styles.ttToolBtnActive : ''}`}
+          className={styles.ttToolBtn}
+          active={editor?.isActive('strike') ?? false} aria-pressed={editor?.isActive('strike') ?? false}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => editor?.chain().focus().toggleStrike().run()}
-          title="删除线"
+          label="删除线"
         >
           <Strikethrough size={14} />
-        </button>
+        </FormatButton>
       </div>
 
       <span className={styles.ttToolDivider} />
 
       <div className={styles.ttToolGroup}>
-        <button
+        <FormatButton
           type="button"
-          className={`${styles.ttToolBtn} ${editor?.isActive({ textAlign: 'left' }) ? styles.ttToolBtnActive : ''}`}
+          className={styles.ttToolBtn}
+          active={editor?.isActive({ textAlign: 'left' }) ?? false} aria-pressed={editor?.isActive({ textAlign: 'left' }) ?? false}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => editor?.chain().focus().setTextAlign('left').run()}
-          title="左对齐"
+          label="左对齐"
         >
           <AlignLeft size={14} />
-        </button>
-        <button
+        </FormatButton>
+        <FormatButton
           type="button"
-          className={`${styles.ttToolBtn} ${editor?.isActive({ textAlign: 'center' }) ? styles.ttToolBtnActive : ''}`}
+          className={styles.ttToolBtn}
+          active={editor?.isActive({ textAlign: 'center' }) ?? false} aria-pressed={editor?.isActive({ textAlign: 'center' }) ?? false}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => editor?.chain().focus().setTextAlign('center').run()}
-          title="居中对齐"
+          label="居中对齐"
         >
           <AlignCenter size={14} />
-        </button>
-        <button
+        </FormatButton>
+        <FormatButton
           type="button"
-          className={`${styles.ttToolBtn} ${editor?.isActive({ textAlign: 'right' }) ? styles.ttToolBtnActive : ''}`}
+          className={styles.ttToolBtn}
+          active={editor?.isActive({ textAlign: 'right' }) ?? false} aria-pressed={editor?.isActive({ textAlign: 'right' }) ?? false}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => editor?.chain().focus().setTextAlign('right').run()}
-          title="右对齐"
+          label="右对齐"
         >
           <AlignRight size={14} />
-        </button>
+        </FormatButton>
       </div>
 
       <span className={styles.ttToolDivider} />
 
       <div className={styles.ttToolGroup}>
-        <button
+        <FormatButton
           type="button"
-          className={`${styles.ttToolBtn} ${editor?.isActive('bulletList') ? styles.ttToolBtnActive : ''}`}
+          className={styles.ttToolBtn}
+          active={editor?.isActive('bulletList') ?? false} aria-pressed={editor?.isActive('bulletList') ?? false}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => editor?.chain().focus().toggleBulletList().run()}
-          title="无序列表"
+          label="无序列表"
         >
           <List size={14} />
-        </button>
-        <button
+        </FormatButton>
+        <FormatButton
           type="button"
-          className={`${styles.ttToolBtn} ${editor?.isActive('orderedList') ? styles.ttToolBtnActive : ''}`}
+          className={styles.ttToolBtn}
+          active={editor?.isActive('orderedList') ?? false} aria-pressed={editor?.isActive('orderedList') ?? false}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => editor?.chain().focus().toggleOrderedList().run()}
-          title="有序列表"
+          label="有序列表"
         >
           <ListOrdered size={14} />
-        </button>
-        <button
+        </FormatButton>
+        <FormatButton
           type="button"
-          className={`${styles.ttToolBtn} ${editor?.isActive('blockquote') ? styles.ttToolBtnActive : ''}`}
+          className={styles.ttToolBtn}
+          active={editor?.isActive('blockquote') ?? false} aria-pressed={editor?.isActive('blockquote') ?? false}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => editor?.chain().focus().toggleBlockquote().run()}
-          title="引用说明"
+          label="引用说明"
         >
           <Quote size={14} />
-        </button>
-        <button
+        </FormatButton>
+        <FormatButton
           type="button"
           className={styles.ttToolBtn}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => editor?.chain().focus().setHorizontalRule().run()}
-          title="插入分割线"
+          label="插入分割线"
         >
           <Minus size={14} />
-        </button>
-        <button
+        </FormatButton>
+        <FormatButton
           type="button"
-          className={`${styles.ttToolBtn} ${editor?.isActive('link') ? styles.ttToolBtnActive : ''}`}
+          className={styles.ttToolBtn}
+          active={editor?.isActive('link') ?? false} aria-pressed={editor?.isActive('link') ?? false}
           onMouseDown={(e) => e.preventDefault()}
           onClick={onToggleLinkBar}
-          title="为选中文字添加超链接或绑定链接变量"
+          label="为选中文字添加超链接或绑定链接变量"
         >
           <Link2 size={14} />
-        </button>
+        </FormatButton>
       </div>
 
       <div className={styles.ttInsertActions}>
-        <button
+        <FormatButton
           type="button"
           className={styles.ttInsertBlockBtn}
           onMouseDown={(e) => e.preventDefault()}
@@ -1119,12 +1136,12 @@ export function MailFormattingToolbar({
               })
               .run();
           }}
-          title="在正文当前位置插入【关键信息】块组件（可拖动排序，空值自动隐藏）"
+          label="在正文当前位置插入【关键信息】块组件（可拖动排序，空值自动隐藏）"
         >
           <Rows3 size={12} />
           <span>信息行</span>
-        </button>
-        <button
+        </FormatButton>
+        <FormatButton
           type="button"
           className={styles.ttInsertBlockBtn}
           onMouseDown={(e) => e.preventDefault()}
@@ -1144,12 +1161,12 @@ export function MailFormattingToolbar({
               })
               .run();
           }}
-          title="在正文当前位置插入行动按钮块组件"
+          label="在正文当前位置插入行动按钮块组件"
         >
           <MousePointerClick size={12} />
           <span>按钮</span>
-        </button>
-        <button
+        </FormatButton>
+        <Button
           type="button"
           className={styles.ttInsertVarBtn}
           onMouseDown={(e) => e.preventDefault()}
@@ -1157,8 +1174,13 @@ export function MailFormattingToolbar({
         >
           <Variable size={12} />
           <span>变量</span>
-        </button>
+        </Button>
       </div>
     </div>
   );
+}
+
+/** 格式工具共享可聚焦的图标按钮；同一名称用于读屏和悬浮提示。 */
+function FormatButton({ label, ...props }: Omit<IconButtonProps, 'aria-label'> & { label: string }) {
+  return <Tooltip><TooltipTrigger render={<IconButton {...props} aria-label={label} size="sm" />} /><TooltipContent>{label}</TooltipContent></Tooltip>;
 }

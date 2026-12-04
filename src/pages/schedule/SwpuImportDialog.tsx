@@ -1,15 +1,15 @@
+import { Skeleton } from '@lec-space/ui/progress';
+import { Empty } from '@lec-space/ui/empty';
+import { Field, FieldLabel } from '@lec-space/ui/field';
 /** 西南石油大学金智教务一键导入向导（同时支持粘贴好友分享 JSON 导入）。 */
 import { useEffect, useState, type JSX } from 'react';
-import {
-  Button,
-  Dialog,
-  Input,
-  Message,
-  SegmentedControl,
-  Select,
-  Tag,
-  TextArea,
-} from '@lec-space/liquidglass';
+import { Button } from '@lec-space/ui/plain-button';
+import { OrbitModalDialog } from '@/components/ui';
+import { Input, Textarea } from '@lec-space/ui/input';
+import { Callout } from '@lec-space/ui/callout';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Select } from '@lec-space/ui/plain-select';
+import { Tag } from '@lec-space/ui/tag';
 import { ExternalLink, RefreshCw, RotateCcw } from 'lucide-react';
 import {
   SWPU_SSO_LOGIN_URL,
@@ -121,10 +121,10 @@ export function SwpuImportDialog({ open, onOpenChange }: SwpuImportDialogProps):
   const preview = importState.preview;
 
   return (
-    <Dialog
+    <OrbitModalDialog
       open={open}
       onOpenChange={onOpenChange}
-      size="large"
+      size="lg"
       title="导入课程表"
       description="首期原生适配西南石油大学金智教务（登录态仅留在你本机隔离会话中，Orbit 不触碰也不存储教务密码）。"
     >
@@ -133,7 +133,7 @@ export function SwpuImportDialog({ open, onOpenChange }: SwpuImportDialogProps):
         <SegmentedControl
           value={sourceTab}
           onValueChange={(v) => setSourceTab(v as 'swpu' | 'share')}
-          items={[
+          options={[
             { value: 'swpu', label: '西南石油大学教务' },
             { value: 'share', label: '粘贴分享口令 / JSON' },
           ]}
@@ -151,7 +151,7 @@ export function SwpuImportDialog({ open, onOpenChange }: SwpuImportDialogProps):
               <SegmentedControl
                 value={networkMode}
                 onValueChange={(v) => setNetworkMode(v as SwpuNetworkMode)}
-                items={[
+                options={[
                   { value: 'system', label: '跟随系统' },
                   { value: 'direct', label: '直连' },
                   { value: 'webvpn', label: 'WebVPN' },
@@ -161,23 +161,23 @@ export function SwpuImportDialog({ open, onOpenChange }: SwpuImportDialogProps):
 
             <div className={styles.inlineRow}>
               <Button
-                variant="filled"
+                variant="primary"
                 icon={<ExternalLink size={14} />}
                 onClick={() => void handleOpenLogin(false)}
               >
                 {importState.open ? '聚焦教务登录窗' : '打开西柚教务登录'}
               </Button>
               <Button
-                variant="glass"
+                variant="default"
                 icon={<RefreshCw size={14} />}
                 disabled={!importState.open || importState.stage === 'fetching'}
-                loading={importState.stage === 'fetching'}
+                aria-busy={importState.stage === 'fetching'}
                 onClick={() => void fetchSwpuSchedule(selectedTerm || undefined)}
               >
                 重新抓取
               </Button>
               <Button
-                variant="glass"
+                variant="default"
                 icon={<RotateCcw size={14} />}
                 onClick={() => void handleOpenLogin(true)}
               >
@@ -191,7 +191,8 @@ export function SwpuImportDialog({ open, onOpenChange }: SwpuImportDialogProps):
               当前状态：{importState.message}
             </div>
 
-            {importState.error && <Message tone="error">{importState.error}</Message>}
+            {importState.stage === 'fetching' && <Skeleton height={48} aria-label="正在抓取教务课表" />}
+            {importState.error && <Callout tone="danger">{importState.error}</Callout>}
 
             {preview && (
               <>
@@ -205,19 +206,19 @@ export function SwpuImportDialog({ open, onOpenChange }: SwpuImportDialogProps):
                       }))}
                       value={selectedTerm}
                       disabled={!importState.open || importState.stage === 'fetching'}
-                      onValueChange={(v) => void handleTermChange(v)}
+                      onValueChange={(v) => { if (v === null) return; void handleTermChange(v); }}
                     />
                   </div>
 
-                  <label className={styles.field}>
-                    <span className={styles.fieldLabel}>课表名称</span>
-                    <Input
-                      variant="fill"
+                  <Field className={styles.field}>
+                    <FieldLabel className={styles.fieldLabel}>课表名称</FieldLabel>
+                    <Input aria-label="课表名称"
+
                       value={scheduleName}
                       onValueChange={setScheduleName}
                       placeholder="例如：西南石油大学 · 2026秋"
                     />
-                  </label>
+                  </Field>
                 </div>
 
                 {activeDetail && (
@@ -231,7 +232,7 @@ export function SwpuImportDialog({ open, onOpenChange }: SwpuImportDialogProps):
                     <SegmentedControl
                       value={importMode}
                       onValueChange={(v) => setImportMode(v as 'create' | 'replace')}
-                      items={[
+                      options={[
                         { value: 'create', label: '新建课表' },
                         { value: 'replace', label: '覆盖当前' },
                       ]}
@@ -240,7 +241,7 @@ export function SwpuImportDialog({ open, onOpenChange }: SwpuImportDialogProps):
                 )}
 
                 <div className={styles.inlineRow}>
-                  <Tag tone="info">{preview.campus}</Tag>
+                  <Tag tone="brand">{preview.campus}</Tag>
                   <Tag tone="success">
                     {preview.courseCount} 门课程 · {preview.meetingCount} 条排课
                   </Tag>
@@ -268,7 +269,7 @@ export function SwpuImportDialog({ open, onOpenChange }: SwpuImportDialogProps):
                     </div>
                   ))}
                   {preview.courses.length === 0 && (
-                    <Message tone="info">该学期暂未查询到排课记录，可尝试切换其他学期。</Message>
+                    <Empty size="sm" title="该学期暂无排课" description="可切换学期后重新查询。" />
                   )}
                 </div>
               </>
@@ -276,30 +277,30 @@ export function SwpuImportDialog({ open, onOpenChange }: SwpuImportDialogProps):
           </>
         ) : (
           <>
-            <div className={styles.field}>
-              <span className={styles.fieldLabel}>粘贴好友分享的 Orbit 课表 JSON 文本</span>
-              <TextArea
-                variant="fill"
+            <Field className={styles.field}>
+              <FieldLabel className={styles.fieldLabel}>粘贴好友分享的 Orbit 课表 JSON 文本</FieldLabel>
+              <Textarea aria-label="粘贴好友分享的 Orbit 课表 JSON 文本"
+
                 rows={5}
                 value={shareText}
                 onValueChange={setShareText}
                 placeholder='{"format":"orbit-schedule-v1", ...}'
               />
-            </div>
-            {shareError && <Message tone="error">{shareError}</Message>}
+            </Field>
+            {shareError && <Callout tone="danger">{shareError}</Callout>}
           </>
         )}
         </div>
         {sourceTab === 'swpu' ? (
           <div className={styles.dialogFooter}>
             <div className={styles.dialogFooterRight}>
-              <Button variant="glass" onClick={() => onOpenChange(false)}>
+              <Button variant="default" onClick={() => onOpenChange(false)}>
                 取消
               </Button>
               <Button
-                variant="filled"
-                disabled={!preview || preview.courses.length === 0}
-                loading={applying}
+                variant="primary"
+                disabled={!preview || preview.courses.length === 0 || applying}
+                aria-busy={applying}
                 onClick={() => void handleApplySwpu()}
               >
                 确认导入课表
@@ -309,16 +310,16 @@ export function SwpuImportDialog({ open, onOpenChange }: SwpuImportDialogProps):
         ) : (
           <div className={styles.dialogFooter}>
             <div className={styles.dialogFooterRight}>
-              <Button variant="glass" onClick={() => onOpenChange(false)}>
+              <Button variant="default" onClick={() => onOpenChange(false)}>
                 取消
               </Button>
-              <Button variant="filled" loading={shareBusy} onClick={() => void handleApplyShare()}>
+              <Button variant="primary" aria-busy={shareBusy} disabled={shareBusy} onClick={() => void handleApplyShare()}>
                 导入分享课表
               </Button>
             </div>
           </div>
         )}
       </div>
-    </Dialog>
+    </OrbitModalDialog>
   );
 }

@@ -1,9 +1,12 @@
+import { useOrbitOverlay } from '@/components/ui';
 /**
  * Orbit 主窗口右侧伴随栏宿主（sidepanel）：
  * - 贴合在软件最右侧占一小块区域（默认 400px，支持左边缘拖拽 320~640px 自由缩放）
  * - 不打断主窗口当前页面（可一边看打卡/周报/LecDoc，一边在右侧运行小程序）
  * - 支持一键无损切换至「主区全幅」或「独立窗口」（底层复用同一 WebContentsView，零刷新）
  */
+import { IconButton } from '@lec-space/ui/plain-button';
+import { Tag } from '@lec-space/ui/tag';
 import {
   useEffect,
   useLayoutEffect,
@@ -125,8 +128,6 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
     };
   }, [app.appId]);
 
-  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
-  const popOverlay = useOrbitStore((s) => s.popOverlay);
 
   // 组件卸载时兜底收口正在进行的拖拽，绝不泄漏 activeOverlayCount / cursor / userSelect
   useEffect(() => {
@@ -136,6 +137,7 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
     };
   }, []);
 
+  const acquireDragOverlay = useOrbitOverlay(false);
   const handleResizeStart = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -149,7 +151,7 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
     draggingRef.current = true;
     setDragging(true);
     // 拖拽期间临时隐藏原生 WebContentsView，避免鼠标进入子视图上方松手后丢失事件锁死拖拽态
-    pushOverlay();
+    const releaseDragOverlay = acquireDragOverlay();
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
 
@@ -174,7 +176,7 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
       window.removeEventListener('pointercancel', onCancel);
       window.removeEventListener('blur', onCancel);
       handleEl.removeEventListener('lostpointercapture', onCancel);
-      // 除组件卸载外（含 onUp 与 blur/pointercancel/lostpointercapture），均先同步最新 bounds 再 popOverlay 恢复原生视图，彻底杜绝外壳与 WebContentsView 错位
+      // 除组件卸载外（含 onUp 与 blur/pointercancel/lostpointercapture），均先同步最新 bounds 再恢复原生视图，彻底杜绝外壳与 WebContentsView 错位
       if (!unmounting) {
         const el = viewportRef.current;
         if (el) {
@@ -192,7 +194,7 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
           );
         }
       }
-      popOverlay();
+      releaseDragOverlay();
     };
 
     const onMove = (ev: PointerEvent) => {
@@ -234,7 +236,7 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
           <span className={styles.title} title={app.name}>
             {app.name}
           </span>
-          <span className={styles.metaChip}>{engineDisplayLabel(app.engine)}</span>
+          <Tag size="sm">{engineDisplayLabel(app.engine)}</Tag>
           {app.crossOriginIsolated && (
             <span className={styles.isoChip} title="已启用 COOP/COEP 跨源隔离（SharedArrayBuffer 可用）">
               <ShieldCheck size={11} />
@@ -243,53 +245,53 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
         </div>
 
         <div className={styles.actions}>
-          <button
+          <IconButton size="xs"
             type="button"
             className={styles.iconBtn}
-            title="刷新应用"
+            aria-label="刷新应用" title="刷新应用"
             onClick={() => void getOrbitClient().hub.reload(app.appId)}
           >
             <RefreshCw size={13} />
-          </button>
+          </IconButton>
           {canWorkspace && (
-            <button
+            <IconButton size="xs"
               type="button"
               className={styles.iconBtn}
-              title="在主区全幅展开（不刷新）"
+              aria-label="在主区全幅展开（不刷新）" title="在主区全幅展开（不刷新）"
               onClick={() => {
                 setActiveTab('hub');
                 void getOrbitClient().hub.switchMode(app.appId, 'workspace');
               }}
             >
               <Maximize2 size={13} />
-            </button>
+            </IconButton>
           )}
           {canStandalone && (
-            <button
+            <IconButton size="xs"
               type="button"
               className={styles.iconBtn}
-              title="弹出为独立窗口（不刷新）"
+              aria-label="弹出为独立窗口（不刷新）" title="弹出为独立窗口（不刷新）"
               onClick={() => void getOrbitClient().hub.switchMode(app.appId, 'standalone')}
             >
               <ExternalLink size={13} />
-            </button>
+            </IconButton>
           )}
-          <button
+          <IconButton size="xs"
             type="button"
             className={styles.iconBtn}
-            title="打开开发者调试台 (DevTools)"
+            aria-label="打开开发者调试台 (DevTools)" title="打开开发者调试台 (DevTools)"
             onClick={() => void getOrbitClient().hub.openDevTools(app.appId)}
           >
             <Bug size={13} />
-          </button>
-          <button
+          </IconButton>
+          <IconButton size="xs"
             type="button"
             className={`${styles.iconBtn} ${styles.closeBtn}`}
-            title="关闭右侧应用"
+            aria-label="关闭右侧应用" title="关闭右侧应用"
             onClick={() => void getOrbitClient().hub.close(app.appId)}
           >
             <X size={14} />
-          </button>
+          </IconButton>
         </div>
       </header>
 

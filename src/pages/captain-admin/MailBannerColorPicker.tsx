@@ -1,3 +1,9 @@
+import { OrbitPopover } from '@/components/ui';
+import { PopoverTrigger, PopoverContent } from '@lec-space/ui/plain-popover';
+import { ColorWell } from '@lec-space/ui/color-picker';
+import { Textarea } from '@lec-space/ui/input';
+import { Input } from '@lec-space/ui/input';
+import { Button } from '@lec-space/ui/plain-button';
 /**
  * 头封色彩选择器（支持官方预设 + 自定义纯色 + 任意多色渐变 + 直接粘贴/手写 CSS 渐变表达式自动解析）：
  * - 画板头封右上角以精简圆点条展示，点彩虹调色盘圆点展开悬浮取色气泡（点外部或 Esc 自动关闭）；
@@ -144,7 +150,7 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
     <div className={styles.colorPickerPanel}>
       <div className={styles.colorPickerHead}>
         <div className={styles.colorModeTabs}>
-          <button
+          <Button
             type="button"
             className={`${styles.colorModeBtn} ${customMode === 'solid' ? styles.colorModeBtnActive : ''}`}
             onClick={() => {
@@ -154,8 +160,8 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
             }}
           >
             纯色
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             className={`${styles.colorModeBtn} ${customMode === 'gradient' ? styles.colorModeBtnActive : ''}`}
             onClick={() => {
@@ -165,32 +171,30 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
             }}
           >
             多色渐变
-          </button>
+          </Button>
         </div>
         {onClose && (
-          <button type="button" className={styles.ttPopoverCloseBtn} onClick={onClose} title="关闭">
+          <Button type="button" className={styles.ttPopoverCloseBtn} onClick={onClose} title="关闭" aria-label="关闭">
             <X size={12} />
-          </button>
+          </Button>
         )}
       </div>
 
       {customMode === 'solid' ? (
-        <label className={styles.colorInputRow}>
+        <div className={styles.colorInputRow}>
           <span className={styles.colorInputLabel}>主题色</span>
-          <input
-            type="color"
-            className={styles.nativeColorInput}
+          <ColorWell aria-label="选择头封主题色" format="hex"
             value={normalizeHexDraft(solidHex, true) ?? paint.fallbackColor}
-            onChange={(e) => {
-              const picked = e.target.value.toLowerCase();
+            onValueChange={(hex) => {
+              const picked = hex.toLowerCase();
               setSolidHex(picked.toUpperCase());
               emitChange(picked);
             }}
           />
-          <input
+          <Input
             type="text"
             className={styles.hexTextInput}
-            placeholder="#1677FF"
+            aria-label="头封主题色 HEX" placeholder="#1677FF"
             maxLength={7}
             value={solidHex}
             onChange={(e) => {
@@ -205,13 +209,13 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
               if (parsed) emitChange(parsed);
             }}
           />
-        </label>
+        </div>
       ) : (
         <div className={styles.colorInputStack}>
           {/* 直接填写或粘贴完整 CSS 渐变值，自动解析 */}
           <label className={styles.colorExprField}>
             <span className={styles.colorExprLabel}>直接输入 / 粘贴 CSS 渐变值（自动解析）</span>
-            <textarea
+            <Textarea
               className={styles.colorExprTextarea}
               rows={2}
               placeholder="linear-gradient(135deg, #18c8c5 0%, #1677ff 56%, #3556d4 100%) 或 #18c8c5, #1677ff, #7c3aed"
@@ -226,14 +230,14 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
             <span className={styles.colorInputLabel}>角度</span>
             <div className={styles.colorAngleGroup}>
               {ANGLE_PRESETS.map((deg) => (
-                <button
+                <Button
                   key={deg}
                   type="button"
                   className={`${styles.colorAngleBtn} ${angle === deg ? styles.colorAngleBtnActive : ''}`}
                   onClick={() => commitStops(deg, stops)}
                 >
                   {deg}°
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -244,17 +248,15 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
             return (
               <div key={idx} className={styles.colorInputRow}>
                 <span className={styles.colorInputLabel}>色标 {idx + 1}</span>
-                <input
-                  type="color"
-                  className={styles.nativeColorInput}
+                <ColorWell aria-label={`选择渐变色标 ${idx + 1}`} format="hex"
                   value={validHex}
-                  onChange={(e) => handleUpdateStop(idx, e.target.value.toUpperCase())}
+                  onValueChange={(hex) => handleUpdateStop(idx, hex.toUpperCase())}
                 />
-                <input
+                <Input
                   type="text"
                   className={styles.hexTextInput}
                   maxLength={7}
-                  value={stopHex.toUpperCase()}
+                  aria-label={`色标 ${idx + 1} HEX`} value={stopHex.toUpperCase()}
                   onChange={(e) => handleUpdateStop(idx, e.target.value)}
                   onBlur={() => {
                     const normalized = normalizeHexDraft(stopHex, true) ?? validHex.toUpperCase();
@@ -264,24 +266,24 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
                   }}
                 />
                 {stops.length > 2 && (
-                  <button
+                  <Button
                     type="button"
                     className={styles.ttPopoverCloseBtn}
                     onClick={() => handleRemoveStop(idx)}
-                    title="移除该色标"
+                    title="移除该色标" aria-label="移除该色标"
                   >
                     <Trash2 size={12} />
-                  </button>
+                  </Button>
                 )}
               </div>
             );
           })}
 
           {stops.length < 6 && (
-            <button type="button" className={styles.colorAddStopBtn} onClick={handleAddStop}>
+            <Button type="button" className={styles.colorAddStopBtn} onClick={handleAddStop}>
               <Plus size={12} />
               <span>添加色标（最多 6 色）</span>
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -289,19 +291,19 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
       {/* 官方预设快捷切换 */}
       <div className={styles.colorPresetRow}>
         {PRESET_KEYS.map((key) => (
-          <button
+          <Button
             key={key}
             type="button"
             className={`${styles.colorPresetChip} ${value === key ? styles.colorPresetChipActive : ''}`}
             onClick={() => onChange(key)}
-            title={MAIL_BANNER_THEMES[key].label}
+            title={MAIL_BANNER_THEMES[key].label} aria-label={MAIL_BANNER_THEMES[key].label}
           >
             <span
               className={styles.templateSwatchDot}
               style={{ background: MAIL_BANNER_THEMES[key].swatch }}
             />
             <span>{MAIL_BANNER_THEMES[key].label}</span>
-          </button>
+          </Button>
         ))}
       </div>
 
@@ -321,55 +323,27 @@ export function BannerColorPopover({
   onChange: (nextTheme: string) => void;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement | null>(null);
-  const paint = resolveMailBannerPaint(value);
-
-  useEffect(() => {
-    if (!open) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as globalThis.Node)) {
-        setOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('pointerdown', handlePointerDown, true);
-    document.addEventListener('keydown', handleKeyDown, true);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown, true);
-      document.removeEventListener('keydown', handleKeyDown, true);
-    };
-  }, [open]);
-
   return (
-    <div ref={wrapRef} className={styles.canvasBannerSwatches} aria-label="切换横幅主题色">
+    <div className={styles.canvasBannerSwatches} aria-label="切换横幅主题色">
       {PRESET_KEYS.map((key) => (
-        <button
+        <Button
           key={key}
           type="button"
           className={`${styles.canvasBannerDot} ${value === key ? styles.canvasBannerDotActive : ''}`}
           style={{ background: MAIL_BANNER_THEMES[key].swatch }}
-          title={MAIL_BANNER_THEMES[key].label}
+          title={MAIL_BANNER_THEMES[key].label} aria-label={MAIL_BANNER_THEMES[key].label}
           onClick={() => onChange(key)}
         />
       ))}
-      <button
-        type="button"
-        className={`${styles.canvasBannerCustomBtn} ${
-          paint.isCustom || open ? styles.canvasBannerDotActive : ''
-        }`}
-        title="自定义取色 / 多色渐变 / 手写 CSS 渐变"
-        onClick={() => setOpen((o) => !o)}
-      >
-        <Palette size={10} />
-      </button>
-
-      {open && (
-        <div className={styles.bannerColorPopover}>
+      <OrbitPopover avoidNativeView open={open} onOpenChange={setOpen}>
+        <PopoverTrigger render={<Button size="sm" className={styles.canvasBannerCustomBtn} />}
+          aria-label="自定义取色 / 多色渐变 / 手写 CSS 渐变">
+          <Palette size={12} />
+        </PopoverTrigger>
+        <PopoverContent side="bottom" align="end" className={styles.bannerColorPopover}>
           <CustomColorControls value={value} onChange={onChange} onClose={() => setOpen(false)} />
-        </div>
-      )}
+        </PopoverContent>
+      </OrbitPopover>
     </div>
   );
 }

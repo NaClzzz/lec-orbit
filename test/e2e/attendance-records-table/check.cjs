@@ -12,13 +12,13 @@ app.whenReady().then(async () => {
   const frame = () => js('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
 
   await win.loadURL(process.argv.at(-1));
-  for (let i = 0; i < 100 && !(await js(`!!document.querySelector('[role=radiogroup]')`)); i++) {
+  for (let i = 0; i < 100 && !(await js(`!!document.querySelector('[role=tablist]')`)); i++) {
     await new Promise((r) => setTimeout(r, 100));
   }
 
   // 切换到「打卡记录核查」
   const switched = await js(`(() => {
-    const tab = [...document.querySelectorAll('button, [role=radio]')].find((el) => el.textContent?.trim() === '打卡记录核查');
+    const tab = [...document.querySelectorAll('button, [role=tab]')].find((el) => el.textContent?.trim() === '打卡记录核查');
     if (!tab) return false;
     tab.click();
     return true;
@@ -44,21 +44,21 @@ app.whenReady().then(async () => {
     opt.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
   })()`);
 
-  for (let i = 0; i < 80 && !(await js(`document.querySelectorAll('.lg-table tbody tr').length === 4`)); i++) {
+  for (let i = 0; i < 80 && !(await js(`document.querySelectorAll('table[aria-label="成员打卡记录"] tbody tr').length === 4`)); i++) {
     await new Promise((r) => setTimeout(r, 100));
   }
-  assert.equal(await js(`document.querySelectorAll('.lg-table tbody tr').length`), 4, '打卡记录表格未渲染 4 条记录');
+  assert.equal(await js(`document.querySelectorAll('table[aria-label="成员打卡记录"] tbody tr').length`), 4, '打卡记录表格未渲染 4 条记录');
 
   // 断言分页栏存在
-  assert.equal(await js(`!!document.querySelector('nav.lg-pagination[aria-label="打卡记录分页"]')`), true, '未渲染 LiquidGlass Pagination');
+  assert.equal(await js(`!!document.querySelector('nav[aria-label="打卡记录分页"]')`), true, '未渲染 打卡记录分页');
 
   const checkLayout = async (widthPx, expectFineCompact) => {
     await js(`document.querySelector('#stage').style.width = '${widthPx}px'; void 0`);
     await frame();
     return js(`(() => {
       const failures = [];
-      const scroll = document.querySelector('.lg-table-scroll');
-      const rows = [...document.querySelectorAll('.lg-table tbody tr')];
+      const scroll = document.querySelector('table[aria-label="成员打卡记录"]')?.parentElement;
+      const rows = [...document.querySelectorAll('table[aria-label="成员打卡记录"] tbody tr')];
       for (const [index, row] of rows.entries()) {
         const rowRect = row.getBoundingClientRect();
         const cells = [...row.querySelectorAll('td')];
@@ -69,7 +69,7 @@ app.whenReady().then(async () => {
           failures.push(\`row \${index} time wrapped at \${${widthPx}}px: whiteSpace=\${timeStyle?.whiteSpace}, rects=\${timeRects.length}\`);
         }
 
-        const tags = [...(cells[2]?.querySelectorAll('.lg-tag') ?? [])];
+        const tags = [...(cells[2]?.querySelectorAll(':scope > span > *') ?? [])];
         if (tags.length >= 2) {
           const [t1, t2] = tags.map((el) => el.getBoundingClientRect());
           if (Math.abs(t1.top - t2.top) > 2 || t2.left < t1.right - 1) {
@@ -77,7 +77,7 @@ app.whenReady().then(async () => {
           }
         }
 
-        const buttons = [...(cells[3]?.querySelectorAll('button.lg-button') ?? [])];
+        const buttons = [...(cells[3]?.querySelectorAll('button') ?? [])];
         if (buttons.length !== 2) {
           failures.push(\`row \${index} expected 2 action buttons, got \${buttons.length}\`);
         } else {
@@ -125,7 +125,7 @@ app.whenReady().then(async () => {
 
     const coarseCheck = await js(`(() => {
       const coarse = window.matchMedia('(pointer: coarse)').matches;
-      const buttons = [...document.querySelectorAll('.lg-table tbody tr button.lg-button')];
+      const buttons = [...document.querySelectorAll('table[aria-label="成员打卡记录"] tbody tr button')];
       const minHeight = Math.min(...buttons.map((b) => b.getBoundingClientRect().height));
       return { coarse, count: buttons.length, minHeight };
     })()`);
@@ -140,6 +140,12 @@ app.whenReady().then(async () => {
     win.webContents.debugger.detach();
   }
 
+  // 从分页控件真实发起下一页查询，核对服务端返回的不同时间。
+  await js(`[...document.querySelectorAll('nav[aria-label="打卡记录分页"] button')].find(el => el.textContent.trim() === '2').click()`);
+  for (let i = 0; i < 100 && !await js("document.querySelector('tbody')?.innerText.includes('2026/10/03')"); i++) {
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  assert.equal(await js("document.querySelector('tbody')?.innerText.includes('2026/10/03')"), true, '第二页记录未加载');
   console.log('PASS attendance records table: compact height, single-line time/status/actions at wide & narrow widths, and >=44px coarse pointer touch targets');
   app.exit(0);
 }).catch((error) => {

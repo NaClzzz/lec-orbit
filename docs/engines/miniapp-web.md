@@ -5,7 +5,7 @@ Orbit 小程序本质上是运行在 `orbit-app://<appId>/` 沙箱中的现代 W
 ## 1. 强烈推荐的视觉对齐方案
 
 为了让你的小程序贴在 Orbit 右侧栏或主区时浑然一体，建议：
-1. **接入工作室组件库**（React 工程）：安装 `@lec-space/liquidglass` 与 `@lec-space/icons`，与 Orbit 主壳保持一致的 Apple HIG 液态玻璃交互。
+1. **接入工作室组件库**（React 工程）：安装 `@lec-space/ui` 与 `@lec-space/icons`，与 Orbit 主壳保持一致的 Apple HIG 液态玻璃交互。
 2. **同步 Orbit 明暗主题**：通过 `orbitSDK.env.getTheme()` 与 `onThemeChange` 实时切换浅色 / 深色模式。
 3. **优先适配右侧栏窄屏（380~420px）**：先以移动端单列卡片布局为基线，在宽屏（`workspace` / `standalone`）下用 CSS Grid 自动展开为多列。
 
@@ -34,13 +34,16 @@ export default defineConfig({
 如果使用 `react-router` 或 `vue-router`，推荐使用 **Hash 路由（`createHashRouter` / `createWebHashHistory`）**；Orbit 协议层也支持无后缀路径的 SPA History 回退，但 Hash 路由在相对路径资源引用下更稳妥。
 :::
 
-## 3. React + `@lec-space/liquidglass` 完整接入示例
+## 3. React + `@lec-space/ui` 完整接入示例
 
 先将 `apps/lec-orbit/sdk/orbit-sdk.ts` 复制到你的项目 `src/orbit-sdk.ts`，然后编写主题与用户信息同步：
 
 ```tsx
 import { useEffect, useState } from 'react';
-import { Button, ConfigProvider, Tag, zhCN } from '@lec-space/liquidglass';
+import '@lec-space/ui/styles';
+import { UIProvider } from '@lec-space/ui/provider';
+import { Button } from '@lec-space/ui/plain-button';
+import { Tag } from '@lec-space/ui/tag';
 import { getOrbitSDK, type OrbitDisplayMode, type OrbitTheme, type OrbitUserProfile } from './orbit-sdk';
 
 export function App() {
@@ -65,21 +68,21 @@ export function App() {
   }, [sdk]);
 
   return (
-    <ConfigProvider locale={zhCN} theme={theme}>
+    <UIProvider locale="zh-CN" colorScheme={theme} syncDocumentTheme>
       <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <strong>{user ? `你好，${user.displayName}` : '工作室工具'}</strong>
-          <Tag tone="info">{mode}</Tag>
+          <Tag tone="brand">{mode}</Tag>
         </div>
 
         <Button
-          variant="filled"
+          variant="primary"
           onClick={() => void sdk.ui.toast('已触发 Orbit 原生提示！', 'success')}
         >
           测试 Toast
         </Button>
       </div>
-    </ConfigProvider>
+    </UIProvider>
   );
 }
 ```

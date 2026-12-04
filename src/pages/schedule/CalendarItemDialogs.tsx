@@ -1,3 +1,5 @@
+import { Field, FieldLabel } from '@lec-space/ui/field';
+import { useScheduleConfirmation } from './useScheduleConfirmation';
 /**
  * 统一日历业务弹窗集合：
  * 1. EventTaskEditorDialog（创建 / 编辑日程或待办任务，支持顶部一键切换类型）
@@ -5,22 +7,18 @@
  * 3. DayDetailDialog（月视图点击某日「+N 项」或「N 节课」弹出当日完整时间线）
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import {
-  Avatar,
-  Button,
-  Checkbox,
-  ColorSwatchPicker,
-  DatePicker,
-  Dialog,
-  Input,
-  Message,
-  SegmentedControl,
-  Select,
-  Switch,
-  Tag,
-  TextArea,
-  TimeField,
-} from '@lec-space/liquidglass';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Button } from '@lec-space/ui/plain-button';
+import { Checkbox } from '@lec-space/ui/plain-checkbox';
+import { OrbitColorSwatchPicker, OrbitModalDialog } from '@/components/ui';
+import { DatePicker } from '@lec-space/ui/date-picker';
+import { Input, Textarea } from '@lec-space/ui/input';
+import { Callout } from '@lec-space/ui/callout';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Select } from '@lec-space/ui/plain-select';
+import { Switch } from '@lec-space/ui/plain-switch';
+import { Tag } from '@lec-space/ui/tag';
+import { TimeInput } from '@lec-space/ui/time-input';
 import {
   CalendarDays,
   ChevronDown,
@@ -80,6 +78,8 @@ export interface ItemEditorDraft {
   editingEvent?: CalendarEvent | null;
   editingTask?: CalendarTask | null;
   defaultDate: string;
+  /** 全天区或月格创建时预选全天，普通新建保留时间输入。 */
+  defaultAllDay?: boolean;
   defaultStartTime?: string;
   defaultEndTime?: string;
   /** 新建日程时预选的日历分组 ID */
@@ -137,6 +137,7 @@ export function EventTaskEditorDialog({
   onDeleteTask,
   onSwitchToAddCourse,
 }: EventTaskEditorDialogProps): JSX.Element {
+  const { confirm, dialog } = useScheduleConfirmation();
   const isEditing = Boolean(draft?.editingEvent || draft?.editingTask);
   const [kind, setKind] = useState<'event' | 'task'>('event');
 
@@ -290,7 +291,7 @@ export function EventTaskEditorDialog({
           : latestCategories[0]?.id ?? DEFAULT_PERSONAL_CALENDAR_ID;
       setEvTitle('');
       setEvCalendarId(initCalId);
-      setEvAllDay(false);
+      setEvAllDay(draft.defaultAllDay ?? false);
       setEvStartDate(draft.defaultDate);
       setEvEndDate(draft.defaultDate);
       setEvStartTime(draft.defaultStartTime ?? '09:00');
@@ -755,7 +756,7 @@ export function EventTaskEditorDialog({
               setKind(v as 'event' | 'task');
               setError(null);
             }}
-            items={[
+            options={[
               { value: 'event', label: '新建日程' },
               { value: 'task', label: '创建任务' },
             ]}
@@ -763,8 +764,8 @@ export function EventTaskEditorDialog({
           <div className={styles.inlineRow}>
             {kind === 'event' && (
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 icon={<Users size={13} />}
                 onClick={() => setTimelineExpanded((v) => !v)}
               >
@@ -773,8 +774,8 @@ export function EventTaskEditorDialog({
             )}
             {onSwitchToAddCourse && (
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 icon={<Plus size={13} />}
                 onClick={() => {
                   onOpenChange(false);
@@ -791,21 +792,22 @@ export function EventTaskEditorDialog({
       {kind === 'event' ? (
         <>
           <div className={styles.fieldRowTitle}>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>日程标题 *</span>
-              <Input
-                variant="fill"
+            <Field className={styles.field}>
+              <FieldLabel className={styles.fieldLabel}>日程标题 *</FieldLabel>
+              <Input aria-label="日程标题 *"
+
                 value={evTitle}
                 onValueChange={setEvTitle}
                 placeholder="例如：2024 级项目评审 / 工作室周会"
               />
-            </label>
+            </Field>
             <div className={styles.field}>
               <span className={styles.fieldLabel}>归属日历</span>
               <Select
-                options={categoryOptions}
+                aria-label="归属日历" options={categoryOptions}
                 value={evCalendarId}
                 onValueChange={(nextId) => {
+                  if (nextId === null) return;
                   setEvCalendarId(nextId);
                   if (nextId === DEFAULT_STUDIO_CALENDAR_ID) {
                     setTimelineExpanded(true);
@@ -823,14 +825,13 @@ export function EventTaskEditorDialog({
                 参与人（{resolvedAttendeeIds.length || 1}）
               </span>
               {evCalendarId === DEFAULT_STUDIO_CALENDAR_ID && (
-                <Tag tone="info">工作室云端共享</Tag>
+                <Tag tone="brand">工作室云端共享</Tag>
               )}
             </div>
 
             {/* 单独挑人搜索框 */}
             <div className={styles.attendeeSearchWrap}>
               <Input
-                variant="fill"
                 value={memberSearch}
                 onValueChange={(val) => {
                   setMemberSearch(val);
@@ -845,20 +846,20 @@ export function EventTaskEditorDialog({
                   {searchCandidates.map((m) => {
                     const already = resolvedAttendeeIds.includes(m.userId);
                     return (
-                      <button
+                      <Button variant="ghost" size="sm"
                         key={m.userId}
                         type="button"
                         className={styles.attendeeOptionBtn}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
+                        onMouseDown={e => e.preventDefault()}
+                        onClick={() => {
                           if (already) {
                             removeIndividualUser(m.userId);
                           } else {
                             addIndividualUser(m.userId);
                           }
-                        }}
+                       }}
                       >
-                        <Avatar size={22} src={m.avatar || undefined} name={m.displayName} />
+                        <Avatar size="sm" src={m.avatar || undefined} alt={m.displayName} fallback={(m.displayName)?.slice(0, 1)} />
                         <span>{m.displayName}</span>
                         {m.enrollYear && (
                           <Tag tone="neutral">{m.enrollYear}级</Tag>
@@ -866,7 +867,7 @@ export function EventTaskEditorDialog({
                         <span className={styles.attendeeOptionMeta}>
                           {already ? '已添加' : '+ 添加'}
                         </span>
-                      </button>
+                      </Button>
                     );
                   })}
                 </div>
@@ -876,7 +877,7 @@ export function EventTaskEditorDialog({
             {/* 按年级一键批量选择 */}
             {gradeGroups.length > 0 && (
               <div className={styles.gradeChipRow}>
-                <button
+                <Button variant="ghost" size="sm"
                   type="button"
                   className={`${styles.gradeChip} ${
                     gradeGroups.every((g) => selectedGrades.includes(g.grade))
@@ -886,18 +887,18 @@ export function EventTaskEditorDialog({
                   onClick={toggleAllGrades}
                 >
                   全员 ({normalizedMembers.length})
-                </button>
+                </Button>
                 {gradeGroups.map((g) => {
                   const active = selectedGrades.includes(g.grade);
                   return (
-                    <button
+                    <Button variant="ghost" size="sm"
                       key={g.grade}
                       type="button"
                       className={`${styles.gradeChip} ${active ? styles.gradeChipActive : ''}`}
                       onClick={() => toggleGrade(g.grade)}
                     >
                       {g.grade}级 ({g.members.length})
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
@@ -919,7 +920,7 @@ export function EventTaskEditorDialog({
                         <span className={styles.attendeeGroupIcon}>
                           {String(grade).slice(-2)}
                         </span>
-                        <button
+                        <Button variant="ghost" size="sm"
                           type="button"
                           className={styles.attendeeMiniBtn}
                           style={{ width: 'auto', flex: 1, justifyContent: 'flex-start', gap: 4 }}
@@ -935,24 +936,24 @@ export function EventTaskEditorDialog({
                             {grade} 级成员 ({members.length})
                           </span>
                           {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                        </button>
+                        </Button>
                         <div className={styles.attendeeMiniActions}>
-                          <button
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={styles.attendeeMiniBtn}
                             title={allHidden ? '在右侧时间轴显示该年级' : '在右侧时间轴隐藏该年级'}
                             onClick={() => toggleHideGrade(grade)}
                           >
                             {allHidden ? <EyeOff size={13} /> : <Eye size={13} />}
-                          </button>
-                          <button
+                          </Button>
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={styles.attendeeMiniBtn}
                             title="移除该年级"
                             onClick={() => toggleGrade(grade)}
                           >
                             <X size={13} />
-                          </button>
+                          </Button>
                         </div>
                       </div>
                       {expanded && members.length > 0 && (
@@ -960,7 +961,7 @@ export function EventTaskEditorDialog({
                           {members.map((m) => {
                             const isHidden = hiddenUserIds.includes(m.userId);
                             return (
-                              <button
+                              <Button variant="ghost" size="sm"
                                 key={m.userId}
                                 type="button"
                                 className={`${styles.attendeeSubPill} ${
@@ -969,9 +970,9 @@ export function EventTaskEditorDialog({
                                 title={isHidden ? '点击在右侧时间轴显示' : '点击在右侧时间轴隐藏'}
                                 onClick={() => toggleHideUser(m.userId)}
                               >
-                                <Avatar size={16} src={m.avatar || undefined} name={m.displayName} />
+                                <Avatar size="sm" src={m.avatar || undefined} alt={m.displayName} fallback={(m.displayName)?.slice(0, 1)} />
                                 <span>{m.displayName}</span>
-                              </button>
+                              </Button>
                             );
                           })}
                         </div>
@@ -985,7 +986,7 @@ export function EventTaskEditorDialog({
                   const isHidden = hiddenUserIds.includes(m.userId);
                   return (
                     <div key={m.userId} className={styles.attendeeItemRow}>
-                      <Avatar size={22} src={m.avatar || undefined} name={m.displayName} />
+                      <Avatar size="sm" src={m.avatar || undefined} alt={m.displayName} fallback={(m.displayName)?.slice(0, 1)} />
                       <span className={styles.attendeeRowLabel}>
                         {m.displayName}
                         {isMe && <span className={styles.attendeeRowSub}>（我）</span>}
@@ -994,23 +995,23 @@ export function EventTaskEditorDialog({
                         )}
                       </span>
                       <div className={styles.attendeeMiniActions}>
-                        <button
+                        <Button variant="ghost" size="sm"
                           type="button"
                           className={styles.attendeeMiniBtn}
                           title={isHidden ? '在右侧时间轴显示此人' : '在右侧时间轴隐藏此人'}
                           onClick={() => toggleHideUser(m.userId)}
                         >
                           {isHidden ? <EyeOff size={13} /> : <Eye size={13} />}
-                        </button>
+                        </Button>
                         {!isMe && (
-                          <button
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={styles.attendeeMiniBtn}
                             title="移除参与人"
                             onClick={() => removeIndividualUser(m.userId)}
                           >
                             <X size={13} />
-                          </button>
+                          </Button>
                         )}
                       </div>
                     </div>
@@ -1025,7 +1026,7 @@ export function EventTaskEditorDialog({
               <span className={styles.settingTitle}>全天日程</span>
               <span className={styles.settingDesc}>开启后以胶囊条展示在日期顶部，支持跨多天</span>
             </div>
-            <Switch checked={evAllDay} onCheckedChange={setEvAllDay} />
+            <Switch aria-label="全天日程" checked={evAllDay} onCheckedChange={setEvAllDay} />
           </div>
 
           <div className={styles.fieldRow}>
@@ -1058,8 +1059,8 @@ export function EventTaskEditorDialog({
             <div className={styles.fieldRow}>
               <div className={styles.field}>
                 <span className={styles.fieldLabel}>开始时间</span>
-                <TimeField
-                  hourCycle={24}
+                <TimeInput hourCycle={24}
+
                   value={evStartTime}
                   onValueChange={(v) => v && setEvStartTime(v)}
                   aria-label="日程开始时间"
@@ -1067,8 +1068,8 @@ export function EventTaskEditorDialog({
               </div>
               <div className={styles.field}>
                 <span className={styles.fieldLabel}>结束时间</span>
-                <TimeField
-                  hourCycle={24}
+                <TimeInput hourCycle={24}
+
                   value={evEndTime}
                   onValueChange={(v) => v && setEvEndTime(v)}
                   aria-label="日程结束时间"
@@ -1099,17 +1100,17 @@ export function EventTaskEditorDialog({
                     <div className={styles.conflictSlotRow}>
                       <span>推荐共同空闲：</span>
                       {conflictAnalysis.suggestions.map((slot) => (
-                        <button
+                        <Button variant="ghost" size="sm"
                           key={`${slot.startTime}-${slot.endTime}`}
                           type="button"
                           className={styles.conflictSlotBtn}
                           onClick={() => {
                             setEvStartTime(slot.startTime);
                             setEvEndTime(slot.endTime);
-                          }}
+                         }}
                         >
                           {slot.startTime}–{slot.endTime}
-                        </button>
+                        </Button>
                       ))}
                     </div>
                   )}
@@ -1119,47 +1120,47 @@ export function EventTaskEditorDialog({
           )}
 
           <div className={styles.fieldRow}>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>地点 / 会议室（可选）</span>
-              <Input
-                variant="fill"
+            <Field className={styles.field}>
+              <FieldLabel className={styles.fieldLabel}>地点 / 会议室（可选）</FieldLabel>
+              <Input aria-label="地点 / 会议室（可选）"
+
                 value={evLocation}
                 onValueChange={setEvLocation}
                 placeholder="例如：明理楼 B305 / 线上"
               />
-            </label>
+            </Field>
             <div className={styles.field}>
               <span className={styles.fieldLabel}>系统提醒</span>
               <Select
                 options={REMINDER_OPTIONS}
                 value={evReminder}
-                onValueChange={setEvReminder}
+                onValueChange={(value) => { if (value !== null) setEvReminder(value); }}
               />
             </div>
           </div>
 
-          <div className={styles.field}>
-            <span className={styles.fieldLabel}>备注（可选）</span>
-            <TextArea
-              variant="fill"
+          <Field className={styles.field}>
+            <FieldLabel className={styles.fieldLabel}>备注（可选）</FieldLabel>
+            <Textarea aria-label="备注（可选）"
+
               rows={2}
               value={evDesc}
               onValueChange={setEvDesc}
               placeholder="议程、链接或准备工作…"
             />
-          </div>
+          </Field>
         </>
       ) : (
         <>
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>任务标题 *</span>
-            <Input
-              variant="fill"
+          <Field className={styles.field}>
+            <FieldLabel className={styles.fieldLabel}>任务标题 *</FieldLabel>
+            <Input aria-label="任务标题 *"
+
               value={tskTitle}
               onValueChange={setTskTitle}
               placeholder="例如：提交操作系统实验报告 / 整理本周周报"
             />
-          </label>
+          </Field>
 
           <div className={styles.fieldRow}>
             <div className={styles.field}>
@@ -1167,17 +1168,17 @@ export function EventTaskEditorDialog({
               <DatePicker
                 value={tskDueDate}
                 clearable
-                onValueChange={setTskDueDate}
+                onValueChange={value => setTskDueDate(value ?? '')}
                 placeholder="选择截止日期"
                 aria-label="任务截止日期"
               />
             </div>
             <div className={styles.field}>
               <span className={styles.fieldLabel}>截止时间（可选）</span>
-              <TimeField
-                hourCycle={24}
+              <TimeInput hourCycle={24}
+
                 value={tskDueTime}
-                onValueChange={setTskDueTime}
+                onValueChange={value => setTskDueTime(value ?? '')}
                 aria-label="任务截止时间"
               />
             </div>
@@ -1189,7 +1190,7 @@ export function EventTaskEditorDialog({
               <SegmentedControl
                 value={tskPriority}
                 onValueChange={(v) => setTskPriority(v as CalendarTaskPriority)}
-                items={[
+                options={[
                   { value: 'low', label: '低' },
                   { value: 'medium', label: '中' },
                   { value: 'high', label: '高' },
@@ -1201,7 +1202,7 @@ export function EventTaskEditorDialog({
               <Select
                 options={REMINDER_OPTIONS}
                 value={tskReminder}
-                onValueChange={setTskReminder}
+                onValueChange={(value) => { if (value !== null) setTskReminder(value); }}
               />
             </div>
           </div>
@@ -1209,24 +1210,24 @@ export function EventTaskEditorDialog({
           {draft?.editingTask && (
             <div className={styles.settingRow}>
               <span className={styles.settingTitle}>标记为已完成</span>
-              <Switch checked={tskCompleted} onCheckedChange={setTskCompleted} />
+              <Switch aria-label="标记为已完成" checked={tskCompleted} onCheckedChange={setTskCompleted} />
             </div>
           )}
 
-          <div className={styles.field}>
-            <span className={styles.fieldLabel}>任务说明（可选）</span>
-            <TextArea
-              variant="fill"
+          <Field className={styles.field}>
+            <FieldLabel className={styles.fieldLabel}>任务说明（可选）</FieldLabel>
+            <Textarea aria-label="任务说明（可选）"
+
               rows={3}
               value={tskDesc}
               onValueChange={setTskDesc}
               placeholder="拆解步骤或提交要求…"
             />
-          </div>
+          </Field>
         </>
       )}
 
-      {error && <Message tone="error">{error}</Message>}
+      {error && <Callout tone="danger">{error}</Callout>}
     </>
   );
 
@@ -1234,12 +1235,11 @@ export function EventTaskEditorDialog({
     <div className={styles.dialogFooterBar}>
       {draft?.editingEvent ? (
         <Button
-          variant="glass"
-          destructive
-          loading={deleting}
-          disabled={saving}
+          variant="destructive"
+          aria-busy={deleting}
+          disabled={saving || deleting}
           icon={<Trash2 size={14} />}
-          onClick={async () => {
+          onClick={() => confirm('删除日程', '将永久删除这条日程。', async () => {
             if (deleting || saving) return;
             setDeleting(true);
             setError(null);
@@ -1251,18 +1251,17 @@ export function EventTaskEditorDialog({
             } finally {
               setDeleting(false);
             }
-          }}
+          })}
         >
           删除日程
         </Button>
       ) : draft?.editingTask ? (
         <Button
-          variant="glass"
-          destructive
-          loading={deleting}
-          disabled={saving}
+          variant="destructive"
+          aria-busy={deleting}
+          disabled={saving || deleting}
           icon={<Trash2 size={14} />}
-          onClick={async () => {
+          onClick={() => confirm('删除任务', '将永久删除这条待办任务。', async () => {
             if (deleting || saving) return;
             setDeleting(true);
             setError(null);
@@ -1274,7 +1273,7 @@ export function EventTaskEditorDialog({
             } finally {
               setDeleting(false);
             }
-          }}
+          })}
         >
           删除任务
         </Button>
@@ -1283,10 +1282,10 @@ export function EventTaskEditorDialog({
       )}
 
       <div className={styles.dialogFooterRight}>
-        <Button variant="glass" disabled={saving || deleting} onClick={() => onOpenChange(false)}>
+        <Button variant="default" disabled={saving || deleting} onClick={() => onOpenChange(false)}>
           取消
         </Button>
-        <Button variant="filled" loading={saving} disabled={deleting} onClick={() => void handleSubmit()}>
+        <Button variant="primary" aria-busy={saving} disabled={deleting || saving} onClick={() => void handleSubmit()}>
           {kind === 'event' ? '保存日程' : '保存任务'}
         </Button>
       </div>
@@ -1294,10 +1293,10 @@ export function EventTaskEditorDialog({
   );
 
   return (
-    <Dialog
+    <OrbitModalDialog
       open={open}
       onOpenChange={onOpenChange}
-      size={showTimelineSplit ? 'large' : 'regular'}
+      size={showTimelineSplit ? 'lg' : 'md'}
       className={showTimelineSplit ? styles.eventDialogWide : undefined}
       title={
         isEditing
@@ -1344,7 +1343,8 @@ export function EventTaskEditorDialog({
       ) : (
         <div className={styles.dialogBody}>{formContent}</div>
       )}
-    </Dialog>
+      {dialog}
+    </OrbitModalDialog>
   );
 }
 
@@ -1392,6 +1392,7 @@ export function CategoryEditorDialog({
   onDeleteSubscription,
   onImportIcsFile,
 }: CategoryEditorDialogProps): JSX.Element {
+  const { confirm, dialog } = useScheduleConfirmation();
   const editingCategory = draft?.editingCategory ?? null;
   const editingSubscription = draft?.editingSubscription ?? null;
   const isEditing = Boolean(editingCategory || editingSubscription);
@@ -1521,10 +1522,10 @@ export function CategoryEditorDialog({
         : '新建本地日程分类（如比赛、社团、面试），新建日程时可选归属并在图层中独立显隐或删除。';
 
   return (
-    <Dialog
+    <OrbitModalDialog
       open={open}
       onOpenChange={onOpenChange}
-      size="small"
+      size="sm"
       title={dialogTitle}
       description={dialogDesc}
     >
@@ -1537,7 +1538,7 @@ export function CategoryEditorDialog({
                 setTab(v as CalendarManageTab);
                 setError(null);
               }}
-              items={[
+              options={[
                 { value: 'local', label: '本地日历' },
                 { value: 'subscribe', label: '订阅 URL' },
                 { value: 'import', label: '导入 .ics' },
@@ -1547,15 +1548,15 @@ export function CategoryEditorDialog({
 
           {tab === 'subscribe' && editingSubscription?.kind !== 'cn-holiday' && (
             <>
-              <label className={styles.field}>
-                <span className={styles.fieldLabel}>订阅地址（https:// 或 webcal://）*</span>
-                <Input
-                  variant="fill"
+              <Field className={styles.field}>
+                <FieldLabel className={styles.fieldLabel}>订阅地址（https:// 或 webcal://）*</FieldLabel>
+                <Input aria-label="订阅地址（https:// 或 webcal://）*"
+
                   value={url}
                   onValueChange={setUrl}
                   placeholder="https://.../*.ics 或 webcal://..."
                 />
-              </label>
+              </Field>
 
               {!editingSubscription && (
                 <div className={styles.field}>
@@ -1564,15 +1565,15 @@ export function CategoryEditorDialog({
                     {PRESET_SUBSCRIPTIONS.map((preset) => (
                       <Button
                         key={preset.url}
-                        variant="glass"
-                        size="small"
+                        variant="default"
+                        size="sm"
                         icon={<Globe size={12} />}
                         onClick={() => {
                           setName(preset.name);
                           setUrl(preset.url);
                           setColor(preset.color);
                           setError(null);
-                        }}
+                       }}
                       >
                         {preset.label}
                       </Button>
@@ -1584,17 +1585,16 @@ export function CategoryEditorDialog({
           )}
 
           {editingSubscription?.kind === 'cn-holiday' && (
-            <Message tone="info">
+            <Callout tone="info">
               全员默认订阅的中国法定节假日与调休源，首次进入自动拉取并持久化到本地，之后每 7 天自动同步更新；放假日自动标「休」并跳过上课提醒，补班日标「班」。
-            </Message>
+            </Callout>
           )}
 
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>
+          <Field className={styles.field}>
+            <FieldLabel className={styles.fieldLabel}>
               {tab === 'import' ? '导入后日历名称（留空自动读取文件）' : '日历名称 *'}
-            </span>
+            </FieldLabel>
             <Input
-              variant="fill"
               value={name}
               onValueChange={setName}
               placeholder={
@@ -1605,11 +1605,11 @@ export function CategoryEditorDialog({
                     : '例如：竞赛项目 / 社团活动 / 面试安排'
               }
             />
-          </label>
+          </Field>
 
           <div className={styles.field}>
             <span className={styles.fieldLabel}>日历色标</span>
-            <ColorSwatchPicker
+            <OrbitColorSwatchPicker
               colors={CALENDAR_COLOR_PALETTE}
               value={color}
               onValueChange={setColor}
@@ -1618,43 +1618,41 @@ export function CategoryEditorDialog({
           </div>
 
           {editingSubscription?.lastError && (
-            <Message tone="info">上次同步提示：{editingSubscription.lastError}</Message>
+            <Callout tone="info">上次同步提示：{editingSubscription.lastError}</Callout>
           )}
-          {error && <Message tone="error">{error}</Message>}
+          {error && <Callout tone="danger">{error}</Callout>}
         </div>
 
         <div className={styles.dialogFooter}>
           <div>
             {editingCategory && !editingCategory.isBuiltin && (
               <Button
-                variant="glass"
-                destructive
-                size="small"
+                variant="destructive"
+                size="sm"
                 icon={<Trash2 size={13} />}
-                loading={busy}
-                onClick={() => void handleDelete()}
+                aria-busy={busy} disabled={busy}
+                onClick={() => confirm('删除日历', '该日历分组将删除，其中的日程将移入个人日程。', handleDelete)}
               >
                 删除日历
               </Button>
             )}
             {editingSubscription && !editingSubscription.isBuiltin && (
               <Button
-                variant="glass"
-                destructive
-                size="small"
+                variant="destructive"
+                size="sm"
                 icon={<Trash2 size={13} />}
-                loading={busy}
-                onClick={() => void handleDelete()}
+                aria-busy={busy} disabled={busy}
+                onClick={() => confirm('退订日历', '将删除该订阅及已同步的日程。', handleDelete)}
               >
                 退订删除
               </Button>
             )}
             {editingSubscription?.isBuiltin && (
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 icon={<RefreshCw size={13} />}
-                loading={busy}
+                aria-busy={busy} disabled={busy}
                 onClick={async () => {
                   setBusy(true);
                   try {
@@ -1673,14 +1671,14 @@ export function CategoryEditorDialog({
           </div>
 
           <div className={styles.dialogFooterRight}>
-            <Button variant="glass" onClick={() => onOpenChange(false)}>
+            <Button variant="default" onClick={() => onOpenChange(false)}>
               取消
             </Button>
             {tab === 'local' && (
               <Button
-                variant="filled"
-                loading={busy}
-                disabled={!name.trim()}
+                variant="primary"
+                aria-busy={busy}
+                disabled={!name.trim() || busy}
                 onClick={() => void handleSubmitLocal()}
               >
                 {editingCategory ? '保存修改' : '创建日历'}
@@ -1688,14 +1686,14 @@ export function CategoryEditorDialog({
             )}
             {tab === 'subscribe' && (
               <Button
-                variant="filled"
+                variant="primary"
                 icon={<Download size={14} />}
-                loading={busy}
-                disabled={
+                aria-busy={busy}
+                disabled={(
                   editingSubscription?.kind === 'cn-holiday'
                     ? !name.trim()
                     : !url.trim()
-                }
+                ) || busy}
                 onClick={() => void handleSubmitSubscribe()}
               >
                 {editingSubscription ? '保存设置' : '订阅并同步'}
@@ -1703,9 +1701,9 @@ export function CategoryEditorDialog({
             )}
             {tab === 'import' && (
               <Button
-                variant="filled"
+                variant="primary"
                 icon={<Upload size={14} />}
-                loading={busy}
+                aria-busy={busy} disabled={busy}
                 onClick={() => void handleImportFile()}
               >
                 选择 .ics 文件并导入
@@ -1714,7 +1712,8 @@ export function CategoryEditorDialog({
           </div>
         </div>
       </div>
-    </Dialog>
+      {dialog}
+    </OrbitModalDialog>
   );
 }
 
@@ -1752,10 +1751,10 @@ export function DayDetailDialog({
   onQuickCreate,
 }: DayDetailDialogProps): JSX.Element {
   return (
-    <Dialog
+    <OrbitModalDialog
       open={open}
       onOpenChange={onOpenChange}
-      size="regular"
+      size="md"
       title={`${dateStr}${weekLabel ? ` · ${weekLabel}` : ''}`}
       description={`共 ${courses.length} 节课程 · ${events.length} 条日程 · ${tasks.length} 项任务`}
     >
@@ -1772,7 +1771,7 @@ export function DayDetailDialog({
                     onClick={() => {
                       onOpenChange(false);
                       onEditCourse(item.course);
-                    }}
+                   }}
                   >
                     <div className={styles.previewItemLeft}>
                       <span
@@ -1788,7 +1787,7 @@ export function DayDetailDialog({
                         </div>
                       </div>
                     </div>
-                    <Tag tone="info">课程</Tag>
+                    <Tag tone="brand">课程</Tag>
                   </div>
                 ))}
               </div>
@@ -1808,7 +1807,7 @@ export function DayDetailDialog({
                       onClick={() => {
                         onOpenChange(false);
                         onEditEvent(ev);
-                      }}
+                     }}
                     >
                       <div className={styles.previewItemLeft}>
                         <span className={styles.colorDot} style={{ backgroundColor: color }} />
@@ -1844,13 +1843,13 @@ export function DayDetailDialog({
                     onClick={() => {
                       onOpenChange(false);
                       onEditTask(task);
-                    }}
+                   }}
                   >
                     <div className={styles.previewItemLeft}>
                       <span onClick={(e) => e.stopPropagation()}>
                         <Checkbox
                           checked={task.completed}
-                          onCheckedChange={(checked) => onToggleTask(task.id, checked)}
+                          onCheckedChange={state => onToggleTask(task.id, state === true)}
                         />
                       </span>
                       <div style={{ minWidth: 0 }}>
@@ -1879,18 +1878,18 @@ export function DayDetailDialog({
           )}
 
           {courses.length === 0 && events.length === 0 && tasks.length === 0 && (
-            <Message tone="info">
+            <Callout tone="info">
               <CalendarDays size={14} style={{ verticalAlign: -2, marginRight: 6 }} />
               这一天暂时没有安排，可以在下方快捷新建日程或任务。
-            </Message>
+            </Callout>
           )}
         </div>
 
         <div className={styles.dialogFooter}>
           <div className={styles.dialogFooterRight}>
             <Button
-              variant="glass"
-              size="small"
+              variant="default"
+              size="sm"
               icon={<Plus size={13} />}
               onClick={() => {
                 onOpenChange(false);
@@ -1900,8 +1899,8 @@ export function DayDetailDialog({
               添加任务
             </Button>
             <Button
-              variant="filled"
-              size="small"
+              variant="primary"
+              size="sm"
               icon={<Plus size={13} />}
               onClick={() => {
                 onOpenChange(false);
@@ -1913,6 +1912,6 @@ export function DayDetailDialog({
           </div>
         </div>
       </div>
-    </Dialog>
+    </OrbitModalDialog>
   );
 }

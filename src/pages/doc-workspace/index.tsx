@@ -1,6 +1,10 @@
 /** LecDoc 原生一体化工作区宿主：全屏无缝承载本地 LecDoc 前端包、WebContentsView 坐标同步、弹窗避让与编辑权申请弹窗。 */
 import { useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
-import { Button, Dialog, Input, Message } from '@lec-space/liquidglass';
+import { Button } from '@lec-space/ui/plain-button';
+import { OrbitModalDialog } from '@/components/ui';
+import { Field, FieldLabel } from '@lec-space/ui/field';
+import { Textarea } from '@lec-space/ui/input';
+import { Callout } from '@lec-space/ui/callout';
 import { getOrbitClient, isDesktopRuntime } from '@/services/orbitClient';
 import { orbitServerApi } from '@/services/orbitServerApi';
 import { notifyToast } from '@/services/orbitToast';
@@ -23,8 +27,6 @@ function extractDocPageKey(rawUrl: string): string | null {
 export function DocWorkspacePage(): JSX.Element {
   const docState = useOrbitStore((s) => s.docState);
   const setDocState = useOrbitStore((s) => s.setDocState);
-  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
-  const popOverlay = useOrbitStore((s) => s.popOverlay);
   const hostRef = useRef<HTMLDivElement>(null);
 
   const [reqOpen, setReqOpen] = useState(false);
@@ -52,11 +54,6 @@ export function DocWorkspacePage(): JSX.Element {
     return () => off();
   }, []);
 
-  useEffect(() => {
-    if (!reqOpen) return;
-    pushOverlay();
-    return () => popOverlay();
-  }, [reqOpen, pushOverlay, popOverlay]);
 
   useEffect(() => {
     const orbit = getOrbitClient();
@@ -138,8 +135,9 @@ export function DocWorkspacePage(): JSX.Element {
         )}
       </div>
 
-      <Dialog
+      <OrbitModalDialog
         open={reqOpen}
+        dismissible={!reqSubmitting}
         onOpenChange={(open) => {
           setReqOpen(open);
           if (!open) {
@@ -147,29 +145,30 @@ export function DocWorkspacePage(): JSX.Element {
             setReqOverrideTitle(null);
           }
         }}
-        size="small"
+        size="sm"
         title="申请云文档编辑权限"
         description={`将向《${activeRequestTitle}》作者的 Orbit 推送实时审批卡片，对方同意后立即生效。`}
       >
         <form onSubmit={handleSubmitEditRequest} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <Input
-            variant="fill"
-            placeholder="简述申请编辑的理由（选填）"
-            value={reqReason}
-            onValueChange={setReqReason}
-            disabled={reqSubmitting}
-          />
-          {reqError && <Message tone="error">{reqError}</Message>}
+          <Field disabled={reqSubmitting}>
+            <FieldLabel>申请理由（选填）</FieldLabel>
+            <Textarea
+              placeholder="简述申请编辑的理由（选填）"
+              value={reqReason}
+              onValueChange={setReqReason}
+            />
+          </Field>
+          {reqError && <Callout tone="danger">{reqError}</Callout>}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <Button variant="glass" size="small" type="button" onClick={() => setReqOpen(false)}>
+            <Button variant="secondary" size="sm" type="button" disabled={reqSubmitting} onClick={() => setReqOpen(false)}>
               取消
             </Button>
-            <Button variant="filled" size="small" type="submit" loading={reqSubmitting}>
+            <Button variant="primary" size="sm" type="submit" disabled={reqSubmitting} aria-busy={reqSubmitting}>
               发送给作者审批
             </Button>
           </div>
         </form>
-      </Dialog>
+      </OrbitModalDialog>
     </div>
   );
 }

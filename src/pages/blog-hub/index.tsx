@@ -1,19 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react';
-import {
-  Avatar,
-  Button,
-  Dialog,
-  Drawer,
-  Empty,
-  Glass,
-  Message,
-  Popover,
-  SearchField,
-  SegmentedControl,
-  Skeleton,
-  Toolbar,
-  ToolbarGroup,
-} from '@lec-space/liquidglass';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type JSX } from 'react';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Button } from '@lec-space/ui/plain-button';
+import { OrbitAlertDialog } from '@/components/ui/OrbitAlertDialog';
+import { Drawer, DrawerBackdrop, DrawerContent, DrawerHeader, DrawerTitle, DrawerClose } from '@lec-space/ui/drawer';
+import { Empty } from '@lec-space/ui/empty';
+import { Card } from '@lec-space/ui/plain-card';
+import { Callout } from '@lec-space/ui/callout';
+import { OrbitSearchField, OrbitPopover } from '@/components/ui';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Skeleton } from '@lec-space/ui/skeleton';
+import { GlassToolbar, GlassToolbarSection, GlassToolbarButton } from '@lec-space/ui/toolbar';
 import { ArrowLeft, ArrowRight, BookOpen, Copy, ExternalLink, House, Pencil, Plus, RefreshCw, RotateCcw, Trash2, Users } from '@lec-space/icons';
 import { Rss } from 'lucide-react';
 import { parseBlogUrl, resolveBlogWriteUrl } from '@shared/blogUrl';
@@ -25,8 +21,28 @@ import { useOrbitStore } from '@/stores/useOrbitStore';
 import { BlogPostList } from './BlogPostList';
 import { HiddenBlogsDialog } from './HiddenBlogsDialog';
 import { MyBlogDialog } from './MyBlogDialog';
-import { useBlogOverlay } from './useBlogOverlay';
+import { PopoverContent, PopoverTrigger } from '@lec-space/ui/plain-popover';
+import { GlassButtonGroup } from '@lec-space/ui/button-group';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@lec-space/ui/tooltip';
 import styles from './BlogHub.module.css';
+
+/** 博客浏览操作共用上方提示，以免提示浮到原生阅读视口下面。 */
+function BrowserAction({ label, children, disabled, onClick }: {
+  /** 同时用于按钮读屏名称和悬停提示。 */
+  label: string;
+  children: ReactNode;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<GlassToolbarButton iconOnly aria-label={label} disabled={disabled} onClick={onClick} />}>
+        {children}
+      </TooltipTrigger>
+      <TooltipContent side="top">{label}</TooltipContent>
+    </Tooltip>
+  );
+}
 
 function memberName(member: MemberBlogItem): string {
   return member.displayName || member.username || member.blogTitle || member.userId;
@@ -64,7 +80,6 @@ export function BlogHubPage(): JSX.Element {
   const [hiddenManageOpen, setHiddenManageOpen] = useState(false);
   const [postsAuthor, setPostsAuthor] = useState<MemberBlogItem | null>(null);
   const [hideTarget, setHideTarget] = useState<MemberBlogItem | null>(null);
-  const [hiding, setHiding] = useState(false);
   const [hideError, setHideError] = useState<string | null>(null);
 
   const hostRef = useRef<HTMLDivElement>(null);
@@ -74,9 +89,6 @@ export function BlogHubPage(): JSX.Element {
   const canEmbed = desktop && canAccess && mode === 'browse' && selectedBlogUserId !== null;
   const orbit = getOrbitClient();
 
-  useBlogOverlay(tagFilterOpen);
-  useBlogOverlay(postsAuthor !== null);
-  useBlogOverlay(hideTarget !== null);
 
   useEffect(() => {
     if (!canAccess) return;
@@ -169,7 +181,6 @@ export function BlogHubPage(): JSX.Element {
 
   async function hideBlog(): Promise<void> {
     if (!hideTarget) return;
-    setHiding(true);
     setHideError(null);
     try {
       await blogApi.adminHideBlog(hideTarget.userId);
@@ -180,8 +191,7 @@ export function BlogHubPage(): JSX.Element {
       void refreshMemberBlogs();
     } catch (error) {
       setHideError(error instanceof Error ? error.message : '下架博客失败');
-    } finally {
-      setHiding(false);
+      throw error;
     }
   }
 
@@ -196,7 +206,7 @@ export function BlogHubPage(): JSX.Element {
             onValueChange={(value) => {
               if (value === 'studio') setActiveTab('punch-studio');
             }}
-            items={[
+            options={[
               { value: 'studio', label: '动态与名录' },
               {
                 value: 'blogs',
@@ -208,18 +218,18 @@ export function BlogHubPage(): JSX.Element {
         {canAccess && (
           <div className={styles.headerControls}>
             {canHide && (
-              <Button variant="glass" size="small" icon={<RotateCcw size={14} />}
+              <Button variant="secondary" size="sm" icon={<RotateCcw size={14} />}
                 onClick={() => setHiddenManageOpen(true)}>
                 下架管理
               </Button>
             )}
             {writeUrl && (
-              <Button variant="glass" size="small" icon={<ExternalLink size={14} />}
+              <Button variant="secondary" size="sm" icon={<ExternalLink size={14} />}
                 onClick={() => void orbit.system.openExternal(writeUrl.href).catch(viewError)}>
                 写文章
               </Button>
             )}
-            <Button variant="filled" size="small" icon={ownBlogPresent ? <Pencil size={15} /> : <Plus size={15} />}
+            <Button variant="primary" size="sm" icon={ownBlogPresent ? <Pencil size={15} /> : <Plus size={15} />}
               onClick={() => setConfigOpen(true)}>
               {ownBlogPresent ? '编辑我的博客' : '开通 / 绑定博客'}
             </Button>
@@ -228,29 +238,28 @@ export function BlogHubPage(): JSX.Element {
       </header>
 
       {!canAccess ? (
-        <Glass className={styles.centered}>
+        <Card className={styles.centered}>
           <Empty icon={<Users size={30} />} title="登录后查看成员博客">
-            <Button variant="filled" size="small" onClick={() => setLoginModalOpen(true)}>使用 LecSSO 登录</Button>
+            <Button variant="primary" size="sm" onClick={() => setLoginModalOpen(true)}>使用 LecSSO 登录</Button>
           </Empty>
-        </Glass>
+        </Card>
       ) : (
         <>
           {blogsError && (
             <div className={styles.inlineStatus}>
-              <Message className={styles.warning}>{blogsError}</Message>
-              <Button variant="glass" size="small" onClick={() => void refreshMemberBlogs()}>重试</Button>
+              <Callout tone="warning">{blogsError}</Callout>
+              <Button variant="secondary" size="sm" onClick={() => void refreshMemberBlogs()}>重试</Button>
             </div>
           )}
 
           <div className={styles.splitWorkspace}>
             {/* 左侧紧凑成员与动态导览栏 */}
             <aside className={`${styles.sidebarPane} orbit-no-drag`} aria-label="成员博客导览">
-              <SearchField
+              <OrbitSearchField
                 aria-label="搜索成员或博客"
                 value={query}
                 onValueChange={setQuery}
                 placeholder="搜成员 / 博客标题…"
-                variant="glass"
                 className={styles.sidebarSearch}
               />
 
@@ -265,21 +274,20 @@ export function BlogHubPage(): JSX.Element {
 
               {tags.length > 0 && (
                 <div className={styles.sidebarTagRow}>
-                  <Popover label={tag ?? '全部标签'} aria-label="按技术标签筛选"
-                    open={tagFilterOpen} onOpenChange={setTagFilterOpen} align="start" width={220}
-                    trigger={{ size: 'small', className: styles.filterButton,
-                      'aria-label': tag ? `按技术标签筛选，当前标签 ${tag}` : '按技术标签筛选' }}>
-                    {({ close }) => (
+                  <OrbitPopover avoidNativeView open={tagFilterOpen} onOpenChange={setTagFilterOpen}>
+                    <PopoverTrigger render={<Button size="sm" className={styles.filterButton} />}
+                      aria-label={tag ? `按技术标签筛选，当前标签 ${tag}` : '按技术标签筛选'}>
+                      {tag ?? '全部标签'}
+                    </PopoverTrigger>
+                    <PopoverContent align="start" aria-label="技术标签">
                       <div className={styles.filterOptions}>
-                        <Button variant={tag === null ? 'filled' : 'glass'} size="small"
-                          onClick={() => { setTag(null); close(); }}>全部标签</Button>
-                        {tags.map((value) => (
-                          <Button key={value} variant={tag === value ? 'filled' : 'glass'} size="small"
-                            onClick={() => { setTag(value); close(); }}>{value}</Button>
+                        {[null, ...tags].map((value) => (
+                          <Button key={value ?? ''} variant={tag === value ? 'primary' : 'secondary'} size="sm"
+                            onClick={() => { setTag(value); setTagFilterOpen(false); }}>{value ?? '全部标签'}</Button>
                         ))}
                       </div>
-                    )}
-                  </Popover>
+                    </PopoverContent>
+                  </OrbitPopover>
                 </div>
               )}
 
@@ -310,7 +318,7 @@ export function BlogHubPage(): JSX.Element {
                         onClick={() => readPost(member.userId, member.blogUrl)}
                       >
                         <span className={styles.avatarFrameSm} data-recent={member.hasRecentPost || undefined}>
-                          <Avatar src={member.avatarUrl || undefined} name={memberName(member)} size={30} shape="circle" />
+                          <Avatar src={member.avatarUrl || undefined} alt={memberName(member)} fallback={(memberName(member)).slice(0, 1)} size="sm" shape="circle" />
                         </span>
                         <span className={styles.sidebarMemberMeta}>
                           <span className={styles.sidebarMemberName}>{memberName(member)}</span>
@@ -338,19 +346,17 @@ export function BlogHubPage(): JSX.Element {
             ) : (
               <div className={styles.browserPane}>
                 {selectedBlogUserId && (
-                  <Toolbar className={`${styles.toolbar} orbit-no-drag`} edge="none" aria-label="博客浏览工具栏">
-                    <ToolbarGroup className={styles.browserControls}>
-                      <Button size="small" aria-label="后退" title="后退" disabled={!desktop || !blogState.canGoBack}
-                        icon={<ArrowLeft size={16} />} onClick={() => void orbit.blog.goBack().catch(viewError)} />
-                      <Button size="small" aria-label="前进" title="前进" disabled={!desktop || !blogState.canGoForward}
-                        icon={<ArrowRight size={16} />} onClick={() => void orbit.blog.goForward().catch(viewError)} />
-                      <Button size="small" aria-label="刷新博客" title="刷新博客" disabled={!desktop || !current}
-                        loading={desktop && blogState.loading} icon={<RefreshCw size={15} />}
-                        onClick={() => void orbit.blog.reload().catch(viewError)} />
-                      <Button size="small" aria-label="回到博客首页" title="回到博客首页" disabled={!selected}
-                        icon={<House size={16} />} onClick={() => selected && readPost(selected.userId, selected.blogUrl)} />
-                    </ToolbarGroup>
-
+                  <div className={`${styles.toolbar} orbit-no-drag`} role="toolbar" aria-label="博客浏览工具栏">
+                    <GlassButtonGroup size="sm" aria-label="页面导航">
+                      <BrowserAction label="后退" disabled={!desktop || !blogState.canGoBack}
+                        onClick={() => void orbit.blog.goBack().catch(viewError)}><ArrowLeft size={16} /></BrowserAction>
+                      <BrowserAction label="前进" disabled={!desktop || !blogState.canGoForward}
+                        onClick={() => void orbit.blog.goForward().catch(viewError)}><ArrowRight size={16} /></BrowserAction>
+                      <BrowserAction label="刷新博客" disabled={!desktop || !current || blogState.loading}
+                        onClick={() => void orbit.blog.reload().catch(viewError)}><RefreshCw size={16} /></BrowserAction>
+                      <BrowserAction label="回到博客首页" disabled={!selected}
+                        onClick={() => selected && readPost(selected.userId, selected.blogUrl)}><House size={16} /></BrowserAction>
+                    </GlassButtonGroup>
                     <div className={styles.siteMeta}>
                       {selected && <BlogSiteLogo blogUrl={selected.blogUrl} size={16} />}
                       <div className={styles.siteLabels}>
@@ -363,44 +369,45 @@ export function BlogHubPage(): JSX.Element {
                       </div>
                     </div>
 
-                    <ToolbarGroup className={styles.browserActions}>
-                      {selected && (selected.rssUrl || selected.latestPostAt || selected.blogMode === 'HOSTED') && (
-                        <Button size="small" icon={<BookOpen size={15} />} onClick={() => setPostsAuthor(selected)}>Ta 的文章</Button>
-                      )}
-                      <Button size="small" aria-label="复制当前链接" title="复制当前链接" disabled={!current}
-                        icon={<Copy size={15} />} onClick={() => void copyUrl()} />
-                      <Button size="small" aria-label="在系统浏览器打开" title="在系统浏览器打开" disabled={!current}
-                        icon={<ExternalLink size={15} />} onClick={openExternal} />
-                      {canHide && selected && (
-                        <Button size="small" aria-label="下架该博客" title="下架该博客" destructive icon={<Trash2 size={15} />}
-                          onClick={() => { setHideError(null); setHideTarget(selected); }} />
-                      )}
-                    </ToolbarGroup>
-                  </Toolbar>
+                    <GlassToolbar size="sm" aria-label="分享链接">
+                      <GlassToolbarSection>
+                        <BrowserAction label="复制当前链接" disabled={!current} onClick={() => void copyUrl()}><Copy size={16} /></BrowserAction>
+                        <BrowserAction label="在系统浏览器打开" disabled={!current} onClick={openExternal}><ExternalLink size={16} /></BrowserAction>
+                      </GlassToolbarSection>
+                    </GlassToolbar>
+                    {selected && (selected.rssUrl || selected.latestPostAt || selected.blogMode === 'HOSTED') && (
+                      <Button variant="secondary" size="sm" icon={<BookOpen size={15} />} onClick={() => setPostsAuthor(selected)}>Ta 的文章</Button>
+                    )}
+                    {canHide && selected && (
+                      <BrowserAction label="下架该博客" onClick={() => { setHideError(null); setHideTarget(selected); }}><Trash2 size={16} /></BrowserAction>
+                    )}
+                  </div>
                 )}
                 <div ref={hostRef} className={styles.viewport} aria-label="博客阅读视口">
-                  {!selectedBlogUserId ? (
+                  {!selectedBlogUserId && blogsLoading ? (
+                    <Skeleton width="70%" aria-label="正在读取成员博客" />
+                  ) : !selectedBlogUserId ? (
                     <Empty icon={<BookOpen size={30} />}
-                      title={memberBlogs.length ? '选择一位成员开始浏览' : blogsLoading ? '正在读取成员博客' : '还没有成员绑定博客'}
+                      title={memberBlogs.length ? '选择一位成员开始浏览' : '还没有成员绑定博客'}
                       description={memberBlogs.length ? '点击左侧成员列表即可阅读博客。' : '点击右上角「开通 / 绑定博客」添加你的个人站点'} />
                   ) : blogState.overlayHidden && desktop ? (
                     <Empty title="浏览已暂停" description="关闭弹层即可回到原来的页面。" />
                   ) : !desktop ? (
                     <Empty icon={<ExternalLink size={25} />} title="在浏览器中阅读博客">
-                      <Button size="small" variant="glass" icon={<ExternalLink size={15} />} disabled={!current}
+                      <Button size="sm" variant="secondary" icon={<ExternalLink size={15} />} disabled={!current}
                         onClick={openExternal}>打开博客</Button>
                     </Empty>
                   ) : blogState.loadError ? (
                     <Empty icon={<BookOpen size={26} />} title={blogState.loadError}>
                       <div className={styles.emptyActions}>
-                        <Button size="small" variant="glass" icon={<RefreshCw size={15} />}
+                        <Button size="sm" variant="secondary" icon={<RefreshCw size={15} />}
                           onClick={() => void orbit.blog.reload().catch(viewError)}>重试</Button>
-                        <Button size="small" variant="glass" icon={<ExternalLink size={15} />}
+                        <Button size="sm" variant="secondary" icon={<ExternalLink size={15} />}
                           disabled={!current} onClick={openExternal}>在浏览器打开</Button>
                       </div>
                     </Empty>
                   ) : !blogState.mounted && (
-                    <Empty title="正在打开博客" />
+                    <Skeleton width="70%" aria-label="正在打开博客" />
                   )}
                 </div>
               </div>
@@ -411,26 +418,19 @@ export function BlogHubPage(): JSX.Element {
 
       <MyBlogDialog open={configOpen && canAccess} onOpenChange={setConfigOpen} />
       <HiddenBlogsDialog open={hiddenManageOpen && canHide} onOpenChange={setHiddenManageOpen} />
-      <Drawer open={postsAuthor !== null} onOpenChange={(open) => { if (!open) setPostsAuthor(null); }}
-        side="end" size="regular" title={postsAuthor ? `${memberName(postsAuthor)}的文章` : '成员文章'}>
-        {postsAuthor && <BlogPostList key={postsAuthor.userId} authorId={postsAuthor.userId} onRead={readPost} />}
+      <Drawer open={Boolean(postsAuthor)} onOpenChange={(next) => { if (!next) setPostsAuthor(null); }} side="right">
+        <DrawerBackdrop />
+        <DrawerContent className={styles.postsDrawer}>
+          <DrawerHeader>
+            <DrawerTitle>{postsAuthor ? `${memberName(postsAuthor)}的文章` : '成员文章'}</DrawerTitle>
+            <DrawerClose variant="icon" aria-label="关闭文章抽屉" />
+          </DrawerHeader>
+          {postsAuthor && <BlogPostList key={postsAuthor.userId} authorId={postsAuthor.userId} onRead={readPost} />}
+        </DrawerContent>
       </Drawer>
-      <Dialog
-        open={hideTarget !== null}
-        onOpenChange={(open) => { if (!open) setHideTarget(null); }}
-        title="下架成员博客"
-        description={hideTarget ? `下架后，${hideTarget.blogTitle || memberName(hideTarget)}的博客和文章将从成员列表及最新动态中隐藏。` : undefined}
-        size="small"
-        dismissible={!hiding}
-        footer={
-          <div className={styles.dialogActions}>
-            <Button size="small" variant="glass" disabled={hiding} onClick={() => setHideTarget(null)}>取消</Button>
-            <Button size="small" variant="filled" destructive loading={hiding} onClick={() => void hideBlog()}>确认下架</Button>
-          </div>
-        }
-      >
-        {hideError && <Message tone="error">{hideError}</Message>}
-      </Dialog>
+      <OrbitAlertDialog open={Boolean(hideTarget)} onOpenChange={(next) => { if (!next) setHideTarget(null); }}
+        title="下架成员博客" description={`下架后，${hideTarget?.blogTitle || (hideTarget && memberName(hideTarget)) || '该成员'}的博客和文章将从成员列表及最新动态中隐藏。`}
+        confirmLabel="确认下架" error={hideError} onConfirm={hideBlog} />
     </section>
   );
 }

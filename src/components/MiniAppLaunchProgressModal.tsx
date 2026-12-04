@@ -1,7 +1,10 @@
-import { Button, Tag } from '@lec-space/liquidglass';
-import { Archive, Check, CheckCircle2, CircleAlert, Download, Gamepad2, ShieldCheck } from 'lucide-react';
+import { Steps, Step } from '@lec-space/ui/steps';
+import { Progress, ProgressTrack, ProgressIndicator } from '@lec-space/ui/progress';
+import { Button } from '@lec-space/ui/plain-button';
+import { Tag } from '@lec-space/ui/tag';
+import { Archive, CheckCircle2, CircleAlert, Download, Gamepad2, ShieldCheck } from 'lucide-react';
 import { engineDisplayLabel, formatBytesCompact } from '@shared/miniapp';
-import { OrbitDialog } from '@/components/OrbitDialog';
+import { OrbitModalDialog } from '@/components/ui/OrbitModalDialog';
 import { cancelHubLaunch, dismissHubLaunchTask, enterHubLaunchTask } from '@/services/hubLaunchFlow';
 import { isActiveLaunch, miniAppLaunchStatusLabels, useHubLaunchStore } from '@/stores/useHubLaunchStore';
 import styles from './MiniAppLaunchProgressModal.module.css';
@@ -13,11 +16,12 @@ const steps = [
   { status: 'starting', label: '启动游戏', Icon: Gamepad2 },
 ] as const;
 
+/** 总量未知时交由组件显示不确定进度，零百分比仍是确定进度。 */
 export function MiniAppLaunchProgressBar({ percent, label }: { percent: number | null; label?: string }) {
   return (
-    <div className={styles.track} role="progressbar" aria-label={label} aria-valuenow={percent ?? undefined}>
-      <div className={styles.fill} style={percent === null ? undefined : { width: `${percent}%` }} />
-    </div>
+    <Progress value={percent} tone="brand" aria-label={label ?? '加载进度'}>
+      <ProgressTrack><ProgressIndicator /></ProgressTrack>
+    </Progress>
   );
 }
 
@@ -43,7 +47,7 @@ export function MiniAppLaunchProgressModal() {
   };
 
   return (
-    <OrbitDialog
+    <OrbitModalDialog
       open
       onOpenChange={(open) => { if (!open) close(); }}
       title={(
@@ -61,15 +65,15 @@ export function MiniAppLaunchProgressModal() {
       )}
       footer={(
         <div className={styles.actions}>
-          <Button variant="glass" onClick={close}>
+          <Button variant="secondary" onClick={close}>
             {active ? '后台加载' : ready ? '稍后进入' : '关闭'}
           </Button>
           {active ? (
-            <Button variant="glass" destructive loading={Boolean(task.cancelling)} onClick={() => void cancelHubLaunch(appId)}>
+            <Button variant="destructive" disabled={Boolean(task.cancelling)} onClick={() => void cancelHubLaunch(appId)}>
               中止加载
             </Button>
           ) : (
-            <Button variant="filled" onClick={() => void enterHubLaunchTask(appId)}>
+            <Button variant="primary" onClick={() => void enterHubLaunchTask(appId)}>
               {ready ? '立即进入' : '重试'}
             </Button>
           )}
@@ -110,25 +114,17 @@ export function MiniAppLaunchProgressModal() {
           <Tag tone="neutral">v{task.version.replace(/^v/i, '')}</Tag>
           {task.engine && <Tag tone="neutral">{engineDisplayLabel(task.engine)}</Tag>}
           <div className={styles.status} role="status">
-            <Tag tone={failed ? 'danger' : ready ? 'success' : 'info'}>{task.cancelling ? '正在中止' : label}</Tag>
+            <Tag tone={failed ? 'danger' : ready ? 'success' : 'brand'}>{task.cancelling ? '正在中止' : label}</Tag>
           </div>
         </div>
 
         <div className={styles.progressCard}>
-          <ol className={styles.steps}>
-            {steps.map(({ status: stepStatus, label: stepLabel, Icon }, index) => {
-              const current = active && index === stepIndex;
-              const complete = index < stepIndex;
-              return (
-                <li key={stepStatus} aria-current={current ? 'step' : undefined} data-complete={complete}>
-                  <span className={styles.stepIcon} aria-hidden="true">
-                    {complete ? <Check size={15} /> : <Icon size={15} />}
-                  </span>
-                  {stepLabel}
-                </li>
-              );
-            })}
-          </ol>
+          <Steps value={Math.max(0, stepIndex)} size="sm" allowClickSelect={false} aria-label="启动阶段">
+            {steps.map(({ status: stepStatus, label: stepLabel, Icon }) => (
+              <Step key={stepStatus} title={stepLabel} icon={<Icon size={15} />}
+                status={ready ? 'completed' : failed ? 'upcoming' : undefined} />
+            ))}
+          </Steps>
 
           {!failed && (
             <>
@@ -162,6 +158,6 @@ export function MiniAppLaunchProgressModal() {
           </div>
         )}
       </div>
-    </OrbitDialog>
+    </OrbitModalDialog>
   );
 }

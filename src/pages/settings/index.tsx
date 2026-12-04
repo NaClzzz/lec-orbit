@@ -1,17 +1,17 @@
+import { PasswordInput } from '@lec-space/ui/password-input';
+import { Tag } from '@lec-space/ui/tag';
+import { Switch } from '@lec-space/ui/plain-switch';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Callout } from '@lec-space/ui/callout';
+import { Input } from '@lec-space/ui/input';
+import { OrbitModalDialog } from '@/components/ui';
+import { Card } from '@lec-space/ui/plain-card';
+import { Button } from '@lec-space/ui/plain-button';
+import { Avatar } from '@lec-space/ui/avatar';
 /** 偏好设置页：账号与身份管理（复用 Logto Account API 换头像与改密码）、外观主题、托盘与缓存更新。 */
 import { SubmitReportDialog } from '@/components/SubmitReportDialog';
-import { useEffect, useState, type FormEvent, type JSX } from 'react';
-import {
-  Avatar,
-  Button,
-  Card,
-  Dialog,
-  Input,
-  Message,
-  SegmentedControl,
-  Switch,
-  Tag,
-} from '@lec-space/liquidglass';
+import { useState, type FormEvent, type JSX } from 'react';
+
 import {
   Download,
   LogOut,
@@ -42,8 +42,6 @@ export function SettingsPage(): JSX.Element {
 
   const updateInfo = useOrbitStore((s) => s.updateInfo);
   const setUpdateInfo = useOrbitStore((s) => s.setUpdateInfo);
-  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
-  const popOverlay = useOrbitStore((s) => s.popOverlay);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [changelogDialogOpen, setChangelogDialogOpen] = useState(false);
 
@@ -97,13 +95,6 @@ export function SettingsPage(): JSX.Element {
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
 
-  // 设置页任意弹窗打开时避让右侧伴随栏原生视图
-  const anyDialogOpen = avatarDialogOpen || passwordDialogOpen || changelogDialogOpen;
-  useEffect(() => {
-    if (!anyDialogOpen) return;
-    pushOverlay();
-    return () => popOverlay();
-  }, [anyDialogOpen, pushOverlay, popOverlay]);
 
   const openAvatarDialog = () => {
     setAvatarUrlInput(auth.profile?.avatar ?? '');
@@ -302,8 +293,8 @@ export function SettingsPage(): JSX.Element {
         {auth.authenticated && <SubmitReportDialog />}
         {auth.authenticated && auth.isAdmin && (
           <Button
-            variant="glass"
-            size="small"
+            variant="default"
+            size="sm"
             icon={<ShieldCheck size={14} />}
             onClick={() => setActiveTab('captain-admin')}
           >
@@ -323,20 +314,20 @@ export function SettingsPage(): JSX.Element {
                   title="点击更换头像"
                   onClick={openAvatarDialog}
                 >
-                  <Avatar src={auth.profile?.avatar} name={displayName} size="large" />
+                  <Avatar src={auth.profile?.avatar} alt={displayName} fallback={displayName.slice(0, 1)} size="lg" />
                   <span className={styles.avatarBadge} aria-hidden="true">
                     <Camera size={12} />
                   </span>
                 </button>
               ) : (
-                <Avatar name="未登录" size="large" />
+                <Avatar alt="未登录" fallback={("未登录").slice(0, 1)} size="lg" />
               )}
               <div>
                 <div className={styles.accountNameRow}>
                   <span className={styles.accountName}>
                     {auth.authenticated ? displayName : '尚未登录'}
                   </span>
-                  <Tag tone={auth.authenticated ? 'info' : 'neutral'}>LecSSO</Tag>
+                  <Tag tone={auth.authenticated ? 'brand' : 'neutral'}>LecSSO</Tag>
                 </div>
                 <div className={styles.accountMeta}>
                   {auth.authenticated
@@ -350,25 +341,24 @@ export function SettingsPage(): JSX.Element {
             {auth.authenticated ? (
               <div className={styles.accountActions}>
                 <Button
-                  variant="glass"
-                  size="small"
+                  variant="default"
+                  size="sm"
                   icon={<Camera size={14} />}
                   onClick={openAvatarDialog}
                 >
                   更换头像
                 </Button>
                 <Button
-                  variant="glass"
-                  size="small"
+                  variant="default"
+                  size="sm"
                   icon={<KeyRound size={14} />}
                   onClick={openPasswordDialog}
                 >
                   修改密码
                 </Button>
                 <Button
-                  variant="glass"
-                  size="small"
-                  destructive
+                  variant="default"
+                  size="sm"
                   icon={<LogOut size={14} />}
                   onClick={() => void signOut()}
                 >
@@ -376,7 +366,7 @@ export function SettingsPage(): JSX.Element {
                 </Button>
               </div>
             ) : (
-              <Button variant="filled" onClick={() => setLoginModalOpen(true)}>
+              <Button variant="primary" onClick={() => setLoginModalOpen(true)}>
                 立即登录
               </Button>
             )}
@@ -397,10 +387,10 @@ export function SettingsPage(): JSX.Element {
                 <div className={styles.settingTitle}>界面主题</div>
                 <div className={styles.settingDesc}>跟随系统或固定浅色 / 深色玻璃外观</div>
               </div>
-              <SegmentedControl
+              <SegmentedControl aria-label="界面主题"
                 value={config.theme}
                 onValueChange={(v) => void safeUpdateConfig({ theme: v as ThemePreference })}
-                items={[
+                options={[
                   { value: 'system', label: '跟随' },
                   { value: 'light', label: '浅色' },
                   { value: 'dark', label: '深色' },
@@ -430,7 +420,7 @@ export function SettingsPage(): JSX.Element {
                 <div className={styles.settingDesc}>切至后台或最小化时浮现，回主窗自动收起</div>
               </div>
               <Switch
-                checked={config.floatingBallEnabled}
+                aria-label="桌面打卡悬浮球" checked={config.floatingBallEnabled}
                 onCheckedChange={(checked) =>
                   void safeUpdateConfig({ floatingBallEnabled: checked })
                 }
@@ -443,7 +433,7 @@ export function SettingsPage(): JSX.Element {
                 <div className={styles.settingDesc}>按打卡时长与日程发送轻柔桌面通知</div>
               </div>
               <Switch
-                checked={config.remindersEnabled}
+                aria-label="专注日程提醒" checked={config.remindersEnabled}
                 onCheckedChange={(checked) => void safeUpdateConfig({ remindersEnabled: checked })}
               />
             </div>
@@ -454,7 +444,7 @@ export function SettingsPage(): JSX.Element {
                 <div className={styles.settingDesc}>保持打卡计时与通知常驻后台运行</div>
               </div>
               <Switch
-                checked={config.closeToTray}
+                aria-label="关闭时最小化到托盘" checked={config.closeToTray}
                 onCheckedChange={(checked) => void safeUpdateConfig({ closeToTray: checked })}
               />
             </div>
@@ -465,7 +455,7 @@ export function SettingsPage(): JSX.Element {
                 <div className={styles.settingDesc}>打包安装后生效，便于日常考勤与 SSO 授权</div>
               </div>
               <Switch
-                checked={config.autoLaunch}
+                aria-label="开机自动启动" checked={config.autoLaunch}
                 onCheckedChange={(checked) => void safeUpdateConfig({ autoLaunch: checked })}
               />
             </div>
@@ -478,23 +468,23 @@ export function SettingsPage(): JSX.Element {
               <span className={styles.footerLabel}>存储与版本</span>
               <Tag tone="neutral">v{updateInfo?.currentVersion ?? '0.1.0'}</Tag>
               {updateInfo?.checked && (
-                <Tag tone={updateInfo.available ? 'info' : 'success'}>
+                <Tag tone={updateInfo.available ? 'brand' : 'success'}>
                   {updateInfo.available ? `发现新版本 v${updateInfo.latestVersion}` : '已是最新版本'}
                 </Tag>
               )}
             </div>
             <div className={styles.footerRight}>
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 icon={<Sparkles size={14} />}
                 onClick={() => setChangelogDialogOpen(true)}
               >
                 {updateInfo?.available ? `v${updateInfo.latestVersion} 改了啥` : '更新日志'}
               </Button>
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 icon={<Trash2 size={14} />}
                 onClick={() => void handleClearCache()}
               >
@@ -502,18 +492,18 @@ export function SettingsPage(): JSX.Element {
               </Button>
               {updateInfo?.stage === 'downloaded' ? (
                 <Button
-                  variant="filled"
-                  size="small"
+                  variant="primary"
+                  size="sm"
                   onClick={() => void handleInstallUpdate()}
                 >
                   {updateInfo.canAutoInstall ? '重启以更新' : '打开安装包更新'}
                 </Button>
               ) : updateInfo?.available ? (
                 <Button
-                  variant="filled"
-                  size="small"
+                  variant="primary"
+                  size="sm"
                   icon={<Download size={14} />}
-                  loading={updateInfo.stage === 'downloading'}
+                  aria-busy={updateInfo.stage === 'downloading'} disabled={updateInfo.stage === 'downloading'}
                   onClick={() => void handleDownloadUpdate()}
                 >
                   {updateInfo.stage === 'downloading'
@@ -524,10 +514,10 @@ export function SettingsPage(): JSX.Element {
                 </Button>
               ) : (
                 <Button
-                  variant="glass"
-                  size="small"
+                  variant="default"
+                  size="sm"
                   icon={<RefreshCw size={14} />}
-                  loading={checkingUpdate}
+                  aria-busy={checkingUpdate} disabled={checkingUpdate}
                   onClick={() => void handleCheckUpdate()}
                 >
                   检查更新
@@ -555,10 +545,10 @@ export function SettingsPage(): JSX.Element {
         updateInfo={updateInfo?.available ? updateInfo : undefined}
       />
 
-      <Dialog
-        open={avatarDialogOpen}
+      <OrbitModalDialog
+        open={avatarDialogOpen} dismissible={!avatarBusy}
         onOpenChange={setAvatarDialogOpen}
-        size="small"
+        size="sm"
         title="更换 LecSSO 头像"
         description="上传后的头像会通过 LecSSO Account API 同步至 Orbit、LecPunch 与工作室其他应用。"
       >
@@ -566,14 +556,14 @@ export function SettingsPage(): JSX.Element {
           <div className={styles.avatarPreviewRow}>
             <Avatar
               src={avatarUrlInput.trim() || auth.profile?.avatar}
-              name={displayName}
-              size="large"
+              alt={displayName} fallback={displayName.slice(0, 1)}
+              size="lg"
             />
             <div className={styles.avatarPreviewMeta}>
               <Button
-                variant="filled"
+                variant="primary"
                 icon={<Upload size={15} />}
-                loading={avatarBusy}
+                aria-busy={avatarBusy} disabled={avatarBusy}
                 onClick={() => void handleUploadLocalAvatar()}
               >
                 选择本地图片上传
@@ -586,21 +576,20 @@ export function SettingsPage(): JSX.Element {
             <label className={styles.field}>
               <span className={styles.fieldLabel}>或填写头像图片链接（HTTPS）</span>
               <Input
-                variant="fill"
                 placeholder="https://..."
                 value={avatarUrlInput}
                 onValueChange={setAvatarUrlInput}
                 disabled={avatarBusy}
               />
             </label>
-            {avatarError && <Message tone="error">{avatarError}</Message>}
+            {avatarError && <Callout tone="danger">{avatarError}</Callout>}
             <div className={styles.dialogFooter}>
               {auth.profile?.avatar ? (
                 <Button
-                  variant="glass"
-                  size="small"
+                  variant="default"
+                  size="sm"
                   type="button"
-                  destructive
+
                   disabled={avatarBusy}
                   onClick={() => void handleClearAvatar()}
                 >
@@ -611,37 +600,36 @@ export function SettingsPage(): JSX.Element {
               )}
               <div className={styles.dialogFooterRight}>
                 <Button
-                  variant="glass"
-                  size="small"
+                  variant="default"
+                  size="sm"
                   type="button"
                   disabled={avatarBusy}
                   onClick={() => setAvatarDialogOpen(false)}
                 >
                   取消
                 </Button>
-                <Button variant="filled" size="small" type="submit" loading={avatarBusy}>
+                <Button variant="primary" size="sm" type="submit" aria-busy={avatarBusy} disabled={avatarBusy}>
                   保存链接
                 </Button>
               </div>
             </div>
           </form>
         </div>
-      </Dialog>
+      </OrbitModalDialog>
 
-      <Dialog
-        open={passwordDialogOpen}
+      <OrbitModalDialog
+        open={passwordDialogOpen} dismissible={!passwordBusy}
         onOpenChange={setPasswordDialogOpen}
-        size="small"
+        size="sm"
         title="修改 LecSSO 登录密码"
         description="将先校验当前密码，再按 LecSSO 安全策略更新你的统一身份密码。"
       >
         <form className={styles.dialogForm} onSubmit={handleChangePassword}>
           <label className={styles.field}>
             <span className={styles.fieldLabel}>当前密码</span>
-            <Input
-              variant="fill"
-              type="password"
-              placeholder="输入当前登录密码"
+            <PasswordInput
+
+placeholder="输入当前登录密码"
               value={currentPassword}
               onValueChange={setCurrentPassword}
               autoComplete="current-password"
@@ -650,10 +638,9 @@ export function SettingsPage(): JSX.Element {
           </label>
           <label className={styles.field}>
             <span className={styles.fieldLabel}>新密码</span>
-            <Input
-              variant="fill"
-              type="password"
-              placeholder="至少 8 位，建议包含字母与数字"
+            <PasswordInput
+
+placeholder="至少 8 位，建议包含字母与数字"
               value={newPassword}
               onValueChange={setNewPassword}
               autoComplete="new-password"
@@ -662,36 +649,35 @@ export function SettingsPage(): JSX.Element {
           </label>
           <label className={styles.field}>
             <span className={styles.fieldLabel}>确认新密码</span>
-            <Input
-              variant="fill"
-              type="password"
-              placeholder="再次输入新密码"
+            <PasswordInput
+
+placeholder="再次输入新密码"
               value={confirmPassword}
               onValueChange={setConfirmPassword}
               autoComplete="new-password"
               disabled={passwordBusy}
             />
           </label>
-          {passwordError && <Message tone="error">{passwordError}</Message>}
+          {passwordError && <Callout tone="danger">{passwordError}</Callout>}
           <div className={styles.dialogFooter}>
             <span />
             <div className={styles.dialogFooterRight}>
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 type="button"
                 disabled={passwordBusy}
                 onClick={() => setPasswordDialogOpen(false)}
               >
                 取消
               </Button>
-              <Button variant="filled" size="small" type="submit" loading={passwordBusy}>
+              <Button variant="primary" size="sm" type="submit" aria-busy={passwordBusy} disabled={passwordBusy}>
                 确认修改
               </Button>
             </div>
           </div>
         </form>
-      </Dialog>
+      </OrbitModalDialog>
     </div>
   );
 }

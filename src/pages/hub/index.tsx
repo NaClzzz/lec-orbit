@@ -5,16 +5,23 @@
  * - 内置本地目录/DevServer 实时调试台 + ZIP 上传（<=100MB RustFS）& GitHub Releases 大包导入 + 队长审核流
  */
 import { useEffect, useMemo, useRef, useState, type FormEvent, type JSX } from 'react';
-import {
-  Button,
-  Dialog,
-  Empty,
-  Input,
-  Message,
-  SegmentedControl,
-  Tag,
-} from '@lec-space/liquidglass';
-import { Search } from '@lec-space/icons';
+import { Button, IconButton } from '@lec-space/ui/plain-button';
+import { OrbitModalDialog } from '@/components/ui/OrbitModalDialog';
+import { Empty } from '@lec-space/ui/empty';
+import { Input, Textarea } from '@lec-space/ui/input';
+import { Callout } from '@lec-space/ui/callout';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Tag } from '@lec-space/ui/tag';
+import { OrbitAlertDialog, OrbitContextMenu, OrbitDropdownMenu, OrbitSearchField } from '@/components/ui';
+import { ContextMenuTrigger, ContextMenuItem, ContextMenuContent } from '@lec-space/ui/context-menu';
+import { DropdownMenuTrigger, DropdownMenuItem, DropdownMenuContent } from '@lec-space/ui/plain-dropdown-menu';
+import { Card } from '@lec-space/ui/plain-card';
+import { Badge } from '@lec-space/ui/plain-badge';
+import { Field, FieldLabel } from '@lec-space/ui/field';
+import { Select } from '@lec-space/ui/plain-select';
+import { CopyButton } from '@lec-space/ui/copy-button';
+import { Checkbox } from '@lec-space/ui/plain-checkbox';
+import { Skeleton } from '@lec-space/ui/skeleton';
 import {
   ArrowLeft,
   BarChart3,
@@ -25,7 +32,6 @@ import {
   ExternalLink,
   FolderOpen,
   Gamepad2,
-  GitBranch,
   HardDrive,
   Layers,
   PanelRight,
@@ -78,12 +84,13 @@ type EngineFilter = 'all' | MiniAppEngine;
 
 type WorkshopWork = { appId: string; name: string };
 type WorkshopAction = WorkshopWork & (
-  | { type: 'withdraw' | 'resubmit'; versionId: string; version: string }
+  | { type: 'withdraw' | 'resubmit' | 'reject'; versionId: string; version: string }
   | { type: 'suspend' }
   | { type: 'delete' }
 );
 
 const workshopActionLabels = {
+  reject: { title: '驳回送审', confirm: '确认驳回', success: '已驳回本次送审' },
   withdraw: { title: '撤回送审', confirm: '确认撤回', success: '已撤回送审' },
   resubmit: { title: '重新送审', confirm: '确认送审', success: '已重新送审' },
   suspend: { title: '下架作品', confirm: '确认下架', success: '作品已下架' },
@@ -98,6 +105,7 @@ function describeWorkshopAction(action: WorkshopAction): string {
     return `下架后，其他普通成员将无法从工坊打开《${action.name}》。待审更新会同时撤回，历史版本和存档会保留。`;
   }
   const build = `《${action.name}》v${action.version}`;
+  if (action.type === 'reject') return build + ' 将被移出审核队列，作者需要重新提交审核。';
   return action.type === 'withdraw'
     ? `撤回后，${build} 将移出待审核队列。你可以从「我的作品」重新送审或上传新版本。`
     : `将 ${build} 的原构建包提交给队长审核。`;
@@ -178,16 +186,16 @@ function MiniAppWorkspaceHost({ app }: { app: RunningMiniAppState }): JSX.Elemen
     <div className={styles.workspaceWrap}>
       <header className={styles.workspaceBar}>
         <div className={styles.workspaceLeft}>
-          <button
+          <Button variant="ghost" size="sm"
             type="button"
             className={styles.backBtn}
             onClick={() => void getOrbitClient().hub.close(app.appId)}
           >
             <ArrowLeft size={14} />
             <span>返回工坊</span>
-          </button>
+          </Button>
           <span className={styles.workspaceTitle}>{app.name}</span>
-          <Tag tone="info">{engineDisplayLabel(app.engine)}</Tag>
+          <Tag tone="brand">{engineDisplayLabel(app.engine)}</Tag>
           <span className={styles.workspaceVer}>v{app.version}</span>
           {app.crossOriginIsolated && (
             <Tag tone="success" icon={<ShieldCheck size={11} />}>
@@ -198,8 +206,8 @@ function MiniAppWorkspaceHost({ app }: { app: RunningMiniAppState }): JSX.Elemen
         <div className={styles.workspaceActions}>
           {app.supportedModes.includes('sidepanel') && (
             <Button
-              variant="glass"
-              size="small"
+              variant="secondary"
+              size="sm"
               icon={<PanelRight size={13} />}
               onClick={() => void getOrbitClient().hub.switchMode(app.appId, 'sidepanel')}
             >
@@ -208,8 +216,8 @@ function MiniAppWorkspaceHost({ app }: { app: RunningMiniAppState }): JSX.Elemen
           )}
           {app.supportedModes.includes('standalone') && (
             <Button
-              variant="glass"
-              size="small"
+              variant="secondary"
+              size="sm"
               icon={<ExternalLink size={13} />}
               onClick={() => void getOrbitClient().hub.switchMode(app.appId, 'standalone')}
             >
@@ -217,16 +225,16 @@ function MiniAppWorkspaceHost({ app }: { app: RunningMiniAppState }): JSX.Elemen
             </Button>
           )}
           <Button
-            variant="glass"
-            size="small"
+            variant="secondary"
+            size="sm"
             icon={<RefreshCw size={13} />}
             onClick={() => void getOrbitClient().hub.reload(app.appId)}
           >
             刷新
           </Button>
           <Button
-            variant="glass"
-            size="small"
+            variant="secondary"
+            size="sm"
             icon={<Bug size={13} />}
             onClick={() => void getOrbitClient().hub.openDevTools(app.appId)}
           >
@@ -307,8 +315,6 @@ export function HubPage(): JSX.Element {
   const refreshHubData = useOrbitStore((s) => s.refreshHubData);
   const refreshHubLocal = useOrbitStore((s) => s.refreshHubLocal);
   const refreshHubPresence = useOrbitStore((s) => s.refreshHubPresence);
-  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
-  const popOverlay = useOrbitStore((s) => s.popOverlay);
   const launchingAppIds = useHubLaunchStore((s) => s.launchingAppIds);
   const installProgressByAppId = useHubLaunchStore((s) => s.installProgressByAppId);
   const launchTasks = useHubLaunchStore((s) => s.tasksByAppId);
@@ -412,18 +418,6 @@ export function HubPage(): JSX.Element {
     return undefined;
   }, [hubRuntime.apps.length, refreshHubData, refreshHubPresence, leaderboardSort, leaderboardType]);
 
-  const dialogOpen =
-    devOpen ||
-    uploadOpen ||
-    workshopAction !== null ||
-    fnDialogTarget !== null ||
-    engagementTarget !== null ||
-    profileSeed !== null;
-  useEffect(() => {
-    if (!dialogOpen) return;
-    pushOverlay();
-    return () => popOverlay();
-  }, [dialogOpen, pushOverlay, popOverlay]);
 
   const workspaceApp = useMemo(
     () => hubRuntime.apps.find((a) => a.mode === 'workspace') ?? null,
@@ -709,23 +703,20 @@ export function HubPage(): JSX.Element {
     }
   };
 
-  const handleReview = async (
-    card: UnifiedHubCard,
-    decision: 'approve' | 'reject',
-  ) => {
+  const approveVersion = async (card: UnifiedHubCard) => {
     const ver = getPendingRelease(card.catalogItem);
     if (!ver) return;
     try {
       await orbitServerApi.reviewMiniAppVersion(
         card.appId,
         ver.id,
-        decision,
-        decision === 'reject' ? '请检查运行体验或清单配置后重新提交' : '审核通过',
+        'approve',
+        '审核通过',
       );
       await refreshHubData();
       notifyToast({
-        tone: decision === 'approve' ? 'success' : 'info',
-        title: decision === 'approve' ? `已批准上架《${card.name}》` : `已驳回《${card.name}》`,
+        tone: 'success',
+        title: '已批准上架《' + card.name + '》',
       });
     } catch (err) {
       await refreshHubData();
@@ -747,7 +738,9 @@ export function HubPage(): JSX.Element {
     setWorkshopActionSubmitting(true);
     setWorkshopActionError('');
     try {
-      if (workshopAction.type === 'withdraw') {
+      if (workshopAction.type === 'reject') {
+        await orbitServerApi.reviewMiniAppVersion(workshopAction.appId, workshopAction.versionId, 'reject', '请检查运行体验或清单配置后重新提交');
+      } else if (workshopAction.type === 'withdraw') {
         await orbitServerApi.withdrawMiniAppVersion(workshopAction.appId, workshopAction.versionId);
       } else if (workshopAction.type === 'resubmit') {
         await orbitServerApi.resubmitMiniAppVersion(workshopAction.appId, workshopAction.versionId);
@@ -765,6 +758,7 @@ export function HubPage(): JSX.Element {
     } catch (err) {
       await refreshHubData();
       setWorkshopActionError(err instanceof Error ? err.message : '操作失败，请重试');
+      throw err;
     } finally {
       setWorkshopActionSubmitting(false);
     }
@@ -800,16 +794,16 @@ export function HubPage(): JSX.Element {
 
         <div className={styles.headerActions}>
           <Button
-            variant="glass"
-            size="small"
+            variant="secondary"
+            size="sm"
             icon={<Code2 size={14} />}
             onClick={() => setDevOpen(true)}
           >
             本地调试
           </Button>
           <Button
-            variant="filled"
-            size="small"
+            variant="primary"
+            size="sm"
             icon={<Upload size={14} />}
             onClick={() => openUploadDialog()}
           >
@@ -828,33 +822,33 @@ export function HubPage(): JSX.Element {
                 <span className={styles.runningName}>{running.name}</span>
                 <span className={styles.runningMode}>{modeDisplayLabel(running.mode)}</span>
                 {running.mode !== 'sidepanel' && running.supportedModes.includes('sidepanel') && (
-                  <button
+                  <Button variant="ghost" size="sm"
                     type="button"
                     className={styles.runningBtn}
                     title="贴回右侧栏"
                     onClick={() => void getOrbitClient().hub.switchMode(running.appId, 'sidepanel')}
                   >
                     <PanelRight size={12} />
-                  </button>
+                  </Button>
                 )}
                 {running.mode !== 'standalone' && running.supportedModes.includes('standalone') && (
-                  <button
+                  <Button variant="ghost" size="sm"
                     type="button"
                     className={styles.runningBtn}
                     title="弹出独立窗"
                     onClick={() => void getOrbitClient().hub.switchMode(running.appId, 'standalone')}
                   >
                     <ExternalLink size={12} />
-                  </button>
+                  </Button>
                 )}
-                <button
+                <Button variant="ghost" size="sm"
                   type="button"
                   className={styles.runningBtn}
                   title="关闭"
                   onClick={() => void getOrbitClient().hub.close(running.appId)}
                 >
                   <X size={12} />
-                </button>
+                </Button>
               </div>
             ))}
           </div>
@@ -865,33 +859,30 @@ export function HubPage(): JSX.Element {
         <SegmentedControl
           value={tab}
           onValueChange={(v) => setTab(v as HubFilterTab)}
-          items={segItems}
+          options={segItems}
         />
 
         <div className={styles.toolbarRight}>
           <div className={styles.searchWrap}>
-            <Input
-              variant="fill"
-              type="search"
-              icon={<Search size={14} />}
+            <OrbitSearchField aria-label="搜索工坊作品"
               placeholder="搜索应用名称、标签或作者"
               value={query}
               onValueChange={setQuery}
             />
           </div>
           <Button
-            variant="glass"
-            size="small"
+            variant="secondary"
+            size="sm"
             icon={<RefreshCw size={13} />}
-            loading={hubLoading}
+            disabled={hubLoading}
             onClick={() => void refreshHubData()}
           >
             刷新
           </Button>
           {hubInstalled.length > 0 && (
             <Button
-              variant="glass"
-              size="small"
+              variant="secondary"
+              size="sm"
               icon={<Trash2 size={13} />}
               onClick={() => void handleClearCache()}
             >
@@ -901,25 +892,25 @@ export function HubPage(): JSX.Element {
         </div>
       </div>
 
-      {hubError && <Message tone="info">{hubError}</Message>}
+      {hubError && <Callout tone="info">{hubError}</Callout>}
 
       {/* 高密度双栏布局：左侧作品列表 + 右侧常驻工坊排行榜 */}
       <div className={styles.hubBoard}>
         <div className={styles.hubCatalogCol}>
           <div className={styles.engineFilters}>
             {(['all', 'web', 'cocos', 'unity', 'godot'] as EngineFilter[]).map((eng) => (
-              <button
+              <Button variant="ghost" size="sm"
                 key={eng}
                 type="button"
                 className={`${styles.filterChip} ${engineFilter === eng ? styles.filterChipActive : ''}`}
                 onClick={() => setEngineFilter(eng)}
               >
                 {eng === 'all' ? '全部引擎' : engineDisplayLabel(eng)}
-              </button>
+              </Button>
             ))}
           </div>
 
-          {filteredCards.length === 0 ? (
+          {hubLoading && !filteredCards.length ? <Skeleton height={160} /> : filteredCards.length === 0 ? (
             <div className={styles.emptyWrap}>
               <Empty
                 title="暂无符合条件的工坊作品"
@@ -932,7 +923,7 @@ export function HubPage(): JSX.Element {
             const pendingVersion = getPendingRelease(card.catalogItem);
             const isMyWork = tab === 'mine' && card.catalogItem?.ownerId === auth.profile?.subject;
             const isPublished = card.catalogItem?.status === 'published';
-            // Older servers can suspend apps without cancelling their review queue.
+            // 旧版服务端下架时可能保留待审构建，管理按钮须兼容这一状态。
             const canManageWork = isMyWork && card.catalogItem?.pendingVersion !== undefined;
             const recoveryVersion = card.catalogItem?.recoveryVersion;
             const canUploadNewVersion = !pendingVersion && (recoveryVersion || card.catalogItem?.status === 'suspended');
@@ -949,8 +940,14 @@ export function HubPage(): JSX.Element {
             const hasLaunchTask = task && task.status !== 'cancelled';
             const installProgress = hasLaunchTask ? undefined : installProgressByAppId.get(card.appId);
             const isLaunching = launchingAppIds.has(card.appId) || Boolean(installProgress);
+            // 右键、键盘和可见菜单共用动作，同一处判断待审作品是否允许启动。
+            const actions = [
+              ...(canOpen ? [{ label: hasLaunchTask ? '查看启动任务' : '打开作品', run: () => void handleLaunchCard(card), disabled: isLaunching && !hasLaunchTask }] : []),
+              ...(card.catalogItem ? [{ label: '游玩数据与评分', run: () => setEngagementTarget({ appId: card.appId, name: card.name }), disabled: false }] : []),
+            ];
             return (
-              <article key={card.appId} className={styles.card}>
+              <OrbitContextMenu key={card.appId} avoidNativeView>
+              <ContextMenuTrigger render={<Card className={styles.card} />} tabIndex={0} aria-label={card.name}>
                 <div className={styles.cardTop}>
                   <div className={styles.cardIcon}>
                     {card.iconUrl ? (
@@ -965,9 +962,14 @@ export function HubPage(): JSX.Element {
                     <div className={styles.cardTitleRow}>
                       <h3 className={styles.cardTitle}>{card.name}</h3>
                       <span className={styles.cardVersion}>v{card.version}</span>
+                      <OrbitDropdownMenu avoidNativeView>
+                        <DropdownMenuTrigger render={<IconButton size="xs" aria-label={'更多作品操作：' + card.name}>⋯</IconButton>} />
+                        <DropdownMenuContent>{actions.map((action) => <DropdownMenuItem key={action.label}
+                          disabled={action.disabled} onClick={action.run}>{action.label}</DropdownMenuItem>)}</DropdownMenuContent>
+                      </OrbitDropdownMenu>
                     </div>
                     <div className={styles.cardTags}>
-                      <Tag tone={card.type === 'minigame' ? 'warning' : 'info'}>
+                      <Tag tone={card.type === 'minigame' ? 'warning' : 'brand'}>
                         {card.type === 'minigame' ? '小游戏' : '小程序'}
                       </Tag>
                       <Tag tone="neutral">{engineDisplayLabel(card.engine)}</Tag>
@@ -978,12 +980,12 @@ export function HubPage(): JSX.Element {
                         </Tag>
                       )}
                       {card.crossOriginIsolated && (
-                        <Tag tone="info" icon={<ShieldCheck size={10} />}>
+                        <Tag tone="brand" icon={<ShieldCheck size={10} />}>
                           SAB
                         </Tag>
                       )}
                       {hasCloudFunctions && (
-                        <Tag tone="info" icon={<Cloud size={10} />}>
+                        <Tag tone="brand" icon={<Cloud size={10} />}>
                           云函数
                         </Tag>
                       )}
@@ -1016,7 +1018,7 @@ export function HubPage(): JSX.Element {
 
                 {!card.isBuiltin && card.catalogItem && (
                   <div className={styles.cardEngagementRow}>
-                    <button
+                    <Button variant="ghost" size="sm"
                       type="button"
                       className={`${styles.ratingChip} ${
                         (card.catalogItem.myRatingChances ?? 0) > 0 ? styles.ratingChipReady : ''
@@ -1038,7 +1040,7 @@ export function HubPage(): JSX.Element {
                       {(card.catalogItem.myRatingChances ?? 0) > 0 && (
                         <span className={styles.rateReadyTag}>可评分</span>
                       )}
-                    </button>
+                    </Button>
 
                     <span className={styles.playMetaPill}>
                       <Users size={11} /> {card.catalogItem.uniquePlayers ?? 0}人 · {card.catalogItem.playCount ?? 0}局
@@ -1062,7 +1064,7 @@ export function HubPage(): JSX.Element {
                       );
                     })()}
 
-                    <button
+                    <Button variant="ghost" size="sm"
                       type="button"
                       className={styles.statsLinkBtn}
                       onClick={() =>
@@ -1074,16 +1076,16 @@ export function HubPage(): JSX.Element {
                       }
                     >
                       <BarChart3 size={11} /> 数据趋势
-                    </button>
+                    </Button>
                   </div>
                 )}
 
                 {canOpen && <div className={styles.cardActions}>
                   <Button
-                    variant="filled"
-                    size="small"
+                    variant="primary"
+                    size="sm"
                     icon={<Play size={13} />}
-                    loading={isLaunching && !hasLaunchTask}
+                    disabled={isLaunching && !hasLaunchTask}
                     onClick={() => void handleLaunchCard(card)}
                   >
                     {hasLaunchTask
@@ -1093,8 +1095,8 @@ export function HubPage(): JSX.Element {
 
                   {card.supportedModes.includes('sidepanel') && (
                     <Button
-                      variant="glass"
-                      size="small"
+                      variant="secondary"
+                      size="sm"
                       icon={<PanelRight size={13} />}
                       disabled={isLaunching}
                       onClick={() => void handleLaunchCard(card, 'sidepanel')}
@@ -1105,8 +1107,8 @@ export function HubPage(): JSX.Element {
 
                   {card.supportedModes.includes('standalone') && (
                     <Button
-                      variant="glass"
-                      size="small"
+                      variant="secondary"
+                      size="sm"
                       icon={<ExternalLink size={13} />}
                       disabled={isLaunching}
                       onClick={() => void handleLaunchCard(card, 'standalone')}
@@ -1122,8 +1124,8 @@ export function HubPage(): JSX.Element {
                   <div className={styles.reviewBar}>
                     {launchVersion && (
                       <Button
-                        variant="glass"
-                        size="small"
+                        variant="secondary"
+                        size="sm"
                         icon={<Cloud size={13} />}
                         onClick={() =>
                           setFnDialogTarget({
@@ -1140,8 +1142,8 @@ export function HubPage(): JSX.Element {
                     )}
                     {pendingVersion && (
                       <Button
-                        variant="glass"
-                        size="small"
+                        variant="secondary"
+                        size="sm"
                         onClick={() => openWorkshopAction({
                           type: 'withdraw',
                           appId: card.appId,
@@ -1155,9 +1157,8 @@ export function HubPage(): JSX.Element {
                     )}
                     {isPublished && (
                       <Button
-                        variant="glass"
-                        size="small"
-                        destructive
+                        variant="destructive"
+                        size="sm"
                         onClick={() => openWorkshopAction({ type: 'suspend', appId: card.appId, name: card.name })}
                       >
                         下架作品
@@ -1165,8 +1166,8 @@ export function HubPage(): JSX.Element {
                     )}
                     {recoveryVersion && (
                       <Button
-                        variant="filled"
-                        size="small"
+                        variant="primary"
+                        size="sm"
                         onClick={() => openWorkshopAction({
                           type: 'resubmit',
                           appId: card.appId,
@@ -1179,7 +1180,7 @@ export function HubPage(): JSX.Element {
                       </Button>
                     )}
                     {canUploadNewVersion && (
-                      <Button variant="glass" size="small"
+                      <Button variant="secondary" size="sm"
                         onClick={() => openUploadDialog({ appId: card.appId, name: card.name })}
                       >
                         上传新版本
@@ -1187,9 +1188,8 @@ export function HubPage(): JSX.Element {
                     )}
                     {card.catalogItem?.canDeleteGame && (
                       <Button
-                        variant="glass"
-                        size="small"
-                        destructive
+                        variant="destructive"
+                        size="sm"
                         onClick={() => openWorkshopAction({ type: 'delete', appId: card.appId, name: card.name })}
                       >
                         删除游戏
@@ -1202,8 +1202,8 @@ export function HubPage(): JSX.Element {
                   <div className={styles.reviewBar}>
                     {hasCloudFunctions && (
                       <Button
-                        variant="glass"
-                        size="small"
+                        variant="secondary"
+                        size="sm"
                         icon={<Cloud size={13} />}
                         onClick={() =>
                           setFnDialogTarget({
@@ -1219,25 +1219,27 @@ export function HubPage(): JSX.Element {
                       </Button>
                     )}
                     <Button
-                      variant="filled"
-                      size="small"
+                      variant="primary"
+                      size="sm"
                       icon={<CheckCircle2 size={13} />}
-                      onClick={() => void handleReview(card, 'approve')}
+                      onClick={() => void approveVersion(card)}
                     >
                       批准上架
                     </Button>
                     <Button
-                      variant="glass"
-                      size="small"
-                      destructive
+                      variant="destructive"
+                      size="sm"
                       icon={<XCircle size={13} />}
-                      onClick={() => void handleReview(card, 'reject')}
+                      onClick={() => openWorkshopAction({ type: 'reject', appId: card.appId, name: card.name, versionId: pendingVersion.id, version: pendingVersion.version })}
                     >
                       驳回
                     </Button>
                   </div>
                 )}
-              </article>
+              </ContextMenuTrigger>
+              <ContextMenuContent>{actions.map((action) => <ContextMenuItem key={action.label}
+                disabled={action.disabled} onClick={action.run}>{action.label}</ContextMenuItem>)}</ContextMenuContent>
+              </OrbitContextMenu>
             );
           })}
         </div>
@@ -1253,7 +1255,7 @@ export function HubPage(): JSX.Element {
                 <span>此刻谁在玩</span>
               </div>
               <span className={`${styles.presenceCountPill} ${hubPresence.length > 0 ? styles.presenceCountActive : ''}`}>
-                {hubPresence.length} 人在玩
+                <Badge tone="brand" count={hubPresence.length} showZero /> 人在玩
               </span>
             </div>
 
@@ -1290,13 +1292,13 @@ export function HubPage(): JSX.Element {
                         <span className={styles.presenceTime}>{formatPlayingAgo(p.startedAt)}</span>
                       </div>
                       {targetCard && (
-                        <button
+                        <Button variant="ghost" size="sm"
                           type="button"
                           className={styles.presenceJoinBtn}
                           onClick={() => void handleLaunchCard(targetCard)}
                         >
                           一起玩
-                        </button>
+                        </Button>
                       )}
                     </li>
                   );
@@ -1305,7 +1307,7 @@ export function HubPage(): JSX.Element {
             )}
           </section>
 
-          <aside className={styles.hubLeaderboardAside} aria-label="工坊排行榜">
+          <Card className={styles.hubLeaderboardAside} aria-label="工坊排行榜">
           <div className={styles.lbPanelHead}>
             <div className={styles.lbPanelTitle}>
               <Trophy size={15} />
@@ -1319,7 +1321,7 @@ export function HubPage(): JSX.Element {
                   { id: 'miniapp', label: '应用' },
                 ] as Array<{ id: LeaderboardTypeFilter; label: string }>
               ).map((opt) => (
-                <button
+                <Button variant="ghost" size="sm"
                   key={opt.id}
                   type="button"
                   className={`${styles.lbMiniChip} ${
@@ -1328,7 +1330,7 @@ export function HubPage(): JSX.Element {
                   onClick={() => setLeaderboardType(opt.id)}
                 >
                   {opt.label}
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -1341,7 +1343,7 @@ export function HubPage(): JSX.Element {
                 { id: 'plays', label: '最多人玩' },
               ] as Array<{ id: LeaderboardSort; label: string }>
             ).map((opt) => (
-              <button
+              <Button variant="ghost" size="sm"
                 key={opt.id}
                 type="button"
                 className={`${styles.lbSortBtn} ${
@@ -1350,12 +1352,12 @@ export function HubPage(): JSX.Element {
                 onClick={() => setLeaderboardSort(opt.id)}
               >
                 {opt.label}
-              </button>
+              </Button>
             ))}
           </div>
 
           {leaderboardLoading && leaderboardItems.length === 0 ? (
-            <div className={styles.lbEmpty}>正在加载排行榜…</div>
+            <Skeleton variant="text" lines={4} />
           ) : leaderboardItems.length === 0 ? (
             <div className={styles.lbEmpty}>暂无上榜作品，游玩并评分后自动展示</div>
           ) : (
@@ -1371,8 +1373,9 @@ export function HubPage(): JSX.Element {
                         ? styles.rankBronze
                         : '';
                 return (
-                  <li key={item.appId} className={styles.lbCompactRow}>
-                    <button
+                  <li key={item.appId}>
+                    <Card padding="sm" className={styles.lbCompactRow}>
+                    <Button variant="ghost" size="sm"
                       type="button"
                       className={styles.lbRowMainBtn}
                       onClick={() =>
@@ -1418,9 +1421,9 @@ export function HubPage(): JSX.Element {
                           </span>
                         </div>
                       </div>
-                    </button>
+                    </Button>
                     {targetCard && (
-                      <button
+                      <Button variant="ghost" size="sm"
                         type="button"
                         className={styles.lbQuickPlayBtn}
                         disabled={!launchTasks.has(item.appId) &&
@@ -1429,43 +1432,31 @@ export function HubPage(): JSX.Element {
                         onClick={() => void handleLaunchCard(targetCard)}
                       >
                         <Play size={12} fill="currentColor" />
-                      </button>
+                      </Button>
                     )}
+                    </Card>
                   </li>
                 );
               })}
             </ol>
           )}
-        </aside>
+        </Card>
         </div>
       </div>
 
-      <Dialog
-        open={workshopAction !== null}
+      <OrbitAlertDialog open={Boolean(workshopAction)}
         onOpenChange={(open) => { if (!open && !workshopActionSubmitting) setWorkshopAction(null); }}
-        size="small"
         title={workshopAction ? workshopActionLabels[workshopAction.type].title : ''}
-        description={workshopAction ? describeWorkshopAction(workshopAction) : undefined}
-        dismissible={!workshopActionSubmitting}
-        footer={
-          <div className={styles.dialogFooter}>
-            <Button variant="glass" size="small" disabled={workshopActionSubmitting} onClick={() => setWorkshopAction(null)}>
-              取消
-            </Button>
-            <Button variant="filled" size="small" destructive={workshopAction?.type !== 'resubmit'} loading={workshopActionSubmitting} onClick={() => void submitWorkshopAction()}>
-              {workshopAction ? workshopActionLabels[workshopAction.type].confirm : '确认'}
-            </Button>
-          </div>
-        }
-      >
-        {workshopActionError && <Message tone="error">{workshopActionError}</Message>}
-      </Dialog>
+        description={workshopAction ? describeWorkshopAction(workshopAction) : ''}
+        confirmLabel={workshopAction ? workshopActionLabels[workshopAction.type].confirm : '确认'}
+        confirmVariant={workshopAction?.type === 'resubmit' ? 'primary' : 'destructive'}
+        error={workshopActionError} onConfirm={submitWorkshopAction} />
 
       {/* 本地调试台 Dialog */}
-      <Dialog
+      <OrbitModalDialog
         open={devOpen}
         onOpenChange={setDevOpen}
-        size="regular"
+        size="md"
         title="工坊本地调试台"
         description="支持直接加载 Cocos / Unity / Godot Web 构建目录，或连接本地前端 Vite Dev Server 热重载调试。"
       >
@@ -1473,7 +1464,7 @@ export function HubPage(): JSX.Element {
           <SegmentedControl
             value={devTab}
             onValueChange={(v) => setDevTab(v as 'dir' | 'url')}
-            items={[
+            options={[
               { value: 'dir', label: '本地构建目录（推荐引擎）' },
               { value: 'url', label: 'Localhost 热重载' },
             ]}
@@ -1483,8 +1474,8 @@ export function HubPage(): JSX.Element {
             <div className={styles.formStack}>
               <div className={styles.pickerRow}>
                 <Button
-                  variant="glass"
-                  size="small"
+                  variant="secondary"
+                  size="sm"
                   icon={<FolderOpen size={14} />}
                   onClick={() => void handlePickLocalDir()}
                 >
@@ -1509,10 +1500,10 @@ export function HubPage(): JSX.Element {
 
               <div className={styles.modeSelectRow}>
                 <span className={styles.fieldLabel}>启动形态</span>
-                <SegmentedControl
+                <Select aria-label="启动形态"
                   value={devDirMode}
-                  onValueChange={(v) => setDevDirMode(v as MiniAppDisplayMode)}
-                  items={[
+                  onValueChange={(v) => { if (v) setDevDirMode(v as MiniAppDisplayMode); }}
+                  options={[
                     { value: 'sidepanel', label: '右侧伴随栏' },
                     { value: 'workspace', label: '主区全幅' },
                     { value: 'standalone', label: '独立窗口' },
@@ -1521,12 +1512,12 @@ export function HubPage(): JSX.Element {
               </div>
 
               <div className={styles.dialogFooter}>
-                <Button variant="glass" size="small" onClick={() => setDevOpen(false)}>
+                <Button variant="secondary" size="sm" onClick={() => setDevOpen(false)}>
                   取消
                 </Button>
                 <Button
-                  variant="filled"
-                  size="small"
+                  variant="primary"
+                  size="sm"
                   disabled={!pickedDirManifest}
                   onClick={() => void handleLaunchLocalDir()}
                 >
@@ -1537,20 +1528,17 @@ export function HubPage(): JSX.Element {
           ) : (
             <form className={styles.formStack} onSubmit={handleLaunchDevUrl}>
               <Input
-                variant="fill"
                 placeholder="本地开发地址，例如 http://localhost:5173"
                 value={devUrl}
                 onValueChange={setDevUrl}
               />
               <div className={styles.twoCol}>
                 <Input
-                  variant="fill"
                   placeholder="应用 ID（小写短横线）"
                   value={devUrlAppId}
                   onValueChange={setDevUrlAppId}
                 />
                 <Input
-                  variant="fill"
                   placeholder="显示名称"
                   value={devUrlName}
                   onValueChange={setDevUrlName}
@@ -1558,10 +1546,10 @@ export function HubPage(): JSX.Element {
               </div>
               <div className={styles.modeSelectRow}>
                 <span className={styles.fieldLabel}>启动形态</span>
-                <SegmentedControl
+                <Select aria-label="启动形态"
                   value={devUrlMode}
-                  onValueChange={(v) => setDevUrlMode(v as MiniAppDisplayMode)}
-                  items={[
+                  onValueChange={(v) => { if (v) setDevUrlMode(v as MiniAppDisplayMode); }}
+                  options={[
                     { value: 'sidepanel', label: '右侧伴随栏' },
                     { value: 'workspace', label: '主区全幅' },
                     { value: 'standalone', label: '独立窗口' },
@@ -1569,32 +1557,31 @@ export function HubPage(): JSX.Element {
                 />
               </div>
               <label className={styles.checkboxRow}>
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={devUrlIso}
-                  onChange={(e) => setDevUrlIso(e.target.checked)}
+                  onCheckedChange={(checked) => setDevUrlIso(checked === true)}
                 />
                 <span>注入 COOP/COEP 响应头（开启 SharedArrayBuffer 支持）</span>
               </label>
 
               <div className={styles.dialogFooter}>
-                <Button variant="glass" size="small" onClick={() => setDevOpen(false)}>
+                <Button variant="secondary" size="sm" onClick={() => setDevOpen(false)}>
                   取消
                 </Button>
-                <Button variant="filled" size="small" type="submit">
+                <Button variant="primary" size="sm" type="submit">
                   连接并运行
                 </Button>
               </div>
             </form>
           )}
         </div>
-      </Dialog>
+      </OrbitModalDialog>
 
       {/* 上传 / GitHub 导入 Dialog */}
-      <Dialog
+      <OrbitModalDialog
         open={uploadOpen}
         onOpenChange={setUploadOpen}
-        size="regular"
+        size="md"
         title={uploadTarget ? `上传《${uploadTarget.name}》的新版本` : '发布作品到 Orbit 工坊'}
         description={uploadTarget
           ? `请保留清单里的作品 ID「${uploadTarget.appId}」，建议提高 version 后重新打包。新版本由队长审核，历史版本和存档保留。`
@@ -1604,7 +1591,7 @@ export function HubPage(): JSX.Element {
           <SegmentedControl
             value={uploadSource}
             onValueChange={(v) => setUploadSource(v as 'zip' | 'github')}
-            items={[
+            options={[
               { value: 'zip', label: '上传 ZIP / .lecapp（≤ 100MB）' },
               { value: 'github', label: 'GitHub Releases 导入（大包）' },
             ]}
@@ -1614,8 +1601,8 @@ export function HubPage(): JSX.Element {
             <div className={styles.formStack}>
               <div className={styles.pickerRow}>
                 <Button
-                  variant="glass"
-                  size="small"
+                  variant="secondary"
+                  size="sm"
                   icon={<Upload size={14} />}
                   onClick={() => void handlePickZip()}
                 >
@@ -1643,25 +1630,25 @@ export function HubPage(): JSX.Element {
             </div>
           ) : (
             <div className={styles.formStack}>
+              <Field><FieldLabel>构建包链接</FieldLabel>
               <Input
-                variant="fill"
-                icon={<GitBranch size={14} />}
                 placeholder="GitHub Releases ZIP 资产直链（https://github.com/.../releases/download/...）"
                 value={ghUrl}
                 onValueChange={setGhUrl}
               />
+              </Field>
+              {ghUrl && <CopyButton value={ghUrl} label="复制构建包链接" />}
               <Input
-                variant="fill"
                 placeholder="64 位 SHA256 校验值（防篡改与本地缓存比对）"
                 value={ghSha256}
                 onValueChange={setGhSha256}
               />
-              <textarea
+              <Textarea
                 className={styles.textarea}
                 rows={5}
                 placeholder="粘贴该版本对应的 orbit.manifest.json 内容"
                 value={ghManifestText}
-                onChange={(e) => setGhManifestText(e.target.value)}
+                onValueChange={setGhManifestText}
               />
             </div>
           )}
@@ -1671,7 +1658,7 @@ export function HubPage(): JSX.Element {
             <SegmentedControl
               value={uploadChannel}
               onValueChange={(v) => setUploadChannel(v as 'release' | 'preview')}
-              items={[
+              options={[
                 { value: 'release', label: '提交正式上架' },
                 { value: 'preview', label: '仅体验版（作者可见）' },
               ]}
@@ -1679,7 +1666,6 @@ export function HubPage(): JSX.Element {
           </div>}
 
           <Input
-            variant="fill"
             placeholder="更新日志（选填，例如：新增双人对战模式）"
             value={uploadChangelog}
             onValueChange={setUploadChangelog}
@@ -1696,18 +1682,18 @@ export function HubPage(): JSX.Element {
             </label>
           )}
 
-          {uploadErr && <Message tone="error">{uploadErr}</Message>}
+          {uploadErr && <Callout tone="danger">{uploadErr}</Callout>}
 
           <div className={styles.dialogFooter}>
-            <Button variant="glass" size="small" onClick={() => setUploadOpen(false)}>
+            <Button variant="secondary" size="sm" onClick={() => setUploadOpen(false)}>
               取消
             </Button>
-            <Button variant="filled" size="small" type="submit" loading={uploadSubmitting}>
+            <Button variant="primary" size="sm" type="submit" disabled={uploadSubmitting}>
               {uploadTarget ? '提交审核' : uploadSource === 'zip' ? '校验并上传' : '登记导入'}
             </Button>
           </div>
         </form>
-      </Dialog>
+      </OrbitModalDialog>
       <MiniAppFunctionsDialog
         target={fnDialogTarget}
         onClose={() => setFnDialogTarget(null)}

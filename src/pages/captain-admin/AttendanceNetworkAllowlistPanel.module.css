@@ -1,13 +1,13 @@
 .intro {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 
 .addMember {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
-  gap: 10px;
+  gap: 8px;
   max-width: 480px;
 }
 

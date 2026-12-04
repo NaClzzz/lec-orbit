@@ -1,17 +1,24 @@
+import { Tooltip, TooltipContent, TooltipTrigger } from '@lec-space/ui/tooltip';
+import { ScrollArea } from '@lec-space/ui/scroll-area';
+import { Card } from '@lec-space/ui/plain-card';
+import { Tag } from '@lec-space/ui/tag';
+import { Callout } from '@lec-space/ui/callout';
+import { Empty } from '@lec-space/ui/empty';
+import { Skeleton } from '@lec-space/ui/progress';
 /**
  * 仿飞书「创建/编辑日程」右侧多人忙闲时间轴面板（AttendeeTimelinePanel）：
  * - 顶部日期切换与左栏表单双向联动；
  * - 粘性成员头像列头（支持横向滚动、年级徽标、冲突状态高亮与当日全天胶囊）；
  * - 24 小时时间轴 + 红色当前时间线 + 横跨全员的选中时段高亮带（支持点击空白格快速移位）；
- * - 每人列内复用 LiquidGlass 升级后的 `layoutDayTimedEvents`（空列扩张 + 高并发阶梯避让），
+ * - 每人列内复用 共享的 `layoutDayTimedEvents`（空列扩张 + 高并发阶梯避让），
  *   工作室内公开展示课表课程、个人日程与工作室日程（含未回复虚线框 / 已谢绝删除线）。
  */
 import { useEffect, useMemo, useRef, type CSSProperties, type JSX } from 'react';
-import { Avatar, Button } from '@lec-space/liquidglass';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Button } from '@lec-space/ui/plain-button';
 import { layoutDayTimedEvents } from '@shared/overlapLayout';
 import {
   AlertCircle,
-  CalendarClock,
   ChevronLeft,
   ChevronRight,
   EyeOff,
@@ -76,7 +83,7 @@ export function AttendeeTimelinePanel({
   const hasMembers = members.length > 0;
   useEffect(() => {
     if (!hasMembers) return;
-    const el = scrollRef.current;
+    const el = scrollRef.current?.querySelector<HTMLDivElement>('.' + styles.fbViewport);
     if (!el) return;
     const anchorMin = allDay ? 8 * 60 : Math.max(0, selectedStartMin - 90);
     el.scrollTop = (anchorMin / 60) * HOUR_HEIGHT;
@@ -110,35 +117,35 @@ export function AttendeeTimelinePanel({
   );
 
   return (
-    <div className={styles.fbPanel}>
+    <Card className={styles.fbPanel} padding="sm">
       {/* 顶部日期切换栏 */}
       <div className={styles.fbToolbar}>
         <div className={styles.fbToolbarLeft}>
           <Button
-            size="small"
-            variant="glass"
+            size="sm"
+            variant="default"
             onClick={() => onDateChange(todayStr)}
             disabled={isToday}
           >
             今天
           </Button>
           <div className={styles.fbStepGroup}>
-            <button
+            <Button variant="ghost" size="sm"
               type="button"
               className={styles.fbIconBtn}
               aria-label="前一天"
               onClick={() => stepDay(-1)}
             >
               <ChevronLeft size={14} />
-            </button>
-            <button
+            </Button>
+            <Button variant="ghost" size="sm"
               type="button"
               className={styles.fbIconBtn}
               aria-label="后一天"
               onClick={() => stepDay(1)}
             >
               <ChevronRight size={14} />
-            </button>
+            </Button>
           </div>
           <strong className={styles.fbDateHeading}>{dateLabel}</strong>
         </div>
@@ -152,7 +159,7 @@ export function AttendeeTimelinePanel({
             <span className={styles.fbLegendDot} style={{ background: '#2563EB' }} />
             个人
           </span>
-          <button
+          <Button variant="ghost" size="sm"
             type="button"
             className={styles.fbIconBtn}
             title="刷新成员忙闲时间"
@@ -161,25 +168,22 @@ export function AttendeeTimelinePanel({
             onClick={onRefresh}
           >
             <RefreshCw size={13} className={loading ? styles.spinIcon : undefined} />
-          </button>
+          </Button>
         </div>
       </div>
 
       {fallbackNotice && (
-        <div className={styles.fbNoticeBar}>
+        <Callout tone="info">
           <AlertCircle size={13} />
           <span>{fallbackNotice}</span>
-        </div>
+        </Callout>
       )}
 
       {members.length === 0 ? (
-        <div className={styles.fbEmpty}>
-          <CalendarClock size={26} />
-          <strong>暂无可显示的参与人时间轴</strong>
-          <span>在左侧按年级批量添加或单独搜索成员，即可实时对比大家的空余时间。</span>
-        </div>
+        loading ? <Skeleton height={128} aria-label="正在加载参与人忙闲" /> :
+          <Empty title="暂无可显示的参与人时间轴" description="在左侧按年级批量添加或单独搜索成员，即可实时对比大家的空余时间。" />
       ) : (
-        <div ref={scrollRef} className={styles.fbScrollArea}>
+        <ScrollArea render={<div ref={scrollRef} />} className={styles.fbScrollArea} viewportClassName={styles.fbViewport} orientation="both">
           <div
             className={styles.fbGridContainer}
             style={{ minWidth: `${54 + members.length * 114}px` }}
@@ -202,27 +206,22 @@ export function AttendeeTimelinePanel({
                   >
                     <div className={styles.fbAvatarWrap}>
                       <Avatar
-                        size={34}
+                        size="md"
                         src={m.avatar || undefined}
-                        name={m.displayName || m.username}
+                        alt={m.displayName || m.username} fallback={(m.displayName || m.username)?.slice(0, 1)}
                       />
                       {isConflict && (
-                        <span
-                          className={styles.fbConflictBadge}
-                          title="该成员在当前所选时段存在日程或课程冲突"
-                        >
-                          忙
-                        </span>
+                        <Tooltip><TooltipTrigger render={<Tag tone="danger" size="sm" />} tabIndex={0}>忙</TooltipTrigger><TooltipContent>该成员在当前所选时段存在日程或课程冲突</TooltipContent></Tooltip>
                       )}
                       {onHideMember && members.length > 1 && (
-                        <button
+                        <Button variant="ghost" size="sm"
                           type="button"
                           className={styles.fbHideColBtn}
                           title="暂时在右侧时间轴隐藏此人"
                           onClick={() => onHideMember(m.userId)}
                         >
                           <EyeOff size={11} />
-                        </button>
+                        </Button>
                       )}
                     </div>
                     <span className={styles.fbMemberName} title={m.displayName}>
@@ -390,8 +389,8 @@ export function AttendeeTimelinePanel({
               })}
             </div>
           </div>
-        </div>
+        </ScrollArea>
       )}
-    </div>
+    </Card>
   );
 }

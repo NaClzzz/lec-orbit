@@ -1,11 +1,13 @@
+import { Tag } from '@lec-space/ui/tag';
+import { Button } from '@lec-space/ui/plain-button';
 /**
  * 独立视图 2：邮件模板管理工作台。
  * - 默认视图：左侧清爽纯列表（模板名 / 场景描述 / 变量摘要）+ 右侧一体化实时成稿预览；
  * - 编辑 / 新建态：切入沉浸式「所见即所得邮件画板编辑器（MailCanvasEditor）」，释放全部屏幕空间。
  */
-import { OrbitDialog } from '@/components/OrbitDialog';
+import { OrbitAlertDialog } from '@/components/ui';
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import { Button, Message, Tag } from '@lec-space/liquidglass';
+
 import { Copy, PencilLine, Plus, RotateCcw, Send, Trash2 } from 'lucide-react';
 import {
   createBlankTemplateDraft,
@@ -113,8 +115,7 @@ export function MailTemplatesView({
     }
   }, [editingCode, activeEditingTemplate, creatingNew]);
 
-
-  const isEditorOpen = !readOnly && (creatingNew || Boolean(activeEditingTemplate));
+const isEditorOpen = !readOnly && (creatingNew || Boolean(activeEditingTemplate));
 
   // 通知父容器开关沉浸模式（编辑画板打开时隐藏外层多余顶栏与二级侧栏）
   useEffect(() => {
@@ -289,8 +290,8 @@ export function MailTemplatesView({
               <p className={styles.fieldHint}>点选左侧模板即刻在右侧查看真实成稿效果</p>
             </div>
             <Button
-              variant="filled"
-              size="small"
+              variant="primary"
+              size="sm"
               icon={<Plus size={14} />}
               disabled={readOnly}
               onClick={openCreateEditor}
@@ -327,7 +328,7 @@ export function MailTemplatesView({
                     <div className={styles.templateCardTitleRow}>
                       <h3 className={styles.templateCardTitle}>{tpl.name}</h3>
                       {tpl.isSystem ? (
-                        <Tag tone={tpl.isCustomized ? 'warning' : 'info'}>
+                        <Tag tone={tpl.isCustomized ? 'warning' : 'brand'}>
                           {tpl.isCustomized ? '已定制' : '官方预设'}
                         </Tag>
                       ) : (
@@ -365,8 +366,8 @@ export function MailTemplatesView({
               </div>
               <div className={styles.actionRow}>
                 <Button
-                  variant="filled"
-                  size="small"
+                  variant="primary"
+                  size="sm"
                   icon={<Send size={13} />}
                   disabled={readOnly}
                   onClick={() => onUseForCompose(selectedListTemplate.code)}
@@ -374,8 +375,8 @@ export function MailTemplatesView({
                   用它发信
                 </Button>
                 <Button
-                  variant="glass"
-                  size="small"
+                  variant="default"
+                  size="sm"
                   icon={<PencilLine size={13} />}
                   disabled={readOnly}
                   onClick={() => openEditEditor(selectedListTemplate)}
@@ -383,8 +384,8 @@ export function MailTemplatesView({
                   画板编辑
                 </Button>
                 <Button
-                  variant="glass"
-                  size="small"
+                  variant="default"
+                  size="sm"
                   icon={<Copy size={13} />}
                   disabled={readOnly}
                   onClick={() => openDuplicateEditor(selectedListTemplate)}
@@ -394,8 +395,8 @@ export function MailTemplatesView({
                 </Button>
                 {(!selectedListTemplate.isSystem || selectedListTemplate.isCustomized) && (
                   <Button
-                    variant="glass"
-                    size="small"
+                    variant="default"
+                    size="sm"
                     icon={
                       selectedListTemplate.isSystem ? (
                         <RotateCcw size={13} />
@@ -421,34 +422,14 @@ export function MailTemplatesView({
         )}
       </div>
 
-      <OrbitDialog
-        open={!readOnly && Boolean(deleteTarget)}
-        onOpenChange={(open) => {
-          if (!open && !deleting) setDeleteTarget(null);
-        }}
+      <OrbitAlertDialog open={!readOnly && Boolean(deleteTarget)} busy={deleting}
         title={deleteTarget?.isSystem ? '恢复系统默认模板' : '删除自定义模板'}
-      >
-        <div className={styles.dialogBody}>
-          <Message tone="info">
-            {deleteTarget?.isSystem
-              ? `确定将「${deleteTarget.name}」恢复为官方默认版本吗？你之前的自定义修改将被清除。`
-              : `确定删除自定义模板「${deleteTarget?.name ?? ''}」吗？历史已发邮件记录不受影响。`}
-          </Message>
-          <div className={styles.dialogFooter}>
-            <Button variant="glass" onClick={() => setDeleteTarget(null)} disabled={deleting}>
-              取消
-            </Button>
-            <Button
-              variant="filled"
-              loading={deleting}
-              disabled={deleting}
-              onClick={() => void handleConfirmDeleteOrReset()}
-            >
-              {deleteTarget?.isSystem ? '确认恢复默认' : '确认删除'}
-            </Button>
-          </div>
-        </div>
-      </OrbitDialog>
+        description={deleteTarget?.isSystem
+          ? '确定将「' + deleteTarget.name + '」恢复为官方默认版本吗？你之前的自定义修改将被清除。'
+          : '确定删除自定义模板「' + (deleteTarget?.name ?? '') + '」吗？历史已发邮件记录不受影响。'}
+        confirmLabel={deleteTarget?.isSystem ? '确认恢复默认' : '确认删除'}
+        onOpenChange={(open) => { if (!open && !deleting) setDeleteTarget(null); }}
+        onConfirm={handleConfirmDeleteOrReset} />
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { useOrbitOverlay } from '@/components/ui';
 /** Orbit 桌面主壳：左上角头像信息卡、精简侧栏导航、卡牌工坊、内嵌文档与悬浮球/授权子窗路由。 */
 import {
   Suspense,
@@ -10,16 +11,13 @@ import {
   type JSX,
   type ReactNode,
 } from 'react';
-import {
-  Avatar,
-  Badge,
-  Button,
-  ConfigProvider,
-  Tag,
-  ToastProvider,
-  useToast,
-  zhCN,
-} from '@lec-space/liquidglass';
+import { OrbitCommandPalette } from '@/components/OrbitCommandPalette';
+import { OrbitDropdownMenu } from '@/components/ui/OrbitOverlayLayer';
+import { DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@lec-space/ui/plain-dropdown-menu';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Badge } from '@lec-space/ui/plain-badge';
+import { Button } from '@lec-space/ui/plain-button';
+import { Tag } from '@lec-space/ui/tag';
 import {
   Bell,
   BookOpen,
@@ -41,7 +39,8 @@ import { MiniAppLaunchProgressModal } from '@/components/MiniAppLaunchProgressMo
 import { UpdateChangelogDialog } from '@/components/UpdateChangelogDialog';
 import { getOrbitClient } from '@/services/orbitClient';
 import { connectOrbitWebSocket } from '@/services/orbitServerApi';
-import { notifyToast, registerOrbitToast } from '@/services/orbitToast';
+import { notifyToast } from '@/services/orbitToast';
+import { OrbitUIProvider } from '@/components/ui/OrbitUIProvider';
 import { useCalendarStore } from '@/stores/useCalendarStore';
 import { useHubLaunchStore } from '@/stores/useHubLaunchStore';
 import { useOrbitStore, type OrbitNavTab } from '@/stores/useOrbitStore';
@@ -129,15 +128,6 @@ function saveSidebarPrefs(prefs: SidebarPrefs): void {
   }
 }
 
-function ToastBridge(): null {
-  const api = useToast();
-  useEffect(() => {
-    registerOrbitToast(api);
-    return () => registerOrbitToast(null);
-  }, [api]);
-  return null;
-}
-
 export function App(): JSX.Element {
   const isFloatingBall = window.location.hash === '#floating-ball';
   const approveMatch = window.location.hash.match(/^#approve\/([^/?#]+)/);
@@ -172,8 +162,6 @@ export function App(): JSX.Element {
   const setUpdateInfo = useOrbitStore((s) => s.setUpdateInfo);
   const dismissUpdateBanner = useOrbitStore((s) => s.dismissUpdateBanner);
   const setLoginModalOpen = useOrbitStore((s) => s.setLoginModalOpen);
-  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
-  const popOverlay = useOrbitStore((s) => s.popOverlay);
   const toggleCheckInOut = useOrbitStore((s) => s.toggleCheckInOut);
   const applyOrbitWsEvent = useOrbitStore((s) => s.applyOrbitWsEvent);
   const syncStaleData = useOrbitStore((s) => s.syncStaleData);
@@ -195,7 +183,6 @@ export function App(): JSX.Element {
     version: string;
     previousVersion?: string;
   } | null>(null);
-  const profileAreaRef = useRef<HTMLDivElement | null>(null);
   const notifiedVersionRef = useRef<string | null>(null);
   const whatsNewCheckedRef = useRef(false);
 
@@ -319,11 +306,6 @@ export function App(): JSX.Element {
     toggleCheckInOut,
   ]);
 
-  useEffect(() => {
-    if (!updateDialogOpen && !whatsNewState?.open) return;
-    pushOverlay();
-    return () => popOverlay();
-  }, [updateDialogOpen, whatsNewState?.open, pushOverlay, popOverlay]);
 
   // 升级后首次启动自动弹出「本次更新了什么 / 都是谁修的」弹窗，关闭后记录 lastSeenAppVersion
   useEffect(() => {
@@ -347,26 +329,6 @@ export function App(): JSX.Element {
     }
   }, [isAuxiliaryWindow, ready, updateInfo?.currentVersion, config.lastSeenAppVersion, updateConfig]);
 
-  // 个人信息卡弹层打开时自动避让内嵌视图，点击外部或按 Esc 自动关闭
-  useEffect(() => {
-    if (!profileMenuOpen) return;
-    pushOverlay();
-    const onPointerDown = (e: MouseEvent) => {
-      if (profileAreaRef.current && !profileAreaRef.current.contains(e.target as Node)) {
-        setProfileMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setProfileMenuOpen(false);
-    };
-    window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      popOverlay();
-      window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [profileMenuOpen, pushOverlay, popOverlay]);
 
   useEffect(() => {
     if (isAuxiliaryWindow || !auth.authenticated) return;
@@ -618,6 +580,8 @@ export function App(): JSX.Element {
     const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
     if (!mq) return;
     const onChange = () => setSystemDark(mq.matches);
+    // 对齐首次渲染与订阅之间的系统主题切换。
+    onChange();
     mq.addEventListener?.('change', onChange);
     return () => mq.removeEventListener?.('change', onChange);
   }, []);
@@ -704,6 +668,7 @@ export function App(): JSX.Element {
     };
   }, []);
 
+  const acquireDragOverlay = useOrbitOverlay(false);
   const handleSidebarEdgePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -714,7 +679,7 @@ export function App(): JSX.Element {
 
     setSidebarResizing(true);
     // 拖拽期间临时隐藏原生 WebContentsView，避免鼠标滑入内嵌文档/工坊视图上方松手丢失事件
-    pushOverlay();
+    const releaseDragOverlay = acquireDragOverlay();
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
 
@@ -792,7 +757,7 @@ export function App(): JSX.Element {
       document.body.style.userSelect = '';
       setSidebarPrefs(latestPrefs);
       saveSidebarPrefs(latestPrefs);
-      window.requestAnimationFrame(popOverlay);
+      window.requestAnimationFrame(releaseDragOverlay);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', finishDrag);
@@ -857,28 +822,25 @@ export function App(): JSX.Element {
 
   if (isFloatingBall) {
     return (
-      <ConfigProvider locale={zhCN} theme={resolvedTheme}>
+      <OrbitUIProvider colorScheme={config.theme}>
         <FloatingBallPage />
-      </ConfigProvider>
+      </OrbitUIProvider>
     );
   }
 
   if (standaloneMiniAppId) {
     return (
-      <ConfigProvider locale={zhCN} theme={resolvedTheme}>
-        <MiniAppStandaloneShell appId={standaloneMiniAppId} />
-      </ConfigProvider>
+      <OrbitUIProvider colorScheme={config.theme}>
+          <MiniAppStandaloneShell appId={standaloneMiniAppId} />
+      </OrbitUIProvider>
     );
   }
 
   if (approveChallengeId) {
     return (
-      <ConfigProvider locale={zhCN} theme={resolvedTheme}>
-        <ToastProvider position="top-right" maxVisible={3}>
-          <ToastBridge />
-          <ApprovePage initialChallengeId={approveChallengeId} />
-        </ToastProvider>
-      </ConfigProvider>
+      <OrbitUIProvider colorScheme={config.theme} withToastRegion>
+        <ApprovePage initialChallengeId={approveChallengeId} />
+      </OrbitUIProvider>
     );
   }
 
@@ -891,15 +853,14 @@ export function App(): JSX.Element {
         : 'Applicant'
     : '点击登录 LecSSO';
 
+  const ProfileTrigger = auth.authenticated ? DropdownMenuTrigger : 'button';
   const handleSignOut = () => {
     setProfileMenuOpen(false);
     void signOut();
   };
 
   return (
-    <ConfigProvider locale={zhCN} theme={resolvedTheme}>
-      <ToastProvider position="top-right" maxVisible={3}>
-        <ToastBridge />
+    <OrbitUIProvider colorScheme={config.theme} syncNativeOverlay withToastRegion>
         <div
           ref={shellRef}
           className={`${styles.shell} ${!isMac ? styles.shellWin : ''} ${
@@ -927,110 +888,83 @@ export function App(): JSX.Element {
               sidebarCollapsed ? styles.sidebarCollapsed : ''
             } orbit-drag`}
           >
-            <div className={`${styles.topBar} orbit-drag`} ref={profileAreaRef}>
-              <button
-                type="button"
-                className={`${styles.avatarTrigger} ${
-                  sidebarCollapsed ? styles.avatarTriggerCollapsed : ''
-                } orbit-no-drag ${profileMenuOpen ? styles.avatarTriggerOpen : ''}`}
-                disabled={!ready}
-                onClick={() => {
-                  if (!auth.authenticated) {
-                    setLoginModalOpen(true);
-                  } else {
-                    setProfileMenuOpen((v) => !v);
-                  }
-                }}
-                title={auth.authenticated ? `${displayName} · 点击查看个人信息` : '点击登录 LecSSO'}
-              >
-                <span className={styles.avatarWrap}>
-                  <Avatar
-                    src={auth.profile?.avatar}
-                    name={displayName}
-                    size={sidebarCollapsed ? 'regular' : 'small'}
-                  />
-                  <span
-                    className={`${styles.presenceDot} ${
-                      attendance?.isCheckedIn ? styles.presenceDotActive : ''
-                    }`}
-                  />
-                </span>
-                {!sidebarCollapsed && (
-                  <div className={styles.profileInfo}>
-                    <span className={styles.profileName}>
-                      {auth.authenticated ? displayName : '登录 LecSSO'}
-                    </span>
-                    <span className={styles.profileRole}>{roleLabel}</span>
-                  </div>
-                )}
-              </button>
-
-              {profileMenuOpen && auth.authenticated && (
-                <div
-                  className={`${styles.profilePopover} ${
-                    sidebarCollapsed ? styles.profilePopoverCollapsed : ''
-                  } orbit-no-drag`}
-                  role="dialog"
-                  aria-label="个人信息卡"
+            <div className={`${styles.topBar} orbit-drag`}>
+              <OrbitDropdownMenu key={auth.profile?.subject ?? "guest"} avoidNativeView open={auth.authenticated && profileMenuOpen} onOpenChange={setProfileMenuOpen}>
+                <ProfileTrigger
+                  type="button"
+                  className={`${styles.avatarTrigger} ${
+                    sidebarCollapsed ? styles.avatarTriggerCollapsed : ''
+                  } orbit-no-drag ${profileMenuOpen ? styles.avatarTriggerOpen : ''}`}
+                  disabled={!ready}
+                  aria-label={auth.authenticated ? `${displayName} 的账号菜单` : '登录 LecSSO'}
+                  onClick={auth.authenticated ? undefined : () => setLoginModalOpen(true)}
+                  title={auth.authenticated ? `${displayName} · 点击查看个人信息` : '点击登录 LecSSO'}
                 >
-                  <div className={styles.popoverHeader}>
-                    <Avatar src={auth.profile?.avatar} name={displayName} size="regular" />
-                    <div className={styles.popoverIdentity}>
-                      <div className={styles.popoverNameRow}>
-                        <span className={styles.popoverName}>{displayName}</span>
-                        <Tag tone={auth.isAdmin ? 'warning' : 'info'}>{roleLabel}</Tag>
-                      </div>
-                      {auth.profile?.username && (
-                        <span className={styles.popoverHandle}>@{auth.profile.username}</span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className={styles.popoverStats}>
-                    <div className={styles.popoverStatItem}>
-                      <span className={styles.popoverStatLabel}>当前状态</span>
-                      <span className={styles.popoverStatValue}>
-                        {attendance?.isCheckedIn ? '专注打卡中' : '未打卡'}
+                  <span className={styles.avatarWrap}>
+                    <Avatar
+                      src={auth.profile?.avatar}
+                      alt={displayName} fallback={displayName.slice(0, 1)}
+                      size={sidebarCollapsed ? 'md' : 'sm'}
+                    />
+                    <span
+                      className={`${styles.presenceDot} ${
+                        attendance?.isCheckedIn ? styles.presenceDotActive : ''
+                      }`}
+                    />
+                  </span>
+                  {!sidebarCollapsed && (
+                    <div className={styles.profileInfo}>
+                      <span className={styles.profileName}>
+                        {auth.authenticated ? displayName : '登录 LecSSO'}
                       </span>
+                      <span className={styles.profileRole}>{roleLabel}</span>
                     </div>
-                    <div className={styles.popoverStatItem}>
-                      <span className={styles.popoverStatLabel}>本周累计</span>
-                      <span className={styles.popoverStatValue}>
-                        {formatReadableDuration(
-                          weeklyStats?.totalDurationSeconds ?? attendance?.weekDurationSeconds ?? 0,
+                  )}
+                </ProfileTrigger>
+
+                {auth.authenticated && (
+                  <DropdownMenuContent
+                    className={`${styles.profilePopover} orbit-no-drag`}
+                    side={sidebarCollapsed ? 'right' : 'bottom'} align="start"
+                    aria-label="个人信息卡"
+                  >
+                    <div className={styles.popoverHeader}>
+                      <Avatar src={auth.profile?.avatar} alt={displayName} fallback={displayName.slice(0, 1)} size="md" />
+                      <div className={styles.popoverIdentity}>
+                        <div className={styles.popoverNameRow}>
+                          <span className={styles.popoverName}>{displayName}</span>
+                          <Tag tone={auth.isAdmin ? 'warning' : 'brand'}>{roleLabel}</Tag>
+                        </div>
+                        {auth.profile?.username && (
+                          <span className={styles.popoverHandle}>@{auth.profile.username}</span>
                         )}
-                      </span>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className={styles.popoverDivider} />
+                    <div className={styles.popoverStats}>
+                      <div className={styles.popoverStatItem}>
+                        <span className={styles.popoverStatLabel}>当前状态</span>
+                        <span className={styles.popoverStatValue}>
+                          {attendance?.isCheckedIn ? '专注打卡中' : '未打卡'}
+                        </span>
+                      </div>
+                      <div className={styles.popoverStatItem}>
+                        <span className={styles.popoverStatLabel}>本周累计</span>
+                        <span className={styles.popoverStatValue}>
+                          {formatReadableDuration(
+                            weeklyStats?.totalDurationSeconds ?? attendance?.weekDurationSeconds ?? 0,
+                          )}
+                        </span>
+                      </div>
+                    </div>
 
-                  <div className={styles.popoverActions}>
-                    <Button
-                      variant="glass"
-                      size="small"
-                      icon={<Settings size={14} />}
-                      className={styles.popoverActionBtn}
-                      onClick={() => {
-                        setProfileMenuOpen(false);
-                        setActiveTab('settings');
-                      }}
-                    >
-                      设置
-                    </Button>
-                    <Button
-                      variant="glass"
-                      size="small"
-                      destructive
-                      icon={<LogOut size={14} />}
-                      className={styles.popoverActionBtn}
-                      onClick={handleSignOut}
-                    >
-                      退出登录
-                    </Button>
-                  </div>
-                </div>
-              )}
+                    <div className={styles.popoverDivider} />
+
+                    <DropdownMenuItem value="settings" icon={<Settings size={14} />} onSelect={() => setActiveTab('settings')}>设置</DropdownMenuItem>
+                    <DropdownMenuItem value="sign-out" destructive icon={<LogOut size={14} />} onSelect={handleSignOut}>退出登录</DropdownMenuItem>
+                  </DropdownMenuContent>
+                )}
+              </OrbitDropdownMenu>
             </div>
 
             <nav className={styles.nav} aria-label="主导航">
@@ -1073,6 +1007,10 @@ export function App(): JSX.Element {
               })}
             </nav>
 
+            <Button variant="ghost" size="sm" className="orbit-no-drag" disabled={!ready}
+              aria-label="打开命令面板" title="打开命令面板" onClick={() => useOrbitStore.getState().setCommandPaletteOpen(true)}>
+              {!sidebarCollapsed && '命令面板 '}<kbd>{isMac ? '⌘K' : 'Ctrl+K'}</kbd>
+            </Button>
             <MiniAppBackgroundTray sidebarCollapsed={sidebarCollapsed} />
 
             {updateInfo &&
@@ -1134,16 +1072,16 @@ export function App(): JSX.Element {
                     {updateInfo.stage === 'downloaded' ? (
                       <>
                         <Button
-                          variant="filled"
-                          size="small"
+                          variant="primary"
+                          size="sm"
                           className={styles.updatePrimaryBtn}
                           onClick={() => void getOrbitClient().system.installUpdate()}
                         >
                           {updateInfo.canAutoInstall ? '重启以更新' : '打开安装包'}
                         </Button>
                         <Button
-                          variant="glass"
-                          size="small"
+                          variant="secondary"
+                          size="sm"
                           onClick={() => setUpdateDialogOpen(true)}
                         >
                           改了啥
@@ -1158,8 +1096,8 @@ export function App(): JSX.Element {
                     ) : (
                       <>
                         <Button
-                          variant="filled"
-                          size="small"
+                          variant="primary"
+                          size="sm"
                           icon={<Download size={13} />}
                           className={styles.updatePrimaryBtn}
                           onClick={() => void getOrbitClient().system.downloadUpdate()}
@@ -1167,8 +1105,8 @@ export function App(): JSX.Element {
                           下载
                         </Button>
                         <Button
-                          variant="glass"
-                          size="small"
+                          variant="secondary"
+                          size="sm"
                           onClick={() => setUpdateDialogOpen(true)}
                         >
                           改了啥
@@ -1254,10 +1192,10 @@ export function App(): JSX.Element {
             />
           )}
 
+          <OrbitCommandPalette sidebarCollapsed={sidebarCollapsed} toggleSidebar={toggleSidebarCollapsed} />
           <MiniAppLaunchProgressModal />
           <LoginModal open={loginModalOpen} onOpenChange={setLoginModalOpen} />
         </div>
-      </ToastProvider>
-    </ConfigProvider>
+    </OrbitUIProvider>
   );
 }

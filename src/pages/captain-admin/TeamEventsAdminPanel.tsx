@@ -1,14 +1,20 @@
+import { Tag } from '@lec-space/ui/tag';
+import { Select } from '@lec-space/ui/plain-select';
+import { Callout } from '@lec-space/ui/callout';
+import { Input, Textarea } from '@lec-space/ui/input';
+import { OrbitModalDialog } from '@/components/ui';
+import { Button } from '@lec-space/ui/plain-button';
 import { useState } from 'react';
-import { Button, Dialog, Input, Message, Select, Tag, TextArea } from '@lec-space/liquidglass';
+
 import type { AdminTeamEventItem } from '@shared/punch';
 import { punchApi } from '@/services/punchApi';
 import { useOrbitStore } from '@/stores/useOrbitStore';
-import { AdminEmpty, AdminQueryState, formatAdminTime, useAdminAction, useAdminQuery, useOrbitOverlay } from './adminPanelShared';
+import { AdminEmpty, AdminQueryState, formatAdminTime, useAdminAction, useAdminQuery } from './adminPanelShared';
 import styles from './CaptainAdmin.module.css';
 import surfaceStyles from '@/components/AdminSurface.module.css';
 
 const eventLabels = { planned: '计划中', done: '已结束', cancelled: '已取消' };
-const eventTones = { planned: 'info', done: 'success', cancelled: 'neutral' } as const;
+const eventTones = { planned: 'brand', done: 'success', cancelled: 'neutral' } as const;
 const statuses = Object.entries(eventLabels).map(([value, label]) => ({ value, label }));
 
 export function TeamEventsAdminPanel() {
@@ -22,12 +28,12 @@ export function TeamEventsAdminPanel() {
   return (
     <div className={surfaceStyles.adminStack}>
       <div className={surfaceStyles.adminToolbar}>
-        <Select aria-label="按活动状态筛选" value={status} onValueChange={setStatus}
+        <Select aria-label="按活动状态筛选" value={status} onValueChange={(value) => { if (value !== null) setStatus(value); }}
           options={[{ value: 'all', label: '全部状态' }, ...statuses]} />
-        <Button variant="filled" size="small" onClick={() => setEditor('new')}>新建活动</Button>
+        <Button variant="primary" size="sm" onClick={() => setEditor('new')}>新建活动</Button>
       </div>
       <AdminQueryState {...events}>
-        {events.data?.length === 200 && <Message tone="info">接口最多返回按活动时间排序的最近 200 场活动。</Message>}
+        {events.data?.length === 200 && <Callout tone="info">接口最多返回按活动时间排序的最近 200 场活动。</Callout>}
         {visible.length ? (
           <ul className={surfaceStyles.adminDetailList}>
             {visible.map((event) => (
@@ -40,7 +46,7 @@ export function TeamEventsAdminPanel() {
                   </div>
                   {event.description && <p className={styles.adminLongText}>{event.description}</p>}
                 </div>
-                <Button size="small" onClick={() => setEditor(event)}>编辑活动</Button>
+                <Button size="sm" onClick={() => setEditor(event)}>编辑活动</Button>
               </li>
             ))}
           </ul>
@@ -70,7 +76,6 @@ function TeamEventEditor({ event, busy, onClose, onSave }: {
   onClose: () => void;
   onSave: (input: { title: string; eventAt: string; status: AdminTeamEventItem['status']; description?: string }) => void;
 }) {
-  useOrbitOverlay();
   const [title, setTitle] = useState(event?.title ?? '');
   const [description, setDescription] = useState(event?.description ?? '');
   const [status, setStatus] = useState(event?.status ?? 'planned');
@@ -84,11 +89,11 @@ function TeamEventEditor({ event, busy, onClose, onSave }: {
   const valid = title.trim().length > 0 && Number.isFinite(date.getTime());
 
   return (
-    <Dialog open title={event ? '编辑活动' : '新建活动'} dismissible={!busy}
+    <OrbitModalDialog open title={event ? '编辑活动' : '新建活动'} dismissible={!busy}
       onOpenChange={(open) => { if (!open) onClose(); }}
       footer={<>
         <Button disabled={busy} onClick={onClose}>取消</Button>
-        <Button type="submit" form="captain-event-form" variant="filled" loading={busy} disabled={!valid}>保存活动</Button>
+        <Button type="submit" form="captain-event-form" variant="primary" aria-busy={busy} disabled={!valid || busy}>保存活动</Button>
       </>}
     >
       <form id="captain-event-form" className={surfaceStyles.adminStack} onSubmit={(submit) => {
@@ -105,8 +110,8 @@ function TeamEventEditor({ event, busy, onClose, onSave }: {
           <label>活动时间<Input required type="datetime-local" value={eventAt} onValueChange={setEventAt} disabled={busy} /></label>
           <label>状态<Select options={statuses} value={status} onValueChange={(value) => setStatus(value as typeof status)} disabled={busy} /></label>
         </div>
-        <label>描述<TextArea rows={4} value={description} onValueChange={setDescription} maxLength={1000} disabled={busy} /></label>
+        <label>描述<Textarea rows={4} value={description} onValueChange={setDescription} maxLength={1000} disabled={busy} /></label>
       </form>
-    </Dialog>
+    </OrbitModalDialog>
   );
 }

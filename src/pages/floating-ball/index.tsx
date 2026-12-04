@@ -13,6 +13,8 @@ import {
   createFloatingDragController,
   type FloatingDragController,
 } from './floatingDragController';
+import { Progress, ProgressIndicator, ProgressTrack } from '@lec-space/ui/progress';
+import { floatingProgress } from './progress';
 import styles from './FloatingBall.module.css';
 
 const DRAG_THRESHOLD_PX = 6;
@@ -104,7 +106,7 @@ export function FloatingBallPage(): JSX.Element {
   const liveElapsed = state.checkedIn ? state.elapsedSeconds + tickDelta : state.elapsedSeconds;
   const liveWeek = (state.weekSeconds ?? 0) + (state.checkedIn ? tickDelta : 0);
   const target = state.weekTargetSeconds || 18 * 3600;
-  const progress = Math.min(1, liveWeek / Math.max(1, target));
+  const progress = floatingProgress(liveWeek, target);
   const progressPct = Math.round(progress * 100);
 
   const isWithinPostDragGuard = () => Date.now() - lastDragEndAtRef.current < POST_DRAG_GUARD_MS;
@@ -162,7 +164,7 @@ export function FloatingBallPage(): JSX.Element {
   if (!state.expanded) {
     const r = 8.5;
     const circumference = 2 * Math.PI * r;
-    const dashOffset = circumference * (1 - Math.max(0.06, progress));
+    const dashOffset = circumference * (1 - progress);
 
     return (
       <div className={styles.root}>
@@ -184,14 +186,14 @@ export function FloatingBallPage(): JSX.Element {
           <span className={styles.ringBadge} aria-hidden="true">
             <svg className={styles.miniRingSvg} viewBox="0 0 22 22">
               <circle className={styles.miniRingTrack} cx="11" cy="11" r={r} />
-              <circle
+              {progress > 0 && <circle
                 className={`${styles.miniRingProg} ${state.checkedIn ? styles.miniRingProgOn : ''}`}
                 cx="11"
                 cy="11"
                 r={r}
                 strokeDasharray={circumference}
                 strokeDashoffset={dashOffset}
-              />
+              />}
             </svg>
             <span className={`${styles.coreDot} ${state.checkedIn ? styles.coreDotOn : ''}`} />
           </span>
@@ -320,12 +322,9 @@ export function FloatingBallPage(): JSX.Element {
           </button>
         </div>
 
-        <div className={styles.progressTrack}>
-          <div
-            className={`${styles.progressFill} ${state.checkedIn ? styles.progressFillOn : ''}`}
-            style={{ width: `${Math.max(4, progressPct)}%` }}
-          />
-        </div>
+        <Progress value={progress * 100} tone={state.checkedIn ? 'success' : 'brand'} aria-label="本周目标进度">
+          <ProgressTrack><ProgressIndicator /></ProgressTrack>
+        </Progress>
       </div>
     </div>
   );

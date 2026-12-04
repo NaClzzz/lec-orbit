@@ -1,5 +1,12 @@
 import { useEffect, useState, type JSX } from 'react';
-import { Avatar, Button, Card, Empty, Message, Pagination, Skeleton, Tag } from '@lec-space/liquidglass';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Button } from '@lec-space/ui/plain-button';
+import { Card } from '@lec-space/ui/plain-card';
+import { Empty } from '@lec-space/ui/empty';
+import { Callout } from '@lec-space/ui/callout';
+import { Pagination } from '@lec-space/ui/pagination';
+import { Skeleton } from '@lec-space/ui/skeleton';
+import { Tag } from '@lec-space/ui/tag';
 import { ArrowRight, BookOpen } from '@lec-space/icons';
 import { parseBlogUrl } from '@shared/blogUrl';
 import { blogApi, type BlogPageResult, type BlogPostItem } from '@/services/blogApi';
@@ -7,6 +14,7 @@ import styles from './BlogHub.module.css';
 
 const PAGE_SIZE = 10;
 
+/** 传入作者时分页读取其文章，省略时展示全员最近动态。 */
 interface BlogPostListProps {
   authorId?: string;
   onRead: (userId: string, url: string) => void;
@@ -52,8 +60,8 @@ export function BlogPostList({ authorId, onRead }: BlogPostListProps): JSX.Eleme
         </Card>
       ) : error ? (
         <div className={styles.inlineStatus}>
-          <Message tone="error">{error}</Message>
-          <Button variant="glass" size="small" onClick={() => setRetry((count) => count + 1)}>重试</Button>
+          <Callout tone="danger">{error}</Callout>
+          <Button variant="secondary" size="sm" onClick={() => setRetry((count) => count + 1)}>重试</Button>
         </div>
       ) : !result?.items.length ? (
         <Empty
@@ -66,9 +74,9 @@ export function BlogPostList({ authorId, onRead }: BlogPostListProps): JSX.Eleme
           const author = item.displayName || item.username || item.blogTitle || item.userId;
           const url = parseBlogUrl(item.postUrl);
           return (
-            <Card key={item.id} padding="small" className={styles.postCard}>
+            <Card key={item.id} padding="sm" className={styles.postCard}>
               <div className={styles.postMeta}>
-                <Avatar src={item.avatarUrl || undefined} name={author} size="small" />
+                <Avatar src={item.avatarUrl || undefined} alt={author} fallback={(author).slice(0, 1)} size="sm" />
                 <span title={item.blogTitle || author}>{author}{item.blogTitle && item.blogTitle !== author ? ` · ${item.blogTitle}` : ''}</span>
                 <time dateTime={item.publishedAt}>{new Date(item.publishedAt).toLocaleDateString('zh-CN')}</time>
               </div>
@@ -77,8 +85,8 @@ export function BlogPostList({ authorId, onRead }: BlogPostListProps): JSX.Eleme
               <div className={styles.postActions}>
                 <Tag tone="neutral">{item.sourceType === 'NATIVE' ? '站内' : 'RSS / Atom'}</Tag>
                 <Button
-                  size="small"
-                  variant="glass"
+                  size="sm"
+                  variant="secondary"
                   icon={<ArrowRight size={14} />}
                   aria-label={`阅读原文《${item.title}》`}
                   disabled={!url}

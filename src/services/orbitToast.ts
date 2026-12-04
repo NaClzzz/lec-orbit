@@ -1,20 +1,38 @@
-/** Orbit 全局 Liquid Glass Toast 桥接：统一展示接口报错、操作结果与带动作按钮的轻提示。 */
-import type { ToastApi, ToastOptions } from '@lec-space/liquidglass';
+import { toast, type ToastType } from '@lec-space/ui/toast';
 
-let toastApi: ToastApi | null = null;
-const recentFingerprints = new Map<string, number>();
+/** 新代码可直接使用命令式通知，包括 loading / update / dismiss。 */
+export { toast };
+export const notifyLoading = toast.loading;
 
-export function registerOrbitToast(api: ToastApi | null): void {
-  toastApi = api;
+/** 兼容现有页面的语气、持续时间及操作按钮。duration 为 0 时保持显示。 */
+export interface OrbitToastOptions {
+  title: string;
+  description?: string;
+  tone?: 'info' | 'success' | 'warning' | 'danger' | 'error';
+  duration?: number;
+  /** 可撤销操作携带不同快照，不能按相同文案吞掉新回调。 */
+  deduplicate?: boolean;
+  action?: { label: string; onClick: () => void };
+  onDismiss?: () => void;
 }
 
-/** 发送全局 Liquid Glass Toast，3 秒内自动去重相同标题与描述，避免并发接口刷屏。 */
-export function notifyToast(options: ToastOptions): void {
-  if (!toastApi) return;
-  const key = `${options.tone ?? 'info'}::${options.title}::${options.description ?? ''}`;
+const recentFingerprints = new Map<string, number>();
+const duplicateWindowMs = 3000;
+
+/** 仅记录最近三秒内已展示的内容，防止高频推送刷屏和长时间运行后缓存累积。 */
+export function notifyToast({ tone = 'info', title, description, duration = 4500, deduplicate = true, action, onDismiss }: OrbitToastOptions): void {
+  const type: ToastType = tone === 'danger' ? 'error' : tone;
+  const key = JSON.stringify([type, title, description ?? '']);
   const now = Date.now();
-  const last = recentFingerprints.get(key) ?? 0;
-  if (now - last < 3000) return;
-  recentFingerprints.set(key, now);
-  toastApi.toast(options);
+  for (const [fingerprint, shownAt] of recentFingerprints) {
+    if (now - shownAt < duplicateWindowMs) break;
+    recentFingerprints.delete(fingerprint);
+  }
+  if (deduplicate && recentFingerprints.has(key)) return;
+  if (deduplicate) recentFingerprints.set(key, now);
+  toast({
+    type, title, description, onDismiss,
+    duration: duration === 0 ? Infinity : duration,
+    action: action && { label: action.label, onAction: action.onClick },
+  });
 }

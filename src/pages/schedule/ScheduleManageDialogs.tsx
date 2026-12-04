@@ -1,3 +1,5 @@
+import { Field, FieldLabel } from '@lec-space/ui/field';
+import { useScheduleConfirmation } from './useScheduleConfirmation';
 /**
  * 课程表配套管理弹窗集合（完整对标 WakeUp 拆解清单）：
  * 1. CourseListDialog（已添课程汇总、批量编辑删除、清空当前课表、添加课程）
@@ -7,20 +9,18 @@
  * 5. ShareScheduleDialog（导出标准 .ics 日历 + 一键复制 Orbit 分享文本）
  */
 import { useEffect, useState, type JSX } from 'react';
-import {
-  Button,
-  Checkbox,
-  DatePicker,
-  Dialog,
-  Input,
-  Message,
-  SegmentedControl,
-  Select,
-  Stepper,
-  Switch,
-  Tag,
-  TimeField,
-} from '@lec-space/liquidglass';
+import { Button } from '@lec-space/ui/plain-button';
+import { Checkbox } from '@lec-space/ui/plain-checkbox';
+import { DatePicker } from '@lec-space/ui/date-picker';
+import { OrbitModalDialog } from '@/components/ui';
+import { Input } from '@lec-space/ui/input';
+import { Callout } from '@lec-space/ui/callout';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Select } from '@lec-space/ui/plain-select';
+import { Stepper } from '@lec-space/ui/stepper';
+import { Switch } from '@lec-space/ui/plain-switch';
+import { Tag } from '@lec-space/ui/tag';
+import { TimeInput } from '@lec-space/ui/time-input';
 import { Calendar, Check, Copy, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
   SWPU_CHENGDU_DEFAULT_SLOTS,
@@ -60,9 +60,9 @@ export function CourseListDialog({
   onDeleteCourses,
   onClearAll,
 }: CourseListDialogProps): JSX.Element {
+  const { confirm, dialog } = useScheduleConfirmation();
   const [editMode, setEditMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [confirmClear, setConfirmClear] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [clearing, setClearing] = useState(false);
 
@@ -70,7 +70,6 @@ export function CourseListDialog({
     if (!open) {
       setEditMode(false);
       setSelectedIds([]);
-      setConfirmClear(false);
       setDeleting(false);
       setClearing(false);
     }
@@ -100,7 +99,6 @@ export function CourseListDialog({
     setClearing(true);
     try {
       await onClearAll();
-      setConfirmClear(false);
       notifyToast({ tone: 'info', title: '已清空当前课表' });
     } catch (err) {
       notifyToast({
@@ -120,10 +118,10 @@ export function CourseListDialog({
   };
 
   return (
-    <Dialog
+    <OrbitModalDialog
       open={open}
       onOpenChange={onOpenChange}
-      size="regular"
+      size="md"
       title={`已添课程 · 共 ${detail.courses.length} 门`}
       description={`当前课表「${detail.schedule.name}」，点击任意课程可查看或修改上课时间段。`}
     >
@@ -136,19 +134,18 @@ export function CourseListDialog({
           <div className={styles.inlineRow}>
             {editMode && selectedIds.length > 0 && (
               <Button
-                variant="filled"
-                size="small"
-                destructive
-                loading={deleting}
+                size="sm"
+                variant="destructive"
+                aria-busy={deleting} disabled={deleting}
                 icon={<Trash2 size={13} />}
-                onClick={() => void handleDeleteSelected()}
+                onClick={() => confirm('删除所选课程', `将永久删除选中的 ${selectedIds.length} 门课程及排课记录。`, handleDeleteSelected)}
               >
                 删除所选 ({selectedIds.length})
               </Button>
             )}
             <Button
-              variant="glass"
-              size="small"
+              variant="default"
+              size="sm"
               onClick={() => {
                 setEditMode((v) => !v);
                 setSelectedIds([]);
@@ -199,52 +196,17 @@ export function CourseListDialog({
             );
           })}
           {detail.courses.length === 0 && (
-            <Message tone="info">当前课表暂无课程，可点击下方「添加课程」或从西柚教务一键导入。</Message>
+            <Callout tone="info">当前课表暂无课程，可点击下方「添加课程」或从西柚教务一键导入。</Callout>
           )}
         </div>
 
-        {confirmClear && (
-          <Message tone="error">
-            确定清空「{detail.schedule.name}」的全部课程吗？此操作无法撤销。
-          </Message>
-        )}
         </div>
-
         <div className={styles.dialogFooter}>
-          {confirmClear ? (
-            <div className={styles.inlineRow}>
-              <Button
-                variant="filled"
-                destructive
-                size="small"
-                loading={clearing}
-                onClick={() => void handleClearAll()}
-              >
-                确认清空
-              </Button>
-              <Button
-                variant="glass"
-                size="small"
-                disabled={clearing}
-                onClick={() => setConfirmClear(false)}
-              >
-                取消
-              </Button>
-            </div>
-          ) : (
-            <Button
-              variant="glass"
-              destructive
-              disabled={detail.courses.length === 0 || deleting}
-              onClick={() => setConfirmClear(true)}
-            >
-              清空当前课表
-            </Button>
-          )}
-
+          <Button variant="destructive" disabled={detail.courses.length === 0 || deleting || clearing}
+            onClick={() => confirm('清空当前课表', `「${detail.schedule.name}」的全部课程及排课记录将永久删除。`, handleClearAll)}>清空当前课表</Button>
           <div className={styles.dialogFooterRight}>
             <Button
-              variant="filled"
+              variant="primary"
               icon={<Plus size={14} />}
               onClick={() => {
                 onOpenChange(false);
@@ -256,7 +218,8 @@ export function CourseListDialog({
           </div>
         </div>
       </div>
-    </Dialog>
+      {dialog}
+    </OrbitModalDialog>
   );
 }
 
@@ -375,19 +338,19 @@ export function TimetableEditorDialog({
   };
 
   return (
-    <Dialog
+    <OrbitModalDialog
       open={open}
       onOpenChange={onOpenChange}
-      size="regular"
+      size="md"
       title="编辑时间表"
       description="24 小时制，开启「固定上课时长」后修改上课时间会自动联动下课时间。"
     >
       <div className={styles.dialogContainer}>
         <div className={styles.dialogBody}>
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>时间表名称</span>
-          <Input variant="fill" value={name} onValueChange={setName} />
-        </label>
+        <Field className={styles.field}>
+          <FieldLabel className={styles.fieldLabel}>时间表名称</FieldLabel>
+          <Input aria-label="时间表名称"  value={name} onValueChange={setName} />
+        </Field>
 
         <div className={styles.settingRow}>
           <div className={styles.settingMeta}>
@@ -409,7 +372,7 @@ export function TimetableEditorDialog({
               max={180}
               step={5}
               value={defaultDurationMinutes}
-              onValueChange={handleDurationChange}
+              onValueChange={value => { if (value !== null) handleDurationChange(value); }}
             />
           </div>
         </div>
@@ -417,12 +380,12 @@ export function TimetableEditorDialog({
         <div className={styles.inlineRow} style={{ justifyContent: 'space-between' }}>
           <span className={styles.fieldLabel}>共 {slots.length} 节（24 小时制）</span>
           <div className={styles.inlineRow}>
-            <Button variant="glass" size="small" icon={<RotateCcw size={13} />} onClick={handleResetSwpu}>
+            <Button variant="default" size="sm" icon={<RotateCcw size={13} />} onClick={handleResetSwpu}>
               西柚默认预设
             </Button>
             <Button
-              variant="glass"
-              size="small"
+              variant="default"
+              size="sm"
               icon={<Plus size={13} />}
               disabled={slots.length >= 24}
               onClick={handleAddSlot}
@@ -436,22 +399,22 @@ export function TimetableEditorDialog({
           {slots.map((slot) => (
             <div key={slot.section} className={styles.slotRow}>
               <span className={styles.slotLabel}>第 {slot.section} 节课</span>
-              <TimeField
-                size="small"
-                hourCycle={24}
+              <TimeInput hourCycle={24}
+                size="sm"
+
                 value={slot.startTime}
                 onValueChange={(v) => v && handleStartChange(slot.section, v)}
                 aria-label={`第 ${slot.section} 节开始时间`}
               />
               <span className={styles.slotDash}>-</span>
-              <TimeField
-                size="small"
-                hourCycle={24}
+              <TimeInput hourCycle={24}
+                size="sm"
+
                 value={slot.endTime}
                 onValueChange={(v) => v && handleEndChange(slot.section, v)}
                 aria-label={`第 ${slot.section} 节结束时间`}
               />
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 className={styles.iconBtn}
                 disabled={slots.length <= 1}
@@ -459,7 +422,7 @@ export function TimetableEditorDialog({
                 onClick={() => handleRemoveLast(slot.section)}
               >
                 <Trash2 size={13} />
-              </button>
+              </Button>
             </div>
           ))}
         </div>
@@ -467,16 +430,16 @@ export function TimetableEditorDialog({
 
         <div className={styles.dialogFooter}>
           <div className={styles.dialogFooterRight}>
-            <Button variant="glass" onClick={() => onOpenChange(false)}>
+            <Button variant="default" onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button variant="filled" loading={saving} onClick={() => void handleSubmit()}>
+            <Button variant="primary" aria-busy={saving} disabled={saving} onClick={() => void handleSubmit()}>
               保存时间表
             </Button>
           </div>
         </div>
       </div>
-    </Dialog>
+    </OrbitModalDialog>
   );
 }
 
@@ -584,31 +547,31 @@ export function ScheduleSettingsDialog({
   };
 
   return (
-    <Dialog
+    <OrbitModalDialog
       open={open}
       onOpenChange={onOpenChange}
-      size="regular"
+      size="md"
       title="课表数据与设置"
       description="配置开学日期、当前周、作息时间表、节假日与课前提醒。"
     >
       <div className={styles.dialogContainer}>
         <div className={styles.dialogBody}>
         <div className={styles.fieldRow}>
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>课表名称</span>
-            <Input variant="fill" value={name} onValueChange={setName} />
-          </label>
+          <Field className={styles.field}>
+            <FieldLabel className={styles.fieldLabel}>课表名称</FieldLabel>
+            <Input aria-label="课表名称"  value={name} onValueChange={setName} />
+          </Field>
           <div className={styles.field}>
             <span className={styles.fieldLabel}>绑定上课时间表</span>
             <div className={styles.sectionRangeRow} style={{ gridTemplateColumns: 'minmax(0, 1fr) auto' }}>
               <Select
                 options={timetables.map((tt) => ({ value: tt.id, label: tt.name }))}
                 value={timetableId}
-                onValueChange={setTimetableId}
+                onValueChange={(value) => { if (value !== null) setTimetableId(value); }}
               />
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 onClick={() => {
                   onOpenChange(false);
                   onOpenTimetable();
@@ -638,7 +601,7 @@ export function ScheduleSettingsDialog({
                 label: `第 ${i + 1} 周`,
               }))}
               value={String(derivedCurrentWeek)}
-              onValueChange={(v) => handleCurrentWeekChange(Number(v))}
+              onValueChange={(v) => { if (v === null) return; handleCurrentWeekChange(Number(v)); }}
             />
           </div>
         </div>
@@ -651,7 +614,7 @@ export function ScheduleSettingsDialog({
           <SegmentedControl
             value={String(weekStartDay)}
             onValueChange={(v) => setWeekStartDay(v === '7' ? 7 : 1)}
-            items={[
+            options={[
               { value: '1', label: '周一' },
               { value: '7', label: '周日' },
             ]}
@@ -666,7 +629,7 @@ export function ScheduleSettingsDialog({
             </div>
             <div className={styles.inlineRow}>
               <span className={styles.stepperValue}>{maxSections} 节</span>
-              <Stepper min={8} max={24} value={maxSections} onValueChange={setMaxSections} />
+              <Stepper min={8} max={24} value={maxSections} onValueChange={value => { if (value !== null) setMaxSections(value); }} />
             </div>
           </div>
           <div className={styles.settingRow}>
@@ -676,7 +639,7 @@ export function ScheduleSettingsDialog({
             </div>
             <div className={styles.inlineRow}>
               <span className={styles.stepperValue}>{totalWeeks} 周</span>
-              <Stepper min={1} max={30} value={totalWeeks} onValueChange={setTotalWeeks} />
+              <Stepper min={1} max={30} value={totalWeeks} onValueChange={value => { if (value !== null) setTotalWeeks(value); }} />
             </div>
           </div>
         </div>
@@ -698,7 +661,7 @@ export function ScheduleSettingsDialog({
                     { value: '30', label: '提前 30 分钟' },
                   ]}
                   value={String(reminderMinutes)}
-                  onValueChange={(v) => setReminderMinutes(Number(v))}
+                  onValueChange={(v) => { if (v === null) return; setReminderMinutes(Number(v)); }}
                 />
               </div>
             )}
@@ -711,11 +674,11 @@ export function ScheduleSettingsDialog({
           <div className={styles.sectionRangeRow} style={{ gridTemplateColumns: 'minmax(0, 1fr) auto' }}>
             <DatePicker
               value={newHolidayDate}
-              onValueChange={setNewHolidayDate}
+              onValueChange={value => setNewHolidayDate(value ?? '')}
               placeholder="选择放假日期"
               aria-label="选择节假日日期"
             />
-            <Button variant="glass" size="small" onClick={handleAddHoliday}>
+            <Button variant="default" size="sm" onClick={handleAddHoliday}>
               添加节假日
             </Button>
           </div>
@@ -724,13 +687,13 @@ export function ScheduleSettingsDialog({
               {holidays.map((d) => (
                 <span key={d} className={styles.holidayChip}>
                   {d}
-                  <button
+                  <Button variant="ghost" size="sm"
                     type="button"
                     className={styles.holidayChipRemove}
                     onClick={() => setHolidays((prev) => prev.filter((x) => x !== d))}
                   >
                     ×
-                  </button>
+                  </Button>
                 </span>
               ))}
             </div>
@@ -740,16 +703,16 @@ export function ScheduleSettingsDialog({
 
         <div className={styles.dialogFooter}>
           <div className={styles.dialogFooterRight}>
-            <Button variant="glass" onClick={() => onOpenChange(false)}>
+            <Button variant="default" onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button variant="filled" loading={saving} onClick={() => void handleSubmit()}>
+            <Button variant="primary" aria-busy={saving} disabled={saving} onClick={() => void handleSubmit()}>
               保存设置
             </Button>
           </div>
         </div>
       </div>
-    </Dialog>
+    </OrbitModalDialog>
   );
 }
 
@@ -772,15 +735,14 @@ export function ScheduleListDialog({
   onCreate,
   onDelete,
 }: ScheduleListDialogProps): JSX.Element {
+  const { confirm, dialog } = useScheduleConfirmation();
   const [newName, setNewName] = useState('');
   const [busy, setBusy] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [selectingId, setSelectingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) {
-      setConfirmDeleteId(null);
       setDeletingId(null);
       setSelectingId(null);
     }
@@ -827,7 +789,6 @@ export function ScheduleListDialog({
     setDeletingId(item.id);
     try {
       await onDelete(item.id);
-      setConfirmDeleteId(null);
       notifyToast({ tone: 'info', title: `已删除课表「${item.name}」` });
     } catch (err) {
       notifyToast({
@@ -841,22 +802,21 @@ export function ScheduleListDialog({
   };
 
   return (
-    <Dialog
+    <OrbitModalDialog
       open={open}
       onOpenChange={onOpenChange}
-      size="small"
+      size="sm"
       title="管理课表"
       description="支持创建与切换多张课表（如不同学期、辅修或双学位课表）。"
     >
       <div className={styles.dialogBody}>
         <div className={styles.inlineRow}>
           <Input
-            variant="fill"
             value={newName}
             onValueChange={setNewName}
             placeholder="输入新课表名称，如：2026春季课表"
           />
-          <Button variant="filled" loading={busy} onClick={() => void handleCreate()}>
+          <Button variant="primary" aria-busy={busy} disabled={busy} onClick={() => void handleCreate()}>
             新建
           </Button>
         </div>
@@ -881,9 +841,9 @@ export function ScheduleListDialog({
                   <Tag tone="success">当前</Tag>
                 ) : (
                   <Button
-                    variant="glass"
-                    size="small"
-                    loading={selectingId === item.id}
+                    variant="default"
+                    size="sm"
+                    aria-busy={selectingId === item.id}
                     disabled={Boolean(selectingId || deletingId)}
                     icon={<Check size={13} />}
                     onClick={() => void handleSelectSchedule(item.id, false)}
@@ -891,42 +851,15 @@ export function ScheduleListDialog({
                     切换
                   </Button>
                 )}
-                {confirmDeleteId === item.id ? (
-                  <>
-                    <Button
-                      variant="glass"
-                      size="small"
-                      disabled={deletingId === item.id}
-                      onClick={() => setConfirmDeleteId(null)}
-                    >
-                      取消
-                    </Button>
-                    <Button
-                      variant="filled"
-                      size="small"
-                      destructive
-                      loading={deletingId === item.id}
-                      onClick={() => void handleDeleteSchedule(item)}
-                    >
-                      确认删除
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    variant="glass"
-                    size="small"
-                    destructive
-                    disabled={Boolean(deletingId)}
-                    icon={<Trash2 size={13} />}
-                    onClick={() => setConfirmDeleteId(item.id)}
-                  />
-                )}
+                <Button size="sm" variant="destructive" disabled={Boolean(deletingId)} icon={<Trash2 size={13} />}
+                  aria-label={'删除课表' + item.name} onClick={() => confirm('删除课表', `「${item.name}」及其中全部课程将永久删除。`, () => handleDeleteSchedule(item))} />
               </div>
             </div>
           ))}
         </div>
       </div>
-    </Dialog>
+      {dialog}
+    </OrbitModalDialog>
   );
 }
 
@@ -985,10 +918,10 @@ export function ShareScheduleDialog({
   };
 
   return (
-    <Dialog
+    <OrbitModalDialog
       open={open}
       onOpenChange={onOpenChange}
-      size="small"
+      size="sm"
       title="分享当前课表 / 导出日历"
       description={`课表「${detail.schedule.name}」· 共 ${detail.courses.length} 门课程`}
     >
@@ -1001,10 +934,10 @@ export function ShareScheduleDialog({
             </span>
           </div>
           <Button
-            variant="filled"
-            size="small"
+            variant="primary"
+            size="sm"
             icon={<Calendar size={14} />}
-            loading={busy === 'ics'}
+            aria-busy={busy === 'ics'} disabled={busy === 'ics'}
             onClick={() => void handleExportIcs()}
           >
             导出 .ics
@@ -1017,16 +950,16 @@ export function ShareScheduleDialog({
             <span className={styles.settingDesc}>包含完整课程、时间段与作息时间表，免登录教务秒同步</span>
           </div>
           <Button
-            variant="glass"
-            size="small"
+            variant="default"
+            size="sm"
             icon={<Copy size={14} />}
-            loading={busy === 'json'}
+            aria-busy={busy === 'json'} disabled={busy === 'json'}
             onClick={() => void handleCopyShare()}
           >
             复制分享
           </Button>
         </div>
       </div>
-    </Dialog>
+    </OrbitModalDialog>
   );
 }

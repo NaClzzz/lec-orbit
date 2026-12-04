@@ -1,7 +1,13 @@
 /** 工作室产品导航页：聚合日常协作、研发部署与管理后台全部入口，支持搜索、分类筛选、内嵌直达与一键复制链接。 */
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type MouseEvent } from 'react';
-import { Button, Empty, Input, SegmentedControl, Tag } from '@lec-space/liquidglass';
-import { Check, Clock3, Copy, ExternalLink, Search } from '@lec-space/icons';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react';
+import { Button, IconButton } from '@lec-space/ui/plain-button';
+import { Empty } from '@lec-space/ui/empty';
+import { OrbitSearchField } from '@/components/ui';
+import { Card } from '@lec-space/ui/plain-card';
+import { CopyButton } from '@lec-space/ui/copy-button';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Tag } from '@lec-space/ui/tag';
+import { Clock3, ExternalLink } from '@lec-space/icons';
 import {
   ArrowUpRight,
   Code2,
@@ -21,7 +27,6 @@ import {
   type StudioProductItem,
 } from '@shared/products';
 import { getOrbitClient } from '@/services/orbitClient';
-import { notifyToast } from '@/services/orbitToast';
 import { useOrbitStore } from '@/stores/useOrbitStore';
 import styles from './ProductNav.module.css';
 
@@ -84,13 +89,12 @@ export function ProductNavPage(): JSX.Element {
   const setActiveTab = useOrbitStore((s) => s.setActiveTab);
   const [groupFilter, setGroupFilter] = useState<FilterGroup>('all');
   const [query, setQuery] = useState('');
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   // 支持按 / 快速聚焦搜索框，按 Esc 清空搜索
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented || event.isComposing || document.querySelector('[aria-modal="true"]') || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       const inEditable =
         target?.tagName === 'INPUT' ||
@@ -99,13 +103,11 @@ export function ProductNavPage(): JSX.Element {
       if (event.key === '/' && !inEditable) {
         event.preventDefault();
         searchRef.current?.focus();
-      } else if (event.key === 'Escape' && document.activeElement === searchRef.current && query) {
-        setQuery('');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [query]);
+  }, []);
 
   const filteredProducts = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -145,31 +147,7 @@ export function ProductNavPage(): JSX.Element {
     openExternal(item);
   };
 
-  const handleCopyUrl = (event: MouseEvent, item: StudioProductItem) => {
-    event.stopPropagation();
-    void getOrbitClient().system.copyText(item.url);
-    setCopiedId(item.id);
-    notifyToast({
-      tone: 'success',
-      title: `已复制 ${item.name} 链接`,
-      description: item.url,
-    });
-    window.setTimeout(() => {
-      setCopiedId((prev) => (prev === item.id ? null : prev));
-    }, 1800);
-  };
 
-  const handleOpenExternalClick = (event: MouseEvent, item: StudioProductItem) => {
-    event.stopPropagation();
-    openExternal(item);
-  };
-
-  const handleOpenInAppClick = (event: MouseEvent, item: StudioProductItem) => {
-    event.stopPropagation();
-    if (item.inAppTab) {
-      setActiveTab(item.inAppTab);
-    }
-  };
 
   return (
     <div className={styles.page}>
@@ -183,10 +161,10 @@ export function ProductNavPage(): JSX.Element {
       </header>
 
       <div className={styles.toolbar}>
-        <SegmentedControl
+        <SegmentedControl aria-label="产品分类"
           value={groupFilter}
           onValueChange={(value) => setGroupFilter(value as FilterGroup)}
-          items={[
+          options={[
             { value: 'all', label: '全部' },
             { value: 'daily', label: '日常协作' },
             { value: 'dev', label: '研发与部署' },
@@ -195,11 +173,7 @@ export function ProductNavPage(): JSX.Element {
         />
 
         <div className={styles.searchWrap}>
-          <Input
-            ref={searchRef}
-            variant="fill"
-            type="search"
-            icon={<Search size={15} />}
+          <OrbitSearchField inputRef={searchRef} aria-label="搜索工作室产品"
             className={styles.searchInput}
             placeholder="搜索产品名、域名或用途（按 /）"
             value={query}
@@ -215,7 +189,7 @@ export function ProductNavPage(): JSX.Element {
             description={`未找到包含「${query}」的工作室产品，试试搜索 Devtron、Logto、Line 或 OJ。`}
           >
             <Button
-              variant="glass"
+              variant="secondary"
               onClick={() => {
                 setQuery('');
                 setGroupFilter('all');
@@ -238,21 +212,11 @@ export function ProductNavPage(): JSX.Element {
               <div className={styles.grid}>
                 {items.map((item) => {
                   const rendered = renderProductIcon(item.icon);
-                  const isCopied = copiedId === item.id;
                   return (
-                    <div
+                    <Card
                       key={item.id}
-                      role="button"
-                      tabIndex={0}
                       className={styles.card}
                       style={{ '--card-accent': item.accent } as CSSProperties}
-                      onClick={() => handleCardPrimaryAction(item)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          handleCardPrimaryAction(item);
-                        }
-                      }}
                     >
                       <div className={styles.cardTop}>
                         <span
@@ -262,9 +226,9 @@ export function ProductNavPage(): JSX.Element {
                         </span>
                         <div className={styles.titleBlock}>
                           <div className={styles.titleRow}>
-                            <h3 className={styles.name}>{item.name}</h3>
+                            <h3 className={styles.name}><button className={styles.productLink} onClick={() => handleCardPrimaryAction(item)}>{item.name}</button></h3>
                             {item.badge && (
-                              <Tag tone={item.badge.tone}>{item.badge.label}</Tag>
+                              <Tag tone={item.badge.tone === 'info' ? 'brand' : item.badge.tone}>{item.badge.label}</Tag>
                             )}
                           </div>
                           <span className={styles.subtitle}>{item.subtitle}</span>
@@ -280,35 +244,23 @@ export function ProductNavPage(): JSX.Element {
                         </span>
                         <div className={styles.footerActions}>
                           {item.inAppTab && (
-                            <button
-                              type="button"
-                              className={styles.inAppChip}
-                              onClick={(e) => handleOpenInAppClick(e, item)}
+                            <Button size="sm" variant="secondary" onClick={() => handleCardPrimaryAction(item)}
                             >
                               应用内打开
-                            </button>
+                            </Button>
                           )}
-                          <button
-                            type="button"
-                            className={styles.actionIconBtn}
-                            title="复制链接"
-                            aria-label={`复制 ${item.name} 链接`}
-                            onClick={(e) => handleCopyUrl(e, item)}
-                          >
-                            {isCopied ? <Check size={13} /> : <Copy size={13} />}
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.actionIconBtn}
+                          <CopyButton value={item.url} copyText={(url) => getOrbitClient().system.copyText(url)}
+                            size="sm" variant="ghost" aria-label={`复制 ${item.name} 链接`} />
+                          <IconButton variant="ghost" size="sm"
                             title="在浏览器中打开"
                             aria-label={`在浏览器中打开 ${item.name}`}
-                            onClick={(e) => handleOpenExternalClick(e, item)}
+                            onClick={() => openExternal(item)}
                           >
                             <ExternalLink size={13} />
-                          </button>
+                          </IconButton>
                         </div>
                       </div>
-                    </div>
+                    </Card>
                   );
                 })}
               </div>

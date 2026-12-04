@@ -1,16 +1,22 @@
 import { useEffect, useState, type JSX } from 'react';
-import { Avatar, Button, Dialog, Empty, Message, Skeleton } from '@lec-space/liquidglass';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Button } from '@lec-space/ui/plain-button';
+import { OrbitModalDialog } from '@/components/ui';
+import { Empty } from '@lec-space/ui/empty';
+import { Callout } from '@lec-space/ui/callout';
+import { Skeleton } from '@lec-space/ui/skeleton';
 import { BookOpen, RotateCcw } from '@lec-space/icons';
 import { blogApi, type MemberBlogItem } from '@/services/blogApi';
 import { notifyToast } from '@/services/orbitToast';
 import { useOrbitStore } from '@/stores/useOrbitStore';
-import { useBlogOverlay } from './useBlogOverlay';
+import { OrbitAlertDialog } from '@/components/ui/OrbitAlertDialog';
 import styles from './BlogHub.module.css';
 
 function memberName(member: MemberBlogItem): string {
   return member.displayName || member.username || member.blogTitle || member.userId;
 }
 
+/** 由队长管理入口控制开关，恢复前再次确认成员及重新展示范围。 */
 export function HiddenBlogsDialog({ open, onOpenChange }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -24,8 +30,7 @@ export function HiddenBlogsDialog({ open, onOpenChange }: {
   const [error, setError] = useState<string | null>(null);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
-
-  useBlogOverlay(open);
+  const [target, setTarget] = useState<MemberBlogItem | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -64,32 +69,35 @@ export function HiddenBlogsDialog({ open, onOpenChange }: {
   }
 
   return (
-    <Dialog
+    <OrbitModalDialog
       open={open}
       onOpenChange={onOpenChange}
       title="已下架博客管理"
       description="恢复后，对应成员的博客名片与文章将重新展示在成员列表及最新动态中。"
-      size="regular"
+      size="md"
       dismissible={!restoringId}
       footer={
         <div className={styles.dialogActions}>
-          <Button variant="glass" size="small" disabled={Boolean(restoringId)} onClick={() => onOpenChange(false)}>
+          <Button variant="secondary" size="sm" disabled={Boolean(restoringId)} onClick={() => onOpenChange(false)}>
             关闭
           </Button>
         </div>
       }
     >
+      <OrbitAlertDialog open={Boolean(target)} onOpenChange={(next) => { if (!next) setTarget(null); }}
+        title="恢复上架博客" description={`恢复后，${target ? memberName(target) : '该成员'} 的博客及文章将重新公开展示。`}
+        confirmLabel="恢复上架" confirmVariant="primary" onConfirm={() => target ? restore(target) : undefined} />
       {loading ? (
         <div className={styles.postSkeleton} aria-label="正在加载已下架博客" aria-busy="true">
-          <Skeleton width="100%" height={48} shape="rounded" />
-          <Skeleton width="100%" height={48} shape="rounded" />
+          <Skeleton width="100%" height={48} variant="rect" />
+          <Skeleton width="100%" height={48} variant="rect" />
         </div>
       ) : (
         <div className={styles.hiddenList}>
           {error && (
             <div className={styles.inlineStatus}>
-              <Message tone="error">{error}</Message>
-              <Button variant="glass" size="small" onClick={() => setRetry((n) => n + 1)}>重试</Button>
+              <Callout tone="danger">{error}</Callout>
+              <Button variant="secondary" size="sm" onClick={() => setRetry((n) => n + 1)}>重试</Button>
             </div>
           )}
           {!error && items.length === 0 ? (
@@ -97,18 +105,18 @@ export function HiddenBlogsDialog({ open, onOpenChange }: {
           ) : (
             items.map((item) => (
               <div key={item.userId} className={styles.hiddenRow}>
-                <Avatar src={item.avatarUrl || undefined} name={memberName(item)} size="small" />
+                <Avatar src={item.avatarUrl || undefined} alt={memberName(item)} fallback={(memberName(item)).slice(0, 1)} size="sm" />
                 <div className={styles.hiddenInfo}>
                   <strong>{item.blogTitle || memberName(item)}</strong>
                   <span title={item.blogUrl}>{memberName(item)} · {item.blogUrl}</span>
                 </div>
                 <Button
-                  variant="filled"
-                  size="small"
+                  variant="primary"
+                  size="sm"
                   icon={<RotateCcw size={13} />}
-                  loading={restoringId === item.userId}
+                  aria-busy={restoringId === item.userId}
                   disabled={Boolean(restoringId)}
-                  onClick={() => void restore(item)}
+                  onClick={() => setTarget(item)}
                 >
                   恢复上架
                 </Button>
@@ -117,6 +125,6 @@ export function HiddenBlogsDialog({ open, onOpenChange }: {
           )}
         </div>
       )}
-    </Dialog>
+    </OrbitModalDialog>
   );
 }

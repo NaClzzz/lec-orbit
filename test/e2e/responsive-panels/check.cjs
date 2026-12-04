@@ -8,10 +8,11 @@ app.whenReady().then(async () => {
   const js = code => win.webContents.executeJavaScript(code);
   const frame = () => js('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
   await win.loadURL(process.argv.at(-1));
-  for (let i = 0; i < 100 && !await js(`!!document.querySelector('[role=radio]')`); i++) {
+  for (let i = 0; i < 100 && !await js(`!!document.querySelector('[role=tab]')`); i++) {
     await new Promise(r => setTimeout(r, 100));
   }
-  await js(`window.groups = [...document.querySelectorAll('[role=radiogroup]')];
+  await js(`window.settings = document.querySelector('[role=group][aria-label="Wi-Fi 指纹设置"]');
+    window.groups = [...document.querySelectorAll('[role=tablist]')];
     window.dialog = () => document.querySelector('[role=dialog]'); void 0`);
   assert.equal(await js('groups.length'), 2);
   const failures = [];
@@ -19,8 +20,8 @@ app.whenReady().then(async () => {
     win.webContents.setZoomFactor(zoom);
     await frame();
     for (const width of [320, 261, 260, 242, 226, 200, 180]) {
-      const excess = await js(`groups[0].parentElement.parentElement.style.width = '${width}px';
-        Math.max(...groups.map(g => g.getBoundingClientRect().right - g.parentElement.getBoundingClientRect().right))`);
+      const excess = await js(`settings.style.width = '${width}px';
+        Math.max(...groups.map(g => g.getBoundingClientRect().right - settings.getBoundingClientRect().right))`);
       if (excess > 1) failures.push(`threshold overflow ${excess}px at ${width}px / ${zoom}`);
       if (!await js(`groups.every(g => [...g.querySelectorAll('button')].every(b => {
         const range=document.createRange(); range.selectNodeContents(b); const r=range.getBoundingClientRect(), s=b.getBoundingClientRect();
@@ -30,7 +31,7 @@ app.whenReady().then(async () => {
     for (const platform of ['win32', 'darwin']) {
       await js(`document.documentElement.dataset.platform = '${platform}'; { const b=document.querySelector('#open'); b.focus(); b.click(); }`);
       await frame();
-      const {top, env, focused, hit} = await js(`(() => { const d = dialog(), back = d.parentElement;
+      const {top, env, focused, hit} = await js(`(() => { const d = dialog(), back = document.querySelector('[class*="drawerBackdrop"]');
         const p = document.createElement('div'); p.style.height = 'calc(env(titlebar-area-y,0px) + env(titlebar-area-height,0px))'; document.body.append(p);
         const env = p.getBoundingClientRect().height; p.remove(); const top = back.getBoundingClientRect().top;
         return {top, env, focused:d.contains(document.activeElement), hit: document.elementFromPoint(3, Math.ceil(top)+1) === back}; })()`);
@@ -38,11 +39,12 @@ app.whenReady().then(async () => {
       if (!focused) failures.push(`focus outside drawer / ${platform} / ${zoom}`);
       if (focused) {
         assert.equal(await js(`(() => { const buttons=dialog().querySelectorAll('button:enabled');
-          const tab = shiftKey => document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{ key:'Tab', shiftKey, bubbles:true, cancelable:true }));
+          buttons[0].focus(); const tab = shiftKey => document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{ key:'Tab', shiftKey, bubbles:true, cancelable:true }));
           tab(true); const wrapped = document.activeElement === buttons[buttons.length-1]; tab(false);
-          return wrapped && document.activeElement === buttons[0] && document.querySelector('#root').inert; })()`), true);
+          return wrapped && document.activeElement === buttons[0] && !!document.querySelector('#open').closest('[inert]'); })()`), true);
       }
-      await js(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))`); await frame();
+      await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`); await frame();
+      for (let attempt = 0; attempt < 25 && await js('!!dialog()'); attempt++) await new Promise(resolve => setTimeout(resolve, 25));
       assert.equal(await js(`!dialog() && document.activeElement.id === 'open'`), true);
     }
   }

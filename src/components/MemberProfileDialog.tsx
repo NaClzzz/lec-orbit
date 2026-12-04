@@ -1,18 +1,20 @@
+import { CopyButton } from '@lec-space/ui/copy-button';
+import { Statistic } from '@lec-space/ui/statistic';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Callout } from '@lec-space/ui/callout';
 /** 工作室成员个人信息卡弹窗：聚合 LecSSO 公开资料、第三方绑定（GitHub / 飞书）、在岗状态、本周考勤排名与双人日程对比视图。 */
-import { OrbitDialog } from '@/components/OrbitDialog';
+import { OrbitModalDialog } from '@/components/ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import { Avatar, Button, Tag } from '@lec-space/liquidglass';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Button } from '@lec-space/ui/plain-button';
+import { Tag } from '@lec-space/ui/tag';
 import {
   ArrowUpRight,
   CalendarDays,
   CalendarPlus,
-  Check,
-  ChevronLeft,
   Clock,
-  Copy,
   Flame,
   Settings,
-  Trophy,
 } from 'lucide-react';
 import {
   DEFAULT_STUDIO_CALENDAR_ID,
@@ -209,7 +211,6 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
   const activeScheduleDetail = useScheduleStore((s) => s.activeDetail);
   const loadSchedules = useScheduleStore((s) => s.loadAll);
 
-  const [copiedHandle, setCopiedHandle] = useState(false);
   const [view, setView] = useState<'profile' | 'schedule'>('profile');
   const [scheduleDate, setScheduleDate] = useState(() => formatLocalDate(new Date()));
   const [slotRange, setSlotRange] = useState(() => computeNextHalfHourRange());
@@ -296,13 +297,6 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
       isSelf,
     };
   }, [seed, studioMembers, teamRanking, teamActive, auth.profile]);
-
-  const handleCopyHandle = async (value: string) => {
-    await getOrbitClient().system.copyText(value);
-    setCopiedHandle(true);
-    notifyToast({ tone: 'success', title: '已复制 Handle', description: value });
-    window.setTimeout(() => setCopiedHandle(false), 1800);
-  };
 
   const github = resolved?.member?.social.github ?? null;
   const feishu = resolved?.member?.social.feishu ?? null;
@@ -585,24 +579,17 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
   const isScheduleView = view === 'schedule';
 
   return (
-    <OrbitDialog
+    <OrbitModalDialog
       open={Boolean(seed && resolved)}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      size={isScheduleView ? 'large' : 'regular'}
+      size={isScheduleView ? 'lg' : 'md'}
       className={isScheduleView ? styles.scheduleDialog : undefined}
       title={
         isScheduleView && resolved ? (
           <div className={styles.scheduleHeaderTitle}>
-            <Button
-              variant="glass"
-              size="small"
-              icon={<ChevronLeft size={14} />}
-              onClick={() => setView('profile')}
-            >
-              返回名片
-            </Button>
+
             <span>
               {resolved.isSelf ? '我的日程' : `${resolved.displayName} 与我的日程`}
             </span>
@@ -625,18 +612,18 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
               <div className={styles.scheduleFooterHint}>
                 {pairConflictInfo.hasConflict ? (
                   <>
-                    <span className={styles.conflictText}>
+                    <Callout tone="warning">
                       {slotRange.startTime}–{slotRange.endTime} 存在冲突
-                    </span>
+                    </Callout>
                     {pairConflictInfo.nextFree && (
-                      <button
+                      <Button variant="ghost" size="sm"
                         type="button"
                         className={styles.quickSlotChip}
                         onClick={() => setSlotRange(pairConflictInfo.nextFree!)}
                       >
                         换到共同空闲 {pairConflictInfo.nextFree.startTime}–
                         {pairConflictInfo.nextFree.endTime}
-                      </button>
+                      </Button>
                     )}
                   </>
                 ) : (
@@ -646,12 +633,12 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
                 )}
               </div>
               <div className={styles.footerRow}>
-                <Button variant="glass" size="small" onClick={onClose}>
+                <Button variant="default" size="sm" onClick={onClose}>
                   关闭
                 </Button>
                 <Button
-                  variant="filled"
-                  size="small"
+                  variant="primary"
+                  size="sm"
                   icon={<CalendarPlus size={14} />}
                   onClick={handleScheduleWithMember}
                 >
@@ -663,8 +650,8 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
             <div className={styles.footerRow}>
               {resolved.isSelf && (
                 <Button
-                  variant="glass"
-                  size="small"
+                  variant="default"
+                  size="sm"
                   icon={<Settings size={14} />}
                   onClick={() => {
                     onClose();
@@ -674,7 +661,7 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
                   去设置页管理绑定
                 </Button>
               )}
-              <Button variant="filled" size="small" onClick={onClose}>
+              <Button variant="primary" size="sm" onClick={onClose}>
                 关闭
               </Button>
             </div>
@@ -682,6 +669,8 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
         ) : undefined
       }
     >
+      {resolved && <SegmentedControl aria-label="成员资料视图" value={view} onValueChange={setView}
+        options={[{ value: 'profile', label: '成员名片' }, { value: 'schedule', label: '公开课表与日程' }]} />}
       {resolved && isScheduleView ? (
         <div className={styles.scheduleTimelineWrap}>
           <AttendeeTimelinePanel
@@ -701,26 +690,20 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
         <div className={styles.body}>
           <div className={styles.hero}>
             <div className={styles.heroAvatarWrap}>
-              <Avatar src={resolved.avatar} name={resolved.realName || resolved.displayName} size="large" />
+              <Avatar src={resolved.avatar} alt={resolved.realName || resolved.displayName} fallback={(resolved.realName || resolved.displayName)?.slice(0, 1)} size="lg" />
               {resolved.active && <span className={styles.onlineDot} title="此刻正在工作室专注中" />}
             </div>
             <div className={styles.heroInfo}>
               <div className={styles.nameRow}>
                 <h3 className={styles.name}>{resolved.displayName}</h3>
-                <Tag tone={resolved.role.tone}>{resolved.role.label}</Tag>
+                <Tag tone={resolved.role.tone === 'info' ? 'brand' : resolved.role.tone}>{resolved.role.label}</Tag>
                 {resolved.enrollYearLabel && <Tag tone="neutral">{resolved.enrollYearLabel}</Tag>}
               </div>
 
               {resolved.handle && (
-                <button
-                  type="button"
-                  className={styles.handleChip}
-                  onClick={() => void handleCopyHandle(resolved.handle!)}
-                  title="点击复制 LecSSO Handle"
-                >
-                  <span>@{resolved.handle}</span>
-                  {copiedHandle ? <Check size={12} /> : <Copy size={12} />}
-                </button>
+                <CopyButton value={resolved.handle} label={'@' + resolved.handle} copiedLabel="已复制"
+                  aria-label="复制 LecSSO Handle" copyText={value => getOrbitClient().system.copyText(value)}
+                  onCopied={value => notifyToast({ tone: 'success', title: '已复制 Handle', description: value })} />
               )}
 
               {resolved.titles.length > 0 && (
@@ -756,29 +739,8 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
               )}
             </div>
 
-            <div className={styles.statBox}>
-              <div className={styles.statLabel}>
-                <Trophy size={13} /> 本周专注
-              </div>
-              {resolved.ranking ? (
-                <>
-                  <div className={styles.statValue}>
-                    {formatReadableDuration(resolved.ranking.totalDurationSeconds)}
-                  </div>
-                  <div className={styles.statSub}>
-                    {typeof resolved.ranking.rank === 'number'
-                      ? `本周第 ${resolved.ranking.rank} 名`
-                      : '本周已上榜'}
-                    {resolved.ranking.qualified ? ' · 已达标' : ''}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className={styles.statValueMuted}>暂无记录</div>
-                  <div className={styles.statSub}>本周尚未产生专注统计</div>
-                </>
-              )}
-            </div>
+            <Statistic label="本周专注" size="sm" value={resolved.ranking ? formatReadableDuration(resolved.ranking.totalDurationSeconds) : '暂无记录'}
+              description={resolved.ranking ? (resolved.ranking.rank ? `本周第 ${resolved.ranking.rank} 名` : '本周已上榜') + (resolved.ranking.qualified ? ' · 已达标' : '') : '本周尚未产生专注统计'} />
           </div>
 
           <div className={styles.section}>
@@ -795,7 +757,7 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
                   <div className={styles.socialText}>
                     <div className={styles.socialHead}>
                       <span className={styles.socialName}>日历</span>
-                      <Tag tone="info">公开课表与日程</Tag>
+                      <Tag tone="brand">公开课表与日程</Tag>
                     </div>
                     <div className={styles.socialDesc}>
                       {resolved.isSelf
@@ -805,8 +767,8 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
                   </div>
                 </div>
                 <Button
-                  variant="glass"
-                  size="small"
+                  variant="default"
+                  size="sm"
                   icon={<CalendarDays size={13} />}
                   onClick={() => setView('schedule')}
                 >
@@ -835,8 +797,8 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
                 </div>
                 {github?.profileUrl && (
                   <Button
-                    variant="glass"
-                    size="small"
+                    variant="default"
+                    size="sm"
                     icon={<ArrowUpRight size={13} />}
                     onClick={() => void getOrbitClient().system.openExternal(github.profileUrl!)}
                   >
@@ -875,7 +837,7 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
                     <div className={styles.socialText}>
                       <div className={styles.socialHead}>
                         <span className={styles.socialName}>个人博客</span>
-                        <Tag tone="info">已开通</Tag>
+                        <Tag tone="brand">已开通</Tag>
                       </div>
                       <div className={styles.socialDesc}>
                         {memberBlog.blogTitle || memberBlog.blogUrl}
@@ -883,8 +845,8 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
                     </div>
                   </div>
                   <Button
-                    variant="glass"
-                    size="small"
+                    variant="default"
+                    size="sm"
                     icon={<ArrowUpRight size={13} />}
                     onClick={() => {
                       openBlogTarget(memberBlog.userId, memberBlog.blogUrl);
@@ -900,6 +862,6 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
           </div>
         </div>
       ) : null}
-    </OrbitDialog>
+    </OrbitModalDialog>
   );
 }

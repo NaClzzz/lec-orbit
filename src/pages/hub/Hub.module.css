@@ -20,13 +20,13 @@
   font-size: 24px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .subheading {
   margin: 4px 0 0;
   font-size: 13px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .headerActions {
@@ -66,8 +66,8 @@
   gap: 6px;
   padding: 4px 8px;
   border-radius: 999px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface-strong);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-muted);
   font-size: 12px;
 }
 
@@ -80,12 +80,12 @@
 
 .runningName {
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .runningMode {
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .runningBtn {
@@ -94,7 +94,7 @@
   border: none;
   border-radius: 50%;
   background: transparent;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -103,7 +103,7 @@
 
 .runningBtn:hover {
   background: rgba(148, 163, 184, 0.22);
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .toolbar {
@@ -135,9 +135,9 @@
 .filterChip {
   padding: 4px 11px;
   border-radius: 999px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
-  color: var(--orbit-text-muted);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
+  color: var(--lg-fg-muted);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -145,7 +145,7 @@
 }
 
 .filterChip:hover {
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   border-color: rgba(10, 132, 255, 0.35);
 }
 
@@ -172,9 +172,8 @@
   gap: 11px;
   padding: 15px;
   border-radius: 16px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
-  backdrop-filter: blur(20px) saturate(160%);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
   transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 
@@ -226,7 +225,7 @@
   margin: 0;
   font-size: 15px;
   font-weight: 700;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -234,7 +233,7 @@
 
 .cardVersion {
   font-size: 11.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   flex-shrink: 0;
 }
 
@@ -249,7 +248,7 @@
   margin: 0;
   font-size: 12.5px;
   line-height: 1.5;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -262,7 +261,7 @@
   align-items: center;
   justify-content: space-between;
   font-size: 11.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .cardActions {
@@ -275,7 +274,7 @@
 .installProgress {
   display: grid;
   gap: 4px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
@@ -293,7 +292,7 @@
   align-items: center;
   gap: 8px;
   padding-top: 8px;
-  border-top: 1px dashed var(--orbit-border);
+  border-top: 1px dashed var(--lg-border);
 }
 
 /* Workspace Embedded Host */
@@ -313,7 +312,7 @@
   justify-content: space-between;
   gap: 10px;
   padding: 0 14px;
-  border-bottom: 1px solid var(--orbit-border);
+  border-bottom: 1px solid var(--lg-border);
   background: var(--orbit-chrome-bg);
 }
 
@@ -330,9 +329,9 @@
   gap: 4px;
   padding: 4px 9px;
   border-radius: 8px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
-  color: var(--orbit-text);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
+  color: var(--lg-fg);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -345,7 +344,7 @@
 .workspaceTitle {
   font-size: 14px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -353,7 +352,7 @@
 
 .workspaceVer {
   font-size: 11.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .workspaceActions {
@@ -383,13 +382,13 @@
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .placeholderSub {
   margin: 0;
   font-size: 12.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 /* Dialogs */
@@ -419,7 +418,7 @@
 
 .pickerHint {
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -434,7 +433,7 @@
   border: 1px solid rgba(10, 132, 255, 0.25);
   background: rgba(10, 132, 255, 0.06);
   font-size: 12px;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .modeSelectRow {
@@ -448,7 +447,7 @@
 .fieldLabel {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .checkboxRow {
@@ -456,7 +455,7 @@
   align-items: center;
   gap: 8px;
   font-size: 12.5px;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   cursor: pointer;
 }
 
@@ -464,9 +463,9 @@
   width: 100%;
   padding: 9px 11px;
   border-radius: 10px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
-  color: var(--orbit-text);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
+  color: var(--lg-fg);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   resize: vertical;
@@ -523,8 +522,8 @@
   gap: 5px;
   padding: 3px 8px 3px 4px;
   border-radius: 999px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface-strong);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-muted);
   font-size: 11.5px;
 }
 
@@ -537,7 +536,7 @@
   align-items: center;
   justify-content: center;
   background: rgba(10, 132, 255, 0.14);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 650;
   flex-shrink: 0;
 }
@@ -550,16 +549,16 @@
 
 .presenceName {
   font-weight: 650;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .presenceVerb {
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .presenceApp {
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .presenceJoinBtn {
@@ -569,7 +568,7 @@
   border: 1px solid rgba(10, 132, 255, 0.35);
   background: rgba(10, 132, 255, 0.12);
   color: #0a84ff;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 650;
   cursor: pointer;
 
@@ -593,8 +592,8 @@
   gap: 4px;
   padding: 2px 7px;
   border-radius: 999px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
   color: #b45309;
   font-size: 11px;
   font-weight: 600;
@@ -620,7 +619,7 @@
   border-radius: 999px;
   background: #f59e0b;
   color: #ffffff;
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 700;
 }
 
@@ -629,7 +628,7 @@
   align-items: center;
   gap: 3px;
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .liveChip {
@@ -640,7 +639,7 @@
   border-radius: 999px;
   background: rgba(34, 197, 94, 0.14);
   color: #15803d;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 650;
 }
 :global([data-theme='dark']) .liveChip {
@@ -664,7 +663,7 @@
   border: 1px solid rgba(10, 132, 255, 0.28);
   background: rgba(10, 132, 255, 0.08);
   color: #0a84ff;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   cursor: pointer;
 
@@ -703,8 +702,8 @@
   gap: 10px;
   padding: 13px 14px;
   border-radius: 16px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
   box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
 }
 
@@ -718,11 +717,11 @@
 .presenceCountPill {
   padding: 2px 8px;
   border-radius: 999px;
-  background: var(--orbit-surface-strong);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-muted);
+  border: 1px solid var(--lg-border);
   font-size: 11px;
   font-weight: 600;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .presenceCountActive {
@@ -737,11 +736,11 @@
 .presenceEmpty {
   padding: 10px 8px;
   border-radius: 10px;
-  background: var(--orbit-surface-strong);
-  border: 1px dashed var(--orbit-border);
+  background: var(--lg-muted);
+  border: 1px dashed var(--lg-border);
   font-size: 11.5px;
   line-height: 1.5;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   text-align: center;
 }
 
@@ -760,8 +759,8 @@
   gap: 8px;
   padding: 7px 9px;
   border-radius: 11px;
-  background: var(--orbit-surface-strong);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-muted);
+  border: 1px solid var(--lg-border);
 }
 
 .presenceAvatarMd {
@@ -773,7 +772,7 @@
   align-items: center;
   justify-content: center;
   background: rgba(10, 132, 255, 0.14);
-  border: 1px solid var(--orbit-border);
+  border: 1px solid var(--lg-border);
   font-size: 11px;
   font-weight: 650;
   flex-shrink: 0;
@@ -791,7 +790,7 @@
   height: 8px;
   border-radius: 50%;
   background: #22c55e;
-  border: 1.5px solid var(--orbit-surface-strong);
+  border: 1.5px solid var(--lg-muted);
 }
 
 .presenceRowMeta {
@@ -817,8 +816,8 @@
 }
 
 .presenceTime {
-  font-size: 10.5px;
-  color: var(--orbit-text-muted);
+  font-size: 11px;
+  color: var(--lg-fg-muted);
 }
 
 .hubLeaderboardAside {
@@ -827,8 +826,8 @@
   gap: 10px;
   padding: 14px;
   border-radius: 16px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
   box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
   min-width: 0;
 }
@@ -846,7 +845,7 @@
   gap: 6px;
   font-size: 14px;
   font-weight: 700;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .lbMiniTabs {
@@ -858,15 +857,15 @@
 .lbMiniChip {
   padding: 2px 7px;
   border-radius: 999px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface-strong);
-  color: var(--orbit-text-muted);
-  font-size: 10.5px;
+  border: 1px solid var(--lg-border);
+  background: var(--lg-muted);
+  color: var(--lg-fg-muted);
+  font-size: 11px;
   font-weight: 550;
   cursor: pointer;
 
   &:hover {
-    color: var(--orbit-text);
+    color: var(--lg-fg);
   }
 }
 
@@ -883,8 +882,8 @@
   gap: 4px;
   padding: 3px;
   border-radius: 10px;
-  background: var(--orbit-surface-strong);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-muted);
+  border: 1px solid var(--lg-border);
 }
 
 .lbSortBtn {
@@ -892,19 +891,19 @@
   border-radius: 7px;
   border: none;
   background: transparent;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   font-size: 11.5px;
   font-weight: 550;
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
 
   &:hover {
-    color: var(--orbit-text);
+    color: var(--lg-fg);
   }
 }
 
 .lbSortBtnActive {
-  background: var(--orbit-surface);
+  background: var(--lg-surface);
   color: #0a84ff;
   font-weight: 650;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
@@ -914,7 +913,7 @@
   padding: 24px 10px;
   text-align: center;
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .lbCompactList {
@@ -932,17 +931,19 @@
   gap: 6px;
   padding: 6px 8px;
   border-radius: 11px;
-  background: var(--orbit-surface-strong);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-muted);
+  border: 1px solid var(--lg-border);
   transition: border-color 120ms ease, background 120ms ease;
 
   &:hover {
     border-color: rgba(10, 132, 255, 0.36);
-    background: var(--orbit-surface);
+    background: var(--lg-surface);
   }
 }
 
 .lbRowMainBtn {
+  height: auto;
+  justify-content: flex-start;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -964,8 +965,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
   flex-shrink: 0;
 }
 
@@ -987,7 +988,7 @@
 .lbCompactName {
   font-size: 12.5px;
   font-weight: 650;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -998,7 +999,7 @@
   align-items: center;
   gap: 8px;
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .lbRatingInline {
@@ -1077,8 +1078,8 @@
   gap: 12px;
   padding: 11px 14px;
   border-radius: 14px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
 }
 
 .rankNum {
@@ -1091,8 +1092,8 @@
   font-family: var(--orbit-mono);
   font-size: 13px;
   font-weight: 700;
-  color: var(--orbit-text-muted);
-  background: var(--orbit-surface-strong);
+  color: var(--lg-fg-muted);
+  background: var(--lg-muted);
   flex-shrink: 0;
 }
 
@@ -1128,8 +1129,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--orbit-surface-strong);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-muted);
+  border: 1px solid var(--lg-border);
   flex-shrink: 0;
 }
 
@@ -1151,18 +1152,18 @@
 .lbName {
   font-size: 14px;
   font-weight: 650;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .lbAuthor {
   font-size: 11.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .lbDesc {
   margin: 0;
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1186,7 +1187,7 @@
 
   span {
     font-size: 11px;
-    color: var(--orbit-text-muted);
+    color: var(--lg-fg-muted);
   }
 }
 :global([data-theme='dark']) .lbRating {
@@ -1198,7 +1199,7 @@
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .lbActions {

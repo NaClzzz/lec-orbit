@@ -1,19 +1,24 @@
 /**
  * LecPunch 工作室动态页（高密度双栏总览）：
  * - 同屏并排呈现「本周专注排行榜」与「工作室成员名录」，有近期活动时在右侧顶部紧凑展示；
- * - 列表全部采用轻量面板 + LiteAvatar + content-visibility，杜绝长列表液态玻璃折射卡顿；
+ * - 列表全部采用实面卡片、头像和 content-visibility，杜绝长列表液态玻璃折射卡顿；
  * - 点击任意周榜行或成员卡片均可弹出统一的 MemberProfileDialog 个人名片。
  */
 import { useEffect, useMemo, useRef, useState, type JSX, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import {
-  Button,
-  Empty,
-  Input,
-  Message,
-  SegmentedControl,
-} from '@lec-space/liquidglass';
+import { Button } from '@lec-space/ui/plain-button';
+import { Empty } from '@lec-space/ui/empty';
+import { OrbitSearchField } from '@/components/ui';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Card } from '@lec-space/ui/plain-card';
+import { Select } from '@lec-space/ui/plain-select';
+import { Tag } from '@lec-space/ui/tag';
+import { Badge } from '@lec-space/ui/plain-badge';
+import { Statistic } from '@lec-space/ui/statistic';
+import { Progress, ProgressTrack, ProgressIndicator, Skeleton } from '@lec-space/ui/progress';
+import { Callout } from '@lec-space/ui/callout';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
 import { CalendarDays, RefreshCw, Trophy } from '@lec-space/icons';
-import { Award, CheckCircle2, ChevronDown, ChevronRight, Radio, Search, ShieldCheck, Users } from 'lucide-react';
+import { Award, ChevronRight, ShieldCheck, Users } from 'lucide-react';
 import type { StudioMemberCard } from '@shared/ipc';
 import { formatReadableDuration, type TeamWeeklyRankingItem } from '@shared/punch';
 import { BlogSiteLogo } from '@/components/BlogSiteLogo';
@@ -32,44 +37,6 @@ interface GradeGroup {
   key: string;
   label: string;
   members: StudioMemberCard[];
-}
-
-/** 列表专用轻量头像（零 useRefraction / 零 backdrop-filter，支持懒加载与异步解码）。 */
-function LiteAvatar({
-  src,
-  name,
-  size = 'small',
-}: {
-  src?: string;
-  name: string;
-  size?: 'xs' | 'small' | 'regular';
-}): JSX.Element {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const initial = Array.from(name.trim())[0]?.toLocaleUpperCase() || '?';
-  const showImg = Boolean(src && failedSrc !== src);
-  const sizeClass =
-    size === 'xs'
-      ? styles.liteAvatarXs
-      : size === 'regular'
-        ? styles.liteAvatarRegular
-        : styles.liteAvatarSmall;
-
-  return (
-    <span className={`${styles.liteAvatar} ${sizeClass}`} role="img" aria-label={name}>
-      {showImg ? (
-        <img
-          src={src}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          className={styles.liteAvatarImg}
-          onError={() => setFailedSrc(src ?? null)}
-        />
-      ) : (
-        <span aria-hidden="true">{initial}</span>
-      )}
-    </span>
-  );
 }
 
 /** 成员名片底部社交与博客标签横向滚动容器（支持触控板横滑、Shift+滚轮、滚条拖拽及左键拖动横滚，拖动时不误触打开名片弹窗）。 */
@@ -311,7 +278,7 @@ export function PunchStudioPage(): JSX.Element {
   };
 
   /** 周榜可选年级列表（按届数倒序，超过 4 个届别时自动将更早届别收进下拉）。 */
-  const { recentRankGrades, olderRankGrades, olderRankTotalCount } = useMemo(() => {
+  const { recentRankGrades, olderRankGrades } = useMemo(() => {
     const counts = new Map<string, { key: string; label: string; count: number }>();
     for (const item of ranking) {
       const key = resolveRankingGradeKey(item);
@@ -332,11 +299,8 @@ export function PunchStudioPage(): JSX.Element {
     return {
       recentRankGrades: recent,
       olderRankGrades: older,
-      olderRankTotalCount: older.reduce((sum, opt) => sum + opt.count, 0),
     };
   }, [ranking]);
-
-  const isOlderRankDropdownActive = olderRankGrades.some((opt) => opt.key === rankGradeFilter);
 
   const gradeFilteredRanking = useMemo(
     () =>
@@ -360,7 +324,7 @@ export function PunchStudioPage(): JSX.Element {
   );
 
   /** 可供筛选的年级选项列表（按届数倒序），拆分为最新 4 级平铺与往届下拉两组。 */
-  const { recentGradeOptions, olderGradeOptions, recentGradeKeys, olderTotalCount } = useMemo(() => {
+  const { recentGradeOptions, olderGradeOptions, recentGradeKeys } = useMemo(() => {
     const counts = new Map<string, { key: string; label: string; count: number }>();
     for (const m of studioMembers) {
       const year = resolveMemberEnrollYear(m);
@@ -383,12 +347,8 @@ export function PunchStudioPage(): JSX.Element {
       recentGradeOptions: recent,
       olderGradeOptions: older,
       recentGradeKeys: new Set(recent.map((opt) => opt.key)),
-      olderTotalCount: older.reduce((sum, opt) => sum + opt.count, 0),
     };
   }, [studioMembers, rankingLookup]);
-
-  const isOlderDropdownActive =
-    gradeFilter === 'all' || olderGradeOptions.some((opt) => opt.key === gradeFilter);
 
   const filteredMemberGroups = useMemo<GradeGroup[]>(() => {
     const keyword = memberQuery.trim().toLowerCase();
@@ -468,20 +428,10 @@ export function PunchStudioPage(): JSX.Element {
           <div className={styles.titleLine}>
             <h1 className={styles.heading}>工作室动态</h1>
             <div className={styles.statChips}>
-              <span className={`${styles.statChip} ${styles.statChipOnline}`}>
-                <Radio size={11} />
-                在岗 {teamActive.length} 人
-              </span>
-              <span className={styles.statChip}>
-                <CheckCircle2 size={11} />
-                本周达标 {totalQualifiedCount}/{ranking.length}
-              </span>
-              {studioMembers.length > 0 && (
-                <span className={styles.statChip}>
-                  <Users size={11} />
-                  成员 {studioMembers.length} 人
-                </span>
-              )}
+              <Statistic size="sm" label="在岗" value={teamActive.length} suffix="人" />
+              <Statistic size="sm" label="本周达标" value={totalQualifiedCount} suffix={' / ' + ranking.length} />
+              {ranking.length > 0 && <Progress value={totalQualifiedCount} max={ranking.length} aria-label="周榜成员达标比例"><ProgressTrack><ProgressIndicator /></ProgressTrack></Progress>}
+              {studioMembers.length > 0 && <Tag>成员 {studioMembers.length} 人</Tag>}
             </div>
           </div>
           <p className={styles.subheading}>
@@ -494,7 +444,7 @@ export function PunchStudioPage(): JSX.Element {
             onValueChange={(v) => {
               if (v === 'blogs') setActiveTab('blogs');
             }}
-            items={[
+            options={[
               { value: 'studio', label: '动态与名录' },
               {
                 value: 'blogs',
@@ -504,8 +454,8 @@ export function PunchStudioPage(): JSX.Element {
           />
           {auth.authenticated && (
             <Button
-              variant="glass"
-              size="small"
+              variant="default"
+              size="sm"
               icon={<Award size={14} />}
               onClick={() => openTitleCabinet()}
             >
@@ -513,18 +463,18 @@ export function PunchStudioPage(): JSX.Element {
             </Button>
           )}
           <Button
-            variant="glass"
-            size="small"
+            variant="default"
+            size="sm"
             icon={<RefreshCw size={13} />}
-            loading={studioMembersLoading}
+            aria-busy={studioMembersLoading} disabled={studioMembersLoading}
             onClick={() => void refreshStudioMembers(true)}
           >
             刷新名录
           </Button>
           {auth.isAdmin && (
             <Button
-              variant="glass"
-              size="small"
+              variant="default"
+              size="sm"
               icon={<ShieldCheck size={14} />}
               onClick={() => openCaptainWorkspace('attendance')}
             >
@@ -537,79 +487,24 @@ export function PunchStudioPage(): JSX.Element {
       {/* 高密度双栏 Bento 主区：左栏周榜 + 右栏（近期活动 & 成员名录） */}
       <div className={styles.boardGrid}>
         {/* 左栏：本周专注排行榜 */}
-        <section className={`${styles.panel} ${styles.rankingPanel}`}>
+        <Card className={`${styles.panel} ${styles.rankingPanel}`}>
           <div className={styles.panelHeadRow}>
             <div className={styles.panelTitle}>
               <span className={styles.cardTitle}>
                 <Trophy size={15} /> 本周专注排行榜
               </span>
-              <span className={`${styles.litePill} ${styles.pillNeutral}`}>
-                {visibleRanking.length} 人
-              </span>
+              <Badge tone="neutral" count={visibleRanking.length} showZero />
             </div>
-            <div className={styles.miniSwitch}>
-              <button
-                type="button"
-                className={`${styles.chipBtn} ${rankFilter === 'all' ? styles.chipBtnActive : ''}`}
-                onClick={() => setRankFilter('all')}
-              >
-                全部
-              </button>
-              <button
-                type="button"
-                className={`${styles.chipBtn} ${rankFilter === 'qualified' ? styles.chipBtnActive : ''}`}
-                onClick={() => setRankFilter('qualified')}
-              >
-                已达标 ({qualifiedCount})
-              </button>
-            </div>
+            <SegmentedControl aria-label="达标筛选" value={rankFilter} onValueChange={setRankFilter}
+              options={[{ value: 'all', label: '全部' }, { value: 'qualified', label: `已达标 (${qualifiedCount})` }]} />
           </div>
 
           {ranking.length > 0 && (recentRankGrades.length > 0 || olderRankGrades.length > 0) && (
             <div className={styles.filterBar}>
-              <button
-                type="button"
-                className={`${styles.chipBtn} ${rankGradeFilter === 'all' ? styles.chipBtnActive : ''}`}
-                onClick={() => setRankGradeFilter('all')}
-              >
-                全部年级
-              </button>
-              {recentRankGrades.map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  className={`${styles.chipBtn} ${rankGradeFilter === opt.key ? styles.chipBtnActive : ''}`}
-                  onClick={() => setRankGradeFilter(opt.key)}
-                >
-                  {opt.label} ({opt.count})
-                </button>
-              ))}
-              {olderRankGrades.length > 0 && (
-                <label
-                  className={`${styles.gradeSelectWrap} ${
-                    isOlderRankDropdownActive ? styles.gradeSelectActive : ''
-                  }`}
-                >
-                  <select
-                    aria-label="筛选周榜其他届别"
-                    className={styles.gradeSelect}
-                    value={isOlderRankDropdownActive ? rankGradeFilter : ''}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setRankGradeFilter(val || 'all');
-                    }}
-                  >
-                    <option value="">更多届别 ({olderRankTotalCount})</option>
-                    {olderRankGrades.map((opt) => (
-                      <option key={opt.key} value={opt.key}>
-                        {opt.label} ({opt.count})
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown size={12} className={styles.gradeSelectArrow} aria-hidden="true" />
-                </label>
-              )}
-            </div>
+                <Select aria-label="周榜年级筛选" value={rankGradeFilter}
+                  onValueChange={value => { if (value) setRankGradeFilter(value); }}
+                  options={[{ value: 'all', label: '全部年级' }, ...[...recentRankGrades, ...olderRankGrades].map(opt => ({ value: opt.key, label: opt.label + ' (' + opt.count + ')' }))]} />
+              </div>
           )}
 
           {visibleRanking.length === 0 ? (
@@ -642,7 +537,7 @@ export function PunchStudioPage(): JSX.Element {
                         : '';
                 return (
                   <li key={item.userId} className={styles.rankItem}>
-                    <button
+                    <Button variant="ghost" size="sm"
                       type="button"
                       className={styles.rankRowBtn}
                       onClick={() =>
@@ -662,10 +557,9 @@ export function PunchStudioPage(): JSX.Element {
                       <div className={styles.rankLeft}>
                         <span className={`${styles.rankIndex} ${rankMedalClass}`}>{rankNo}</span>
                         <div className={styles.avatarAnchor}>
-                          <LiteAvatar
-                            src={item.avatar}
-                            name={item.realName || item.displayName}
-                            size="xs"
+                          <Avatar
+                            src={item.avatar} alt={item.realName || item.displayName}
+                            fallback={Array.from(item.realName || item.displayName)[0]} size="sm"
                           />
                           {online && <span className={styles.onlineDotSm} title="正在工作室专注中" />}
                         </div>
@@ -687,25 +581,25 @@ export function PunchStudioPage(): JSX.Element {
                       </div>
                       <div className={styles.rankRight}>
                         {item.qualified && (
-                          <span className={`${styles.litePill} ${styles.pillSuccess}`}>达标</span>
+                          <Tag size="sm" tone="success">达标</Tag>
                         )}
                         <span className={styles.rankDuration}>
                           {formatReadableDuration(item.totalDurationSeconds)}
                         </span>
                         <ChevronRight size={13} className={styles.rowChevron} />
                       </div>
-                    </button>
+                    </Button>
                   </li>
                 );
               })}
             </ol>
           )}
-        </section>
+        </Card>
 
         {/* 右栏：近期活动与工作室成员名录 */}
         <div className={styles.rightColumn}>
           {(events.length > 0 || auth.isAdmin) && (
-            <section className={styles.panel}>
+            <Card className={styles.panel}>
               <div className={styles.panelHeadRow}>
                 <div className={styles.panelTitle}>
                   <span className={styles.cardTitle}>
@@ -713,7 +607,7 @@ export function PunchStudioPage(): JSX.Element {
                   </span>
                   <span className={`${styles.litePill} ${styles.pillInfo}`}>{events.length}</span>
                 </div>
-                {auth.isAdmin && <Button size="small" onClick={() => openCaptainWorkspace('events')}>管理活动</Button>}
+                {auth.isAdmin && <Button size="sm" onClick={() => openCaptainWorkspace('events')}>管理活动</Button>}
               </div>
               {events.length === 0 && <p className={styles.eventDesc}>暂无团队活动</p>}
               <ul className={styles.eventList}>
@@ -738,10 +632,10 @@ export function PunchStudioPage(): JSX.Element {
                   </li>
                 ))}
               </ul>
-            </section>
+            </Card>
           )}
 
-          <section className={`${styles.panel} ${styles.membersPanel}`}>
+          <Card className={`${styles.panel} ${styles.membersPanel}`}>
             <div className={styles.panelHeadRow}>
               <div className={styles.panelTitle}>
                 <span className={styles.cardTitle}>
@@ -754,74 +648,33 @@ export function PunchStudioPage(): JSX.Element {
                 )}
               </div>
               <div className={styles.memberSearchWrap}>
-                <Input
-                  value={memberQuery}
+                <OrbitSearchField
+                  aria-label="搜索工作室成员" value={memberQuery}
                   onValueChange={setMemberQuery}
                   placeholder="搜姓名 / Handle / GitHub…"
-                  icon={<Search size={13} />}
                 />
               </div>
             </div>
 
             {studioMembers.length > 0 && (
               <div className={styles.filterBar}>
-                <button
-                  type="button"
-                  className={`${styles.chipBtn} ${gradeFilter === 'recent4' ? styles.chipBtnActive : ''}`}
-                  onClick={() => setGradeFilter('recent4')}
-                >
-                  当前在读
-                </button>
-                {recentGradeOptions.map((opt) => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    className={`${styles.chipBtn} ${gradeFilter === opt.key ? styles.chipBtnActive : ''}`}
-                    onClick={() => setGradeFilter(opt.key)}
-                  >
-                    {opt.label} ({opt.count})
-                  </button>
-                ))}
-                {olderGradeOptions.length > 0 && (
-                  <label
-                    className={`${styles.gradeSelectWrap} ${
-                      isOlderDropdownActive ? styles.gradeSelectActive : ''
-                    }`}
-                  >
-                    <select
-                      aria-label="切换往届或全部届别"
-                      className={styles.gradeSelect}
-                      value={isOlderDropdownActive ? gradeFilter : ''}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setGradeFilter(val || 'recent4');
-                      }}
-                    >
-                      <option value="">往届 ({olderTotalCount})</option>
-                      {olderGradeOptions.map((opt) => (
-                        <option key={opt.key} value={opt.key}>
-                          {opt.label} ({opt.count})
-                        </option>
-                      ))}
-                      <option value="all">全部届别 ({studioMembers.length})</option>
-                    </select>
-                    <ChevronDown size={12} className={styles.gradeSelectArrow} aria-hidden="true" />
-                  </label>
-                )}
+                <Select aria-label="名录年级筛选" value={gradeFilter}
+                  onValueChange={value => { if (value) setGradeFilter(value); }}
+                  options={[{ value: 'recent4', label: '当前在读' }, ...[...recentGradeOptions, ...olderGradeOptions].map(opt => ({ value: opt.key, label: opt.label + ' (' + opt.count + ')' })), { value: 'all', label: '全部届别 (' + studioMembers.length + ')' }]} />
               </div>
             )}
 
             {studioMembersError && (
-              <Message
-                tone="error"
-                action={{ label: '重试', onClick: () => void refreshStudioMembers(true) }}
+              <Callout
+                tone="danger"
+                action={<Button size="sm" onClick={() => void refreshStudioMembers(true)}>重试</Button>}
               >
                 {studioMembersError}
-              </Message>
+              </Callout>
             )}
 
             {studioMembersLoading && studioMembers.length === 0 ? (
-              <Empty title="正在同步工作室成员名片…" description="首次加载会从 LecSSO 拉取正式成员资料" />
+              <Skeleton aria-label="正在同步工作室成员名片" height={96} />
             ) : filteredMemberGroups.length === 0 ? (
               <Empty
                 title={memberQuery.trim() ? '未找到匹配的成员' : '暂无工作室成员数据'}
@@ -834,7 +687,7 @@ export function PunchStudioPage(): JSX.Element {
             ) : (
               <div className={styles.gradeGroups}>
                 {filteredMemberGroups.map((group) => (
-                  <section key={group.key} className={styles.gradeSection}>
+                  <div key={group.key} className={styles.gradeSection}>
                     <div className={styles.gradeHeader}>
                       <span className={styles.gradeTitle}>{group.label}</span>
                       <span className={styles.gradeCount}>{group.members.length} 人</span>
@@ -859,7 +712,7 @@ export function PunchStudioPage(): JSX.Element {
                             ranking: memberRank,
                           });
                         return (
-                          <div
+                          <Card padding="sm" interactive
                             key={member.id}
                             role="button"
                             tabIndex={0}
@@ -875,10 +728,9 @@ export function PunchStudioPage(): JSX.Element {
                           >
                             <div className={styles.memberCardTop}>
                               <div className={styles.avatarAnchor}>
-                                <LiteAvatar
-                                  src={member.avatar ?? undefined}
-                                  name={member.name || member.username || '成员'}
-                                  size="small"
+                                <Avatar
+                                  src={member.avatar ?? undefined} alt={member.name || member.username || '成员'}
+                                  fallback={Array.from(member.name || member.username || '成员')[0]} size="sm"
                                 />
                                 {online && (
                                   <span className={styles.memberOnlineDot} title="正在工作室专注中" />
@@ -966,15 +818,15 @@ export function PunchStudioPage(): JSX.Element {
                                 <ChevronRight size={12} className={styles.rowChevron} />
                               )}
                             </div>
-                          </div>
+                          </Card>
                         );
                       })}
                     </div>
-                  </section>
+                  </div>
                 ))}
               </div>
             )}
-          </section>
+          </Card>
         </div>
       </div>
 

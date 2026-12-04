@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ConfigProvider, zhCN } from '@lec-space/liquidglass';
-import '@lec-space/liquidglass/styles.css';
+import { UIProvider } from '@lec-space/ui/provider';
+import '@lec-space/ui/styles';
 import '../../../src/styles/global.css';
 import { PunchApiError, punchApi } from '../../../src/services/punchApi';
 import { useOrbitStore } from '../../../src/stores/useOrbitStore';
@@ -90,7 +90,7 @@ const fixture = window.cardConversion = {
         },
       },
     });
-    root.render(<ConfigProvider locale={zhCN} theme={batch ? 'dark' : 'light'}><PunchCardsPage key={workshopMountId} /></ConfigProvider>);
+    root.render(<UIProvider locale="zh-CN" colorScheme={batch ? 'dark' : 'light'}><PunchCardsPage key={workshopMountId} /></UIProvider>);
   },
 };
 const responses = [];

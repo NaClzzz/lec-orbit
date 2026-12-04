@@ -63,6 +63,7 @@ import { SecretStore } from './storage/secretStore';
 import { TrayManager } from './tray/trayManager';
 import { OrbitUpdater } from './updater/releaseUpdater';
 import { safeSendToWindow } from './windows/safeSend';
+import { bindNativeCommandPalette } from './windows/commandPalette';
 import { WindowManager } from './windows/windowManager';
 
 // 单实例锁：重复启动或 Windows 通过 lec-orbit:// 唤醒时交由已有主实例处理
@@ -110,6 +111,8 @@ let updater: OrbitUpdater;
 let miniAppPackageManager: MiniAppPackageManager;
 let miniAppContainerManager: MiniAppContainerManager;
 let swpuScheduleImporter: SwpuScheduleImporter;
+
+const restoreCommandSourceFocus = bindNativeCommandPalette(() => windowManager?.getMainWindow());
 
 function currentScopeKey(): string {
   const sub = authService?.getState().profile?.subject || 'anonymous';
@@ -498,6 +501,7 @@ function registerIpcHandlers(): void {
     const visible = z.boolean().parse(raw);
     windowManager.setOverlayVisible(visible);
     miniAppContainerManager?.setOverlayVisible(visible);
+    if (!visible) restoreCommandSourceFocus();
   });
   ipcMain.handle('orbit:doc:navigate', (_e, raw) =>
     windowManager.navigateDoc(z.string().url().parse(raw)),

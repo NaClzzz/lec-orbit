@@ -39,7 +39,7 @@
   },
   "devDependencies": {
     "@lec-space/icons": "1.0.0",
-    "@lec-space/liquidglass": "1.1.0",
+    "@lec-space/ui": "0.7.0",
     "@tiptap/extension-link": "^3.35.1",
     "@tiptap/extension-placeholder": "^3.35.1",
     "@tiptap/extension-text-align": "^3.35.1",

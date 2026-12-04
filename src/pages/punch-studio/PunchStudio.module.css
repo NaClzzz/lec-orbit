@@ -1,8 +1,8 @@
 .page {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px 22px 18px;
+  gap: 16px;
+  padding: 20px 24px 20px;
   height: 100%;
   min-height: 0;
   overflow: hidden;
@@ -13,7 +13,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
   flex-wrap: wrap;
   flex-shrink: 0;
 }
@@ -28,7 +28,7 @@
 .titleLine {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
@@ -42,7 +42,7 @@
 .statChips {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -50,13 +50,13 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
+  padding: 4px 8px;
   border-radius: 999px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
   font-size: 11.5px;
   font-weight: 550;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .statChipOnline {
@@ -73,7 +73,7 @@
 .subheading {
   margin: 0;
   font-size: 12.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .actions {
@@ -89,14 +89,14 @@
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(340px, 0.95fr) minmax(380px, 1.25fr);
-  gap: 14px;
+  gap: 16px;
   align-items: stretch;
 }
 
 .rightColumn {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   min-width: 0;
   min-height: 0;
   height: 100%;
@@ -105,11 +105,11 @@
 .panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
+  gap: 12px;
+  padding: 16px 16px;
   border-radius: 16px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
   box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
   min-width: 0;
 }
@@ -130,7 +130,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
@@ -140,37 +140,37 @@
   gap: 8px;
   font-size: 14.5px;
   font-weight: 650;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   line-height: 1.3;
 }
 
 .cardTitle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .miniSwitch,
 .filterBar {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-wrap: wrap;
 }
 
 .chipBtn {
-  padding: 3px 9px;
+  padding: 4px 8px;
   border-radius: 999px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface-strong);
-  color: var(--orbit-text-muted);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface-elevated);
+  color: var(--lg-fg-muted);
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
   transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
 
   &:hover {
-    color: var(--orbit-text);
+    color: var(--lg-fg);
     border-color: rgba(10, 132, 255, 0.35);
   }
 }
@@ -187,13 +187,13 @@
   display: inline-flex;
   align-items: center;
   border-radius: 999px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface-strong);
-  color: var(--orbit-text-muted);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface-elevated);
+  color: var(--lg-fg-muted);
   transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
 
   &:hover {
-    color: var(--orbit-text);
+    color: var(--lg-fg);
     border-color: rgba(10, 132, 255, 0.35);
   }
 }
@@ -213,7 +213,7 @@
   color: inherit;
   font-size: 11.5px;
   font-weight: 500;
-  padding: 3px 22px 3px 10px;
+  padding: 4px 24px 4px 12px;
   cursor: pointer;
   line-height: inherit;
 }
@@ -237,7 +237,7 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .rankList {
@@ -259,11 +259,11 @@
   }
 
   &:hover::-webkit-scrollbar-thumb {
-    background-color: var(--orbit-scrollbar-thumb);
+    background-color: var(--lg-border-strong);
   }
 
   &:hover::-webkit-scrollbar-thumb:hover {
-    background-color: var(--orbit-scrollbar-thumb-hover);
+    background-color: var(--lg-fg-muted);
   }
 }
 
@@ -273,15 +273,16 @@
 }
 
 .rankRowBtn {
+  height: auto;
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px;
+  padding: 8px 12px;
   border-radius: 10px;
-  background: var(--orbit-surface-strong);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface-elevated);
+  border: 1px solid var(--lg-border);
   text-align: left;
   color: inherit;
   cursor: pointer;
@@ -289,7 +290,7 @@
 
   &:hover {
     border-color: rgba(10, 132, 255, 0.38);
-    background: var(--orbit-surface);
+    background: var(--lg-surface);
   }
 }
 
@@ -309,10 +310,10 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  font-family: var(--orbit-mono);
+  font-family: var(--lg-font-mono);
   font-size: 11.5px;
   font-weight: 700;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .rankGold {
@@ -349,7 +350,7 @@
 .rankNameRow {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: nowrap;
   min-width: 0;
   overflow: hidden;
@@ -358,14 +359,14 @@
 .rankName {
   font-size: 13px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .rankTeamInline {
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -373,21 +374,21 @@
 .rankRight {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
 .rankDuration {
-  font-family: var(--orbit-mono);
+  font-family: var(--lg-font-mono);
   font-size: 12.5px;
   font-weight: 650;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   min-width: 58px;
   text-align: right;
 }
 
 .rowChevron {
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   opacity: 0.6;
   flex-shrink: 0;
 }
@@ -407,8 +408,8 @@
   border-radius: 50%;
   overflow: hidden;
   background: rgba(10, 132, 255, 0.14);
-  border: 1px solid var(--orbit-border);
-  color: var(--orbit-text);
+  border: 1px solid var(--lg-border);
+  color: var(--lg-fg);
   font-weight: 600;
   user-select: none;
 }
@@ -446,7 +447,7 @@
   height: 8px;
   border-radius: 50%;
   background: #22c55e;
-  border: 1.5px solid var(--orbit-surface-strong);
+  border: 1.5px solid var(--lg-surface-elevated);
 }
 
 .memberOnlineDot {
@@ -457,7 +458,7 @@
   height: 9px;
   border-radius: 50%;
   background: #22c55e;
-  border: 2px solid var(--orbit-surface-strong);
+  border: 2px solid var(--lg-surface-elevated);
 }
 
 /* ── 轻量胶囊 ── */
@@ -465,7 +466,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 7px;
+  padding: 4px 8px;
   border-radius: 999px;
   border: 1px solid transparent;
   font-size: 11px;
@@ -478,10 +479,10 @@
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  padding: 0 5px;
+  padding: 0 4px;
   border-radius: 999px;
   border: 1px solid transparent;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1.5;
   white-space: nowrap;
@@ -521,9 +522,9 @@
 }
 
 .pillNeutral {
-  background: var(--orbit-surface-strong);
-  border-color: var(--orbit-border);
-  color: var(--orbit-text-muted);
+  background: var(--lg-surface-elevated);
+  border-color: var(--lg-border);
+  color: var(--lg-fg-muted);
 }
 
 /* ── 成员名录紧凑网格 ── */
@@ -554,41 +555,41 @@
   }
 
   &:hover::-webkit-scrollbar-thumb {
-    background-color: var(--orbit-scrollbar-thumb);
+    background-color: var(--lg-border-strong);
   }
 
   &:hover::-webkit-scrollbar-thumb:hover {
-    background-color: var(--orbit-scrollbar-thumb-hover);
+    background-color: var(--lg-fg-muted);
   }
 }
 
 .gradeSection {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .gradeHeader {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 8px;
 }
 
 .gradeTitle {
   font-size: 12px;
   font-weight: 700;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .gradeCount {
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .memberGrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
-  gap: 7px;
+  gap: 8px;
 }
 
 .memberCard {
@@ -597,13 +598,13 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   box-sizing: border-box;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border-radius: 11px;
-  background: var(--orbit-surface-strong);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface-elevated);
+  border: 1px solid var(--lg-border);
   text-align: left;
   color: inherit;
   cursor: pointer;
@@ -611,7 +612,7 @@
 
   &:hover {
     border-color: rgba(10, 132, 255, 0.38);
-    background: var(--orbit-surface);
+    background: var(--lg-surface);
   }
 
   &:focus-visible {
@@ -630,7 +631,7 @@
 .memberCardMeta {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 4px;
   min-width: 0;
   flex: 1;
 }
@@ -638,23 +639,23 @@
 .memberCardNameRow {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
 }
 
 .memberCardName {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .memberCardHandle {
-  font-family: var(--orbit-mono);
-  font-size: 10.5px;
-  color: var(--orbit-text-muted);
+  font-family: var(--lg-font-mono);
+  font-size: 11px;
+  color: var(--lg-fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -664,10 +665,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
-  padding-top: 5px;
-  border-top: 1px solid var(--orbit-border);
+  padding-top: 4px;
+  border-top: 1px solid var(--lg-border);
 }
 
 .memberSocialPills {
@@ -683,7 +684,7 @@
   user-select: none;
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
-  padding-bottom: 2px;
+  padding-bottom: 4px;
   margin-bottom: -2px;
 
   &::-webkit-scrollbar {
@@ -698,14 +699,14 @@
 
 .memberCard:hover .memberSocialPills,
 .memberSocialPills:hover {
-  scrollbar-color: var(--orbit-scrollbar-thumb) transparent;
+  scrollbar-color: var(--lg-border-strong) transparent;
 
   &::-webkit-scrollbar-thumb {
-    background-color: var(--orbit-scrollbar-thumb);
+    background-color: var(--lg-border-strong);
   }
 
   &::-webkit-scrollbar-thumb:hover {
-    background-color: var(--orbit-scrollbar-thumb-hover);
+    background-color: var(--lg-fg-muted);
   }
 }
 
@@ -713,13 +714,13 @@
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  gap: 3px;
-  padding: 1px 5px;
+  gap: 4px;
+  padding: 4px 4px;
   border-radius: 999px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
-  font-size: 10.5px;
-  color: var(--orbit-text-muted);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
+  font-size: 11px;
+  color: var(--lg-fg-muted);
   white-space: nowrap;
 
   span {
@@ -729,7 +730,7 @@
 
 .memberBlogPill {
   cursor: pointer;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   border-color: rgba(10, 132, 255, 0.28);
   background: rgba(10, 132, 255, 0.08);
   transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
@@ -742,16 +743,16 @@
 }
 
 .memberNoSocial {
-  font-size: 10.5px;
-  color: var(--orbit-text-muted);
+  font-size: 11px;
+  color: var(--lg-fg-muted);
   opacity: 0.7;
 }
 
 .memberWeekHours {
-  font-family: var(--orbit-mono);
+  font-family: var(--lg-font-mono);
   font-size: 11px;
   font-weight: 600;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   flex-shrink: 0;
 }
 
@@ -767,11 +768,11 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 12px;
+  padding: 8px 12px;
   border-radius: 10px;
-  background: var(--orbit-surface-strong);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface-elevated);
+  border: 1px solid var(--lg-border);
 }
 
 .eventMain {
@@ -782,19 +783,19 @@
 .eventTitle {
   font-size: 13px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .eventDesc {
   margin: 2px 0 0;
   font-size: 11.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .eventMeta {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
@@ -819,4 +820,10 @@
     margin-right: 0;
     padding-right: 0;
   }
+}
+
+.page { font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.page) * { animation-duration: 0.01ms; animation-iteration-count: 1; transition-duration: 0.01ms; }
 }

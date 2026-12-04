@@ -1,3 +1,11 @@
+import { Select } from '@lec-space/ui/plain-select';
+import { Table } from '@lec-space/ui/table';
+import { Tag } from '@lec-space/ui/tag';
+import { Switch } from '@lec-space/ui/plain-switch';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Input, Textarea } from '@lec-space/ui/input';
+import { Card } from '@lec-space/ui/plain-card';
+import { Button } from '@lec-space/ui/plain-button';
 /**
  * 独立视图 1：发信工作台（只做发信，不掺杂模板维护逻辑）。
  * 设计原则：
@@ -5,18 +13,9 @@
  * - 左侧仅保留「收件人（单人 / 批量一体）」与「当前模板关键信息（动态按模板变量声明渲染）」；
  * - 右侧常驻零延迟实时预览，未填字段自动以模板示例值展示，批量名单点选任意行即时切换右侧成稿。
  */
-import { OrbitDialog } from '@/components/OrbitDialog';
+import { OrbitAlertDialog } from '@/components/ui';
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import {
-  Button,
-  Card,
-  Input,
-  Message,
-  SegmentedControl,
-  Switch,
-  Tag,
-  TextArea,
-} from '@lec-space/liquidglass';
+
 import {
   ArrowUpRight,
   ChevronDown,
@@ -137,8 +136,7 @@ export function MailComposeView({
     };
   }, []);
 
-
-  const currentValues = valuesByTemplate[activeTemplate.code] ?? {};
+const currentValues = valuesByTemplate[activeTemplate.code] ?? {};
 
   const updateVarValue = (key: string, value: string | boolean) => {
     setValuesByTemplate((prev) => ({
@@ -390,7 +388,7 @@ export function MailComposeView({
             <div className={styles.fieldLabel}>{def.label}</div>
             {def.placeholder && <span className={styles.fieldHint}>{def.placeholder}</span>}
           </div>
-          <Switch checked={checked} onCheckedChange={(v) => updateVarValue(def.key, v)} />
+          <Switch aria-label={def.label} checked={checked} onCheckedChange={(v) => updateVarValue(def.key, v)} />
         </div>
       );
     }
@@ -412,19 +410,13 @@ export function MailComposeView({
             {batchHint}
             {def.required && <span className={styles.requiredMark}>*</span>}
           </span>
-          <select
-            className={styles.formSelect}
-            value={val}
-            onChange={(e) => updateVarValue(def.key, e.target.value)}
-          >
-            <option value="">{def.placeholder || `请选择${def.label}`}</option>
-            {options.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
-              </option>
-            ))}
-            {val && !options.includes(val) && <option value={val}>{val}</option>}
-          </select>
+          <Select fullWidth aria-label={def.label} value={val}
+            onValueChange={value => updateVarValue(def.key, value ?? '')}
+            options={[
+              { value: '', label: def.placeholder || '请选择' + def.label },
+              ...options.map(option => ({ value: option, label: option })),
+              ...(val && !options.includes(val) ? [{ value: val, label: val }] : []),
+            ]} />
         </label>
       );
     }
@@ -437,7 +429,7 @@ export function MailComposeView({
             {batchHint}
             {def.required && <span className={styles.requiredMark}>*</span>}
           </span>
-          <TextArea
+          <Textarea
             rows={3}
             placeholder={def.placeholder || def.sample || `填写${def.label}`}
             value={val}
@@ -455,7 +447,6 @@ export function MailComposeView({
           {def.required && <span className={styles.requiredMark}>*</span>}
         </span>
         <Input
-          variant="fill"
           placeholder={def.placeholder || def.sample || `填写${def.label}`}
           value={val}
           onValueChange={(v) => updateVarValue(def.key, v)}
@@ -491,16 +482,16 @@ export function MailComposeView({
       <div className={styles.composeTemplateBar}>
         <div className={styles.composeTemplateLeft}>
           <span className={styles.templateSelectLabel}>当前模板</span>
-          <button
+          <Button
             type="button"
             className={styles.templateHighlightBadge}
             onClick={() => onEditTemplate(activeTemplate.code)}
-            title="点击前往编辑该模板"
+            title="点击前往编辑该模板" aria-label="点击前往编辑该模板"
           >
             <span className={styles.templateSwatchDot} style={{ background: swatchCss }} />
             <span>{activeTemplate.name}</span>
             <ArrowUpRight size={13} className={styles.templateHighlightArrow} />
-          </button>
+          </Button>
           {activeTemplate.description && (
             <span className={styles.composeTemplateDesc}>{activeTemplate.description}</span>
           )}
@@ -508,16 +499,16 @@ export function MailComposeView({
 
         <div className={styles.actionRow}>
           <Button
-            variant="glass"
-            size="small"
+            variant="default"
+            size="sm"
             icon={<Sparkles size={13} />}
             onClick={handleFillSample}
           >
             填入示例
           </Button>
           <Button
-            variant="glass"
-            size="small"
+            variant="default"
+            size="sm"
             icon={<FileCode2 size={13} />}
             onClick={onManageTemplates}
           >
@@ -531,11 +522,11 @@ export function MailComposeView({
         <div className={styles.formStack}>
           <Card
             title="收件人"
-            extra={
-              <SegmentedControl
+            action={
+              <SegmentedControl aria-label="收件人录入方式"
                 value={recipientMode}
                 onValueChange={(v) => setRecipientMode(v as RecipientInputMode)}
-                items={[
+                options={[
                   { value: 'single', label: '单个收件人' },
                   { value: 'batch', label: '批量粘贴名单' },
                 ]}
@@ -551,7 +542,6 @@ export function MailComposeView({
                       {nameVarDef?.required && <span className={styles.requiredMark}>*</span>}
                     </span>
                     <Input
-                      variant="fill"
                       placeholder={nameVarDef?.placeholder || '陈同学'}
                       value={singleName}
                       onValueChange={setSingleName}
@@ -562,7 +552,6 @@ export function MailComposeView({
                       收件人邮箱 <span className={styles.requiredMark}>*</span>
                     </span>
                     <Input
-                      variant="fill"
                       placeholder="student@qq.com"
                       value={singleEmail}
                       onValueChange={setSingleEmail}
@@ -577,15 +566,15 @@ export function MailComposeView({
                         批量粘贴名单（首行写表头即可按中文名或变量键自动匹配任意多列）
                       </span>
                       <Button
-                        variant="glass"
-                        size="small"
+                        variant="default"
+                        size="sm"
                         icon={<Copy size={12} />}
                         onClick={() => void handleCopyCsvHeader()}
                       >
                         复制表头模板
                       </Button>
                     </div>
-                    <TextArea
+                    <Textarea
                       rows={5}
                       placeholder={`邮箱,姓名,${primaryVars.slice(0, 3).map((v) => v.label).join(',') || '备注'}\nstudent1@qq.com,陈同学,${primaryVars.slice(0, 3).map((v) => v.sample || '').join(',')}`}
                       value={batchRawText}
@@ -603,7 +592,7 @@ export function MailComposeView({
                           有效 {parsedBatch.validRows.length} 人
                         </Tag>
                         {parsedBatch.matchedColumns.length > 0 && (
-                          <Tag tone="info">
+                          <Tag tone="brand">
                             表头匹配 {parsedBatch.matchedColumns.length} 列：
                             {parsedBatch.matchedColumns.map((c) => c.varLabel).join(' / ')}
                           </Tag>
@@ -623,7 +612,7 @@ export function MailComposeView({
                       </div>
 
                       <div className={styles.tableScroll}>
-                        <table className={styles.dataTable}>
+                        <Table className={styles.dataTable}>
                           <thead>
                             <tr>
                               <th>行</th>
@@ -676,7 +665,7 @@ export function MailComposeView({
                                     : extra1Var && <td>{row.extra1 || '沿用默认'}</td>}
                                   <td>
                                     {isValid ? (
-                                      <Tag tone={selected ? 'info' : 'success'}>
+                                      <Tag tone={selected ? 'brand' : 'success'}>
                                         {selected ? '预览中' : '就绪'}
                                       </Tag>
                                     ) : row.isDuplicate ? (
@@ -689,7 +678,7 @@ export function MailComposeView({
                               );
                             })}
                           </tbody>
-                        </table>
+                        </Table>
                       </div>
                     </>
                   )}
@@ -722,7 +711,7 @@ export function MailComposeView({
               )}
 
               {/* 低频选填项与幂等配置统一折叠 */}
-              <button
+              <Button
                 type="button"
                 className={styles.collapseToggle}
                 onClick={() => setShowAdvanced((v) => !v)}
@@ -732,7 +721,7 @@ export function MailComposeView({
                   {showAdvanced ? '收起' : '展开'}更多选填与发送配置
                   {advancedVars.length > 0 ? `（含 ${advancedVars.length} 项模板选填变量）` : ''}
                 </span>
-              </button>
+              </Button>
 
               {showAdvanced && (
                 <div className={styles.advancedBox}>
@@ -742,7 +731,6 @@ export function MailComposeView({
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>自定义邮件标题（留空按模板生成）</span>
                       <Input
-                        variant="fill"
                         placeholder={livePreview.subject}
                         value={subjectOverride}
                         onValueChange={setSubjectOverride}
@@ -752,7 +740,6 @@ export function MailComposeView({
                       <label className={styles.field}>
                         <span className={styles.fieldLabel}>防重发幂等键（选填）</span>
                         <Input
-                          variant="fill"
                           placeholder={defaultIdempotencyKey(activeTemplate.code, singleEmail)}
                           value={idempotencyKey}
                           onValueChange={setIdempotencyKey}
@@ -762,7 +749,6 @@ export function MailComposeView({
                       <label className={styles.field}>
                         <span className={styles.fieldLabel}>批次幂等前缀（防重发）</span>
                         <Input
-                          variant="fill"
                           placeholder="recruit-2026-fall-offer"
                           value={batchKey}
                           onValueChange={setCustomBatchKey}
@@ -775,7 +761,7 @@ export function MailComposeView({
 
               <div className={styles.actionRow}>
                 <Button
-                  variant="filled"
+                  variant="primary"
                   icon={<Send size={14} />}
                   disabled={!canSubmitSend}
                   onClick={() => setConfirmOpen(true)}
@@ -796,17 +782,17 @@ export function MailComposeView({
           {activeBatchId && activeBatchCounts && (
             <Card
               title={`最近批次投递进度 · ${activeBatchId.slice(0, 8)}`}
-              extra={
+              action={
                 <div className={styles.actionRow}>
                   <Button
-                    variant="glass"
-                    size="small"
+                    variant="default"
+                    size="sm"
                     onClick={() => void refreshActiveBatch(activeBatchId)}
                   >
                     刷新进度
                   </Button>
                   {activeBatchCounts.failed + activeBatchCounts.dead > 0 && (
-                    <Button variant="filled" size="small" onClick={() => void handleRetryBatch()}>
+                    <Button variant="primary" size="sm" onClick={() => void handleRetryBatch()}>
                       重试失败项
                     </Button>
                   )}
@@ -815,7 +801,7 @@ export function MailComposeView({
             >
               <div className={styles.parseSummaryRow}>
                 <Tag tone="neutral">总计 {activeBatchCounts.total}</Tag>
-                <Tag tone="info">
+                <Tag tone="brand">
                   排队/发送中 {activeBatchCounts.pending + activeBatchCounts.sending}
                 </Tag>
                 <Tag tone="success">已发送 {activeBatchCounts.sent}</Tag>
@@ -840,42 +826,22 @@ export function MailComposeView({
       </div>
 
       {/* 发前二次确认弹窗 */}
-      <OrbitDialog
-        open={confirmOpen}
-        onOpenChange={(open) => {
-          if (!sending) setConfirmOpen(open);
-        }}
+      <OrbitAlertDialog open={confirmOpen} busy={sending}
+        onOpenChange={open => { if (!sending) setConfirmOpen(open); }}
         title={recipientMode === 'single' ? '确认发送官方邮件' : '确认批量入队发送'}
-      >
-        <div className={styles.dialogBody}>
-          {recipientMode === 'single' ? (
-            <Message tone="info">
+        description={recipientMode === 'single' ? (
+            <>
               即将使用「{activeTemplate.name}」模板向{' '}
               <strong>{singleName.trim() ? `${singleName.trim()} (${singleEmail.trim()})` : singleEmail.trim()}</strong>{' '}
               投递邮件，邮件标题为「{livePreview.subject}」。
-            </Message>
+            </>
           ) : (
-            <Message tone="info">
+            <>
               即将使用「{activeTemplate.name}」模板向 <strong>{parsedBatch.validRows.length} 位同学</strong>{' '}
               批量入队投递（批次前缀：{batchKey.trim()}）。后台将按每分钟限速匀速发出，重复邮箱与同批次幂等键会自动防重发。
-            </Message>
+            </>
           )}
-          <div className={styles.dialogFooter}>
-            <Button variant="glass" onClick={() => setConfirmOpen(false)} disabled={sending}>
-              取消
-            </Button>
-            <Button
-              variant="filled"
-              icon={<Send size={14} />}
-              loading={sending}
-              disabled={sending}
-              onClick={() => void handleConfirmSend()}
-            >
-              确认入队发送
-            </Button>
-          </div>
-        </div>
-      </OrbitDialog>
+        confirmLabel="确认入队发送" confirmVariant="primary" onConfirm={handleConfirmSend} />
     </>
   );
 }

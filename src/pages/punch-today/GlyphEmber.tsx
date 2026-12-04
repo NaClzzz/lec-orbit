@@ -1134,7 +1134,9 @@ const GlyphEmber = memo(forwardRef<GlyphEmberHandle, GlyphEmberProps>(function G
   useEffect(() => {
     settingsRef.current = {
       colors: [colorPrimary, colorSecondary],
-      backgroundColor,
+      // 主题切换时解析一次 CSS 变量，不在逐帧渲染路径读取 DOM 样式。
+      backgroundColor: backgroundColor.startsWith("var(") && rootRef.current
+        ? getComputedStyle(rootRef.current).backgroundColor : backgroundColor,
       mode,
       charset,
       fontFamily,

@@ -1,9 +1,16 @@
-import { OrbitDialog } from '@/components/OrbitDialog';
+import { Statistic } from '@lec-space/ui/statistic';
+import { Progress, ProgressTrack, ProgressIndicator } from '@lec-space/ui/progress';
+import { Tag } from '@lec-space/ui/tag';
+import { Table, TableHeader, TableBody, TableRow, TableCell, TableHead } from '@lec-space/ui/table';
+import { Select } from '@lec-space/ui/plain-select';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Pagination } from '@lec-space/ui/pagination';
+import { Callout } from '@lec-space/ui/callout';
+import { Input, Textarea } from '@lec-space/ui/input';
+import { Button } from '@lec-space/ui/plain-button';
+import { OrbitModalDialog } from '@/components/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Button, Flex, Input, Message, Pagination, SegmentedControl, Select, Table, Tag, TextArea,
-  type TableColumn,
-} from '@lec-space/liquidglass';
+
 import {
   buildAdminWeeklyDurationsCsv, enrichAttendanceExportCsv, formatAdminTimeRange, formatMemberDisplayName,
   formatReadableDuration, getCurrentPunchIsoWeek, needsAttendanceCsvMemberEnrichment,
@@ -114,8 +121,8 @@ export function AttendanceAdminPanel() {
   return (
     <div className={surfaceStyles.adminStack}>
       <div className={surfaceStyles.adminToolbar}>
-        <SegmentedControl value={section} onValueChange={setSection} items={sections} />
-        <Button size="small" onClick={() => setExportOpen(true)}>导出打卡记录 CSV</Button>
+        <SegmentedControl aria-label="考勤管理区" value={section} onValueChange={setSection} options={sections} />
+        <Button size="sm" onClick={() => setExportOpen(true)}>导出打卡记录 CSV</Button>
       </div>
       <WeeklyDurations active={section === 'durations'} onAdjust={(userId) => {
         setAdjustmentMemberId(userId);
@@ -138,23 +145,23 @@ export function AttendanceAdminPanel() {
         recordMember.memberKey ? (
           <MemberRecords key={recordMember.id} member={recordMember} />
         ) : (
-          <Message tone="info">当前服务端尚未同步升级成员核查接口（缺少 memberKey），请先更新 Orbit 服务端后再核查成员打卡记录。</Message>
+          <Callout tone="info">当前服务端尚未同步升级成员核查接口（缺少 memberKey），请先更新 Orbit 服务端后再核查成员打卡记录。</Callout>
         )
       ) : !members.loading && !members.error ? <AdminEmpty title="请选择要核查的成员" /> : null)}
-      <OrbitDialog open={exportOpen} title="导出打卡记录" dismissible={!exporting.busy}
+      <OrbitModalDialog open={exportOpen} title="导出打卡记录" dismissible={!exporting.busy}
         onOpenChange={setExportOpen}
         footer={<>
           <Button disabled={exporting.busy} onClick={() => setExportOpen(false)}>取消</Button>
-          <Button variant="filled" loading={exporting.busy} onClick={() => void downloadCsv()}>下载 CSV</Button>
+          <Button variant="primary" aria-busy={exporting.busy} disabled={exporting.busy} onClick={() => void downloadCsv()}>下载 CSV</Button>
         </>}
       >
         <div className={surfaceStyles.adminStack}>
-          <SegmentedControl value={exportAll ? 'all' : 'week'} onValueChange={(value) => setExportAll(value === 'all')}
-            items={[{ value: 'week', label: '指定周次' }, { value: 'all', label: '不限周次' }]} />
+          <SegmentedControl aria-label="导出时间范围" value={exportAll ? 'all' : 'week'} onValueChange={(value) => setExportAll(value === 'all')}
+            options={[{ value: 'week', label: '指定周次' }, { value: 'all', label: '不限周次' }]} />
           {!exportAll && <AdminWeekPicker week={exportWeek} onChange={setExportWeek} />}
-          <Message tone="info">每次最多导出最近 2,000 条符合条件的记录。</Message>
+          <Callout tone="info">每次最多导出最近 2,000 条符合条件的记录。</Callout>
         </div>
-      </OrbitDialog>
+      </OrbitModalDialog>
     </div>
   );
 }
@@ -189,28 +196,32 @@ function WeeklyDurations({ active, onAdjust, onReview }: {
     <div className={surfaceStyles.adminStack}>
       <AdminWeekPicker week={week} onChange={(value) => { setWeek(value); setGrade('all'); }} label="时长统计周次" />
       {!isCurrentWeek && (
-        <Message tone="info">
+        <Callout tone="info">
           当前查看的是历史周（{week}），手动调时仅支持本周，历史周行内「调时」入口已禁用。
-        </Message>
+        </Callout>
       )}
       <div className={surfaceStyles.adminToolbar}>
         <Input type="search" aria-label="搜索时长统计成员" placeholder="姓名、用户名或学号" value={search} onValueChange={setSearch} />
-        <Select aria-label="按年级筛选时长" value={grade} onValueChange={setGrade}
+        <Select aria-label="按年级筛选时长" value={grade} onValueChange={(value) => { if (value !== null) setGrade(value); }}
           options={[{ value: 'all', label: '全部年级' }, ...grades.map((year) => ({ value: String(year), label: year ? `${year} 级` : '未填写' }))]} />
-        <Select aria-label="时长排序" value={sort} onValueChange={setSort} options={durationSortOptions} />
-        <Button size="small" disabled={!visible.length} onClick={() => {
+        <Select aria-label="时长排序" value={sort} onValueChange={(value) => { if (value !== null) setSort(value); }} options={durationSortOptions} />
+        <Button size="sm" disabled={!visible.length} onClick={() => {
           if (data) downloadAttendanceCsv(buildAdminWeeklyDurationsCsv({ ...data, items: visible }), `attendance-durations-${data.week}.csv`);
         }}>导出时长汇总 CSV</Button>
       </div>
       <AdminQueryState {...durations}>
-        {summary && <dl className={surfaceStyles.phase2Metrics}>
-          <div><dt>全队实际总时长</dt><dd>{formatReadableDuration(summary.recordedDurationSeconds)}</dd></div>
-          <div><dt>全队娱乐净时长</dt><dd className={entertainmentClass(summary.entertainmentSeconds)}>{formatAdminAdjustment(summary.entertainmentSeconds)}</dd></div>
-          <div><dt>全队手动调时</dt><dd>{formatAdminAdjustment(summary.manualAdjustmentSeconds)}</dd></div>
-          <div><dt>考核达标</dt><dd>{summary.qualifiedCount} / {summary.requiredCount}</dd></div>
-        </dl>}
+        {summary && <div className={surfaceStyles.phase2Metrics}>
+          <Statistic label="全队实际总时长" value={formatReadableDuration(summary.recordedDurationSeconds)} />
+          <Statistic label="全队娱乐净时长" value={formatAdminAdjustment(summary.entertainmentSeconds)} className={entertainmentClass(summary.entertainmentSeconds)} />
+          <Statistic label="全队手动调时" value={formatAdminAdjustment(summary.manualAdjustmentSeconds)} />
+          <Statistic label="考核达标" value={summary.qualifiedCount + ' / ' + summary.requiredCount}>
+            {summary.requiredCount > 0 && <Progress value={summary.qualifiedCount} max={summary.requiredCount} aria-label="考核达标人数">
+              <ProgressTrack><ProgressIndicator /></ProgressTrack>
+            </Progress>}
+          </Statistic>
+        </div>}
         {visible.length ? (
-          <table className={styles.adminTable} aria-label="成员时长明细">
+          <Table className={styles.adminTable} aria-label="成员时长明细">
             <thead><tr>
               <th>成员</th><th>实际时长</th><th>娱乐时长</th><th>手动调时</th><th>综合时长</th><th>考核状态</th>
               <th className={styles.adminActionsCol}>操作</th>
@@ -240,7 +251,7 @@ function WeeklyDurations({ active, onAdjust, onReview }: {
                 </td>
                 <td data-label="操作"><div className={surfaceStyles.adminToolbar}>
                   <Button
-                    size="small"
+                    size="sm"
                     disabled={!isCurrentWeek}
                     title={!isCurrentWeek ? '调时仅支持本周，历史周不可调时' : undefined}
                     onClick={() => {
@@ -254,11 +265,11 @@ function WeeklyDurations({ active, onAdjust, onReview }: {
                   >
                     调时
                   </Button>
-                  <Button size="small" onClick={() => onReview(row.userId)}>核查</Button>
+                  <Button size="sm" onClick={() => onReview(row.userId)}>核查</Button>
                 </div></td>
               </tr>
             ))}</tbody>
-          </table>
+          </Table>
         ) : <AdminEmpty title={rows.length ? '没有符合条件的成员' : '暂无成员时长统计'} />}
       </AdminQueryState>
     </div>
@@ -319,8 +330,8 @@ function Adjustments({ userId, members, onBusyChange }: { userId: string; member
                 娱乐 {formatAdminAdjustment(current.entertainmentSeconds)}
               </Tag>}
               {current.comprehensiveDurationSeconds !== undefined
-                ? <Tag tone="info">综合 {formatTotalDuration(current.comprehensiveDurationSeconds)}</Tag>
-                : <Tag tone="info">合计 {formatReadableDuration(current.totalDurationSeconds)}</Tag>}
+                ? <Tag tone="brand">综合 {formatTotalDuration(current.comprehensiveDurationSeconds)}</Tag>
+                : <Tag tone="brand">合计 {formatReadableDuration(current.totalDurationSeconds)}</Tag>}
             </div>
             <div className={surfaceStyles.adminFields}>
               <label>操作<Select options={operations} value={operation} disabled={action.busy}
@@ -328,8 +339,8 @@ function Adjustments({ userId, members, onBusyChange }: { userId: string; member
               <label>分钟数<Input type="number" min={1} max={600} step={1} required value={minutes}
                 disabled={action.busy} onValueChange={setMinutes} /></label>
             </div>
-            <label>原因<TextArea rows={2} maxLength={200} value={reason} disabled={action.busy} onValueChange={setReason} /></label>
-            <div><Button type="submit" variant="filled" disabled={!validMinutes} loading={action.busy}>提交调时</Button></div>
+            <label>原因<Textarea rows={2} maxLength={200} value={reason} disabled={action.busy} onValueChange={setReason} /></label>
+            <div><Button type="submit" variant="primary" disabled={!validMinutes || action.busy} aria-busy={action.busy}>提交调时</Button></div>
           </form>
         )}
       </AdminQueryState>}
@@ -339,7 +350,7 @@ function Adjustments({ userId, members, onBusyChange }: { userId: string; member
       </div>
       <AdminQueryState {...adjustments}>
         {adjustments.data?.items.length ? (
-          <table className={styles.adminTable} aria-label="全员调时流水">
+          <Table className={styles.adminTable} aria-label="全员调时流水">
             <thead><tr><th>成员</th><th>调时</th><th>调整后</th><th>原因</th><th>时间</th></tr></thead>
             <tbody>{adjustments.data.items.map((item) => {
               const member = members.find((entry) => entry.id === item.userId);
@@ -353,7 +364,7 @@ function Adjustments({ userId, members, onBusyChange }: { userId: string; member
                 </tr>
               );
             })}</tbody>
-          </table>
+          </Table>
         ) : <AdminEmpty title="该周暂无调时记录" />}
       </AdminQueryState>
     </div>
@@ -387,56 +398,55 @@ function MemberRecords({ member }: { member: AdminMemberItem }) {
       setPage(pages);
     }
   }, [data, page, pages]);
-  const columns: TableColumn<AdminAttendanceRecord>[] = [
+  const columns = [
     {
       key: 'time',
       title: '签到至签退',
-      render: (record) => (
+      render: (record: AdminAttendanceRecord) => (
         <span className={styles.recordTimeRange}>{formatAdminTimeRange(record.checkInAt, record.checkOutAt)}</span>
       ),
     },
     {
       key: 'duration',
       title: '时长',
-      render: (record) => record.durationSeconds == null ? '—' : formatReadableDuration(record.durationSeconds),
+      render: (record: AdminAttendanceRecord) => record.durationSeconds == null ? '—' : formatReadableDuration(record.durationSeconds),
     },
     {
       key: 'status',
       title: '状态',
-      render: (record) => (
-        <Flex inline align="center" gap="1" wrap="nowrap" className={styles.recordStatusGroup}>
-          <Tag tone={record.status === 'active' ? 'info' : 'neutral'}>{recordStatuses[record.status]}</Tag>
+      render: (record: AdminAttendanceRecord) => (
+        <span className={styles.recordStatusGroup}>
+          <Tag tone={record.status === 'active' ? 'brand' : 'neutral'}>{recordStatuses[record.status]}</Tag>
           {record.isMarked && <Tag tone="warning">异常</Tag>}
-        </Flex>
+        </span>
       ),
     },
     {
       key: 'actions',
       title: '操作',
-      render: (record) => (
-        <Flex inline align="center" gap="2" wrap="nowrap" className={styles.recordActions}>
-          <Button size="small" disabled={action.busy} onClick={() => {
+      render: (record: AdminAttendanceRecord) => (
+        <span className={styles.recordActions}>
+          <Button size="sm" disabled={action.busy} onClick={() => {
             if (record.isMarked) void mark(record, false);
             else setConfirm({ kind: 'mark', record });
           }}>{record.isMarked ? '取消标记' : '标记异常'}</Button>
-          <Button size="small" destructive disabled={record.status === 'active' || action.busy}
+          <Button size="sm" variant="destructive" disabled={record.status === 'active' || action.busy}
             onClick={() => setConfirm({ kind: 'delete', record })}>删除</Button>
-        </Flex>
+        </span>
       ),
     },
   ];
 
   return (
     <AdminQueryState {...records}>
-      <div data-lg-density="compact" className={styles.compactRecordsWrap}>
+      <div className={styles.compactRecordsWrap}>
         {data?.items.length ? (
-          <Table<AdminAttendanceRecord>
-            caption="成员打卡记录"
-            columns={columns}
-            data={data.items}
-            rowKey={(record) => record.id}
-            className={styles.compactRecordsTable}
-          />
+          <Table compact aria-label="成员打卡记录" className={styles.compactRecordsTable}>
+            <TableHeader><TableRow>{columns.map(column => <TableHead key={column.key}>{column.title}</TableHead>)}</TableRow></TableHeader>
+            <TableBody>{data.items.map(record => <TableRow key={record.id}>
+              {columns.map(column => <TableCell key={column.key}>{column.render(record)}</TableCell>)}
+            </TableRow>)}</TableBody>
+          </Table>
         ) : <AdminEmpty title="暂无打卡记录" />}
         {data && (pages > 1 || page > 1) && (
           <Pagination
@@ -450,11 +460,11 @@ function MemberRecords({ member }: { member: AdminMemberItem }) {
         )}
       </div>
       {confirm?.kind === 'mark' && (
-        <OrbitDialog open title="标记异常打卡" description="首次标记会向该成员发送站内通知。" dismissible={!action.busy}
+        <OrbitModalDialog open title="标记异常打卡" description="首次标记会向该成员发送站内通知。" dismissible={!action.busy}
           onOpenChange={(open) => { if (!open) setConfirm(null); }}
           footer={<>
             <Button disabled={action.busy} onClick={() => setConfirm(null)}>取消</Button>
-            <Button variant="filled" loading={action.busy} onClick={() => void mark(confirm.record, true)}>确认标记</Button>
+            <Button variant="primary" aria-busy={action.busy} disabled={action.busy} onClick={() => void mark(confirm.record, true)}>确认标记</Button>
           </>}
         />
       )}

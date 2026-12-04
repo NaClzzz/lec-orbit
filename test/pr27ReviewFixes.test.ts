@@ -93,9 +93,21 @@ describe('PR #27 评审修复回归测试', () => {
   });
 
   it('钱包弹窗、反馈弹窗与队长管理中心新增弹窗均接入伴随栏覆盖层避让', () => {
+    // 新模态框通过 UIProvider 登记，重复调用旧 hook 会留下两份遮挡计数。
+    for (const name of ['EconomyWalletDialog', 'SubmitReportDialog']) {
+      const source = readFileSync(resolve(rootDir, `src/components/${name}.tsx`), 'utf8');
+      expect(source).toContain('<OrbitModalDialog');
+      expect(source).not.toContain('useOrbitOverlay');
+    }
     const dialogFiles = [
-      'src/components/EconomyWalletDialog.tsx',
-      'src/components/SubmitReportDialog.tsx',
+      'src/pages/captain-admin/AttendanceAdminPanel.tsx',
+      'src/pages/captain-admin/MembersAdminPanel.tsx',
+      'src/pages/captain-admin/ReportsAdminPanel.tsx',
+      'src/pages/captain-admin/MailAdminPanel.tsx',
+      'src/pages/captain-admin/MailTemplatesView.tsx',
+      'src/pages/captain-admin/MailOutboxView.tsx',
+      'src/pages/captain-admin/MailComposeView.tsx',
+      'src/pages/captain-admin/MailVariableDialog.tsx',
       'src/pages/captain-admin/adminPanelShared.tsx',
       'src/pages/captain-admin/TeamEventsAdminPanel.tsx',
       'src/pages/captain-admin/WeeklyReportsAdminPanel.tsx',
@@ -104,14 +116,14 @@ describe('PR #27 评审修复回归测试', () => {
     ];
     for (const rel of dialogFiles) {
       const source = readFileSync(resolve(rootDir, rel), 'utf8');
-      expect(source).toContain('useOrbitOverlay');
+      expect(source).toMatch(/<Orbit(?:Modal|Alert)Dialog/);
+      expect(source).not.toContain('useOrbitOverlay');
     }
   });
 
   it('首页自由看板拖拽配对伴随栏避让、闭包释放指针捕获且在岗浮层滚动自动关闭', () => {
     const punchToday = readFileSync(resolve(rootDir, 'src/pages/punch-today/index.tsx'), 'utf8');
-    expect(punchToday).toContain('pushOverlay()');
-    expect(punchToday).toContain('return () => popOverlay()');
+    expect(punchToday).toContain('useOrbitOverlay(isDragging)');
     expect(punchToday).toContain('const capturedPointerId = dragStateRef.current?.pointerId ?? null;');
     expect(punchToday).toContain('captureEl.releasePointerCapture(capturedPointerId)');
     expect(punchToday).toContain("window.addEventListener('scroll', onDismiss, true)");

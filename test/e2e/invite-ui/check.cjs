@@ -21,7 +21,7 @@ app.whenReady().then(async () => {
     win.setContentSize(width, 900);
     await wait(`window.innerWidth === ${width}`);
     await js(`fixture.theme('${width === 800 ? 'light' : 'dark'}'); new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))`);
-    await wait(`getComputedStyle(btn('刷新列表')).color === '${width === 800 ? 'rgb(15, 23, 42)' : 'rgb(241, 245, 249)'}'`);
+    await wait(`(() => { const p=document.body.appendChild(document.createElement('span')); p.style.color='var(--lg-fg)'; const expected=getComputedStyle(p).color; p.remove(); return getComputedStyle(btn('刷新列表')).color === expected; })()`);
     await new Promise(r => setTimeout(r, 300)); // allow the compositor to finish the theme transition before capture
     assert.equal(await js(`[...document.querySelectorAll('button,input,textarea,strong')].every(el=>el.getBoundingClientRect().right<=innerWidth+1)`), true, `overflow at ${width}px`);
     if (process.env.ORBIT_UI_CAPTURE_DIR) {
@@ -43,7 +43,7 @@ app.whenReady().then(async () => {
   await js(`fixture.failCopy=true; btn('复制注册链接').click()`);
   await wait(`document.body.innerText.includes('请手动复制注册链接')`);
   await js(`btn('作废').click()`);
-  await wait(`document.body.innerText.includes('已作废') && document.querySelectorAll('button[data-destructive]').length === 1`);
+  await wait(`document.body.innerText.includes('已作废') && [...document.querySelectorAll('button')].filter(b => b.textContent === '作废').length === 1`);
   await js(`fixture.failRevoke=true; btn('作废').click()`);
   await wait(`document.body.innerText.includes('仅工作室队长可管理邀请码') && btn('复制注册链接') && !btn('生成邀请码并复制注册链接').disabled`);
   await js(`fixture.empty=true; btn('刷新列表').click()`);

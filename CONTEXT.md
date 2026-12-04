@@ -14,7 +14,7 @@ Orbit 是 LEC（乐程）软件工作室的统一桌面工作台与 LecSSO 原�
 
 ## 架构约定
 
-- **交互体系**：以 Apple HIG + `@lec-space/liquidglass` 为主轴，表单状态清晰显式；macOS 使用原生 `hiddenInset` 左侧红绿灯，Windows 使用原生 `titleBarOverlay` 右侧窗口按钮。
+- **交互体系**：以 Apple HIG + `@lec-space/ui` 为主轴，表单状态清晰显式；macOS 使用原生 `hiddenInset` 左侧红绿灯，Windows 使用原生 `titleBarOverlay` 右侧窗口按钮。
 - **三层存储**：
   1. `SecretStore`：Electron `safeStorage`（Keychain / DPAPI）加密保存 Refresh Token；
   2. `ConfigStore`：原子写入 JSON + Zod 校验（窗口位置、主题、提醒、环境）；

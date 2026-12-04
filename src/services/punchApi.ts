@@ -838,9 +838,10 @@ export const punchApi = {
     });
   },
 
-  async fetchMyRecords(pageSize = 50): Promise<AttendanceRecordItem[]> {
+  /** 旧调用默认取第一页；成长日历与历史考核下钻按需继续翻页。 */
+  async fetchMyRecords(pageSize = 50, page = 1): Promise<AttendanceRecordItem[]> {
     const { data } = await client.get<unknown>(PUNCH_ENDPOINTS.myRecords, {
-      params: { page: 1, pageSize },
+      params: { page, pageSize },
     });
     const raw = unwrapArray<Record<string, unknown>>(data, 'items');
     return raw.map((item) => {

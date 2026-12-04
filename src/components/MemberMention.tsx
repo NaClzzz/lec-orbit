@@ -1,6 +1,7 @@
-/** 基于 Liquid Glass `<Mention />` 的业务封装：支持通过 GitHub 用户名 / LecSSO Handle / 姓名自动反查已绑定的工作室成员，点击直接打开成员名片。 */
+/** 基于工作台组件库 `<Mention />` 的业务封装：支持通过 GitHub 用户名 / LecSSO Handle / 姓名自动反查已绑定的工作室成员，点击直接打开成员名片。 */
+import { Tag, TagGroup } from '@lec-space/ui/tag';
 import { useMemo, type JSX } from 'react';
-import { Mention, type MentionSize, type MentionTone } from '@lec-space/liquidglass';
+import { Mention, type MentionSize, type MentionTone } from '@lec-space/ui/mention';
 import { resolveStudioMemberByHint, type MemberMentionHint } from '@shared/memberMatch';
 import type { MemberProfileSeed } from '@/components/MemberProfileDialog';
 import { SocialBrandGlyph } from '@/components/SocialBrandGlyph';
@@ -128,7 +129,7 @@ export function MemberMentionList({
   const hiddenCount = Math.max(0, deduped.length - visible.length);
 
   return (
-    <div className={`lg-mention-group ${className ?? ''}`.trim()}>
+    <TagGroup className={className}>
       {visible.map(({ key, hint }) => (
         <MemberMention
           key={key}
@@ -142,14 +143,10 @@ export function MemberMentionList({
         />
       ))}
       {hiddenCount > 0 && (
-        <span
-          className="lg-glass lg-mention-overflow"
-          data-size={size}
-          title={`还有 ${hiddenCount} 位贡献者`}
-        >
+        <Tag title={`还有 ${hiddenCount} 位贡献者`}>
           +{hiddenCount}
-        </span>
+        </Tag>
       )}
-    </div>
+    </TagGroup>
   );
 }

@@ -1,6 +1,9 @@
 /** Orbit 更新内容与贡献者弹窗：支持更新前预览、更新后首次自动弹窗（What's New）与设置页回看，所有修复/开发成员自动按 GitHub 绑定展示为可点击的 @成员 胶囊。 */
 import { useEffect, useMemo, useState, type JSX } from 'react';
-import { Button, Dialog, Message, Tag } from '@lec-space/liquidglass';
+import { Button } from '@lec-space/ui/plain-button';
+import { OrbitModalDialog } from '@/components/ui';
+import { Callout } from '@lec-space/ui/callout';
+import { Tag } from '@lec-space/ui/tag';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -148,10 +151,10 @@ export function UpdateChangelogDialog({
 
   return (
     <>
-      <Dialog
+      <OrbitModalDialog
         open={open}
         onOpenChange={onOpenChange}
-        size="regular"
+        size="md"
         title={
           <span className={styles.titleRow}>
             <span className={mode === 'whats-new' ? styles.badgeIconCelebrate : styles.badgeIconRocket}>
@@ -191,7 +194,7 @@ export function UpdateChangelogDialog({
               </div>
               <div className={styles.contributorCard}>
                 <MemberMentionList
-                  size="regular"
+                  size="md"
                   maxVisible={12}
                   hints={resolvedChangelog.contributors.map((c) => ({
                     githubLogin: c.githubLogin,
@@ -225,7 +228,7 @@ export function UpdateChangelogDialog({
                   return (
                     <li key={item.id} className={styles.changeItem}>
                       <div className={styles.changeHead}>
-                        <Tag tone={cat.tone}>{cat.label}</Tag>
+                        <Tag tone={cat.tone === 'info' ? 'brand' : cat.tone}>{cat.label}</Tag>
                         {item.scope && <span className={styles.scopeChip}>{item.scope}</span>}
                         <span className={styles.changeTitle}>{item.title}</span>
                       </div>
@@ -233,7 +236,7 @@ export function UpdateChangelogDialog({
                         <div className={styles.changeMeta}>
                           {(item.authorLogin || item.authorName) && (
                             <MemberMention
-                              size="small"
+                              size="sm"
                               githubLogin={item.authorLogin}
                               name={item.authorName}
                               avatar={item.authorAvatar}
@@ -294,7 +297,7 @@ export function UpdateChangelogDialog({
           )}
 
           {mode === 'update' && updateInfo?.stage === 'error' && updateInfo.errorMessage && (
-            <Message tone="error">{updateInfo.errorMessage}</Message>
+            <Callout tone="danger">{updateInfo.errorMessage}</Callout>
           )}
 
           {/* 底部操作栏 */}
@@ -302,8 +305,8 @@ export function UpdateChangelogDialog({
             <div className={styles.footerLeft}>
               {effectiveCompareUrl && (
                 <Button
-                  variant="glass"
-                  size="small"
+                  variant="secondary"
+                  size="sm"
                   icon={<GitCompareArrows size={13} />}
                   onClick={() => void getOrbitClient().system.openExternal(effectiveCompareUrl)}
                 >
@@ -312,8 +315,8 @@ export function UpdateChangelogDialog({
               )}
               {effectiveReleaseUrl && (
                 <Button
-                  variant="glass"
-                  size="small"
+                  variant="secondary"
+                  size="sm"
                   icon={<ExternalLink size={13} />}
                   onClick={() => void getOrbitClient().system.openExternal(effectiveReleaseUrl)}
                 >
@@ -325,23 +328,23 @@ export function UpdateChangelogDialog({
             <div className={styles.footerRight}>
               {mode === 'update' ? (
                 <>
-                  <Button variant="glass" size="small" onClick={() => onOpenChange(false)}>
+                  <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
                     稍后
                   </Button>
                   {updateInfo?.stage === 'downloaded' ? (
                     <Button
-                      variant="filled"
-                      size="small"
+                      variant="primary"
+                      size="sm"
                       onClick={() => void getOrbitClient().system.installUpdate()}
                     >
                       {updateInfo.canAutoInstall ? '重启以更新' : '打开安装包'}
                     </Button>
                   ) : (
                     <Button
-                      variant="filled"
-                      size="small"
+                      variant="primary"
+                      size="sm"
                       icon={<Download size={14} />}
-                      loading={updateInfo?.stage === 'downloading'}
+                      disabled={updateInfo?.stage === 'downloading'} aria-busy={updateInfo?.stage === 'downloading'}
                       onClick={() => void getOrbitClient().system.downloadUpdate()}
                     >
                       {updateInfo?.stage === 'downloading'
@@ -353,14 +356,14 @@ export function UpdateChangelogDialog({
                   )}
                 </>
               ) : (
-                <Button variant="filled" size="small" onClick={() => onOpenChange(false)}>
+                <Button variant="primary" size="sm" onClick={() => onOpenChange(false)}>
                   {mode === 'whats-new' ? '知道了，开始使用' : '关闭'}
                 </Button>
               )}
             </div>
           </div>
         </div>
-      </Dialog>
+      </OrbitModalDialog>
 
       <MemberProfileDialog seed={profileSeed} onClose={() => setProfileSeed(null)} />
     </>

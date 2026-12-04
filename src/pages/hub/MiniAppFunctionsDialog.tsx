@@ -5,18 +5,19 @@
  * - 调用日志：实时查看最近 50 次调用状态码、耗时与 console 输出，便于线上排错。
  */
 import { useCallback, useEffect, useState, type FormEvent, type JSX } from 'react';
-import {
-  Button,
-  Dialog,
-  Empty,
-  Input,
-  Message,
-  SegmentedControl,
-  Tag,
-} from '@lec-space/liquidglass';
+import { Button } from '@lec-space/ui/plain-button';
+import { OrbitModalDialog } from '@/components/ui/OrbitModalDialog';
+import { Empty } from '@lec-space/ui/empty';
+import { CopyButton } from '@lec-space/ui/copy-button';
+import { Skeleton } from '@lec-space/ui/skeleton';
+import { OrbitAlertDialog } from '@/components/ui/OrbitAlertDialog';
+import { Field, FieldLabel } from '@lec-space/ui/field';
+import { Input } from '@lec-space/ui/input';
+import { Callout } from '@lec-space/ui/callout';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Tag } from '@lec-space/ui/tag';
 import {
   Binary,
-  KeyRound,
   Plus,
   RefreshCw,
   ScrollText,
@@ -82,6 +83,7 @@ export function MiniAppFunctionsDialog({
   const [secretName, setSecretName] = useState('');
   const [secretValue, setSecretValue] = useState('');
   const [secretSaving, setSecretSaving] = useState(false);
+  const [confirmSecret, setConfirmSecret] = useState<string | null>(null);
   const [deletingSecret, setDeletingSecret] = useState<string | null>(null);
 
   // 调用日志状态
@@ -200,6 +202,7 @@ export function MiniAppFunctionsDialog({
         title: '删除密钥失败',
         description: err instanceof Error ? err.message : '请稍后重试',
       });
+      throw err;
     } finally {
       setDeletingSecret(null);
     }
@@ -215,12 +218,13 @@ export function MiniAppFunctionsDialog({
   const selectedFile = sourceData?.files.find((f) => f.path === selectedFilePath) ?? null;
 
   return (
-    <Dialog
+    <>
+    <OrbitModalDialog
       open={target !== null}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      size="large"
+      size="lg"
       title={
         target
           ? `托管云函数 · 《${target.appName}》${target.versionLabel ? ` v${target.versionLabel}` : ''}`
@@ -237,7 +241,7 @@ export function MiniAppFunctionsDialog({
           <SegmentedControl
             value={activeTab}
             onValueChange={(v) => setActiveTab(v as FunctionsDialogTab)}
-            items={[
+            options={[
               { value: 'source', label: '源码审查' },
               { value: 'secrets', label: `加密密钥 (${secrets.length})` },
               { value: 'logs', label: `调用日志 (${logs.length})` },
@@ -245,10 +249,10 @@ export function MiniAppFunctionsDialog({
           />
 
           <Button
-            variant="glass"
-            size="small"
+            variant="secondary"
+            size="sm"
             icon={<RefreshCw size={13} />}
-            loading={
+            disabled={
               (activeTab === 'source' && sourceLoading) ||
               (activeTab === 'secrets' && secretsLoading) ||
               (activeTab === 'logs' && logsLoading)
@@ -262,9 +266,9 @@ export function MiniAppFunctionsDialog({
         {/* 1. 源码审查 */}
         {activeTab === 'source' && (
           <>
-            {sourceError && <Message tone="error">{sourceError}</Message>}
+            {sourceError && <Callout tone="danger">{sourceError}</Callout>}
             {sourceLoading ? (
-              <div className={styles.loadingText}>正在加载云函数包源码…</div>
+              <Skeleton variant="text" lines={3} />
             ) : !sourceData || !sourceData.hasFunctions ? (
               <Empty
                 title="该版本未包含托管云函数"
@@ -275,7 +279,7 @@ export function MiniAppFunctionsDialog({
                 <div className={styles.metaRow}>
                   <span className={styles.metaStrong}>已声明路由：</span>
                   {sourceData.routes.map((route) => (
-                    <Tag key={route} tone="info">
+                    <Tag key={route} tone="brand">
                       {route}
                     </Tag>
                   ))}
@@ -288,7 +292,7 @@ export function MiniAppFunctionsDialog({
                 <div className={styles.sourceSplit}>
                   <div className={styles.fileList}>
                     {sourceData.files.map((file) => (
-                      <button
+                      <Button variant="ghost" size="sm"
                         key={file.path}
                         type="button"
                         className={`${styles.fileBtn} ${selectedFilePath === file.path ? styles.fileBtnActive : ''}`}
@@ -299,7 +303,7 @@ export function MiniAppFunctionsDialog({
                           {file.isBinary ? 'WASM 二进制 · ' : ''}
                           {formatBytesCompact(file.sizeBytes)}
                         </span>
-                      </button>
+                      </Button>
                     ))}
                   </div>
 
@@ -336,41 +340,39 @@ export function MiniAppFunctionsDialog({
         {/* 2. 加密环境变量 Secrets */}
         {activeTab === 'secrets' && (
           <>
-            <Message tone="info">
+            <Callout tone="info">
               密钥在服务端以 AES-256-GCM 静态加密保存，写入后永不回显明文（队长也仅可看到变量名）。云函数内通过{' '}
               <code>await ctx.secrets.get(&apos;KEY_NAME&apos;)</code> 按需读取。
-            </Message>
+            </Callout>
 
             <form className={styles.secretForm} onSubmit={handleSaveSecret}>
-              <Input
-                variant="fill"
-                icon={<KeyRound size={14} />}
-                placeholder="变量名，如 DEEPSEEK_API_KEY"
-                value={secretName}
-                onValueChange={(v) => setSecretName(v.toUpperCase())}
-              />
-              <Input
-                variant="fill"
-                type="password"
-                placeholder="输入密钥明文（同名变量将直接覆盖更新）"
-                value={secretValue}
-                onValueChange={setSecretValue}
-              />
+              <Field>
+                <FieldLabel>变量名</FieldLabel>
+                <Input placeholder="如 DEEPSEEK_API_KEY" value={secretName}
+                  onValueChange={(value) => setSecretName(value.toUpperCase())} />
+              </Field>
+              <Field>
+                <FieldLabel>密钥值</FieldLabel>
+                <div className={styles.secretValue}>
+                  <Input type="password" placeholder="同名变量会被覆盖" value={secretValue} onValueChange={setSecretValue} />
+                  <CopyButton value={secretValue} disabled={!secretValue} aria-label="复制待保存的密钥值" />
+                </div>
+              </Field>
               <Button
-                variant="filled"
-                size="small"
+                variant="primary"
+                size="sm"
                 type="submit"
                 icon={<Plus size={14} />}
-                loading={secretSaving}
+                disabled={secretSaving}
               >
                 加密保存
               </Button>
             </form>
 
-            {secretsError && <Message tone="error">{secretsError}</Message>}
+            {secretsError && <Callout tone="danger">{secretsError}</Callout>}
 
             {secretsLoading ? (
-              <div className={styles.loadingText}>正在加载密钥列表…</div>
+              <Skeleton variant="text" lines={3} />
             ) : secrets.length === 0 ? (
               <Empty
                 title="尚未配置加密环境变量"
@@ -386,13 +388,13 @@ export function MiniAppFunctionsDialog({
                         最近更新：{sec.updatedBy} · {formatTimeCompact(sec.updatedAt)} · 密文托管中
                       </span>
                     </div>
+                    <CopyButton value={sec.name} aria-label="复制密钥变量名" />
                     <Button
-                      variant="glass"
-                      size="small"
-                      destructive
+                      variant="destructive"
+                      size="sm"
                       icon={<Trash2 size={13} />}
-                      loading={deletingSecret === sec.name}
-                      onClick={() => void handleDeleteSecret(sec.name)}
+                      disabled={deletingSecret === sec.name}
+                      onClick={() => setConfirmSecret(sec.name)}
                     >
                       删除
                     </Button>
@@ -406,9 +408,9 @@ export function MiniAppFunctionsDialog({
         {/* 3. 调用日志 */}
         {activeTab === 'logs' && (
           <>
-            {logsError && <Message tone="error">{logsError}</Message>}
+            {logsError && <Callout tone="danger">{logsError}</Callout>}
             {logsLoading ? (
-              <div className={styles.loadingText}>正在拉取近期云函数调用日志…</div>
+              <Skeleton variant="text" lines={3} />
             ) : logs.length === 0 ? (
               <Empty
                 title="暂无云函数调用记录"
@@ -426,6 +428,7 @@ export function MiniAppFunctionsDialog({
                         <span className={styles.logFn}>{entry.fnName}</span>
                         <Tag tone="neutral">{entry.durationMs} ms</Tag>
                       </div>
+                      <CopyButton value={() => JSON.stringify(entry, null, 2)} aria-label="复制调用日志" />
                       <span className={styles.logMeta}>
                         {formatTimeCompact(entry.createdAt)} · 用户 {entry.userId.slice(0, 10)}
                       </span>
@@ -458,7 +461,11 @@ export function MiniAppFunctionsDialog({
           </>
         )}
       </div>
-    </Dialog>
+    </OrbitModalDialog>
+    <OrbitAlertDialog open={Boolean(target && confirmSecret)} onOpenChange={(open) => { if (!open) setConfirmSecret(null); }}
+      title="删除密钥" description={'删除 ' + confirmSecret + ' 后无法恢复，依赖它的云函数将无法读取该变量。'}
+      confirmLabel="删除密钥" onConfirm={async () => { if (confirmSecret) await handleDeleteSecret(confirmSecret); }} />
+    </>
   );
 }
 

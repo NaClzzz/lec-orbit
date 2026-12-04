@@ -2,7 +2,6 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
 import path from 'node:path';
-
 const blogApiBase = JSON.stringify(process.env.VITE_BLOG_API_BASE || process.env.BLOG_API_BASE || '');
 
 export default defineConfig({

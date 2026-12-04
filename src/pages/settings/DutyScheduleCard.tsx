@@ -1,15 +1,13 @@
+import { OrbitAlertDialog, useOrbitOverlay } from '@/components/ui';
+import { Tag } from '@lec-space/ui/tag';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Callout } from '@lec-space/ui/callout';
+import { Input, Textarea } from '@lec-space/ui/input';
+import { Card } from '@lec-space/ui/plain-card';
+import { Button } from '@lec-space/ui/plain-button';
+import { Avatar } from '@lec-space/ui/avatar';
 import { useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import {
-  Avatar,
-  Button,
-  Card,
-  Glass,
-  Input,
-  Message,
-  SegmentedControl,
-  Tag,
-  TextArea,
-} from '@lec-space/liquidglass';
+
 import { ArrowDown, ArrowUp, Plus, Trash2, UserPlus } from 'lucide-react';
 import {
   currentDutyAnchor,
@@ -67,6 +65,7 @@ export function DutyScheduleCard(): JSX.Element {
   const [memberInputs, setMemberInputs] = useState<Record<string, string>>({});
   const [pickerGroupId, setPickerGroupId] = useState<string | null>(null);
   const [rankingCandidates, setRankingCandidates] = useState<RosterCandidate[]>([]);
+  useOrbitOverlay(pickerGroupId !== null);
   const [pendingModeSwitch, setPendingModeSwitch] = useState<{
     parsedGroups: string[][];
     pendingInputs: string[];
@@ -465,9 +464,9 @@ export function DutyScheduleCard(): JSX.Element {
     <Card
       title="值日生管理"
       description="每周一按组序自动轮换；支持可视化分组编排与批量文本编辑。清空全部小组后保存可取消排班。"
-      extra={
+      action={
         <SegmentedControl
-          items={[
+          options={[
             { value: 'visual', label: '可视化分组', disabled: isDisabled },
             { value: 'text', label: '批量文本', disabled: isDisabled },
           ]}
@@ -480,7 +479,7 @@ export function DutyScheduleCard(): JSX.Element {
       <div className={styles.root}>
         <div className={styles.toolbar}>
           <div className={styles.toolbarLeft}>
-            <Tag tone="info">共 {previewGroups.length} 个有效小组</Tag>
+            <Tag tone="brand">共 {previewGroups.length} 个有效小组</Tag>
             {previewWeek.index >= 0 && (
               <Tag tone="success">
                 本周预计：第 {previewWeek.index + 1} 组（{previewWeek.dates}）
@@ -492,7 +491,7 @@ export function DutyScheduleCard(): JSX.Element {
           <div className={styles.toolbarActions}>
             {mode === 'visual' && (
               <Button
-                size="small"
+                size="sm"
                 icon={<Plus size={14} />}
                 disabled={isDisabled || groups.length >= 100}
                 onClick={addGroup}
@@ -501,10 +500,10 @@ export function DutyScheduleCard(): JSX.Element {
               </Button>
             )}
             <Button
-              size="small"
-              variant="filled"
+              size="sm"
+              variant="primary"
               disabled={!isDirty || busy || conflict || blocked !== null || pendingModeSwitch !== null}
-              loading={busy}
+              aria-busy={busy}
               onClick={() => void save()}
             >
               保存排班
@@ -520,7 +519,7 @@ export function DutyScheduleCard(): JSX.Element {
                 点击上方「新增小组」添加第一组值日生，首次保存时第 1 组将值本周。
               </span>
               <Button
-                size="small"
+                size="sm"
                 icon={<Plus size={14} />}
                 disabled={isDisabled}
                 onClick={addGroup}
@@ -542,7 +541,7 @@ export function DutyScheduleCard(): JSX.Element {
                 const displayNumber = isEmptyGroup ? groupIdx + 1 : effectiveIdx + 1;
 
                 return (
-                  <Glass
+                  <section
                     key={group.id}
                     className={`${styles.groupCard} ${isThisWeek ? styles.groupCardActive : ''}`}
                   >
@@ -551,7 +550,7 @@ export function DutyScheduleCard(): JSX.Element {
                         <span className={styles.groupTitle}>
                           {isEmptyGroup ? `未分配小组 #${groupIdx + 1}` : `第 ${displayNumber} 组`}
                         </span>
-                        {isThisWeek && <Tag tone="info">本周生效</Tag>}
+                        {isThisWeek && <Tag tone="brand">本周生效</Tag>}
                         {isNextWeek && <Tag tone="neutral">下周轮换</Tag>}
                         {isEmptyGroup && <Tag tone="warning">空小组（保存时忽略）</Tag>}
                         <span className={styles.groupCount}>{group.members.length} 人</span>
@@ -559,22 +558,22 @@ export function DutyScheduleCard(): JSX.Element {
 
                       <div className={styles.groupControls}>
                         <Button
-                          size="small"
+                          size="sm"
                           icon={<ArrowUp size={13} />}
                           aria-label={`上移第 ${displayNumber} 组`}
                           disabled={isDisabled || groupIdx === 0}
                           onClick={() => moveGroup(group.id, -1)}
                         />
                         <Button
-                          size="small"
+                          size="sm"
                           icon={<ArrowDown size={13} />}
                           aria-label={`下移第 ${displayNumber} 组`}
                           disabled={isDisabled || groupIdx === groups.length - 1}
                           onClick={() => moveGroup(group.id, 1)}
                         />
                         <Button
-                          size="small"
-                          destructive
+                          size="sm"
+                          variant="destructive"
                           icon={<Trash2 size={13} />}
                           aria-label={`删除第 ${displayNumber} 组`}
                           disabled={isDisabled}
@@ -592,18 +591,18 @@ export function DutyScheduleCard(): JSX.Element {
                         group.members.map((name, memberIdx) => (
                           <Tag
                             key={`${group.id}-${name}-${memberIdx}`}
-                            tone={isThisWeek ? 'info' : 'neutral'}
+                            tone={isThisWeek ? 'brand' : 'neutral'}
                             icon={
                               <Avatar
                                 src={avatarByName.get(normalizeDutyMemberName(name))}
-                                name={name}
-                                size={18}
+                                alt={name} fallback={name.slice(0, 1)}
+                                size="sm"
                               />
                             }
-                            onClose={
+                            onRemove={
                               isDisabled ? undefined : () => removeMemberFromGroup(group.id, memberIdx)
                             }
-                            closeLabel={`从第 ${displayNumber} 组移除 ${name}`}
+                            removeLabel={`从第 ${displayNumber} 组移除 ${name}`}
                           >
                             {name}
                           </Tag>
@@ -614,7 +613,6 @@ export function DutyScheduleCard(): JSX.Element {
                     <div className={styles.addMemberBar}>
                       <Input
                         className={styles.memberInput}
-                        variant="fill"
                         value={inputValue}
                         disabled={isDisabled}
                         placeholder="输入姓名回车添加（支持顿号/逗号批量输入）"
@@ -631,7 +629,7 @@ export function DutyScheduleCard(): JSX.Element {
                         }}
                       />
                       <Button
-                        size="small"
+                        size="sm"
                         disabled={isDisabled || !inputValue.trim()}
                         onClick={() => addMembersToGroup(group.id, inputValue)}
                       >
@@ -639,7 +637,7 @@ export function DutyScheduleCard(): JSX.Element {
                       </Button>
                       {rosterCandidates.length > 0 && (
                         <Button
-                          size="small"
+                          size="sm"
                           icon={<UserPlus size={13} />}
                           disabled={isDisabled}
                           onClick={() => setPickerGroupId(pickerOpen ? null : group.id)}
@@ -653,7 +651,7 @@ export function DutyScheduleCard(): JSX.Element {
                       <div className={styles.rosterPopover}>
                         <div className={styles.rosterPopoverHeader}>
                           <span>点击成员快速加入第 {displayNumber} 组</span>
-                          <Button size="small" onClick={() => setPickerGroupId(null)}>
+                          <Button size="sm" onClick={() => setPickerGroupId(null)}>
                             完成
                           </Button>
                         </div>
@@ -668,7 +666,7 @@ export function DutyScheduleCard(): JSX.Element {
                                 disabled={exists || isDisabled}
                                 onClick={() => addMembersToGroup(group.id, candidate.name)}
                               >
-                                <Avatar src={candidate.avatar} name={candidate.name} size={18} />
+                                <Avatar src={candidate.avatar} alt={candidate.name} fallback={candidate.name.slice(0, 1)} size="sm" />
                                 <span>{candidate.name}</span>
                                 {exists && <span>✓</span>}
                               </button>
@@ -677,13 +675,13 @@ export function DutyScheduleCard(): JSX.Element {
                         </div>
                       </div>
                     )}
-                  </Glass>
+                  </section>
                 );
               })}
             </div>
           )
         ) : (
-          <TextArea
+          <Textarea
             aria-label="按轮换顺序填写值日小组"
             rows={6}
             value={draftText}
@@ -698,9 +696,8 @@ export function DutyScheduleCard(): JSX.Element {
         )}
 
         {pendingModeSwitch && mode === 'text' && blocked !== 'access' && (
-          <div className={styles.recoveryBanner} role="alert">
-            <span className={styles.recoveryText}>
-              批量文本已修改，切换回可视化模式将丢弃原可视化草稿中的
+          <OrbitAlertDialog open title="切换值日排班编辑模式" busy={busy}
+            description={<>批量文本已修改，切换回可视化模式将丢弃原可视化草稿中的
               {pendingModeSwitch.pendingInputs.length > 0
                 ? `待添加输入（${pendingModeSwitch.pendingInputs.join('、')}）`
                 : ''}
@@ -710,33 +707,11 @@ export function DutyScheduleCard(): JSX.Element {
               {pendingModeSwitch.emptyGroupCount > 0
                 ? ` ${pendingModeSwitch.emptyGroupCount} 个空小组`
                 : ''}
-              。请选择处理方式：
-            </span>
-            <div className={styles.toolbarActions}>
-              <Button
-                size="small"
-                variant="filled"
-                disabled={busy || blocked !== null}
-                onClick={confirmApplyTextToVisual}
-              >
-                应用批量文本
-              </Button>
-              <Button
-                size="small"
-                disabled={busy || blocked !== null}
-                onClick={discardTextChangesAndKeepVisual}
-              >
-                保留原可视化草稿
-              </Button>
-              <Button
-                size="small"
-                disabled={busy}
-                onClick={() => setPendingModeSwitch(null)}
-              >
-                留在批量文本
-              </Button>
-            </div>
-          </div>
+              。请选择处理方式：</>}
+            cancelLabel="留在批量文本" confirmLabel="应用批量文本" confirmVariant="primary" confirmDisabled={blocked !== null}
+            onOpenChange={open => { if (!open) setPendingModeSwitch(null); }}
+            alternative={<Button disabled={busy || blocked !== null} onClick={discardTextChangesAndKeepVisual}>保留原可视化草稿</Button>}
+            onConfirm={confirmApplyTextToVisual} />
         )}
 
         <div className={styles.hintText}>
@@ -753,10 +728,10 @@ export function DutyScheduleCard(): JSX.Element {
                     : message || '同步版本状态异常，请读取最新名单后重试。'}
                 </span>
                 <Button
-                  size="small"
-                  variant="filled"
+                  size="sm"
+                  variant="primary"
                   disabled={busy}
-                  loading={busy}
+                  aria-busy={busy}
                   onClick={() => void compareLatest()}
                 >
                   读取最新名单
@@ -768,8 +743,8 @@ export function DutyScheduleCard(): JSX.Element {
               <div className={styles.recoveryBanner} role="alert">
                 <span className={styles.recoveryText}>{message || '未能读取排班，请重试。'}</span>
                 <Button
-                  size="small"
-                  variant="filled"
+                  size="sm"
+                  variant="primary"
                   disabled={busy}
                   onClick={() => {
                     setBlocked(null);
@@ -785,7 +760,7 @@ export function DutyScheduleCard(): JSX.Element {
             {message &&
               blocked !== 'retry' &&
               (!conflict || message !== '排班已在其他设备修改，草稿已保留。请读取最新名单后核对。') && (
-                <Message tone={messageTone}>{message}</Message>
+                <Callout tone={messageTone === 'error' ? 'danger' : 'info'}>{message}</Callout>
               )}
           </div>
         )}

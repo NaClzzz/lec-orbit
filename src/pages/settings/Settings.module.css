@@ -1,8 +1,8 @@
 .page {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px 22px 20px;
+  gap: 16px;
+  padding: 16px 24px 20px;
   height: 100%;
   overflow-y: auto;
   box-sizing: border-box;
@@ -13,14 +13,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
   flex-wrap: wrap;
 }
 
 .headerText {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -34,7 +34,7 @@
 .subheading {
   margin: 0;
   font-size: 12.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .sectionStack {
@@ -47,7 +47,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
   flex-wrap: wrap;
 }
 
@@ -83,10 +83,10 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: var(--orbit-surface-strong);
-  border: 1px solid var(--orbit-border);
-  color: var(--orbit-text);
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
+  background: var(--lg-surface-elevated);
+  border: 1px solid var(--lg-border);
+  color: var(--lg-fg);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--lg-fg) 14%, transparent);
 }
 
 .accountActions {
@@ -104,7 +104,7 @@
 .accountMeta {
   margin-top: 3px;
   font-size: 13px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .settingList {
@@ -116,7 +116,7 @@
 .settingGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
 .settingTile {
@@ -124,10 +124,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 11px 14px;
+  padding: 12px 16px;
   border-radius: 13px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
   min-width: 0;
 }
 
@@ -140,7 +140,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
 }
 
 .settingTitle {
@@ -151,7 +151,7 @@
 .settingDesc {
   margin-top: 2px;
   font-size: 11.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   line-height: 1.4;
 }
 
@@ -166,7 +166,7 @@
 .footerLabel {
   font-size: 13.5px;
   font-weight: 650;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .footerLeft,
@@ -194,28 +194,28 @@
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 12px 14px;
+  padding: 12px 16px;
   border-radius: 14px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
 }
 
 .avatarPreviewMeta {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
+  gap: 8px;
 }
 
 .dialogHint {
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .inviteLimits {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 
 .inviteLabel, .inviteNotice {
@@ -226,20 +226,20 @@
 .dialogForm {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   padding-top: 4px;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .fieldLabel {
   font-size: 13px;
   font-weight: 500;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .dialogFooter {
@@ -265,7 +265,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 14px;
+  gap: 8px 16px;
 }
 
 .wifiThresholdRow > :first-child {
@@ -274,42 +274,29 @@
 }
 
 .wifiThresholdOptions {
-  flex: 0 0 auto;
-  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
 }
 
 @container (max-width: 320px) {
-  .wifiThresholdOptions {
-    font-size: 13px;
-  }
-
+  .wifiThresholdOptions { width: 100%; align-items: stretch; }
+  .wifiThresholdRow { display: grid; grid-template-columns: minmax(0, 1fr); }
   .wifiThresholdOptions button {
-    padding-inline: 4px;
-  }
-}
-
-@container (max-width: 260px) {
-  .wifiThresholdOptions {
-    font-size: 12px;
-  }
-
-  .wifiThresholdOptions button {
-    padding-inline: 2px;
-  }
-}
-
-/* 伴随栏进一步挤窄内容时，让数值与说明分行，保持三列等宽及透镜可见。 */
-@container (max-width: 225px) {
-  .wifiThresholdOptions {
-    width: 100%;
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 4px 0;
+    line-height: 1.5;
+    height: auto;
     white-space: normal;
   }
+  .thresholdUnit { display: block; }
 }
 
 .wifiHeaderTags {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -317,7 +304,7 @@
   margin: 0;
   font-size: 12.5px;
   line-height: 1.55;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .wifiActionBar {
@@ -331,11 +318,11 @@
 .wifiPanel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 8px;
+  padding: 12px 16px;
   border-radius: 14px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
 }
 
 .wifiPanelHeader {
@@ -349,13 +336,13 @@
 .wifiQuickBtns {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .wifiList {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   max-height: 260px;
   overflow-y: auto;
   padding-right: 4px;
@@ -365,11 +352,11 @@
 .wifiSavedRow {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 8px;
+  padding: 8px 8px;
   border-radius: 10px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface-strong);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface-elevated);
 }
 
 .wifiItem {
@@ -378,8 +365,8 @@
 }
 
 .wifiItemSelected {
-  border-color: rgba(10, 132, 255, 0.45);
-  background: rgba(10, 132, 255, 0.06);
+  border-color: color-mix(in srgb, var(--lg-brand) 45%, transparent);
+  background: color-mix(in srgb, var(--lg-brand) 6%, transparent);
 }
 
 .wifiSavedRow {
@@ -404,25 +391,25 @@
 .wifiSsid {
   font-size: 13px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .wifiBssid {
   font-family: var(--orbit-mono);
   font-size: 11.5px;
-  color: var(--orbit-text-muted);
-  padding: 1px 6px;
+  color: var(--lg-fg-muted);
+  padding: 1px 8px;
   border-radius: 6px;
-  background: var(--orbit-surface);
+  background: var(--lg-surface);
 }
 
 .wifiItemSub {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
   font-size: 11.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .wifiSaveRow {
@@ -449,7 +436,7 @@
 .socialList {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
 .socialRow {
@@ -458,10 +445,10 @@
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: 13px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
   min-width: 0;
 }
 
@@ -486,9 +473,9 @@
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: var(--orbit-surface-strong);
-  border: 1px solid var(--orbit-border);
-  color: var(--orbit-text);
+  background: var(--lg-surface-elevated);
+  border: 1px solid var(--lg-border);
+  color: var(--lg-fg);
   flex-shrink: 0;
 }
 
@@ -505,8 +492,8 @@
   height: 38px;
   border-radius: 50%;
   object-fit: cover;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface-strong);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface-elevated);
 }
 
 .socialCornerBadge {
@@ -519,19 +506,19 @@
   width: 17px;
   height: 17px;
   border-radius: 50%;
-  background: var(--orbit-surface-strong);
-  border: 1px solid var(--orbit-border);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.16);
+  background: var(--lg-surface-elevated);
+  border: 1px solid var(--lg-border);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--lg-fg) 16%, transparent);
 }
 
 .socialIconGithub {
-  background: #ffffff;
-  border-color: rgba(15, 23, 42, 0.14);
+  background: var(--lg-surface);
+  border-color: color-mix(in srgb, var(--lg-fg-muted) 14%, transparent);
 }
 
 .socialIconFeishu {
-  background: #ffffff;
-  border-color: rgba(51, 112, 255, 0.22);
+  background: var(--lg-surface);
+  border-color: color-mix(in srgb, var(--lg-brand) 22%, transparent);
 }
 
 .socialInfo {
@@ -551,14 +538,14 @@
 .socialMetaLine {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .socialPrimaryText {
   font-size: 12.5px;
   font-weight: 500;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   word-break: break-all;
 }
 
@@ -571,7 +558,7 @@
   background: transparent;
   font-size: 12.5px;
   font-weight: 550;
-  color: var(--orbit-accent, #0a84ff);
+  color: var(--orbit-accent, var(--lg-brand));
   cursor: pointer;
 
   &:hover {
@@ -581,21 +568,27 @@
 
 .socialDot {
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   opacity: 0.7;
 }
 
 .socialSub {
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   word-break: break-all;
 }
 
 .socialEmpty {
   grid-column: 1 / -1;
-  padding: 14px 12px;
+  padding: 16px 12px;
   border-radius: 10px;
-  border: 1px dashed var(--orbit-border);
+  border: 1px dashed var(--lg-border);
   font-size: 12.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
+}
+
+.page, .settingList, .wifiSettings, .dialogForm { font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.page, .settingList, .wifiSettings) * { animation-duration: 0.01ms; transition-duration: 0.01ms; }
 }

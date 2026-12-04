@@ -1,19 +1,17 @@
 /** 统一通知与公告中心：左侧「应用图标 + 名称」竖向频道列表，右侧实时消息流 / 审批卡片 / 队长富文本公告与 IM 全员已读回执。 */
-import { OrbitDialog } from '@/components/OrbitDialog';
+import { OrbitModalDialog } from '@/components/ui/OrbitModalDialog';
 import { SubmitReportDialog } from '@/components/SubmitReportDialog';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type JSX, type ReactNode } from 'react';
-import {
-  Avatar,
-  Badge,
-  Button,
-  Card,
-  Empty,
-  Input,
-  Message,
-  SegmentedControl,
-  Switch,
-  Tag,
-} from '@lec-space/liquidglass';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Badge } from '@lec-space/ui/plain-badge';
+import { Button, IconButton } from '@lec-space/ui/plain-button';
+import { Card } from '@lec-space/ui/plain-card';
+import { Empty } from '@lec-space/ui/empty';
+import { Input } from '@lec-space/ui/input';
+import { Callout } from '@lec-space/ui/callout';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Switch } from '@lec-space/ui/plain-switch';
+import { Tag } from '@lec-space/ui/tag';
 import { BookOpen, Check, Clock3, Trash2 } from '@lec-space/icons';
 import {
   ArrowRight,
@@ -64,6 +62,14 @@ import {
 import { notifyToast } from '@/services/orbitToast';
 import { useOrbitStore } from '@/stores/useOrbitStore';
 import { getKnownAppDisplayName, parseNotificationReleaseDetail } from './releaseMeta';
+import { OrbitAlertDialog, OrbitContextMenu, OrbitPopover } from '@/components/ui';
+import { ContextMenuTrigger, ContextMenuItem, ContextMenuContent } from '@lec-space/ui/context-menu';
+import { PopoverTrigger, PopoverContent } from '@lec-space/ui/plain-popover';
+import { Progress, ProgressTrack, ProgressIndicator } from '@lec-space/ui/progress';
+import { Statistic } from '@lec-space/ui/statistic';
+import { Skeleton } from '@lec-space/ui/skeleton';
+import { Field, FieldLabel, FieldError } from '@lec-space/ui/field';
+import { validateAnnouncementLink } from './announcementLink';
 import styles from './Inbox.module.css';
 
 type ChannelKey =
@@ -248,6 +254,12 @@ export function InboxPage(): JSX.Element {
   const [editorUploadingImg, setEditorUploadingImg] = useState(false);
   const [editorError, setEditorError] = useState<string | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
+  const [withdrawTarget, setWithdrawTarget] = useState<OrbitAnnouncement | null>(null);
+  const [withdrawError, setWithdrawError] = useState('');
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkDraft, setLinkDraft] = useState('');
+  const [linkError, setLinkError] = useState('');
+  const editorRange = useRef<Range | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -276,6 +288,7 @@ export function InboxPage(): JSX.Element {
   }, [viewingAnn]);
 
   const openReceiptsModal = async (annId: string) => {
+    setReceiptsData(null);
     setReceiptsOpen(true);
     setReceiptsLoading(true);
     setReceiptsTab('read');
@@ -319,6 +332,8 @@ export function InboxPage(): JSX.Element {
   };
 
   const openEditor = (existing?: OrbitAnnouncement) => {
+    editorRange.current = null;
+    setLinkOpen(false);
     setEditingId(existing?.id ?? null);
     setEditorTitle(existing?.title ?? '');
     setEditorPinned(existing?.pinned ?? false);
@@ -337,10 +352,39 @@ export function InboxPage(): JSX.Element {
     document.execCommand(cmd, false, value);
   };
 
-  const handleInsertLink = () => {
-    const url = window.prompt('请输入要插入的链接（https://...）');
-    if (!url || (!url.startsWith('https://') && !url.startsWith('http://'))) return;
-    execEditorCmd('createLink', url);
+  /** 工具栏接管焦点前保存编辑区选区，键盘进入弹层也能替换原来选中的文字。 */
+  const rememberSelection = () => {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (editorRef.current?.contains(range.commonAncestorContainer)) editorRange.current = range.cloneRange();
+  };
+
+  const insertLink = () => {
+    const result = validateAnnouncementLink(linkDraft);
+    if ('error' in result) { setLinkError(result.error); return; }
+    const editor = editorRef.current;
+    const selection = window.getSelection();
+    if (!editor || !selection) return;
+    editor.focus();
+    let range = editorRange.current;
+    if (!range || !editor.contains(range.commonAncestorContainer)) {
+      range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+    }
+    selection.removeAllRanges();
+    selection.addRange(range);
+    if (range.collapsed) {
+      const anchor = document.createElement('a');
+      anchor.href = result.href;
+      anchor.textContent = result.href;
+      document.execCommand('insertHTML', false, anchor.outerHTML);
+    } else {
+      document.execCommand('createLink', false, result.href);
+    }
+    rememberSelection();
+    setLinkOpen(false);
   };
 
   const handleImageFilePicked = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -401,11 +445,8 @@ export function InboxPage(): JSX.Element {
       notifyToast({ tone: 'info', title: '公告已撤回删除' });
       await refreshOrbitCenter();
     } catch (err) {
-      notifyToast({
-        tone: 'error',
-        title: '删除公告失败',
-        description: err instanceof Error ? err.message : '请稍后重试。',
-      });
+      setWithdrawError(err instanceof Error ? err.message : '撤回失败，请重试。');
+      throw err;
     }
   };
 
@@ -543,7 +584,7 @@ export function InboxPage(): JSX.Element {
           {overviewChannels.map((ch) => {
             const count = unreadByChannel[ch.id];
             return (
-              <button
+              <Button variant="ghost" size="sm"
                 key={ch.id}
                 type="button"
                 className={`${styles.channelItem} ${
@@ -557,7 +598,7 @@ export function InboxPage(): JSX.Element {
                   <span className={styles.channelSub}>{ch.subtitle}</span>
                 </span>
                 {count > 0 && <Badge count={count} />}
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -567,7 +608,7 @@ export function InboxPage(): JSX.Element {
           {appChannels.map((ch) => {
             const count = unreadByChannel[ch.id];
             return (
-              <button
+              <Button variant="ghost" size="sm"
                 key={ch.id}
                 type="button"
                 className={`${styles.channelItem} ${
@@ -581,7 +622,7 @@ export function InboxPage(): JSX.Element {
                   <span className={styles.channelSub}>{ch.subtitle}</span>
                 </span>
                 {count > 0 && <Badge count={count} />}
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -605,8 +646,8 @@ export function InboxPage(): JSX.Element {
             {activeChannel === 'announcements' ? (
               auth.isAdmin && (
                 <Button
-                  variant="filled"
-                  size="small"
+                  variant="primary"
+                  size="sm"
                   icon={<Plus size={14} />}
                   onClick={() => openEditor()}
                 >
@@ -617,12 +658,12 @@ export function InboxPage(): JSX.Element {
               <>
                 <label className={styles.unreadToggle}>
                   <span>仅未读</span>
-                  <Switch checked={unreadOnly} onCheckedChange={setUnreadOnly} />
+                  <Switch aria-label="仅未读" checked={unreadOnly} onCheckedChange={setUnreadOnly} />
                 </label>
                 {orbitNotifications.some((n) => !n.isRead) && (
                   <Button
-                    variant="glass"
-                    size="small"
+                    variant="secondary"
+                    size="sm"
                     icon={<CheckCheck size={14} />}
                     onClick={() => void handleMarkAllRead()}
                   >
@@ -635,9 +676,9 @@ export function InboxPage(): JSX.Element {
         </header>
 
         {!orbitServerOnline && (
-          <Message tone="info">
+          <Callout tone="info">
             Orbit 实时通知服务暂未连接，当前优先展示已同步的本地考勤消息。
-          </Message>
+          </Callout>
         )}
 
         <div className={styles.paneBody}>
@@ -665,7 +706,7 @@ export function InboxPage(): JSX.Element {
                             置顶
                           </Tag>
                         )}
-                        {!ann.isReadByMe && <span className={styles.unreadDot} title="未读" />}
+                        {!ann.isReadByMe && <Badge dot aria-label="未读" title="未读" />}
                         <h3 className={styles.annTitle}>{ann.title}</h3>
                       </div>
                       <p className={styles.annExcerpt}>{ann.contentText}</p>
@@ -684,7 +725,7 @@ export function InboxPage(): JSX.Element {
                       </div>
 
                       <div className={styles.annFooterRight}>
-                        <button
+                        <Button variant="ghost" size="sm"
                           type="button"
                           className={styles.receiptPill}
                           onClick={() => void openReceiptsModal(ann.id)}
@@ -694,28 +735,27 @@ export function InboxPage(): JSX.Element {
                           <span>
                             {ann.readCount}/{ann.totalCount} 已读
                           </span>
-                        </button>
-                        <Button variant="glass" size="small" onClick={() => setViewingAnn(ann)}>
+                        </Button>
+                        <Button variant="secondary" size="sm" onClick={() => setViewingAnn(ann)}>
                           阅读全文
                         </Button>
                         {auth.isAdmin && (
                           <>
                             <Button
-                              variant="glass"
-                              size="small"
+                              variant="secondary"
+                              size="sm"
                               icon={<Pencil size={13} />}
                               onClick={() => openEditor(ann)}
                             >
                               编辑
                             </Button>
                             <Button
-                              variant="glass"
-                              size="small"
-                              destructive
+                              variant="destructive"
+                              size="sm"
                               icon={<Trash2 size={13} />}
-                              onClick={() => void handleDeleteAnnouncement(ann.id)}
+                              onClick={() => { setWithdrawError(''); setWithdrawTarget(ann); }}
                             >
-                              删除
+                              撤回
                             </Button>
                           </>
                         )}
@@ -733,7 +773,7 @@ export function InboxPage(): JSX.Element {
               />
             </Card>
           ) : (
-            <div className={styles.feedSurface}>
+            <div>
               <ul className={styles.list}>
                 {visibleNotifications.map((item) => {
                   const isDocRequest = item.eventType === 'doc.edit_request';
@@ -817,14 +857,16 @@ export function InboxPage(): JSX.Element {
                     }
                   };
                   return (
-                    <li key={item.id} className={styles.item}>
+                    <li key={item.id}>
+                      <OrbitContextMenu avoidNativeView>
+                      <ContextMenuTrigger render={<Card className={styles.item} />} tabIndex={0} aria-label={item.title}>
                       <div
                         role="button"
                         tabIndex={0}
                         className={styles.itemClickable}
                         onClick={openNotifDetail}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
+                          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                             e.preventDefault();
                             openNotifDetail();
                           }
@@ -837,29 +879,29 @@ export function InboxPage(): JSX.Element {
                           <div className={styles.itemHead}>
                             <span className={styles.itemTitle}>{item.title}</span>
                             {activeChannel === 'ALL' && (
-                              <span className={`${styles.liteTag} ${styles.liteTagInfo}`}>
+                              <Tag size="sm" tone="brand">
                                 {sourceTagLabel(item.sourceApp)}
-                              </span>
+                              </Tag>
                             )}
                             {roomLabel && <span className={styles.shaPill}>房间 {roomLabel}</span>}
                             {release.isRelease && release.shortSha && (
                               <span className={styles.shaPill}>{release.shortSha}</span>
                             )}
-                            {!item.isRead && <span className={styles.unreadDot} title="未读" />}
+                            {!item.isRead && <Badge dot aria-label="未读" title="未读" />}
                             {item.actionStatus === 'approved' && (
-                              <span className={`${styles.liteTag} ${styles.liteTagSuccess}`}>
+                              <Tag size="sm" tone="success">
                                 {isRoomInvite ? '已接受' : '已同意'}
-                              </span>
+                              </Tag>
                             )}
                             {item.actionStatus === 'denied' && (
-                              <span className={`${styles.liteTag} ${styles.liteTagDanger}`}>
+                              <Tag size="sm" tone="danger">
                                 {isRoomInvite ? '已婉拒' : '已拒绝'}
-                              </span>
+                              </Tag>
                             )}
                             {item.actionStatus === 'expired' && (
-                              <span className={`${styles.liteTag} ${styles.liteTagNeutral}`}>
+                              <Tag size="sm" tone="neutral">
                                 已过期
-                              </span>
+                              </Tag>
                             )}
                           </div>
                           <p className={styles.itemBody}>{displayBody}</p>
@@ -888,10 +930,10 @@ export function InboxPage(): JSX.Element {
                         {isRoomInvite && item.actionStatus === 'pending' && (
                           <>
                             <Button
-                              variant="filled"
-                              size="small"
+                              variant="primary"
+                              size="sm"
                               icon={<Gamepad2 size={14} />}
-                              loading={busyActionId === `${item.id}:join`}
+                              aria-busy={busyActionId === `${item.id}:join`}
                               disabled={Boolean(busyActionId)}
                               onClick={() => {
                                 setBusyActionId(`${item.id}:join`);
@@ -901,11 +943,10 @@ export function InboxPage(): JSX.Element {
                               接受并进房
                             </Button>
                             <Button
-                              variant="glass"
-                              size="small"
-                              destructive
+                              variant="destructive"
+                              size="sm"
                               icon={<X size={14} />}
-                              loading={busyActionId === `${item.id}:deny-invite`}
+                              aria-busy={busyActionId === `${item.id}:deny-invite`}
                               disabled={Boolean(busyActionId)}
                               onClick={() => {
                                 setBusyActionId(`${item.id}:deny-invite`);
@@ -917,7 +958,7 @@ export function InboxPage(): JSX.Element {
                           </>
                         )}
                         {isRoomInvite && item.actionStatus === 'approved' && (
-                          <button
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={styles.liteActionBtn}
                             disabled={Boolean(busyActionId)}
@@ -928,26 +969,25 @@ export function InboxPage(): JSX.Element {
                           >
                             <Gamepad2 size={13} />
                             <span>重新进房</span>
-                          </button>
+                          </Button>
                         )}
                         {isDocRequest && item.actionStatus === 'pending' && (
                           <>
                             <Button
-                              variant="filled"
-                              size="small"
+                              variant="primary"
+                              size="sm"
                               icon={<Check size={14} />}
-                              loading={busyActionId === `${item.id}:approve`}
+                              aria-busy={busyActionId === `${item.id}:approve`}
                               disabled={Boolean(busyActionId)}
                               onClick={() => void handleApprovalDecision(item, 'approve')}
                             >
                               同意编辑
                             </Button>
                             <Button
-                              variant="glass"
-                              size="small"
-                              destructive
+                              variant="destructive"
+                              size="sm"
                               icon={<X size={14} />}
-                              loading={busyActionId === `${item.id}:deny`}
+                              aria-busy={busyActionId === `${item.id}:deny`}
                               disabled={Boolean(busyActionId)}
                               onClick={() => void handleApprovalDecision(item, 'deny')}
                             >
@@ -956,36 +996,36 @@ export function InboxPage(): JSX.Element {
                           </>
                         )}
                         {pageUrl && (
-                          <button
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={styles.liteActionBtn}
                             onClick={() => setActiveTab('doc')}
                           >
                             <span>查看文档</span>
-                          </button>
+                          </Button>
                         )}
                         {blogUrl && authorId.trim() && (
-                          <button
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={styles.liteActionBtn}
                             onClick={() => openBlogTarget(authorId, blogUrl.href)}
                           >
                             <BookOpen size={13} />
                             <span>前往阅读</span>
-                          </button>
+                          </Button>
                         )}
                         {release.isRelease && (
-                          <button
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={styles.liteActionBtn}
                             onClick={openNotifDetail}
                           >
                             <ChevronRight size={13} />
                             <span>查看更新</span>
-                          </button>
+                          </Button>
                         )}
                         {!item.isRead && !needsPendingAction && (
-                          <button
+                          <Button variant="ghost" size="sm"
                             type="button"
                             className={styles.liteActionBtn}
                             onClick={() => {
@@ -999,9 +1039,12 @@ export function InboxPage(): JSX.Element {
                           >
                             <Check size={13} />
                             <span>标为已读</span>
-                          </button>
+                          </Button>
                         )}
                       </div>
+                    </ContextMenuTrigger>
+                      <ContextMenuContent><ContextMenuItem onClick={openNotifDetail}>查看消息详情</ContextMenuItem></ContextMenuContent>
+                      </OrbitContextMenu>
                     </li>
                   );
                 })}
@@ -1018,10 +1061,10 @@ export function InboxPage(): JSX.Element {
           : null;
         const visual = viewingNotif ? resolveSourceVisual(viewingNotif.sourceApp) : null;
         return (
-          <OrbitDialog
+          <OrbitModalDialog
             open={Boolean(viewingNotif && detail)}
             onOpenChange={(open) => !open && setViewingNotif(null)}
-            size="regular"
+            size="md"
             title={
               viewingNotif && detail ? (
                 <span className={styles.detailTitleWrap}>
@@ -1043,7 +1086,7 @@ export function InboxPage(): JSX.Element {
             }
             footer={
               <div className={styles.detailFooter}>
-                <Button variant="filled" size="small" onClick={() => setViewingNotif(null)}>
+                <Button variant="primary" size="sm" onClick={() => setViewingNotif(null)}>
                   关闭
                 </Button>
               </div>
@@ -1108,7 +1151,7 @@ export function InboxPage(): JSX.Element {
                         </div>
                         <div className={styles.contributorBox}>
                           <MemberMentionList
-                            size="regular"
+                            size="md"
                             maxVisible={12}
                             hints={[
                               ...(detail.proposer
@@ -1153,13 +1196,13 @@ export function InboxPage(): JSX.Element {
                                 {c.shortSha && <span className={styles.shaPill}>{c.shortSha}</span>}
                                 <span className={styles.commitMsg}>{c.message.split('\n')[0]}</span>
                                 {c.url && (
-                                  <button
+                                  <Button variant="ghost" size="sm"
                                     type="button"
                                     className={styles.commitLinkBtn}
                                     onClick={() => void getOrbitClient().system.openExternal(c.url!)}
                                   >
                                     查看 <ArrowUpRight size={12} />
-                                  </button>
+                                  </Button>
                                 )}
                               </div>
                               {(c.authorLogin || c.author || c.committedAt) && (
@@ -1226,8 +1269,8 @@ export function InboxPage(): JSX.Element {
                     <div className={styles.detailActionBar}>
                       {detail.inAppTab && (
                         <Button
-                          variant="filled"
-                          size="small"
+                          variant="primary"
+                          size="sm"
                           onClick={() => {
                             const tab = detail.inAppTab!;
                             setViewingNotif(null);
@@ -1239,8 +1282,8 @@ export function InboxPage(): JSX.Element {
                       )}
                       {detail.appUrl && (
                         <Button
-                          variant={detail.inAppTab ? 'glass' : 'filled'}
-                          size="small"
+                          variant={detail.inAppTab ? 'secondary' : 'primary'}
+                          size="sm"
                           icon={<ExternalLink size={13} />}
                           onClick={() => void getOrbitClient().system.openExternal(detail.appUrl!)}
                         >
@@ -1249,8 +1292,8 @@ export function InboxPage(): JSX.Element {
                       )}
                       {detail.compareUrl && (
                         <Button
-                          variant="glass"
-                          size="small"
+                          variant="secondary"
+                          size="sm"
                           icon={<GitCompareArrows size={13} />}
                           onClick={() => void getOrbitClient().system.openExternal(detail.compareUrl!)}
                         >
@@ -1259,8 +1302,8 @@ export function InboxPage(): JSX.Element {
                       )}
                       {detail.commitUrl && (
                         <Button
-                          variant="glass"
-                          size="small"
+                          variant="secondary"
+                          size="sm"
                           icon={<GitCommitHorizontal size={13} />}
                           onClick={() => void getOrbitClient().system.openExternal(detail.commitUrl!)}
                         >
@@ -1269,8 +1312,8 @@ export function InboxPage(): JSX.Element {
                       )}
                       {detail.devtronUrl && (
                         <Button
-                          variant="glass"
-                          size="small"
+                          variant="secondary"
+                          size="sm"
                           icon={<ArrowUpRight size={13} />}
                           onClick={() => void getOrbitClient().system.openExternal(detail.devtronUrl!)}
                         >
@@ -1298,15 +1341,15 @@ export function InboxPage(): JSX.Element {
                 )}
               </div>
             )}
-          </OrbitDialog>
+          </OrbitModalDialog>
         );
       })()}
 
       {/* 公告阅读全文弹窗 */}
-      <OrbitDialog
+      <OrbitModalDialog
         open={Boolean(viewingAnn)}
         onOpenChange={(open) => !open && setViewingAnn(null)}
-        size="large"
+        size="lg"
         title={viewingAnn?.title ?? '公告详情'}
         description={
           viewingAnn
@@ -1321,7 +1364,7 @@ export function InboxPage(): JSX.Element {
               dangerouslySetInnerHTML={{ __html: viewingAnn.contentHtml }}
             />
             <div className={styles.annDetailFooter}>
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 className={styles.receiptPill}
                 onClick={() => void openReceiptsModal(viewingAnn.id)}
@@ -1330,20 +1373,20 @@ export function InboxPage(): JSX.Element {
                 <span>
                   {viewingAnn.readCount}/{viewingAnn.totalCount} 人已读 · 点击查看明细
                 </span>
-              </button>
-              <Button variant="filled" size="small" onClick={() => setViewingAnn(null)}>
+              </Button>
+              <Button variant="primary" size="sm" onClick={() => setViewingAnn(null)}>
                 关闭
               </Button>
             </div>
           </div>
         )}
-      </OrbitDialog>
+      </OrbitModalDialog>
 
       {/* IM 风格全员已读/未读清单弹窗（所有成员可见） */}
-      <OrbitDialog
+      <OrbitModalDialog
         open={receiptsOpen}
         onOpenChange={setReceiptsOpen}
-        size="regular"
+        size="md"
         title="公告阅读回执"
         description={
           receiptsData
@@ -1352,24 +1395,31 @@ export function InboxPage(): JSX.Element {
         }
       >
         {receiptsLoading ? (
-          <div className={styles.receiptLoading}>正在加载已读/未读成员列表…</div>
+          <Skeleton variant="text" lines={4} />
         ) : receiptsData ? (
           <div className={styles.receiptModalBody}>
+            <div className={styles.receiptStats}>
+              <Statistic label="已读" value={receiptsData.readCount} suffix="人" />
+              <Statistic label="未读" value={receiptsData.unreadCount} suffix="人" />
+            </div>
+            <Progress aria-label="公告阅读进度" value={receiptsData.readCount} max={Math.max(1, receiptsData.totalCount)}>
+              <ProgressTrack><ProgressIndicator /></ProgressTrack>
+            </Progress>
             <div className={styles.receiptToolbar}>
               <SegmentedControl
                 value={receiptsTab}
                 onValueChange={(v) => setReceiptsTab(v as 'read' | 'unread')}
-                items={[
+                options={[
                   { value: 'read', label: `已读 (${receiptsData.readCount})` },
                   { value: 'unread', label: `未读 (${receiptsData.unreadCount})` },
                 ]}
               />
               {auth.isAdmin && receiptsData.unreadCount > 0 && (
                 <Button
-                  variant="filled"
-                  size="small"
+                  variant="primary"
+                  size="sm"
                   icon={<BellRing size={13} />}
-                  loading={reminding}
+                  disabled={reminding}
                   onClick={() => void handleRemindUnread()}
                 >
                   提醒未读成员
@@ -1388,7 +1438,7 @@ export function InboxPage(): JSX.Element {
               ) : (
                 (receiptsTab === 'read' ? receiptsData.read : receiptsData.unread).map((m) => (
                   <div key={m.userId} className={styles.receiptRow}>
-                    <Avatar src={m.avatar} name={m.displayName || m.username} size="small" />
+                    <Avatar src={m.avatar} alt="" fallback={(m.displayName || m.username).slice(0, 1)} size="sm" />
                     <div className={styles.receiptUserInfo}>
                       <span className={styles.receiptUserName}>{m.displayName || m.username}</span>
                       {m.username && <span className={styles.receiptUserHandle}>@{m.username}</span>}
@@ -1411,13 +1461,13 @@ export function InboxPage(): JSX.Element {
             </div>
           </div>
         ) : null}
-      </OrbitDialog>
+      </OrbitModalDialog>
 
       {/* 队长富文本公告编辑器弹窗 */}
-      <OrbitDialog
+      <OrbitModalDialog
         open={editorOpen}
         onOpenChange={setEditorOpen}
-        size="large"
+        size="lg"
         title={
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <Megaphone size={16} />
@@ -1428,7 +1478,6 @@ export function InboxPage(): JSX.Element {
       >
         <div className={styles.editorWrap}>
           <Input
-            variant="fill"
             placeholder="输入公告标题（例如：第 12 周工作室例会与考核安排）"
             value={editorTitle}
             onValueChange={setEditorTitle}
@@ -1436,34 +1485,49 @@ export function InboxPage(): JSX.Element {
           />
 
           <div className={styles.editorToolbar}>
-            <button type="button" className={styles.toolBtn} title="小标题" onClick={() => execEditorCmd('formatBlock', 'h2')}>
+            <IconButton size="sm" aria-label="小标题" title="小标题" onClick={() => execEditorCmd('formatBlock', 'h2')}>
               <Heading2 size={15} />
-            </button>
-            <button type="button" className={styles.toolBtn} title="加粗" onClick={() => execEditorCmd('bold')}>
+            </IconButton>
+            <IconButton size="sm" aria-label="加粗" title="加粗" onClick={() => execEditorCmd('bold')}>
               <Bold size={15} />
-            </button>
-            <button type="button" className={styles.toolBtn} title="斜体" onClick={() => execEditorCmd('italic')}>
+            </IconButton>
+            <IconButton size="sm" aria-label="斜体" title="斜体" onClick={() => execEditorCmd('italic')}>
               <Italic size={15} />
-            </button>
-            <button type="button" className={styles.toolBtn} title="下划线" onClick={() => execEditorCmd('underline')}>
+            </IconButton>
+            <IconButton size="sm" aria-label="下划线" title="下划线" onClick={() => execEditorCmd('underline')}>
               <Underline size={15} />
-            </button>
-            <button type="button" className={styles.toolBtn} title="无序列表" onClick={() => execEditorCmd('insertUnorderedList')}>
+            </IconButton>
+            <IconButton size="sm" aria-label="无序列表" title="无序列表" onClick={() => execEditorCmd('insertUnorderedList')}>
               <List size={15} />
-            </button>
-            <button type="button" className={styles.toolBtn} title="有序列表" onClick={() => execEditorCmd('insertOrderedList')}>
+            </IconButton>
+            <IconButton size="sm" aria-label="有序列表" title="有序列表" onClick={() => execEditorCmd('insertOrderedList')}>
               <ListOrdered size={15} />
-            </button>
-            <button type="button" className={styles.toolBtn} title="引用块" onClick={() => execEditorCmd('formatBlock', 'blockquote')}>
+            </IconButton>
+            <IconButton size="sm" aria-label="引用块" title="引用块" onClick={() => execEditorCmd('formatBlock', 'blockquote')}>
               <Quote size={15} />
-            </button>
-            <button type="button" className={styles.toolBtn} title="代码块" onClick={() => execEditorCmd('formatBlock', 'pre')}>
+            </IconButton>
+            <IconButton size="sm" aria-label="代码块" title="代码块" onClick={() => execEditorCmd('formatBlock', 'pre')}>
               <Code size={15} />
-            </button>
-            <button type="button" className={styles.toolBtn} title="插入链接" onClick={handleInsertLink}>
-              <Link2 size={15} />
-            </button>
-            <button
+            </IconButton>
+            <OrbitPopover avoidNativeView open={linkOpen} onOpenChange={(open) => {
+              if (open) { rememberSelection(); setLinkDraft(''); setLinkError(''); }
+              setLinkOpen(open);
+            }}>
+              <PopoverTrigger render={<IconButton aria-label="插入链接" size="sm"><Link2 size={15} /></IconButton>} />
+              <PopoverContent align="start" aria-label="插入链接">
+                <form className={styles.linkForm} onSubmit={(event) => { event.preventDefault(); insertLink(); }}>
+                  <Field invalid={Boolean(linkError)}>
+                    <FieldLabel>链接地址</FieldLabel>
+                    <Input value={linkDraft} placeholder="https://…" onValueChange={(value) => {
+                      setLinkDraft(value); setLinkError('');
+                    }} />
+                    <FieldError>{linkError}</FieldError>
+                  </Field>
+                  <Button type="submit" variant="primary" size="sm">插入链接</Button>
+                </form>
+              </PopoverContent>
+            </OrbitPopover>
+            <Button variant="ghost" size="sm"
               type="button"
               className={styles.toolBtn}
               title="上传并插入图片"
@@ -1471,7 +1535,7 @@ export function InboxPage(): JSX.Element {
               onClick={() => fileInputRef.current?.click()}
             >
               <ImagePlus size={15} />
-            </button>
+            </Button>
             <input
               ref={fileInputRef}
               type="file"
@@ -1481,35 +1545,41 @@ export function InboxPage(): JSX.Element {
             />
             <label className={styles.pinSwitch}>
               <span>置顶</span>
-              <Switch checked={editorPinned} onCheckedChange={setEditorPinned} />
+              <Switch aria-label="置顶公告" checked={editorPinned} onCheckedChange={setEditorPinned} />
             </label>
           </div>
 
           <div
             ref={editorRef}
             className={`${styles.editorSurface} ${styles.richContent}`}
+            onBlur={rememberSelection}
             contentEditable
             suppressContentEditableWarning
             data-placeholder="在这里撰写公告正文，支持直接格式化与插入图片…"
           />
 
-          {editorError && <Message tone="error">{editorError}</Message>}
+          {editorError && <Callout tone="danger">{editorError}</Callout>}
 
           <div className={styles.editorFooter}>
-            <Button variant="glass" size="small" onClick={() => setEditorOpen(false)} disabled={editorSaving}>
+            <Button variant="secondary" size="sm" onClick={() => setEditorOpen(false)} disabled={editorSaving}>
               取消
             </Button>
             <Button
-              variant="filled"
-              size="small"
-              loading={editorSaving}
+              variant="primary"
+              size="sm"
+              disabled={editorSaving}
               onClick={() => void handleSaveAnnouncement()}
             >
               {editingId ? '保存修改' : '发布并推送全员'}
             </Button>
           </div>
         </div>
-      </OrbitDialog>
+      </OrbitModalDialog>
+
+      <OrbitAlertDialog open={Boolean(withdrawTarget)} title={'撤回《' + (withdrawTarget?.title ?? '') + '》'}
+        description="撤回后所有成员将不可见且无法恢复。" confirmLabel="撤回公告" error={withdrawError}
+        onOpenChange={(open) => { if (!open) setWithdrawTarget(null); }}
+        onConfirm={async () => { if (withdrawTarget) await handleDeleteAnnouncement(withdrawTarget.id); }} />
 
       {/* 工作室成员个人名片弹窗（点击任意 @成员 胶囊弹出） */}
       <MemberProfileDialog seed={profileSeed} onClose={() => setProfileSeed(null)} />

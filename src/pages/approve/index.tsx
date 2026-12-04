@@ -1,12 +1,18 @@
 /** Stage 2 独立全机 LecSSO 授权确认浮窗：核对目标应用名、来源 IP、2 位确认码并在高敏应用叠加生物识别。 */
 import { useCallback, useEffect, useState, type JSX } from 'react';
-import { Avatar, Button, Card, Message, Spinner, Tag } from '@lec-space/liquidglass';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Button } from '@lec-space/ui/plain-button';
+import { Card } from '@lec-space/ui/plain-card';
+import { Callout } from '@lec-space/ui/callout';
+import { Spinner } from '@lec-space/ui/progress';
+import { Tag } from '@lec-space/ui/tag';
 import { Check, ShieldCheck, X } from '@lec-space/icons';
 import type { AuthState, OrbitChallengeDetail } from '@shared/ipc';
 import { getOrbitClient } from '@/services/orbitClient';
 import styles from './ApprovePage.module.css';
 
 export interface ApprovePageProps {
+  /** 由授权窗路由传入的首个 LecSSO 登录请求。 */
   initialChallengeId: string;
 }
 
@@ -76,6 +82,7 @@ export function ApprovePage({ initialChallengeId }: ApprovePageProps): JSX.Eleme
     }
   };
 
+  const accountName = auth?.profile?.name || auth?.profile?.username;
   return (
     <div className={styles.root}>
       <div className={`${styles.dragBar} orbit-drag`}>
@@ -100,9 +107,9 @@ export function ApprovePage({ initialChallengeId }: ApprovePageProps): JSX.Eleme
           </div>
         ) : error ? (
           <Card title="无法处理此登录请求">
-            <Message tone="error">{error}</Message>
+            <Callout tone="danger">{error}</Callout>
             <Button
-              variant="glass"
+              variant="secondary"
               onClick={() => void getOrbitClient().approve.closeWindow()}
               className={styles.fullBtn}
             >
@@ -117,8 +124,8 @@ export function ApprovePage({ initialChallengeId }: ApprovePageProps): JSX.Eleme
           <Card
             title={detail.appName}
             description={detail.clientHost ? `来源站点：${detail.clientHost}` : '正在请求使用你的 LecSSO 身份登录'}
-            extra={
-              <Tag tone={detail.riskLevel === 'high' ? 'warning' : 'info'}>
+            action={
+              <Tag tone={detail.riskLevel === 'high' ? 'warning' : 'brand'}>
                 {detail.riskLevel === 'high' ? '高敏管理入口' : '常规应用'}
               </Tag>
             }
@@ -138,10 +145,10 @@ export function ApprovePage({ initialChallengeId }: ApprovePageProps): JSX.Eleme
                 <span className={styles.accountPill}>
                   <Avatar
                     src={auth?.profile?.avatar}
-                    name={auth?.profile?.name || auth?.profile?.username || '成员'}
-                    size="small"
+                    alt={accountName || '成员'} fallback={(accountName || '成员').slice(0, 1)}
+                    size="sm"
                   />
-                  {auth?.profile?.name || auth?.profile?.username || '当前 Orbit 账号'}
+                  {accountName || '当前 Orbit 账号'}
                 </span>
               </div>
             </div>
@@ -154,18 +161,17 @@ export function ApprovePage({ initialChallengeId }: ApprovePageProps): JSX.Eleme
 
             <div className={styles.actions}>
               <Button
-                variant="glass"
-                destructive
+                variant="destructive"
                 disabled={submitting}
                 onClick={() => void handleDecision('deny')}
               >
                 拒绝
               </Button>
               <Button
-                variant="filled"
+                variant="primary"
                 icon={<Check size={15} />}
-                loading={submitting}
-                disabled={detail.status !== 'pending'}
+                aria-busy={submitting}
+                disabled={detail.status !== 'pending' || submitting}
                 onClick={() => void handleDecision('approve')}
               >
                 确认登录

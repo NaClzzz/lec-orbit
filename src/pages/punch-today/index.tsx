@@ -1,3 +1,4 @@
+import { useOrbitOverlay } from '@/components/ui';
 /**
  * LecPunch 今日专注主屏（自由小组件单屏看板）：
  * - 画布严格锁死在视口内，根据软件窗口大小通过 ResizeObserver 动态计算网格规格（cols × rows）
@@ -14,7 +15,13 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { Avatar, Button, Tag } from '@lec-space/liquidglass';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Button, IconButton } from '@lec-space/ui/plain-button';
+import { Card } from '@lec-space/ui/plain-card';
+import { Tag } from '@lec-space/ui/tag';
+import { PopoverContent } from '@lec-space/ui/plain-popover';
+import { OrbitPopover } from '@/components/ui/OrbitOverlayLayer';
+import { useUndo } from '@lec-space/ui/undo';
 import { RefreshCw, ShieldCheck } from '@lec-space/icons';
 import {
   Award,
@@ -143,8 +150,6 @@ export function PunchTodayPage(): JSX.Element {
   const updateConfig = useOrbitStore((s) => s.updateConfig);
   const setLoginModalOpen = useOrbitStore((s) => s.setLoginModalOpen);
   const setActiveTab = useOrbitStore((s) => s.setActiveTab);
-  const pushOverlay = useOrbitStore((s) => s.pushOverlay);
-  const popOverlay = useOrbitStore((s) => s.popOverlay);
 
   // 课表与日程/任务数据（供首页课表与日程任务小组件直接消费）
   const scheduleLoaded = useScheduleStore((s) => s.loaded);
@@ -173,8 +178,18 @@ export function PunchTodayPage(): JSX.Element {
   );
   const [editMode, setEditMode] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  // 进入编辑态时拍摄快照：编辑期间仅修改内存草稿不落盘，点击「取消」或切走页面时无损回滚原布局，点击「完成布局」才正式持久化
+  // 进入编辑态时拍摄快照：普通编辑暂存内存；撤销恢复时同步落盘，取消或离开编辑会话时回滚原布局
   const editSnapshotRef = useRef<HomeLayoutDocument | null>(null);
+
+  // 可撤销操作捕获完整文档（含视口基准）；过期通知不能覆盖后续布局或其他账号。
+  const undoRevision = useRef(0);
+  const { reset: resetUndo, set: recordUndo, undo } = useUndo(storedLayout, {
+    limit: 1,
+    onUndo(restored) {
+      setStoredLayout(restored);
+      saveStoredLayout(storageKey, restored);
+    },
+  });
 
   // 切换账号时同步读取对应账号的专属布局，并重置编辑态、拖拽态与详情浮层避免跨号状态残留
   useEffect(() => {
@@ -184,9 +199,14 @@ export function PunchTodayPage(): JSX.Element {
     setDrawerOpen(false);
     dragStateRef.current = null;
     setDragState(null);
+    setMemberOpen(false);
     setSelectedMember(null);
     setProfileSeed(null);
-    setPopoverPos(null);
+    setMemberAnchor(null);
+    return () => {
+      undoRevision.current++;
+      if (editSnapshotRef.current) saveStoredLayout(storageKey, editSnapshotRef.current);
+    };
   }, [storageKey]);
 
   const handleCloseDrawer = useCallback(() => {
@@ -200,7 +220,7 @@ export function PunchTodayPage(): JSX.Element {
   );
 
   const commitLayout = useCallback(
-    (next: HomeWidgetPlacement[], baseCols = gridMetrics.cols, baseRows = gridMetrics.rows) => {
+    (next: HomeWidgetPlacement[], baseCols = gridMetrics.cols, baseRows = gridMetrics.rows, undoLabel?: string) => {
       const sanitized = sanitizeHomeLayout(next);
       const doc: HomeLayoutDocument = {
         version: 2,
@@ -208,29 +228,39 @@ export function PunchTodayPage(): JSX.Element {
         baseRows,
         items: sanitized,
       };
+      const revision = ++undoRevision.current;
+      if (undoLabel) {
+        resetUndo(storedLayout);
+        recordUndo(doc, undoLabel);
+        notifyToast({ title: undoLabel, deduplicate: false, action: { label: '撤销', onClick: () => {
+          if (revision === undoRevision.current) { undoRevision.current++; undo(); }
+        } } });
+      }
       setStoredLayout(doc);
       // 编辑态下暂不写盘，等待用户点击「完成布局」确认后再持久化，防止误点重置或拖乱后无法撤销
       if (!editModeRef.current) {
         saveStoredLayout(storageKey, doc);
       }
     },
-    [storageKey, gridMetrics.cols, gridMetrics.rows],
+    [storageKey, gridMetrics.cols, gridMetrics.rows, storedLayout, resetUndo, recordUndo, undo],
   );
 
   const handleEnterEditMode = () => {
+    undoRevision.current++;
     editSnapshotRef.current = {
       ...storedLayout,
       items: storedLayout.items.map((item) => ({ ...item })),
     };
-    setSelectedMember(null);
-    setPopoverPos(null);
+    setMemberOpen(false);
     setEditMode(true);
   };
 
   const handleCancelEditMode = () => {
     const snapshot = editSnapshotRef.current;
     editSnapshotRef.current = null;
+    undoRevision.current++;
     if (snapshot) {
+      saveStoredLayout(storageKey, snapshot);
       const changed = JSON.stringify(snapshot) !== JSON.stringify(storedLayout);
       setStoredLayout(snapshot);
       if (changed) {
@@ -403,12 +433,8 @@ export function PunchTodayPage(): JSX.Element {
   const [recheckingEnv, setRecheckingEnv] = useState(false);
   const [selectedMember, setSelectedMember] = useState<TeamActiveMember | null>(null);
   const [profileSeed, setProfileSeed] = useState<MemberProfileSeed | null>(null);
-  const [popoverPos, setPopoverPos] = useState<{
-    left: number;
-    top: number;
-    placement: 'top' | 'bottom';
-  } | null>(null);
-  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const [memberOpen, setMemberOpen] = useState(false);
+  const [memberAnchor, setMemberAnchor] = useState<HTMLElement | null>(null);
 
   // 仅在打卡计时中每秒刷新一次，非打卡态降为 30 秒刷新，避免整个自由看板每秒无谓重绘
   useEffect(() => {
@@ -502,73 +528,35 @@ export function PunchTodayPage(): JSX.Element {
   }, [auth.authenticated, attendance?.isCheckedIn, setLoginModalOpen, toggleCheckInOut]);
 
   const openMemberDetail = useCallback(
-    (member: TeamActiveMember, e: ReactMouseEvent<HTMLButtonElement>) => {
+    (member: TeamActiveMember, e: ReactMouseEvent<HTMLElement>) => {
       if (editMode) return;
-      if (selectedMember?.userId === member.userId) {
-        setSelectedMember(null);
-        setPopoverPos(null);
+      if (memberOpen && selectedMember?.userId === member.userId) {
+        setMemberOpen(false);
         return;
       }
-      const rect = e.currentTarget.getBoundingClientRect();
-      const cardWidth = 272;
-      const cardHeight = 166;
-      const margin = 14;
-      const centerX = rect.left + rect.width / 2;
-      const sidepanelWidth = Number.parseFloat(
-        getComputedStyle(document.documentElement).getPropertyValue('--orbit-sidepanel-offset'),
-      ) || 0;
-      const left = Math.max(
-        margin,
-        Math.min(centerX - cardWidth / 2, window.innerWidth - sidepanelWidth - cardWidth - margin),
-      );
-      const placeAbove = rect.top > cardHeight + 24;
-      const top = placeAbove ? rect.top - 10 : rect.bottom + 10;
       setSelectedMember(member);
-      setPopoverPos({ left, top, placement: placeAbove ? 'top' : 'bottom' });
+      setMemberOpen(true);
+      setMemberAnchor(e.currentTarget);
     },
-    [editMode, selectedMember?.userId],
+    [editMode, memberOpen, selectedMember?.userId],
   );
 
   useEffect(() => {
-    if (!selectedMember) return;
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (popoverRef.current?.contains(target)) return;
-      if (target?.closest('[data-presence-chip="true"]')) return;
-      setSelectedMember(null);
-      setPopoverPos(null);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setSelectedMember(null);
-        setPopoverPos(null);
-      }
-    };
+    if (!memberOpen) return;
     const onDismiss = () => {
-      setSelectedMember(null);
-      setPopoverPos(null);
+      setMemberOpen(false);
     };
-    window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('resize', onDismiss);
     // 捕获阶段监听任意容器滚动（包括自由看板内部滚动），及时关闭浮层防止脱锚错位
     window.addEventListener('scroll', onDismiss, true);
     return () => {
-      window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('resize', onDismiss);
       window.removeEventListener('scroll', onDismiss, true);
     };
-  }, [selectedMember]);
+  }, [memberOpen]);
 
   const isDragging = dragState !== null;
 
-  // 拖拽移动或跨格缩放期间配对调用 pushOverlay / popOverlay，避免拖近右侧伴随栏被原生视图拦截指针事件
-  useEffect(() => {
-    if (!isDragging) return;
-    pushOverlay();
-    return () => popOverlay();
-  }, [isDragging, pushOverlay, popOverlay]);
+  // 跨格拖拽时遮挡原生视图，以便松手事件回到看板。
+  useOrbitOverlay(isDragging);
 
   const gridMetricsRef = useRef(gridMetrics);
   gridMetricsRef.current = gridMetrics;
@@ -826,7 +814,7 @@ export function PunchTodayPage(): JSX.Element {
   const handleRemoveWidget = (id: HomeWidgetId) => {
     const res = removeHomeWidget(resolvedLayout.items, id);
     if (res.ok) {
-      commitLayout(res.items);
+      commitLayout(res.items, undefined, undefined, `已移除「${HOME_WIDGET_CATALOG[id].title}」`);
     } else if (res.reason) {
       notifyToast({
         tone: 'info',
@@ -855,26 +843,19 @@ export function PunchTodayPage(): JSX.Element {
   };
 
   const handleApplyPreset = (preset: HomeLayoutPreset) => {
+    // 关闭模态抽屉后，键盘用户也能到达撤销通知。
+    setDrawerOpen(false);
     commitLayout(
       preset.items.map((item) => ({ ...item })),
       preset.baseCols,
       preset.baseRows,
+      `已套用「${preset.name}」排版`,
     );
-    notifyToast({
-      tone: 'success',
-      title: `已预览「${preset.name}」排版`,
-      description: `${preset.description} · 点击「完成布局」保存，误操作可点「取消」还原。`,
-    });
   };
 
   const handleResetLayout = () => {
-    const defDoc = createDefaultHomeLayoutDocument();
-    commitLayout(defDoc.items, defDoc.baseCols, defDoc.baseRows);
-    notifyToast({
-      tone: 'success',
-      title: '已预览默认排版',
-      description: '点击「完成布局」保存，误操作可点「取消」还原。',
-    });
+    const doc = createDefaultHomeLayoutDocument();
+    commitLayout(doc.items, doc.baseCols, doc.baseRows, '已恢复默认排版');
   };
 
   const todayLabel = useMemo(
@@ -917,7 +898,7 @@ export function PunchTodayPage(): JSX.Element {
     remindersEnabled: config.remindersEnabled,
     onToggleReminders: (checked) => void updateConfig({ remindersEnabled: checked }),
     teamActive,
-    selectedMemberId: selectedMember?.userId ?? null,
+    selectedMemberId: memberOpen ? selectedMember?.userId ?? null : null,
     onSelectMember: openMemberDetail,
     duty,
     dutySchedule: schedule,
@@ -958,8 +939,8 @@ export function PunchTodayPage(): JSX.Element {
             )}
             {auth.authenticated && (
               <Button
-                variant="glass"
-                size="small"
+                variant="secondary"
+                size="sm"
                 icon={<Award size={13} />}
                 onClick={() => openTitleCabinet()}
               >
@@ -985,32 +966,32 @@ export function PunchTodayPage(): JSX.Element {
                 <LayoutGrid size={13} /> {gridMetrics.cols} 列 · 自由延展
               </span>
               <Button
-                variant="glass"
-                size="small"
+                variant="secondary"
+                size="sm"
                 icon={<Plus size={13} />}
                 onClick={() => setDrawerOpen(true)}
               >
                 小组件库
               </Button>
               <Button
-                variant="glass"
-                size="small"
+                variant="secondary"
+                size="sm"
                 icon={<RotateCcw size={13} />}
                 onClick={handleResetLayout}
               >
                 重置
               </Button>
               <Button
-                variant="glass"
-                size="small"
+                variant="secondary"
+                size="sm"
                 icon={<X size={13} />}
                 onClick={handleCancelEditMode}
               >
                 取消
               </Button>
               <Button
-                variant="filled"
-                size="small"
+                variant="primary"
+                size="sm"
                 icon={<Check size={13} />}
                 onClick={handleFinishEditMode}
               >
@@ -1020,7 +1001,7 @@ export function PunchTodayPage(): JSX.Element {
           ) : (
             <>
               {networkStatus ? (
-                <button
+                <Button variant="ghost" size="sm"
                   type="button"
                   className={styles.statusTrigger}
                   onClick={() => void handleRecheckEnvironment()}
@@ -1053,13 +1034,13 @@ export function PunchTodayPage(): JSX.Element {
                             ? '允许签到网络'
                             : '当前网络禁止签到'}
                   </Tag>
-                </button>
+                </Button>
               ) : (
                 <Tag tone="neutral">同步网络策略中</Tag>
               )}
               <Button
-                variant="glass"
-                size="small"
+                variant="secondary"
+                size="sm"
                 icon={<SlidersHorizontal size={13} />}
                 onClick={handleEnterEditMode}
               >
@@ -1124,7 +1105,7 @@ export function PunchTodayPage(): JSX.Element {
                 : undefined;
 
             return (
-              <section
+              <Card padding="none"
                 key={item.id}
                 className={`${styles.widgetCard} ${editMode ? styles.widgetCardEditable : ''} ${
                   isDragging ? styles.widgetCardDragging : ''
@@ -1157,7 +1138,7 @@ export function PunchTodayPage(): JSX.Element {
                             .map((preset) => {
                               const active = item.w === preset.w && item.h === preset.h;
                               return (
-                                <button
+                                <Button variant="ghost" size="sm"
                                   key={`${preset.w}x${preset.h}`}
                                   type="button"
                                   className={`${styles.sizePresetBtn} ${
@@ -1166,21 +1147,20 @@ export function PunchTodayPage(): JSX.Element {
                                   onClick={() => handleQuickResize(item.id, preset.w, preset.h)}
                                 >
                                   {preset.w}×{preset.h}
-                                </button>
+                                </Button>
                               );
                             })}
                         </div>
                       )}
 
                       {!def.required && (
-                        <button
-                          type="button"
+                        <IconButton variant="ghost" size="xs" aria-label={`移除${def.title}`}
                           className={styles.widgetRemoveBtn}
                           title={`移除「${def.title}」`}
                           onClick={() => handleRemoveWidget(item.id)}
                         >
                           <X size={12} />
-                        </button>
+                        </IconButton>
                       )}
                     </div>
                   </div>
@@ -1200,7 +1180,7 @@ export function PunchTodayPage(): JSX.Element {
                     onPointerDown={(e) => startDrag('resize', item, e)}
                   />
                 )}
-              </section>
+              </Card>
             );
           })}
         </div>
@@ -1210,27 +1190,19 @@ export function PunchTodayPage(): JSX.Element {
         open={drawerOpen}
         activeWidgetIds={activeWidgetIds}
         cols={gridMetrics.cols}
-        rows={resolvedLayout.effectiveRows}
         onClose={handleCloseDrawer}
         onAddWidget={handleAddWidget}
         onApplyPreset={handleApplyPreset}
       />
 
-      {selectedMember && popoverPos && (
-        <div
-          ref={popoverRef}
-          role="dialog"
-          aria-label="成员在岗详情"
-          className={`${styles.memberPopover} ${
-            popoverPos.placement === 'top' ? styles.memberPopoverTop : styles.memberPopoverBottom
-          }`}
-          style={{ left: popoverPos.left, top: popoverPos.top }}
-        >
+      <OrbitPopover key={storageKey} avoidNativeView open={memberOpen} onOpenChange={setMemberOpen}
+        onOpenChangeComplete={open => { if (!open) { setSelectedMember(null); setMemberAnchor(null); } }}>
+        {selectedMember && memberAnchor && <PopoverContent anchor={memberAnchor} finalFocus={memberAnchor} side="top" aria-label="成员在岗详情" className={styles.memberPopover}>
           <div className={styles.popoverHeader}>
             <Avatar
-              src={selectedMember.avatar}
-              name={selectedMember.realName || selectedMember.displayName}
-              size="regular"
+              src={selectedMember.avatar ?? undefined}
+              alt={selectedMember.realName || selectedMember.displayName} fallback={selectedMember.displayName.slice(0, 1)}
+              size="md"
             />
             <div className={styles.popoverTitleWrap}>
               <div className={styles.popoverNameRow}>
@@ -1260,15 +1232,14 @@ export function PunchTodayPage(): JSX.Element {
             )}
           </div>
 
-          <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end' }}>
+          <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
             <Button
-              variant="glass"
-              size="small"
+              variant="secondary"
+              size="sm"
               icon={<IdCard size={13} />}
               onClick={() => {
                 const target = selectedMember;
-                setSelectedMember(null);
-                setPopoverPos(null);
+                setMemberOpen(false);
                 setProfileSeed({
                   id: target.userId,
                   username: target.username,
@@ -1285,8 +1256,8 @@ export function PunchTodayPage(): JSX.Element {
               查看个人名片
             </Button>
           </div>
-        </div>
-      )}
+        </PopoverContent>}
+      </OrbitPopover>
 
       <MemberProfileDialog seed={profileSeed} onClose={() => setProfileSeed(null)} />
     </div>

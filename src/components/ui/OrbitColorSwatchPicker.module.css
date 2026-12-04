@@ -1,0 +1,14 @@
+/* 自定义预设色板使用 SDK 公开的色值和选中态，环线同时提示键盘焦点。 */
+.swatches { display: flex; flex-wrap: wrap; gap: var(--lg-space-2); }
+.swatch {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--lg-border-strong);
+  border-radius: 50%;
+  background: var(--color-picker-color);
+  cursor: pointer;
+}
+.swatch[aria-selected="true"], .swatch:focus-visible {
+  outline: 2px solid var(--lg-ring);
+  outline-offset: 2px;
+}

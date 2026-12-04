@@ -98,6 +98,8 @@ interface OrbitStoreState {
   loginModalOpen: boolean;
   commandPaletteOpen: boolean;
   activeOverlayCount: number;
+  /** 新库模态浮层的绝对数量，独立于手工登记。 */
+  uiProviderOverlayCount: number;
 
   /** Punch 核心数据（支持 SQLite SWR 秒开缓存） */
   punchLoading: boolean;
@@ -166,6 +168,7 @@ interface OrbitStoreState {
   updateConfig: (patch: OrbitConfigPatch) => Promise<void>;
   setLoginModalOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
+  setUiProviderOverlayCount: (count: number) => void;
   pushOverlay: () => void;
   popOverlay: () => void;
   refreshDocRecents: (query?: string) => Promise<void>;
@@ -214,17 +217,24 @@ let lastEnvLeaveNotifiedAt = 0;
 let envLeaveNotifiedCount = 0;
 let heartbeatInFlight = false;
 let blogsRequestId = 0;
+/** 仅最新账号、最新查询能回填命令面板中的最近文档。 */
+let docRecentsRequestId = 0;
 let blogConfigInFlight: Promise<BlogPublicConfig | null> | null = null;
 const MEMBER_BLOG_CACHE = 'blogs:members';
 
-function syncOverlayWithMain(state: {
-  loginModalOpen: boolean;
-  commandPaletteOpen: boolean;
-  activeOverlayCount: number;
-}): void {
+// 初值保留为未知，渲染进程重载后首次同步可纠正仍存活的原生视图。
+let lastOverlayRequest: { visible: boolean } | undefined;
+function syncOverlayWithMain(state: OrbitStoreState): void {
   const anyOpen =
-    state.loginModalOpen || state.commandPaletteOpen || state.activeOverlayCount > 0;
-  void getOrbitClient().doc.setOverlayVisible(anyOpen);
+    state.loginModalOpen || state.commandPaletteOpen || state.activeOverlayCount > 0 || state.uiProviderOverlayCount > 0;
+  if (anyOpen === lastOverlayRequest?.visible) return;
+  const request = { visible: anyOpen };
+  lastOverlayRequest = request;
+  void getOrbitClient().doc.setOverlayVisible(anyOpen).catch((error) => {
+    // IPC 失败后允许下一次同步重试。较早请求的失败不能覆盖后来已发送的状态。
+    if (lastOverlayRequest === request) lastOverlayRequest = undefined;
+    console.warn('[Orbit] 原生视图遮挡状态同步失败', error);
+  });
 }
 
 export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
@@ -248,6 +258,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   loginModalOpen: false,
   commandPaletteOpen: false,
   activeOverlayCount: 0,
+  uiProviderOverlayCount: 0,
 
   punchLoading: false,
   punchError: null,
@@ -404,6 +415,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     const previous = get().auth;
     if (auth.authenticated !== previous.authenticated || auth.profile?.subject !== previous.profile?.subject) {
       blogsRequestId++;
+      docRecentsRequestId++;
       consecutiveEnvMisses = 0;
       lastEnvLeaveNotifiedAt = 0;
       envLeaveNotifiedCount = 0;
@@ -412,6 +424,8 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       useCalendarStore.getState().reset();
       useScheduleStore.getState().reset();
       set({
+        commandPaletteOpen: false,
+        docRecents: [],
         memberBlogs: [],
         myBlog: null,
         blogState: INITIAL_BLOG_VIEW_STATE,
@@ -644,6 +658,12 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     if (open) void get().refreshDocRecents();
   },
 
+  setUiProviderOverlayCount: (count) => {
+    if (count === get().uiProviderOverlayCount) return;
+    set({ uiProviderOverlayCount: count });
+    syncOverlayWithMain(get());
+  },
+
   pushOverlay: () => {
     set((s) => ({ activeOverlayCount: s.activeOverlayCount + 1 }));
     syncOverlayWithMain(get());
@@ -655,8 +675,13 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   },
 
   refreshDocRecents: async (query) => {
-    const docRecents = await getOrbitClient().doc.listRecents(query);
-    set({ docRecents });
+    const requestId = ++docRecentsRequestId;
+    try {
+      const docRecents = await getOrbitClient().doc.listRecents(query);
+      if (requestId === docRecentsRequestId) set({ docRecents });
+    } catch (error) {
+      if (requestId === docRecentsRequestId) console.warn('[Orbit] 无法刷新最近文档', error);
+    }
   },
 
   refreshStudioMembers: async (force = false) => {

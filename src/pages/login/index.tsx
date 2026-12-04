@@ -1,7 +1,14 @@
 /** Orbit 登录弹窗：原生账号密码登录，内置 MFA 两步验证，以及 GitHub / 飞书 / 注册外部默认浏览器直达登录。 */
 import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react';
-import { Button, Checkbox, Dialog, Input, Message } from '@lec-space/liquidglass';
-import { User } from '@lec-space/icons';
+import { Button } from '@lec-space/ui/plain-button';
+import { Checkbox } from '@lec-space/ui/plain-checkbox';
+import { OrbitModalDialog } from '@/components/ui';
+import { Input } from '@lec-space/ui/input';
+import { Callout } from '@lec-space/ui/callout';
+import { Field, FieldLabel } from '@lec-space/ui/field';
+import { CopyButton } from '@lec-space/ui/copy-button';
+import { OTPInput } from '@lec-space/ui/otp-input';
+import { PasswordInput } from '@lec-space/ui/password-input';
 import { X } from 'lucide-react';
 import { SocialBrandGlyph } from '@/components/SocialBrandGlyph';
 import { getOrbitClient } from '@/services/orbitClient';
@@ -120,6 +127,7 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
     }
     if (res.status === 'mfa_required') {
       setStep('mfa');
+      setMfaMethod(res.methods.includes('totp') ? 'totp' : 'backup_code');
       setMfaCode('');
       setError(null);
       return;
@@ -130,8 +138,8 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
   const handleMfaSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (submitting) return;
-    if (!mfaCode.trim()) {
-      setError('请输入两步验证码。');
+    if (!mfaCode.trim() || (mfaMethod === 'totp' && !/^\d{6}$/.test(mfaCode))) {
+      setError(mfaMethod === 'totp' ? '请输入 6 位动态码。' : '请输入备用恢复码。');
       return;
     }
     setSubmitting(true);
@@ -189,17 +197,10 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
     void getOrbitClient().auth.cancelExternalSignIn();
   };
 
-  const handleCopyBrowserLink = async () => {
-    if (!browserLink) return;
-    const requestId = externalRequestIdRef.current;
-    const copied = await getOrbitClient().system.copyText(browserLink).then(() => true, () => false);
-    if (externalRequestIdRef.current === requestId) {
-      setCopyStatus(copied ? '链接已复制。' : '复制失败，请选中链接手动复制。');
-    }
-  };
+
 
   return (
-    <Dialog
+    <OrbitModalDialog
       open={open}
       onOpenChange={(nextOpen) => {
         if (!nextOpen && waitingBrowser) {
@@ -207,54 +208,53 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
         }
         onOpenChange(nextOpen);
       }}
-      size="small"
+      size="sm"
       title={
-        <div className={styles.titleRow}>
+        <span className={styles.titleRow}>
           <img src="./icon.png" alt="" width={24} height={24} style={{ display: 'block', borderRadius: 6 }} />
           <span>登录 Orbit</span>
-        </div>
+        </span>
       }
     >
       {(auth.notice === 'remote-revoke-failed' || bothSignOutWarnings) && (
         <>
-          <Message
+          <Callout
             className={styles.deviceNotice}
-            tone="error"
-            action={{
-              label: '管理设备登录',
-              onClick: () => {
+            tone="danger"
+            action={
+              <Button size="sm" onClick={() => {
                 setDeviceSessionsError(false);
                 void getOrbitClient().auth.openDeviceSessions().catch((error) => {
                   console.error('[orbit:auth] 无法打开设备登录', error);
                   setDeviceSessionsError(true);
                 });
-              },
-            }}
+              }}>管理设备登录</Button>
+            }
           >
             已退出 Orbit。未能撤销此设备的登录，请到 LecSSO 的『设备登录』中撤销。
-          </Message>
+          </Callout>
           {deviceSessionsError && (
-            <Message className={styles.deviceNotice} tone="error">无法打开设备登录，请重试。</Message>
+            <Callout className={styles.deviceNotice} tone="danger">无法打开设备登录，请重试。</Callout>
           )}
         </>
       )}
       {(auth.notice === 'local-clear-failed' || bothSignOutWarnings) && (
-        <Message className={styles.deviceNotice} tone="error">未能清除本机保存的登录。</Message>
+        <Callout className={styles.deviceNotice} tone="danger">未能清除本机保存的登录。</Callout>
       )}
       {authRestoreRetrying || restoreStatus === 'restoring' ? (
-        <Message tone="info">正在恢复登录…</Message>
+        <Callout tone="info">正在恢复登录…</Callout>
       ) : !showLoginForm && (restoreStatus === 'unavailable' || restoreStatus === 'legacy-unreadable') ? (
         <div className={styles.form}>
-          <Message tone="info">
+          <Callout tone="info">
             {restoreStatus === 'unavailable'
               ? '暂时无法连接 LecSSO，已保存的登录仍会保留。'
               : '暂时无法读取之前保存的登录。'}
-          </Message>
+          </Callout>
           <div className={styles.restoreActions}>
-            <Button variant="glass" size="small" type="button" onClick={() => void retryAuthRestore()}>
+            <Button variant="secondary" size="sm" type="button" onClick={() => void retryAuthRestore()}>
               重试
             </Button>
-            <Button variant="filled" size="small" type="button" onClick={() => setShowLoginForm(true)}>
+            <Button variant="primary" size="sm" type="button" onClick={() => setShowLoginForm(true)}>
               重新登录
             </Button>
           </div>
@@ -262,38 +262,33 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
       ) : step === 'password' ? (
         <form className={styles.form} onSubmit={handlePasswordSubmit}>
           {(restoreStatus === 'ended' || restoreStatus === 'invalid') && (
-            <Message tone="info">此设备的登录已失效，请重新登录。</Message>
+            <Callout tone="info">此设备的登录已失效，请重新登录。</Callout>
           )}
-          <label className={styles.field}>
-            <span className={styles.label}>账号</span>
+          <Field className={styles.field}>
+            <FieldLabel>账号</FieldLabel>
             <Input
-              variant="fill"
-              icon={<User size={16} />}
               placeholder="用户名或邮箱"
               value={handle}
               onValueChange={setHandle}
               autoComplete="username"
               disabled={submitting}
             />
-          </label>
-          <label className={styles.field}>
-            <span className={styles.label}>密码</span>
-            <Input
-              variant="fill"
-              type="password"
+          </Field>
+          <Field className={styles.field}>
+            <FieldLabel>密码</FieldLabel>
+            <PasswordInput
+              aria-label="密码"
               placeholder="输入密码"
               value={password}
               onValueChange={setPassword}
               autoComplete="current-password"
               disabled={submitting}
             />
-          </label>
+          </Field>
           {canRememberDevice && (
-            <Checkbox checked={rememberDevice} onCheckedChange={setRememberDevice} disabled={submitting}>
-              记住这台设备
-            </Checkbox>
+            <Checkbox checked={rememberDevice} onCheckedChange={(checked) => setRememberDevice(checked === true)} disabled={submitting} label="记住这台设备" />
           )}
-          {error && <Message tone="error">{error}</Message>}
+          {error && <Callout tone="danger">{error}</Callout>}
           {waitingTarget && (
             <div className={styles.browserWaitBox}>
               <span>{EXTERNAL_WAIT_COPY[waitingTarget]}</span>
@@ -309,13 +304,14 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
               )}
               <div className={styles.browserWaitActions}>
                 {browserLink && (
-                  <Button variant="glass" size="small" type="button" onClick={() => void handleCopyBrowserLink()}>
-                    复制链接
-                  </Button>
+                  <CopyButton value={browserLink} size="sm" label="复制链接" copiedLabel="已复制"
+                    copyText={(url) => getOrbitClient().system.copyText(url)}
+                    onCopied={() => setCopyStatus('链接已复制。')}
+                    onError={() => setCopyStatus('复制失败，请选中链接手动复制。')} />
                 )}
                 <Button
-                  variant="glass"
-                  size="small"
+                  variant="secondary"
+                  size="sm"
                   type="button"
                   icon={<X size={13} />}
                   onClick={handleCancelBrowserSignIn}
@@ -327,10 +323,10 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
           )}
           <div className={styles.actions}>
             <Button
-              variant="filled"
+              variant="primary"
               type="submit"
-              loading={submitting && !waitingBrowser}
-              disabled={waitingBrowser}
+              aria-busy={submitting && !waitingBrowser}
+              disabled={submitting}
               className={styles.primaryBtn}
             >
               登录
@@ -342,10 +338,10 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
             </div>
             <div className={styles.socialBtnRow}>
               <Button
-                variant="glass"
+                variant="secondary"
                 type="button"
                 icon={<SocialBrandGlyph target="github" size={17} />}
-                loading={waitingTarget === 'github'}
+                aria-busy={waitingTarget === 'github'}
                 disabled={submitting}
                 className={styles.socialBtn}
                 onClick={() => void handleExternalSignIn('github')}
@@ -353,10 +349,10 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
                 GitHub
               </Button>
               <Button
-                variant="glass"
+                variant="secondary"
                 type="button"
                 icon={<SocialBrandGlyph target="feishu" size={17} />}
-                loading={waitingTarget === 'feishu'}
+                aria-busy={waitingTarget === 'feishu'}
                 disabled={submitting}
                 className={styles.socialBtn}
                 onClick={() => void handleExternalSignIn('feishu')}
@@ -380,35 +376,36 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
       ) : (
         <form className={styles.form} onSubmit={handleMfaSubmit}>
           <p className={styles.mfaBanner}>请输入身份验证器中的 6 位动态码，或改用备用恢复码。</p>
-          <label className={styles.field}>
-            <span className={styles.label}>
-              {mfaMethod === 'totp' ? '6 位 TOTP 验证码' : '备用恢复码'}
-            </span>
-            <Input
-              variant="fill"
-              placeholder={mfaMethod === 'totp' ? '123456' : '输入备用恢复码'}
-              value={mfaCode}
-              onValueChange={setMfaCode}
-              disabled={submitting}
-            />
-          </label>
-          {error && <Message tone="error">{error}</Message>}
+          <Field className={styles.field}>
+            <FieldLabel>{mfaMethod === 'totp' ? '6 位 TOTP 验证码' : '备用恢复码'}</FieldLabel>
+            {mfaMethod === 'totp' ? (
+              <OTPInput aria-label="6 位 TOTP 验证码" maxLength={6} value={mfaCode}
+                onValueChange={setMfaCode} disabled={submitting} />
+            ) : (
+              <Input placeholder="输入备用恢复码" value={mfaCode} onValueChange={setMfaCode} disabled={submitting} />
+            )}
+          </Field>
+          {error && <Callout tone="danger">{error}</Callout>}
           <div className={styles.actions}>
-            <Button variant="filled" type="submit" loading={submitting} className={styles.primaryBtn}>
+            <Button variant="primary" type="submit" disabled={submitting} aria-busy={submitting} className={styles.primaryBtn}>
               验证并完成登录
             </Button>
             <div className={styles.secondaryRow}>
               <Button
-                variant="glass"
-                size="small"
+                variant="secondary"
+                size="sm"
                 type="button"
-                onClick={() => setMfaMethod((m) => (m === 'totp' ? 'backup_code' : 'totp'))}
+                onClick={() => {
+                  setMfaMethod((m) => m === 'totp' ? 'backup_code' : 'totp');
+                  setMfaCode('');
+                  setError(null);
+                }}
               >
                 {mfaMethod === 'totp' ? '改用备用码' : '改用 TOTP 动态码'}
               </Button>
               <Button
-                variant="glass"
-                size="small"
+                variant="secondary"
+                size="sm"
                 type="button"
                 onClick={() => {
                   setStep('password');
@@ -421,6 +418,6 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
           </div>
         </form>
       )}
-    </Dialog>
+    </OrbitModalDialog>
   );
 }

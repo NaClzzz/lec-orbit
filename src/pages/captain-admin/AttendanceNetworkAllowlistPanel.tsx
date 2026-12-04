@@ -1,5 +1,8 @@
+import { Tag } from '@lec-space/ui/tag';
+import { Callout } from '@lec-space/ui/callout';
+import { Button } from '@lec-space/ui/plain-button';
 import { useState } from 'react';
-import { Button, Message, Tag } from '@lec-space/liquidglass';
+
 import { formatMemberDisplayName, type AttendanceNetworkAllowlistItem } from '@shared/punch';
 import { MemberCombobox } from '@/components/MemberCombobox';
 import surfaceStyles from '@/components/AdminSurface.module.css';
@@ -29,7 +32,7 @@ export function AttendanceNetworkAllowlistPanel() {
       </header>
       <AdminQueryState {...list}>
         {list.data?.readOnly ? (
-          <Message tone="info">当前测试管理账号只能查看打卡白名单。</Message>
+          <Callout tone="info">当前测试管理账号只能查看打卡白名单。</Callout>
         ) : candidates.length > 0 ? (
           <div className={styles.addMember}>
             <MemberCombobox
@@ -48,7 +51,7 @@ export function AttendanceNetworkAllowlistPanel() {
               disabled={action.busy}
               onChange={setSelectedId}
             />
-            <Button variant="filled" disabled={!selected || action.busy} onClick={() => {
+            <Button variant="primary" disabled={!selected || action.busy} onClick={() => {
               if (selected) setChange({ member: selected, enabled: true });
             }}>加入白名单</Button>
           </div>
@@ -65,11 +68,11 @@ export function AttendanceNetworkAllowlistPanel() {
                   <div className={surfaceStyles.adminToolbar}>
                     <strong>{name}</strong>
                     {handle && handle !== name && <span className={surfaceStyles.adminHint}>@{handle}</span>}
-                    {member.status === 'test' && <Tag tone="info">测试账号</Tag>}
+                    {member.status === 'test' && <Tag tone="brand">测试账号</Tag>}
                     {member.status === 'disabled' && <Tag tone="warning">已停用</Tag>}
                   </div>
                   {!list.data?.readOnly && (
-                    <Button size="small" destructive disabled={action.busy}
+                    <Button size="sm" variant="destructive" disabled={action.busy}
                       aria-label={`将${name}${handle && handle !== name ? `（@${handle}）` : ''}移出白名单`}
                       onClick={() => setChange({ member, enabled: false })}>
                       移出

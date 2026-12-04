@@ -1,6 +1,13 @@
-import { OrbitDialog } from '@/components/OrbitDialog';
+import { Table } from '@lec-space/ui/table';
+import { Tag } from '@lec-space/ui/tag';
+import { Select } from '@lec-space/ui/plain-select';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Input, Textarea } from '@lec-space/ui/input';
+import { Button } from '@lec-space/ui/plain-button';
+import { Avatar } from '@lec-space/ui/avatar';
+import { OrbitModalDialog } from '@/components/ui';
 import { useState } from 'react';
-import { Avatar, Button, Input, SegmentedControl, Select, Tag, TextArea } from '@lec-space/liquidglass';
+
 import type { AdminMemberItem, AdminUpdateMemberInput, MemberEligibilityEntry } from '@shared/punch';
 import { punchApi } from '@/services/punchApi';
 import { AdminConfirm, AdminEmpty, AdminQueryState, formatAdminTime, useAdminAction, useAdminQuery } from './adminPanelShared';
@@ -28,7 +35,7 @@ export function MembersAdminPanel() {
   const [section, setSection] = useState('members');
   return (
     <div className={surfaceStyles.adminStack}>
-      <div className={surfaceStyles.adminToolbar}><SegmentedControl items={sections} value={section} onValueChange={setSection} /></div>
+      <div className={surfaceStyles.adminToolbar}><SegmentedControl aria-label="成员管理区" options={sections} value={section} onValueChange={setSection} /></div>
       {section === 'members' ? <FormalMembers /> : <EligibilityEntries />}
     </div>
   );
@@ -55,37 +62,35 @@ function FormalMembers() {
     <div className={surfaceStyles.adminStack}>
       <div className={surfaceStyles.adminToolbar}>
         <Input type="search" aria-label="搜索正式成员" value={search} onValueChange={setSearch} placeholder="昵称、姓名、用户名或学号" />
-        <Select aria-label="筛选入学年级" value={grade} onValueChange={setGrade}
+        <Select aria-label="筛选入学年级" value={grade} onValueChange={(value) => { if (value !== null) setGrade(value); }}
           options={[{ value: 'all', label: '全部年级' }, ...grades.map((year) => ({ value: String(year), label: year ? `${year} 级` : '未填写' }))]} />
-        <Select aria-label="筛选成员状态" value={status} onValueChange={setStatus}
+        <Select aria-label="筛选成员状态" value={status} onValueChange={(value) => { if (value !== null) setStatus(value); }}
           options={[{ value: 'all', label: '全部状态' }, ...memberStatuses]} />
       </div>
       <AdminQueryState {...members}>
         {visible.length ? (
-          <table className={styles.adminTable} aria-label="正式成员">
+          <Table className={styles.adminTable} aria-label="正式成员">
             <thead><tr><th>昵称</th><th>用户名</th><th>真实姓名</th><th>学号</th><th>年级</th><th>角色</th><th>状态</th><th className={styles.adminActionsCol}>操作</th></tr></thead>
             <tbody>{visible.map((member) => (
               <tr key={member.id}>
                 <td data-label="昵称"><div className={styles.adminIdentity}>
-                  <Avatar size="small" src={member.avatarBase64 || member.avatarUrl} name={member.displayName || member.username}>
-                    {member.avatarEmoji}
-                  </Avatar>
+                  <Avatar size="sm" src={member.avatarBase64 || member.avatarUrl} alt={member.displayName || member.username} fallback={member.avatarEmoji || (member.displayName || member.username).slice(0, 1)} />
                   <strong>{member.displayName || member.username}</strong>
                 </div></td>
                 <td data-label="用户名">{member.username}</td>
                 <td data-label="真实姓名">{member.realName || '—'}</td>
                 <td data-label="学号">{member.studentId || '—'}</td>
                 <td data-label="年级">{member.enrollYear || '—'}</td>
-                <td data-label="角色"><Tag tone={member.role === 'admin' ? 'info' : 'neutral'}>{member.role === 'admin' ? '管理员' : '成员'}</Tag></td>
+                <td data-label="角色"><Tag tone={member.role === 'admin' ? 'brand' : 'neutral'}>{member.role === 'admin' ? '管理员' : '成员'}</Tag></td>
                 <td data-label="状态"><Tag tone={member.status === 'active' ? 'success' : 'neutral'}>{member.status === 'active' ? '正常' : '已停用'}</Tag></td>
                 <td data-label="操作"><div className={surfaceStyles.adminToolbar}>
-                  <Button size="small" onClick={() => setEditor(member)}>编辑</Button>
-                  <Button size="small" destructive disabled={member.roleVerified} title={member.roleVerified ? '不能删除当前登录账号' : undefined}
+                  <Button size="sm" onClick={() => setEditor(member)}>编辑</Button>
+                  <Button size="sm" variant="destructive" disabled={member.roleVerified} title={member.roleVerified ? '不能删除当前登录账号' : undefined}
                     onClick={() => setRemoving(member)}>删除</Button>
                 </div></td>
               </tr>
             ))}</tbody>
-          </table>
+          </Table>
         ) : <AdminEmpty title="没有符合条件的正式成员" />}
       </AdminQueryState>
       {editor && <MemberEditor member={editor} busy={action.busy} onClose={() => setEditor(null)}
@@ -138,11 +143,11 @@ function MemberEditor({ member, busy, onClose, onSave }: {
   const canSave = validDisplayName && validYear && Object.keys(patch).length > 0;
 
   return (
-    <OrbitDialog open title={`编辑成员 · ${member.username}`} dismissible={!busy}
+    <OrbitModalDialog open title={`编辑成员 · ${member.username}`} dismissible={!busy}
       onOpenChange={(open) => { if (!open) onClose(); }}
       footer={<>
         <Button disabled={busy} onClick={onClose}>取消</Button>
-        <Button type="submit" form="captain-member-form" variant="filled" loading={busy} disabled={!canSave}>保存成员</Button>
+        <Button type="submit" form="captain-member-form" variant="primary" aria-busy={busy} disabled={!canSave || busy}>保存成员</Button>
       </>}
     >
       <form id="captain-member-form" className={surfaceStyles.adminFields} onSubmit={(event) => {
@@ -164,7 +169,7 @@ function MemberEditor({ member, busy, onClose, onSave }: {
           {isSelf && <span className={surfaceStyles.adminHint}>不能停用当前登录账号。</span>}
         </label>
       </form>
-    </OrbitDialog>
+    </OrbitModalDialog>
   );
 }
 
@@ -176,10 +181,10 @@ function EligibilityEntries() {
 
   return (
     <div className={surfaceStyles.adminStack}>
-      <div><Button size="small" variant="filled" disabled={action.busy} onClick={() => setEditor('new')}>新增准入记录</Button></div>
+      <div><Button size="sm" variant="primary" disabled={action.busy} onClick={() => setEditor('new')}>新增准入记录</Button></div>
       <AdminQueryState {...entries}>
         {entries.data?.length ? (
-          <table className={styles.adminTable} aria-label="准入名单">
+          <Table className={styles.adminTable} aria-label="准入名单">
             <thead><tr><th>学号</th><th>真实姓名</th><th>状态</th><th>备注</th><th>更新时间</th><th className={styles.adminActionsCol}>操作</th></tr></thead>
             <tbody>{entries.data.map((entry) => (
               <tr key={entry.id}>
@@ -189,16 +194,16 @@ function EligibilityEntries() {
                 <td data-label="备注">{entry.note || '—'}</td>
                 <td data-label="更新时间">{formatAdminTime(entry.updatedAt)}</td>
                 <td data-label="操作"><div className={surfaceStyles.adminToolbar}>
-                  <Button size="small" disabled={action.busy} onClick={() => setEditor(entry)}>编辑</Button>
-                  <Button size="small" disabled={action.busy} onClick={() => void action.run(async () => {
+                  <Button size="sm" disabled={action.busy} onClick={() => setEditor(entry)}>编辑</Button>
+                  <Button size="sm" disabled={action.busy} onClick={() => void action.run(async () => {
                     await punchApi.updateEligibilityEntry(entry.id, { status: entry.status === 'allowed' ? 'blocked' : 'allowed' });
                     entries.reload();
                   }, '更新准入状态失败', '准入状态已更新')}>{entry.status === 'allowed' ? '禁用' : '允许'}</Button>
-                  <Button size="small" disabled={action.busy} destructive onClick={() => setRemoving(entry)}>删除</Button>
+                  <Button size="sm" disabled={action.busy} variant="destructive" onClick={() => setRemoving(entry)}>删除</Button>
                 </div></td>
               </tr>
             ))}</tbody>
-          </table>
+          </Table>
         ) : <AdminEmpty title="暂无准入名单" />}
       </AdminQueryState>
       {editor && <EligibilityEditor entry={editor === 'new' ? undefined : editor} busy={action.busy}
@@ -234,11 +239,11 @@ function EligibilityEditor({ entry, busy, onClose, onSave }: {
   const valid = Boolean(studentId.trim() && realName.trim());
 
   return (
-    <OrbitDialog open title={entry ? '编辑准入记录' : '新增准入记录'} dismissible={!busy}
+    <OrbitModalDialog open title={entry ? '编辑准入记录' : '新增准入记录'} dismissible={!busy}
       onOpenChange={(open) => { if (!open) onClose(); }}
       footer={<>
         <Button disabled={busy} onClick={onClose}>取消</Button>
-        <Button type="submit" form="captain-eligibility-form" variant="filled" loading={busy} disabled={!valid}>保存记录</Button>
+        <Button type="submit" form="captain-eligibility-form" variant="primary" aria-busy={busy} disabled={!valid || busy}>保存记录</Button>
       </>}
     >
       <form id="captain-eligibility-form" className={surfaceStyles.adminStack} onSubmit={(event) => {
@@ -250,8 +255,8 @@ function EligibilityEditor({ entry, busy, onClose, onSave }: {
           <label>真实姓名<Input required value={realName} onValueChange={setRealName} maxLength={48} disabled={busy} /></label>
         </div>
         <label>准入状态<Select options={eligibilityStatuses} value={status} onValueChange={(value) => setStatus(value === 'blocked' ? 'blocked' : 'allowed')} disabled={busy} /></label>
-        <label>备注<TextArea rows={3} value={note} onValueChange={setNote} maxLength={200} disabled={busy} /></label>
+        <label>备注<Textarea rows={3} value={note} onValueChange={setNote} maxLength={200} disabled={busy} /></label>
       </form>
-    </OrbitDialog>
+    </OrbitModalDialog>
   );
 }

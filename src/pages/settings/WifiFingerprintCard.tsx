@@ -1,13 +1,12 @@
+import { Tag } from '@lec-space/ui/tag';
+import { Switch } from '@lec-space/ui/plain-switch';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Callout } from '@lec-space/ui/callout';
+import { Card } from '@lec-space/ui/plain-card';
+import { Button } from '@lec-space/ui/plain-button';
 /** 队长专属：工作室周边 Wi-Fi 环境指纹（BSSID + RSSI）采集、合并与阈值管理卡片。 */
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import {
-  Button,
-  Card,
-  Message,
-  SegmentedControl,
-  Switch,
-  Tag,
-} from '@lec-space/liquidglass';
+
 import { RefreshCw, Trash2 } from '@lec-space/icons';
 import { Radar, ShieldCheck, Wifi } from 'lucide-react';
 import type { ScannedWifiNetwork } from '@shared/ipc';
@@ -258,28 +257,28 @@ export function WifiFingerprintCard(): JSX.Element {
   return (
     <Card
       title="工作室环境指纹校验（队长管理）"
-      extra={
+      action={
         <div className={styles.wifiHeaderTags}>
           {config && (
             <Tag tone={config.enabled ? 'success' : 'neutral'} icon={<ShieldCheck size={13} />}>
               {config.enabled ? '校验已启用' : '校验未启用'}
             </Tag>
           )}
-          <Tag tone="info" icon={<Wifi size={13} />}>
+          <Tag tone="brand" icon={<Wifi size={13} />}>
             {config ? `${config.anchors.length} 个锚点` : loading ? '同步中…' : '未加载'}
           </Tag>
         </div>
       }
     >
-      <div className={`${styles.settingList} ${styles.wifiSettings}`}>
+      <div role="group" aria-label="Wi-Fi 指纹设置" className={`${styles.settingList} ${styles.wifiSettings}`}>
         <p className={styles.wifiLead}>
           团队独立 Wi-Fi 撤除后，通过被动扫描周边固定路由器 / 校园 AP 的硬件 BSSID 与信号强度（无需连接目标 Wi-Fi，不受防火墙 / NetBIOS 限制），确认成员上下卡时身处工作室现场。
         </p>
 
         {loadError && (
-          <Message tone="error">
+          <Callout tone="danger">
             {loadError}
-          </Message>
+          </Callout>
         )}
 
         {config && (
@@ -292,7 +291,7 @@ export function WifiFingerprintCard(): JSX.Element {
                 </div>
               </div>
               <Switch
-                checked={config.enabled}
+                aria-label="启用上下卡环境指纹校验" checked={config.enabled}
                 disabled={saving}
                 onCheckedChange={(checked) => void handleToggleEnabled(checked)}
               />
@@ -310,9 +309,9 @@ export function WifiFingerprintCard(): JSX.Element {
                 className={styles.wifiThresholdOptions}
                 value={String(Math.min(3, Math.max(1, config.minMatchCount)))}
                 onValueChange={(v) => void handleThresholdChange({ minMatchCount: Number(v) })}
-                items={[
+                options={[
                   { value: '1', label: '1 个', disabled: saving },
-                  { value: '2', label: '2 个（推荐）', disabled: saving },
+                  { value: '2', label: <span>2 个<span className={styles.thresholdUnit}>（推荐）</span></span>, disabled: saving },
                   { value: '3', label: '3 个', disabled: saving },
                 ]}
               />
@@ -332,39 +331,39 @@ export function WifiFingerprintCard(): JSX.Element {
                   config.minRssi >= -78 ? '-75' : config.minRssi <= -85 ? '-88' : '-82'
                 }
                 onValueChange={(v) => void handleThresholdChange({ minRssi: Number(v) })}
-                items={[
-                  { value: '-75', label: '严格 -75dBm', disabled: saving },
-                  { value: '-82', label: '标准 -82dBm', disabled: saving },
-                  { value: '-88', label: '宽松 -88dBm', disabled: saving },
+                options={[
+                  { value: '-75', label: <span>严格<span className={styles.thresholdUnit}> -75 dBm</span></span>, disabled: saving },
+                  { value: '-82', label: <span>标准<span className={styles.thresholdUnit}> -82 dBm</span></span>, disabled: saving },
+                  { value: '-88', label: <span>宽松<span className={styles.thresholdUnit}> -88 dBm</span></span>, disabled: saving },
                 ]}
               />
             </div>
 
             <div className={styles.wifiActionBar}>
               <Button
-                variant="filled"
-                size="small"
+                variant="primary"
+                size="sm"
                 icon={<Radar size={14} />}
-                loading={scanning}
-                disabled={saving}
+                aria-busy={scanning}
+                disabled={saving || scanning}
                 onClick={() => void handleScanEnvironment()}
               >
                 {scanning ? '正在连续 3 轮采集…' : '采集当前位置信号'}
               </Button>
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 icon={<RefreshCw size={14} />}
-                loading={loading}
-                disabled={scanning || saving}
+                aria-busy={loading}
+                disabled={scanning || saving || loading}
                 onClick={() => void loadConfig()}
               >
                 刷新配置
               </Button>
               {config.anchors.length > 0 && (
                 <Button
-                  variant="glass"
-                  size="small"
+                  variant="default"
+                  size="sm"
                   onClick={() => setShowSavedAnchors((v) => !v)}
                 >
                   {showSavedAnchors
@@ -375,20 +374,20 @@ export function WifiFingerprintCard(): JSX.Element {
             </div>
 
             {scanError && (
-              <Message tone="error">
+              <Callout tone="danger">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
                   <span>{scanError}</span>
                   {scanPermissionDenied && (
                     <Button
-                      variant="glass"
-                      size="small"
+                      variant="default"
+                      size="sm"
                       onClick={() => void getOrbitClient().system.openLocationSettings()}
                     >
                       打开系统定位设置
                     </Button>
                   )}
                 </div>
-              </Message>
+              </Callout>
             )}
 
             {scanned.length > 0 && (
@@ -404,8 +403,8 @@ export function WifiFingerprintCard(): JSX.Element {
                   </div>
                   <div className={styles.wifiQuickBtns}>
                     <Button
-                      variant="glass"
-                      size="small"
+                      variant="default"
+                      size="sm"
                       onClick={() =>
                         setSelectedBssids(
                           new Set(
@@ -417,8 +416,8 @@ export function WifiFingerprintCard(): JSX.Element {
                       全选非热点
                     </Button>
                     <Button
-                      variant="glass"
-                      size="small"
+                      variant="default"
+                      size="sm"
                       onClick={() => setSelectedBssids(new Set())}
                     >
                       清空勾选
@@ -463,19 +462,19 @@ export function WifiFingerprintCard(): JSX.Element {
 
                 <div className={styles.wifiSaveRow}>
                   <Button
-                    variant="filled"
-                    size="small"
-                    loading={saving}
-                    disabled={selectedBssids.size === 0}
+                    variant="primary"
+                    size="sm"
+                    aria-busy={saving}
+                    disabled={selectedBssids.size === 0 || saving}
                     onClick={() => void handleSaveScanned(true)}
                   >
                     追加合并到指纹库（推荐）
                   </Button>
                   <Button
-                    variant="glass"
-                    size="small"
-                    loading={saving}
-                    disabled={selectedBssids.size === 0}
+                    variant="default"
+                    size="sm"
+                    aria-busy={saving}
+                    disabled={selectedBssids.size === 0 || saving}
                     onClick={() => void handleSaveScanned(false)}
                   >
                     覆盖替换指纹库
@@ -511,9 +510,9 @@ export function WifiFingerprintCard(): JSX.Element {
                         </div>
                       </div>
                       <Button
-                        variant="glass"
-                        size="small"
-                        destructive
+                        variant="default"
+                        size="sm"
+
                         disabled={saving}
                         icon={<Trash2 size={13} />}
                         onClick={() => void handleRemoveAnchor(anchor.bssid)}

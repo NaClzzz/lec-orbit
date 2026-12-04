@@ -1,10 +1,14 @@
+import { Card } from '@lec-space/ui/plain-card';
+import { Button } from '@lec-space/ui/plain-button';
+import { Tag } from '@lec-space/ui/tag';
+import { Empty } from '@lec-space/ui/empty';
 /**
  * 队长管理中枢（仅工作室现任队长可见）：
  * - 一级视图：平铺展开全部管理模块卡片与快捷后台入口；
  * - 二级视图：点击任一内置管理模块后，切换为「左侧纵向二级导航栏 + 右侧独立工作区」双栏布局，支持随时切模块或返回总览。
  */
 import { useEffect, useState, type CSSProperties, type JSX, type ReactNode } from 'react';
-import { Empty, Tag } from '@lec-space/liquidglass';
+
 import { Bell, ExternalLink } from '@lec-space/icons';
 import {
   ArrowLeft,
@@ -55,7 +59,7 @@ interface AdminModuleEntry {
   icon: ReactNode;
   navIcon: ReactNode;
   badgeText?: string;
-  badgeTone?: 'info' | 'success' | 'warning' | 'danger' | 'neutral';
+  badgeTone?: 'brand' | 'success' | 'warning' | 'danger' | 'neutral';
   metaText?: string;
   disabled?: boolean;
 }
@@ -134,7 +138,7 @@ export function CaptainAdminPage(): JSX.Element {
     subtitle: '阿里云 DirectMail · 模板预览 · 批量队列',
     description:
       '向新生发送正式 Offer 函、笔面试通知与阶段结果；支持表格粘贴批量入队、幂等防重发、实时预览与死信重投。',
-    accent: '#2563eb',
+    accent: 'var(--lg-brand)',
     icon: <Mail size={20} />,
     navIcon: <Mail size={16} />,
     badgeText: mailStatus
@@ -146,7 +150,7 @@ export function CaptainAdminPage(): JSX.Element {
       ? mailStatus.provider === 'dry-run'
         ? 'warning'
         : 'success'
-      : 'info',
+      : 'brand',
     metaText: mailStatus
       ? `24h 已发 ${mailStatus.sentLast24Hours} 封 · 排队 ${mailStatus.counts.pending} · 死信 ${mailStatus.counts.dead}`
       : '支持 Offer / 面试 / 结果 / 通知 4 套官方模板',
@@ -159,7 +163,7 @@ export function CaptainAdminPage(): JSX.Element {
       navLabel: '考勤与调时',
       subtitle: '调时流水 · 打卡记录 · CSV',
       description: '调整本周打卡时长，核查成员记录并导出考勤数据。',
-      accent: '#2563eb',
+      accent: 'var(--lg-brand)',
       icon: <Clock3 size={20} />,
       navIcon: <Clock3 size={16} />,
     },
@@ -169,7 +173,7 @@ export function CaptainAdminPage(): JSX.Element {
       navLabel: '周报审阅',
       subtitle: '周次 · 提交状态 · 调时明细',
       description: '查看全员周报提交情况、日报篇数和调时明细。',
-      accent: '#0f766e',
+      accent: 'var(--lg-success)',
       icon: <ClipboardList size={20} />,
       navIcon: <ClipboardList size={16} />,
     },
@@ -179,7 +183,7 @@ export function CaptainAdminPage(): JSX.Element {
       navLabel: '成员与准入',
       subtitle: '正式成员 · 学号准入名单',
       description: '管理成员资料、角色与状态，维护按学号登记的准入名单。',
-      accent: '#6d28d9',
+      accent: 'var(--lg-brand)',
       icon: <Users size={20} />,
       navIcon: <Users size={16} />,
     },
@@ -189,7 +193,7 @@ export function CaptainAdminPage(): JSX.Element {
       navLabel: '团队活动',
       subtitle: '活动时间 · 状态管理',
       description: '新建和编辑团队活动，同步到工作室动态。',
-      accent: '#b45309',
+      accent: 'var(--lg-warning)',
       icon: <CalendarDays size={20} />,
       navIcon: <CalendarDays size={16} />,
     },
@@ -199,11 +203,11 @@ export function CaptainAdminPage(): JSX.Element {
       navLabel: '考勤风控',
       subtitle: '打卡白名单 · IP 策略 · Wi-Fi 指纹',
       description: '管理异地打卡测试白名单，配置 IP 和 Wi-Fi 检查规则，诊断当前网络。',
-      accent: '#0891b2',
+      accent: 'var(--lg-brand)',
       icon: <Wifi size={20} />,
       navIcon: <Wifi size={16} />,
       badgeText: '考勤风控',
-      badgeTone: 'info',
+      badgeTone: 'brand',
       metaText: '多点采样合并 · 自动过滤手机热点',
     },
     {
@@ -213,7 +217,7 @@ export function CaptainAdminPage(): JSX.Element {
       subtitle: '每周轮换小组 · 乐观锁防冲突',
       description:
         '配置工作室每周值日生分组与轮换顺序，自动按周一循环生效并同步到全员桌面工作台。',
-      accent: '#7c3aed',
+      accent: 'var(--lg-brand)',
       icon: <CalendarClock size={20} />,
       navIcon: <CalendarClock size={16} />,
       badgeText: canManageDuty ? '可编辑' : '仅 captain 角色',
@@ -294,14 +298,14 @@ export function CaptainAdminPage(): JSX.Element {
       >
         {!hideChromeForImmersive && (
           <aside className={styles.subSidebar} aria-label="队长管理二级导航">
-            <button
+            <Button
               type="button"
               className={styles.subBackBtn}
               onClick={() => setSection(null)}
             >
               <ArrowLeft size={14} />
               <span>全部管理</span>
-            </button>
+            </Button>
 
             {adminGroups.map((group) => (
               <div key={group.title} className={styles.subGroup}>
@@ -310,12 +314,12 @@ export function CaptainAdminPage(): JSX.Element {
                   const item = modules.find((module) => module.id === id);
                   if (!item) return null;
                   return (
-                    <button key={id} type="button" aria-current={section === id ? 'page' : undefined}
+                    <Button key={id} type="button" aria-current={section === id ? 'page' : undefined}
                       className={`${styles.subNavItem} ${section === id ? styles.subNavItemActive : ''}`}
                       onClick={() => setSection(id)}>
                       <span className={styles.subNavItemIcon}>{item.navIcon}</span>
                       <span className={styles.subNavItemLabel}>{item.navLabel}</span>
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
@@ -326,7 +330,7 @@ export function CaptainAdminPage(): JSX.Element {
             <div className={styles.subGroup}>
               <div className={styles.subGroupTitle}>快捷入口</div>
               {shortcuts.map((item) => (
-                <button
+                <Button
                   key={item.id}
                   type="button"
                   className={styles.subNavItem}
@@ -341,7 +345,7 @@ export function CaptainAdminPage(): JSX.Element {
                   <span className={styles.subNavItemIcon}>{item.icon}</span>
                   <span className={styles.subNavItemLabel}>{item.title}</span>
                   {item.externalUrl && <ExternalLink size={12} className={styles.hubArrow} />}
-                </button>
+                </Button>
               ))}
             </div>
           </aside>
@@ -415,7 +419,7 @@ export function CaptainAdminPage(): JSX.Element {
 
         <div className={styles.hubGrid}>
           {modules.map((item) => (
-            <div
+            <Card interactive
               key={item.id}
               role="button"
               tabIndex={0}
@@ -435,7 +439,7 @@ export function CaptainAdminPage(): JSX.Element {
                   <div className={styles.hubCardTitleRow}>
                     <h3 className={styles.hubCardTitle}>{item.title}</h3>
                     {item.badgeText && (
-                      <Tag tone={item.badgeTone ?? 'info'}>{item.badgeText}</Tag>
+                      <Tag tone={item.badgeTone ?? 'brand'}>{item.badgeText}</Tag>
                     )}
                   </div>
                   <span className={styles.hubCardSub}>{item.subtitle}</span>
@@ -446,7 +450,7 @@ export function CaptainAdminPage(): JSX.Element {
               <p className={styles.hubCardDesc}>{item.description}</p>
 
               {item.metaText && <div className={styles.hubCardMeta}><span>{item.metaText}</span></div>}
-            </div>
+            </Card>
           ))}
         </div>
       </section>
@@ -459,7 +463,7 @@ export function CaptainAdminPage(): JSX.Element {
 
         <div className={styles.shortcutGrid}>
           {shortcuts.map((item) => (
-            <button
+            <Button
               key={item.id}
               type="button"
               className={styles.shortcutCard}
@@ -481,7 +485,7 @@ export function CaptainAdminPage(): JSX.Element {
               ) : (
                 <ArrowUpRight size={14} className={styles.hubArrow} />
               )}
-            </button>
+            </Button>
           ))}
         </div>
       </section>

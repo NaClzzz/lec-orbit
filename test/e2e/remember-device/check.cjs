@@ -10,8 +10,8 @@ app.whenReady().then(async () => {
     callback({ cancel: new URL(requestUrl).origin !== origin });
   });
   const js = code => win.webContents.executeJavaScript(code);
-  const login = "[...document.querySelectorAll('dialog[open]')].find(node => node.querySelector('h2')?.textContent === '登录 Orbit')";
-  const checkbox = `(${login})?.querySelector('input[type=checkbox]')`;
+  const login = "[...document.querySelectorAll('[role=dialog]:not([hidden])')].find(node => node.textContent.includes('登录 Orbit'))";
+  const checkbox = `(${login})?.querySelector('[role=checkbox]')`;
   const password = `(${login})?.querySelector('input[type=password]')`;
   const content = `(${login})?.textContent`;
   async function wait(condition) {
@@ -22,12 +22,15 @@ app.whenReady().then(async () => {
     throw new Error(`设备登录状态未就绪: ${condition}`);
   }
   async function click(label, scope = login) {
-    const target = `[...(${scope}).querySelectorAll('button')].find(button => button.textContent.trim() === ${JSON.stringify(label)})`;
+    const target = `[...(${scope}).querySelectorAll('button,[role=menuitem]')].find(button => (button.textContent.trim() === ${JSON.stringify(label)} || button.getAttribute("aria-label") === ${JSON.stringify(label)}))`;
     await wait(`(${scope}) && (${target}) && !(${target}).disabled`);
     await js(`(${target}).click()`);
   }
+  /** 普通输入框按提示定位，TOTP 分格共用一项原生验证码输入。 */
   async function fill(placeholder, value) {
-    const selector = `input[placeholder=${JSON.stringify(placeholder)}]`;
+    const selector = placeholder === '6 位 TOTP 验证码'
+      ? 'input[autocomplete=one-time-code]'
+      : `input[placeholder=${JSON.stringify(placeholder)}]`;
     await js(`{
       const field = (${login}).querySelector(${JSON.stringify(selector)});
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(value)});
@@ -48,7 +51,7 @@ app.whenReady().then(async () => {
   await wait(password);
   assert.equal(await js('fixture.state().restoreStatus'), 'unavailable');
   assert.equal(await js('fixture.restore.length'), 0);
-  await click('×');
+  await click('关闭');
   await wait(`!(${login})`);
   await js("document.querySelector('button[title=\"点击登录 LecSSO\"]').click()");
   await click('重试');
@@ -68,15 +71,15 @@ app.whenReady().then(async () => {
   assert.equal(await js(`Boolean(${password})`), false);
   await click('重新登录');
   await wait(checkbox);
-  assert.equal(await js(`(${checkbox}).labels[0].textContent.trim()`), '记住这台设备');
-  assert.equal(await js(`(${checkbox}).checked`), false);
+  assert.equal(await js(`(${checkbox}).getAttribute('aria-label') || (${checkbox}).closest('label')?.textContent.trim()`), '记住这台设备');
+  assert.equal(await js(`(${checkbox}).getAttribute('aria-checked') === 'true'`), false);
   await js(`(${checkbox}).click()`);
-  await click('×');
+  await click('关闭');
   await wait(`!(${login})`);
   await js("document.querySelector('button[title=\"点击登录 LecSSO\"]').click()");
   await click('重新登录');
   await wait(checkbox);
-  assert.equal(await js(`(${checkbox}).checked`), false);
+  assert.equal(await js(`(${checkbox}).getAttribute('aria-checked') === 'true'`), false);
   await js('fixture.emit({ canRememberDevice: false })');
   await wait(`${password} && !(${checkbox})`);
   await js('fixture.emit()');
@@ -109,9 +112,13 @@ app.whenReady().then(async () => {
   await wait(`${content}?.includes('验证并完成登录')`);
   assert.equal(await js('fixture.password[1].rememberDevice'), true);
   assert.equal(await js(`Boolean(${checkbox})`), false);
-  await fill('123456', '123456');
+  await click('改用备用码');
+  await fill('输入备用恢复码', 'RECOVERY-CODE');
+  await click('改用 TOTP 动态码');
+  assert.equal(await js(`(${login}).querySelector('input[autocomplete=one-time-code]').value`), '');
+  await fill('6 位 TOTP 验证码', '123456');
   await click('验证并完成登录');
-  await wait("!document.querySelector('dialog[open]') && document.body.textContent.includes('已记住这台设备。')");
+  await wait("!document.querySelector('[role=dialog]:not([hidden])') && document.body.textContent.includes('已记住这台设备。')");
   assert.deepEqual(await js('fixture.mfa[0]'), { method: 'totp', code: '123456' });
 
   await js("document.querySelector('button[title$=\"点击查看个人信息\"]').click()");
@@ -155,7 +162,18 @@ app.whenReady().then(async () => {
   assert.equal(await js('fixture.state().authenticated'), true);
   assert.equal(await js("document.body.textContent.includes('已退出登录')"), false);
 
-  console.log('设备登录渲染层验证通过');
+  // 独立重登验证备用码保留完整字符，不经六位数字输入框裁剪。
+  await js('fixture.emit()');
+  await wait(password);
+  await fill('用户名或邮箱', 'device-test');
+  await fill('输入密码', 'test-password');
+  await click('登录');
+  await click('改用备用码');
+  await fill('输入备用恢复码', 'RECOVERY-CODE');
+  await click('验证并完成登录');
+  await wait('fixture.mfa.length === 2');
+  assert.deepEqual(await js('fixture.mfa[1]'), { method: 'backup_code', code: 'RECOVERY-CODE' });
+  console.log('设备登录、六位 TOTP 与备用码渲染层验证通过');
   app.exit(0);
 }).catch(error => {
   console.error(error);
