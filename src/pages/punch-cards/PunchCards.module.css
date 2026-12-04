@@ -162,6 +162,13 @@
   gap: 12px;
 }
 
+.batchFuseToolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .cardGrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
@@ -438,6 +445,31 @@
   gap: 12px;
 }
 
+.batchFuseFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+}
+
+.batchFuseStepper {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--orbit-text);
+}
+
+.batchFuseMaterials {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--orbit-text-muted);
+  font-size: 13px;
+}
+
 .conversionRecoveryActions {
   display: flex;
   flex-wrap: wrap;
@@ -564,6 +596,13 @@
 .resultGridPair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 180px));
+  justify-content: center;
+  gap: 10px;
+}
+
+.resultGridBatch {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 92px), 130px));
   justify-content: center;
   gap: 10px;
 }

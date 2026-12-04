@@ -725,6 +725,7 @@ export interface CardGameView {
   weeklyPaidDrawsCardBonus?: number;
   coinCostPerDraw?: number;
   conversionRules?: Record<CardConversionAction, Partial<Record<CardRarity, CardConversionRule>>>;
+  batchFuseMaxGroups?: number;
   conversionViewer?: { subject: string; scope: string };
   pity: {
     sinceSR: number;
@@ -766,6 +767,12 @@ export interface CardGameView {
 
 export type CardConversionAction = 'fuse' | 'split';
 export type CardConversionBoostTier = 0 | 1 | 2 | 3;
+export type CardBatchFuseRarity = Exclude<CardRarity, 'SSR'>;
+
+export interface CardConversionPair {
+  cardId: string;
+  secondCardId: string;
+}
 
 export interface CardConversionBoostOption {
   tier: 1 | 2 | 3;
@@ -781,7 +788,7 @@ export interface CardConversionRule {
   boostTiers?: readonly CardConversionBoostOption[];
 }
 
-export interface CardGameActionInput {
+interface SingleCardGameActionInput {
   requestKey: string;
   action: 'draw' | 'use' | 'gift' | CardConversionAction;
   count?: 1 | 10;
@@ -795,10 +802,27 @@ export interface CardGameActionInput {
   copyCardId?: string;
 }
 
+interface BatchFuseInput {
+  action: 'fuse-batch';
+  requestKey: string;
+  conversionScope: string;
+  rarity: CardBatchFuseRarity;
+  pairs: CardConversionPair[];
+  boostTier?: CardConversionBoostTier;
+}
+
+export type CardGameActionInput = SingleCardGameActionInput | BatchFuseInput;
+
+interface CardResultItem {
+  id: string;
+  name: string;
+  rarity: CardRarity;
+}
+
 export interface CardGameActionResult {
   message: string;
   action?: CardGameActionInput['action'];
-  actionCard?: { id: string; name: string; rarity: CardRarity };
+  actionCard?: CardResultItem;
   effects?: CardActionEffect[];
   gainedCardId?: string;
   gainedCardIds?: string[];
@@ -810,7 +834,20 @@ export interface CardGameActionResult {
   conversion?: {
     success: boolean;
     successRate: number;
-    consumedCards: { id: string; name: string; rarity: CardRarity }[];
+    consumedCards: CardResultItem[];
+  };
+  batchConversion?: {
+    rarity: CardBatchFuseRarity;
+    outputRarity: CardRarity;
+    groups: {
+      success: boolean;
+      successRate: number;
+      gainedCard?: CardResultItem;
+      consumedCards: CardResultItem[];
+      retainedCard?: CardResultItem;
+    }[];
+    successCount: number;
+    failCount: number;
   };
 }
 
