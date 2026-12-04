@@ -273,6 +273,8 @@ export interface WeeklyStatPoint {
 
 export interface MyWeeklyStats {
   week?: string;
+  recordedDurationSeconds?: number;
+  manualAdjustmentSeconds?: number;
   totalDurationSeconds: number;
   targetDurationSeconds?: number;
   qualified?: boolean;
@@ -910,6 +912,19 @@ export function formatClockDuration(totalSeconds: number): string {
 }
 
 /** 将秒数格式化为中文易读时长，如「3 小时 25 分」。 */
+/** 赠礼余量 + 基础付费上限以外尚可用的额度；基础额度不计入。 */
+export function remainingExtraDraws(game: Pick<CardGameView, 'giftDraws' | 'weeklyPaidDrawsBaseLimit' | 'weeklyPaidDrawsLimit' | 'weeklyPaidDrawsUsed' | 'weeklyPaidDrawsOvertimeBonus' | 'weeklyPaidDrawsCardBonus'>): number {
+  const base = game.weeklyPaidDrawsBaseLimit ?? 20;
+  const limit = game.weeklyPaidDrawsLimit ?? base + (game.weeklyPaidDrawsOvertimeBonus ?? 0) + (game.weeklyPaidDrawsCardBonus ?? 0);
+  return game.giftDraws + Math.max(0, limit - Math.max(base, game.weeklyPaidDrawsUsed ?? 0));
+}
+
+/** 周统计明细缺失时不以含娱乐时长的综合值冒充打卡时长。 */
+export function weeklyFocusSeconds(stats: MyWeeklyStats | null, liveSeconds: number): number | null {
+  if (stats?.recordedDurationSeconds == null || stats.manualAdjustmentSeconds == null) return null;
+  return Math.max(0, stats.recordedDurationSeconds + stats.manualAdjustmentSeconds + liveSeconds);
+}
+
 export function formatReadableDuration(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
   const h = Math.floor(safe / 3600);
