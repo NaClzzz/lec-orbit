@@ -23,6 +23,8 @@ import {
   formatClockDuration,
   formatAdminAdjustment,
   remainingExtraDraws,
+  getCurrentPunchIsoWeek,
+  isoWeekToMondayKey,
   type CardGameView,
   formatReadableDuration,
   type AttendanceSnapshot,
@@ -115,10 +117,11 @@ export function HomeWidgetContent({ placement, ctx }: WidgetProps): JSX.Element 
     case 'weekly-progress':
       return <WeeklyProgressWidget placement={placement} ctx={ctx} />;
     case 'entertainment-time': {
-      const game = ctx.cardGame;
+      const game = ctx.cardGame?.week === isoWeekToMondayKey(getCurrentPunchIsoWeek(new Date(ctx.nowMs)))
+        ? ctx.cardGame : null;
       return <div className={styles.widgetFill}>
         <span className={styles.widgetTitle}>本周卡牌娱乐时长</span>
-        <strong className={styles.kpiValue}>{game ? formatAdminAdjustment(game.entertainmentSeconds) : '—'}</strong>
+        <strong className={styles.kpiValue}>{game ? formatAdminAdjustment(game.entertainmentSeconds) : '待同步'}</strong>
         <span className={styles.widgetSubHint}>额外抽卡次数：{game ? remainingExtraDraws(game) : '—'} 次</span>
       </div>;
     }
