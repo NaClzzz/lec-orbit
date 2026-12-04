@@ -285,16 +285,25 @@ app.whenReady().then(async () => {
     ],
   });
   assert.deepEqual(batch.pendingAtSend?.request, { ...batchInput, requestKey: batchKey });
-  await js('cardConversion.mountWorkshop(36, true)');
+  // 已明确拒绝的请求不应重置用户选择的组数和档位。
+  await js("cardConversion.reject(21, 400, '余额不足')");
+  await wait("document.querySelector('dialog[open]')?.textContent.includes('余额不足') && !workshopButton('确认批量融卡').disabled");
+  assert.match(await js("document.querySelector('dialog[open] output').textContent"), /3 \/ 3 组/);
+  assert.equal(await js("tierRadio('一档').getAttribute('aria-checked')"), 'true');
+  await js("workshopButton('确认批量融卡').click()");
   await wait('cardConversion.requests.length === 23');
-  const batchLookup = await js('cardConversion.requests[22]');
+  const nextKey = await js('cardConversion.requests[22].input.requestKey');
+  assert.notEqual(nextKey, batchKey);
+  await js('cardConversion.mountWorkshop(36, true)');
+  await wait('cardConversion.requests.length === 24');
+  const batchLookup = await js('cardConversion.requests[23]');
   assert.equal(batchLookup.method, 'GET');
-  assert.equal(batchLookup.requestKey, batchKey);
+  assert.equal(batchLookup.requestKey, nextKey);
   assert.equal(await js("workshopButton('批量融卡').disabled"), true);
   const material = { id: 'r-0', name: '第一张卡', rarity: 'R' };
   const gainedCard = { id: 'sr-1', name: '融合产物', rarity: 'SR' };
   const success = { success: true, successRate: 45, gainedCard, consumedCards: [material, material] };
-  await js(`cardConversion.resolve(22, ${JSON.stringify({
+  await js(`cardConversion.resolve(23, ${JSON.stringify({
     action: 'fuse-batch', message: '批量融卡成功 2 组，失败 1 组', gainedCardIds: ['sr-1', 'sr-1'], spentCoins: 36,
     batchConversion: { rarity: 'R', outputRarity: 'SR', successCount: 2, failCount: 1,
       groups: [success, success, { success: false, successRate: 45, consumedCards: [material] }] },
@@ -304,7 +313,10 @@ app.whenReady().then(async () => {
   assert.match(result, /成功 2 组，失败 1 组/);
   assert.match(result, /第一张卡 ×5/);
   assert.match(result, /消耗乐币\s*36/);
-  assert.equal(result.match(/融合产物/g).length, 2);
+  const rewardNames = await js(`Array.from(document.querySelectorAll(
+    'dialog[open] [role="list"][aria-label="获得的卡牌"] > [role="listitem"]'
+  ), card => card.getAttribute('aria-label'))`);
+  assert.deepEqual(rewardNames, ['融合产物', '融合产物']);
   assert.equal(await js("cardConversion.readPending('workshop')"), null);
 
   console.log('PASS Electron card conversion: receipts, account isolation, expiry, storage recovery, boost tiers, error feedback and dialog');

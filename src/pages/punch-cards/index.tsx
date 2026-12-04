@@ -860,19 +860,22 @@ export function PunchCardsPage(): JSX.Element {
         title="批量融卡"
       >
         {batchFuseOpen && game && batchFuseRules && batchFuseMaxGroups > 0 && (
-          pendingRecovery || (
-            <BatchFuseForm
-              rules={batchFuseRules}
-              maxGroups={batchFuseMaxGroups}
-              collection={game.collection}
-              balance={game.points.balance}
-              starved={starved}
-              busy={Boolean(busyAction)}
-              error={conversion.error}
-              onClose={closeBatchFuse}
-              onSubmit={conversion.submit}
-            />
-          )
+          <>
+            {pendingRecovery}
+            <div hidden={Boolean(pendingRecovery)}>
+              <BatchFuseForm
+                rules={batchFuseRules}
+                maxGroups={batchFuseMaxGroups}
+                collection={game.collection}
+                balance={game.points.balance}
+                starved={starved}
+                busy={Boolean(busyAction || conversion.pending)}
+                error={conversion.error}
+                onClose={closeBatchFuse}
+                onSubmit={conversion.submit}
+              />
+            </div>
+          </>
         )}
       </OrbitDialog>
 
@@ -890,6 +893,8 @@ export function PunchCardsPage(): JSX.Element {
           <div className={styles.resultBody}>
             {gainedCards.length > 0 && (
               <div
+                role="list"
+                aria-label="获得的卡牌"
                 className={
                   batchResult ? styles.resultGridBatch : actionResult.conversion && gainedCards.length === 2
                     ? styles.resultGridPair
@@ -899,6 +904,8 @@ export function PunchCardsPage(): JSX.Element {
                 {gainedCards.map((card, idx) => (
                   <div
                     key={`${card.id}-${idx}`}
+                    role="listitem"
+                    aria-label={card.name ?? card.id}
                     className={`${styles.resultCard} ${styles[`rarityBorder${card.rarity}`]}`}
                   >
                     <CardArtwork
