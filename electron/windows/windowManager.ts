@@ -1,11 +1,11 @@
 /**
  * 集中式窗口管理器与布局协调器（借鉴 VS Code WindowsMainService + AFFiNE WebContentsView + Ferdium 休眠机制）：
  * - 管理主工作台窗口（自适应 macOS hiddenInset / Windows titleBarOverlay）
- * - 管理内嵌 LecDoc 的 WebContentsView（共享 persist:lec-orbit、闲置休眠、域名白名单）
+ * - 管理内嵌 LecDoc 的 WebContentsView（共享登录会话、闲置休眠、域名白名单）
  * - 解决 Electron 经典痛点：渲染层打开 Cmd+K / Dialog / Sheet 时自动隐藏 WebContentsView 避免层级遮挡
  * - 预热 Stage 2 独立全机 SSO 授权浮窗，做到光标所在显示器 <50ms 居中弹出
  */
-import { app, BrowserWindow, nativeTheme, screen, shell, WebContentsView } from 'electron';
+import { app, BrowserWindow, nativeTheme, screen, session, shell, WebContentsView } from 'electron';
 import path from 'node:path';
 import { getOrbitEndpoints } from '../../src/shared/env';
 import type {
@@ -19,10 +19,25 @@ import type {
   TrayPunchSummary,
 } from '../../src/shared/ipc';
 import { ORBIT_SHARED_PARTITION } from '../auth/authService';
+import { buildDocThemeSyncScript, isDocPageRoute } from '../doc/docRoute';
 import type { LocalDocHost } from '../doc/localDocHost';
 import type { ConfigStore } from '../storage/configStore';
 import type { LocalDB } from '../storage/localDb';
 import { BlogBrowserView } from './blogView';
+import {
+  FLOATING_BALL_COLLAPSED_SIZE,
+  clampFloatingBoundsToWorkArea,
+  computeFloatingDragBounds,
+  computeFloatingDragOffset,
+  computeFloatingExpandedBounds,
+  getFloatingBallTargetSize,
+  hasFloatingBoundsDrift,
+  resolveFloatingDisplayWorkArea,
+  resolveSavedFloatingBallPosition,
+  type FloatingDragOffset,
+  type FloatingPoint,
+  type FloatingRect,
+} from './floatingBallGeometry';
 import { getAliveWindow, safeSendToWindow } from './safeSend';
 import {
   centerOnDisplay,
@@ -31,6 +46,11 @@ import {
   resolveSafeWindowBounds,
 } from './windowState';
 
+interface WindowManagerDocAuthOptions {
+  getSharedSession: () => Electron.Session;
+  canAutoBridgeDocSignIn: () => boolean;
+}
+
 export class WindowManager {
   readonly blog: BlogBrowserView;
   private mainWindow: BrowserWindow | null = null;
@@ -38,6 +58,7 @@ export class WindowManager {
   private approveWindow: BrowserWindow | null = null;
   private floatingWindow: BrowserWindow | null = null;
   private floatingExpanded = false;
+  private floatingDragOffset: FloatingDragOffset | null = null;
   private floatingSummary: TrayPunchSummary = {
     checkedIn: false,
     elapsedSeconds: 0,
@@ -61,6 +82,7 @@ export class WindowManager {
   private docAutoSsoAttempted = false;
   private docOrbitBridgeAttempted = false;
   private docOrbitBridgeInFlight = false;
+  private docSessionResetPending = false;
   private docPageContext: DocPageContext | null = null;
   private currentTheme: ThemePreference = 'system';
   private hibernateTimer: NodeJS.Timeout | null = null;
@@ -78,6 +100,7 @@ export class WindowManager {
     private readonly localDocHost: LocalDocHost,
     private readonly rendererEntry: { devUrl?: string; htmlPath: string; iconPath?: string },
     private readonly approveInternalDocSignIn?: (challengeId: string) => Promise<boolean>,
+    private readonly docAuthOptions?: WindowManagerDocAuthOptions,
   ) {
     this.docLastUrl = getOrbitEndpoints().docWebUrl;
     this.blog = new BlogBrowserView(
@@ -109,6 +132,15 @@ export class WindowManager {
     this.docAutoSsoAttempted = false;
     this.docOrbitBridgeAttempted = false;
     if (!authenticated) this.blog.destroy();
+    if (this.docSessionResetPending) {
+      this.docSessionResetPending = false;
+      if (this.docActive) {
+        this.ensureDocView();
+        this.attachAndSyncDocBounds();
+        this.emitDocState();
+      }
+      return;
+    }
     if (authenticated && this.docView && !this.docView.webContents.isDestroyed()) {
       const url = this.docView.webContents.getURL();
       const canonical = this.localDocHost.toCanonicalUrl(url);
@@ -124,10 +156,21 @@ export class WindowManager {
     }
   }
 
+  /** Close stale Doc contents and drain proxy cookie writes before auth clears the shared session. */
+  resetDocSession(): Promise<void> {
+    this.docSessionResetPending = true;
+    const drained = this.localDocHost.invalidateSessionCookies();
+    this.docLastUrl = getOrbitEndpoints().docWebUrl;
+    this.docTitle = 'LecDoc';
+    this.docPageContext = null;
+    this.destroyDocView(false, false);
+    return drained;
+  }
+
   /**
    * 自愈式静默 SSO 桥接：当内嵌 LecDoc 跳到 sso.lecspace.top/sign-in（例如 _session 过期、升级前未同步或 Cookie 丢失）
    * 且 Orbit 主进程本身已持有有效 LecSSO 凭证时，复用线上已启用的 /api/lec/orbit-auth/challenges 机制
-   * 仅针对 doc.lecspace.top 自动完成静默签发与消费，免去用户二次输入密码，同时顺带刷新 persist:lec-orbit 的 _session。
+   * 仅针对 doc.lecspace.top 自动完成静默签发与消费，免去用户二次输入密码，同时顺带刷新共享会话的 _session。
    */
   private async maybeAutoBridgeDocSignIn(wc: Electron.WebContents, currentUrl: string): Promise<boolean> {
     const endpoints = getOrbitEndpoints();
@@ -135,6 +178,7 @@ export class WindowManager {
       this.docOrbitBridgeAttempted ||
       this.docOrbitBridgeInFlight ||
       !this.isAuthenticated() ||
+      this.docAuthOptions?.canAutoBridgeDocSignIn() === false ||
       !this.approveInternalDocSignIn ||
       !currentUrl.startsWith(`${endpoints.ssoEndpoint}/sign-in`)
     ) {
@@ -156,7 +200,7 @@ export class WindowManager {
         })()`,
       )) as { challengeId?: string; clientHost?: string; riskLevel?: string } | null;
 
-      if (!challenge?.challengeId) {
+      if (!challenge?.challengeId || this.docView?.webContents !== wc || wc.isDestroyed()) {
         return false;
       }
 
@@ -171,7 +215,7 @@ export class WindowManager {
       }
 
       const approved = await this.approveInternalDocSignIn(challenge.challengeId);
-      if (!approved || wc.isDestroyed()) {
+      if (!approved || this.docView?.webContents !== wc || wc.isDestroyed()) {
         return false;
       }
 
@@ -187,7 +231,7 @@ export class WindowManager {
         })()`,
       )) as { status?: string; redirectTo?: string } | null;
 
-      if (consumed?.status === 'approved' && consumed.redirectTo && !wc.isDestroyed()) {
+      if (consumed?.status === 'approved' && consumed.redirectTo && this.docView?.webContents === wc && !wc.isDestroyed()) {
         console.info('[orbit:doc-sso] silently bridged LecDoc SSO via Orbit desktop token');
         void wc.loadURL(consumed.redirectTo);
         return true;
@@ -197,7 +241,7 @@ export class WindowManager {
       console.error('[orbit:doc-sso] silent SSO bridge failed:', err);
       return false;
     } finally {
-      this.docOrbitBridgeInFlight = false;
+      if (this.docView?.webContents === wc) this.docOrbitBridgeInFlight = false;
     }
   }
 
@@ -205,6 +249,7 @@ export class WindowManager {
   syncTheme(theme: ThemePreference): void {
     this.currentTheme = theme;
     nativeTheme.themeSource = theme;
+    this.localDocHost.setTheme(theme);
     this.applyTitleBarOverlay();
     this.applyThemeToDocView();
     this.emitFloatingState();
@@ -233,7 +278,6 @@ export class WindowManager {
 
     wc.send('orbit:doc-bridge:themeChanged', this.currentTheme);
 
-    const mantinePref = this.currentTheme === 'system' ? 'auto' : this.currentTheme;
     const resolved =
       this.currentTheme === 'system'
         ? nativeTheme.shouldUseDarkColors
@@ -241,13 +285,7 @@ export class WindowManager {
           : 'light'
         : this.currentTheme;
 
-    const script = `(() => {
-      try {
-        window.localStorage.setItem('mantine-color-scheme-value', ${JSON.stringify(mantinePref)});
-        document.documentElement.setAttribute('data-mantine-color-scheme', ${JSON.stringify(resolved)});
-        window.dispatchEvent(new StorageEvent('storage', { key: 'mantine-color-scheme-value', newValue: ${JSON.stringify(mantinePref)} }));
-      } catch {}
-    })();`;
+    const script = buildDocThemeSyncScript(this.currentTheme, resolved);
     void wc.executeJavaScript(script).catch(() => undefined);
   }
 
@@ -471,7 +509,7 @@ export class WindowManager {
 
     const view = new WebContentsView({
       webPreferences: {
-        partition: ORBIT_SHARED_PARTITION,
+        session: this.docAuthOptions?.getSharedSession() ?? session.fromPartition(ORBIT_SHARED_PARTITION),
         // 仅挂载极简只读 docPreload（仅暴露 window.orbitDocBridge），绝不暴露 Orbit 特权 Preload
         preload: this.docPreloadPath,
         contextIsolation: true,
@@ -514,6 +552,7 @@ export class WindowManager {
     });
 
     wc.on('did-start-loading', () => {
+      if (this.docView !== view) return;
       this.docLoading = true;
       this.emitDocState();
     });
@@ -543,10 +582,11 @@ export class WindowManager {
     };
 
     wc.on('did-navigate-in-page', (_event, currentUrl) => {
+      if (this.docView !== view) return;
       if (maybeAutoTriggerDocSso(currentUrl)) return;
       if (currentUrl) {
         this.docLastUrl = this.localDocHost.toCanonicalUrl(currentUrl);
-        if (!/\/p\//.test(currentUrl)) {
+        if (!isDocPageRoute(currentUrl)) {
           this.docPageContext = null;
         }
       }
@@ -554,6 +594,7 @@ export class WindowManager {
     });
 
     wc.on('did-stop-loading', () => {
+      if (this.docView !== view) return;
       this.docLoading = false;
       const currentUrl = wc.getURL();
       const title = wc.getTitle();
@@ -564,7 +605,7 @@ export class WindowManager {
       }
       if (currentUrl) {
         this.docLastUrl = this.localDocHost.toCanonicalUrl(currentUrl);
-        if (!/\/p\//.test(currentUrl)) {
+        if (!isDocPageRoute(currentUrl)) {
           this.docPageContext = null;
         }
       }
@@ -581,6 +622,7 @@ export class WindowManager {
     });
 
     wc.on('page-title-updated', (_e, title) => {
+      if (this.docView !== view) return;
       this.docTitle = title || 'LecDoc';
       this.emitDocState();
     });
@@ -648,22 +690,23 @@ export class WindowManager {
     }, minutes * 60 * 1000);
   }
 
-  private destroyDocView(markHibernated: boolean): void {
+  private destroyDocView(markHibernated: boolean, preserveUrl = true): void {
     this.clearHibernateTimer();
-    if (!this.docView) return;
-    try {
-      if (!this.docView.webContents.isDestroyed()) {
-        const currentUrl = this.docView.webContents.getURL();
-        if (currentUrl) this.docLastUrl = currentUrl;
-      }
-      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-        this.mainWindow.contentView.removeChildView(this.docView);
-      }
-      this.docView.webContents.close();
-    } catch {
-      // 忽略关闭异常
-    }
+    const view = this.docView;
     this.docView = null;
+    if (view) {
+      const win = this.mainWindow;
+      if (win && !win.isDestroyed() && win.contentView.children.includes(view)) {
+        win.contentView.removeChildView(view);
+      }
+      const wc = view.webContents;
+      if (!wc.isDestroyed()) {
+        const currentUrl = preserveUrl ? wc.getURL() : '';
+        if (currentUrl) this.docLastUrl = this.localDocHost.toCanonicalUrl(currentUrl);
+        wc.close({ waitForBeforeUnload: false });
+      }
+    }
+    this.docOrbitBridgeInFlight = false;
     this.docLastAppliedBounds = null;
     this.docLastBorderRadius = null;
     this.docHibernated = markHibernated;
@@ -676,7 +719,7 @@ export class WindowManager {
     this.clearHibernateTimer();
     this.docActive = true;
     this.docBounds = bounds;
-    this.ensureDocView(url);
+    if (!this.docSessionResetPending) this.ensureDocView(url);
     this.attachAndSyncDocBounds();
     this.emitDocState();
     return this.getDocState();
@@ -717,6 +760,7 @@ export class WindowManager {
       void shell.openExternal(url);
       return;
     }
+    if (this.docSessionResetPending) return;
     const mapped = this.localDocHost.toLocalUrl(url);
     const view = this.ensureDocView(mapped);
     void view.webContents.loadURL(mapped);
@@ -841,6 +885,7 @@ export class WindowManager {
     if (this.shouldShowFloatingBall()) {
       this.ensureFloatingBallWindow();
     } else if (this.floatingWindow && !this.floatingWindow.isDestroyed()) {
+      this.floatingDragOffset = null;
       if (this.floatingExpanded) {
         this.setFloatingBallExpanded(false);
       }
@@ -862,25 +907,10 @@ export class WindowManager {
       return;
     }
     // 窗口比可视胶囊四周各多留 16px 透明阴影安全区，彻底消除阴影被窗口边界裁出黑边/灰框
-    const COLLAPSED = { width: 172, height: 70 };
+    const COLLAPSED = FLOATING_BALL_COLLAPSED_SIZE;
     const primary = screen.getPrimaryDisplay().workArea;
     const saved = this.configStore.get().floatingBallPosition;
-    const displays = screen.getAllDisplays().map((d) => d.workArea);
-    let x = primary.x + primary.width - COLLAPSED.width - 4;
-    let y = primary.y + Math.round(primary.height * 0.14);
-    if (saved) {
-      const matched = displays.find(
-        (d) =>
-          saved.x >= d.x - 20 &&
-          saved.x <= d.x + d.width &&
-          saved.y >= d.y - 20 &&
-          saved.y <= d.y + d.height,
-      );
-      if (matched) {
-        x = Math.max(matched.x - 2, Math.min(saved.x, matched.x + matched.width - COLLAPSED.width + 2));
-        y = Math.max(matched.y - 2, Math.min(saved.y, matched.y + matched.height - COLLAPSED.height + 2));
-      }
-    }
+    const { x, y } = resolveSavedFloatingBallPosition(saved, screen.getAllDisplays(), primary);
 
     this.floatingExpanded = false;
     const win = new BrowserWindow({
@@ -909,6 +939,18 @@ export class WindowManager {
       },
     });
 
+    if (process.platform === 'win32') {
+      const initialTarget: FloatingRect = {
+        x,
+        y,
+        width: COLLAPSED.width,
+        height: COLLAPSED.height,
+      };
+      if (hasFloatingBoundsDrift(win.getBounds(), initialTarget)) {
+        win.setBounds(initialTarget, false);
+      }
+    }
+
     win.setAlwaysOnTop(true, 'floating');
     if (process.platform === 'darwin') {
       // 禁止传 visibleOnFullScreen: true：Electron 会将整个进程切为 UIElement/Accessory 模式，
@@ -932,10 +974,12 @@ export class WindowManager {
     win.on('closed', () => {
       this.floatingWindow = null;
       this.floatingExpanded = false;
+      this.floatingDragOffset = null;
     });
   }
 
   destroyFloatingBallWindow(): void {
+    this.floatingDragOffset = null;
     if (this.floatingWindow && !this.floatingWindow.isDestroyed()) {
       this.floatingWindow.destroy();
       this.floatingWindow = null;
@@ -943,48 +987,105 @@ export class WindowManager {
     }
   }
 
+  /** 纯 DIP 坐标解析悬浮球所属显示器的 workArea，绕过 Windows 混 DPI 下 screen.getDisplayMatching 误匹配主屏。 */
+  private getFloatingDisplayWorkArea(rect: FloatingRect): FloatingRect {
+    return resolveFloatingDisplayWorkArea(
+      rect,
+      screen.getAllDisplays(),
+      screen.getPrimaryDisplay().workArea,
+    );
+  }
+
+  /** 应用悬浮球目标矩形；Windows 跨 DPI 显示器触发 WM_DPICHANGED 导致落点/尺寸漂移时补设一次。 */
+  private applyFloatingBounds(win: BrowserWindow, target: FloatingRect): void {
+    win.setBounds(target, false);
+    if (process.platform === 'win32' && hasFloatingBoundsDrift(win.getBounds(), target)) {
+      win.setBounds(target, false);
+    }
+  }
+
   setFloatingBallExpanded(expanded: boolean): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
     if (this.floatingExpanded === expanded) return;
+    this.floatingDragOffset = null;
     const prev = win.getBounds();
-    const display = screen.getDisplayMatching(prev).workArea;
-    const nextWidth = expanded ? 304 : 172;
-    const nextHeight = expanded ? 156 : 70;
-    const dockedRight = prev.x + prev.width / 2 > display.x + display.width / 2;
-    let nextX = dockedRight ? prev.x + prev.width - nextWidth : prev.x;
-    let nextY = prev.y + Math.round((prev.height - nextHeight) / 2);
-    nextX = Math.max(display.x - 4, Math.min(nextX, display.x + display.width - nextWidth + 4));
-    nextY = Math.max(display.y - 4, Math.min(nextY, display.y + display.height - nextHeight + 4));
+    const prevSize = getFloatingBallTargetSize(this.floatingExpanded);
+    const display = this.getFloatingDisplayWorkArea({
+      x: prev.x,
+      y: prev.y,
+      width: prevSize.width,
+      height: prevSize.height,
+    });
+    const nextBounds = computeFloatingExpandedBounds(prev, expanded, display);
     this.floatingExpanded = expanded;
-    win.setBounds({ x: nextX, y: nextY, width: nextWidth, height: nextHeight }, false);
+    this.applyFloatingBounds(win, nextBounds);
     this.emitFloatingState();
+  }
+
+  /** 开始拖拽：以按下事件的 DIP 坐标（未传时兜底系统光标）与窗口原点记录偏移，避免异步 IPC 延迟丢失起始位移。 */
+  startFloatingBallDrag(point?: FloatingPoint): void {
+    const win = this.floatingWindow;
+    if (!win || win.isDestroyed()) return;
+    const pointer = point ?? screen.getCursorScreenPoint();
+    this.floatingDragOffset = computeFloatingDragOffset(pointer, win.getBounds());
+  }
+
+  /** 拖拽过程中按事件 DIP 坐标与常量目标尺寸更新窗口，兼顾鼠标/触屏/触控笔并杜绝 Windows DPI 逐帧膨胀。 */
+  dragFloatingBall(point?: FloatingPoint): void {
+    const win = this.floatingWindow;
+    if (!win || win.isDestroyed()) return;
+    const pointer = point ?? screen.getCursorScreenPoint();
+    if (!this.floatingDragOffset) {
+      this.floatingDragOffset = computeFloatingDragOffset(pointer, win.getBounds());
+    }
+    const next = computeFloatingDragBounds(pointer, this.floatingDragOffset, this.floatingExpanded);
+    this.applyFloatingBounds(win, next);
+  }
+
+  /** 结束拖拽：正常松手按松开事件坐标一次性裁剪持久化，避免延迟 IPC 读到松手后移走的光标；未传坐标时保留当前窗口位置。 */
+  endFloatingBallDrag(commit = true, point?: FloatingPoint): void {
+    const win = this.floatingWindow;
+    const activeOffset = this.floatingDragOffset;
+    this.floatingDragOffset = null;
+    if (!commit || !win || win.isDestroyed()) return;
+    const origin =
+      activeOffset && point
+        ? computeFloatingDragBounds(point, activeOffset, this.floatingExpanded)
+        : undefined;
+    this.snapFloatingBallToEdge(origin);
   }
 
   moveFloatingBall(x: number, y: number): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
-    const { width, height } = win.getBounds();
-    win.setBounds({ x: Math.round(x), y: Math.round(y), width, height }, false);
+    const { width, height } = getFloatingBallTargetSize(this.floatingExpanded);
+    this.applyFloatingBounds(win, { x: Math.round(x), y: Math.round(y), width, height });
   }
 
-  /** 结束拖拽后保留用户放置的任意位置（仅做防越界裁剪）并持久化坐标。 */
-  snapFloatingBallToEdge(): void {
+  /** 结束拖拽后保留用户放置的任意位置（按常量尺寸防越界裁剪）并持久化坐标。 */
+  snapFloatingBallToEdge(originOverride?: { x: number; y: number }): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
     const cur = win.getBounds();
-    const display = screen.getDisplayMatching(cur).workArea;
-    const targetX = Math.max(
-      display.x - 10,
-      Math.min(cur.x, display.x + display.width - cur.width + 10),
-    );
-    const targetY = Math.max(
-      display.y - 10,
-      Math.min(cur.y, display.y + display.height - cur.height + 10),
-    );
-    if (targetX !== cur.x || targetY !== cur.y) {
-      win.setBounds({ x: targetX, y: targetY, width: cur.width, height: cur.height }, false);
+    const origin = originOverride ?? cur;
+    const targetSize = getFloatingBallTargetSize(this.floatingExpanded);
+    const display = this.getFloatingDisplayWorkArea({
+      x: origin.x,
+      y: origin.y,
+      width: targetSize.width,
+      height: targetSize.height,
+    });
+    const clamped = clampFloatingBoundsToWorkArea(origin, this.floatingExpanded, display, 10);
+    if (
+      originOverride !== undefined ||
+      clamped.x !== cur.x ||
+      clamped.y !== cur.y ||
+      Math.abs(cur.width - clamped.width) > 2 ||
+      Math.abs(cur.height - clamped.height) > 2
+    ) {
+      this.applyFloatingBounds(win, clamped);
     }
-    this.configStore.update({ floatingBallPosition: { x: targetX, y: targetY } });
+    this.configStore.update({ floatingBallPosition: { x: clamped.x, y: clamped.y } });
   }
 }

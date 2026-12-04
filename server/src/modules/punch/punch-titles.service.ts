@@ -1,5 +1,5 @@
 /**
- * 工作室称号系统服务（PostgreSQL TypeORM 版，完整实现 26 项自动判定称号、
+ * 工作室称号系统服务（PostgreSQL TypeORM 版，完整实现 29 项自动判定称号、
  * 课表快照与兜底接入、GitHub Release PR 贡献者统计、长期称号原子持久化、显隐开关、30 秒团队快照 single-flight 缓存与全员亮牌徽章映射）。
  */
 import {
@@ -52,6 +52,7 @@ import {
 import {
   addShanghaiDays,
   evaluateTeamTitles,
+  extractAngelDevilEventFromReceipt,
   extractCardInteractionsFromReceipt,
   extractGambleEventFromReceipt,
   extractNonOverlappingStreakKeys,
@@ -60,6 +61,7 @@ import {
   projectMemberTitleDisplay,
   shanghaiDayStartMs,
   type MemberTitleEvaluation,
+  type TitleEngineAngelDevilEvent,
   type TitleEngineCardInteraction,
   type TitleEngineGambleEvent,
   type TitleEngineSession,
@@ -74,6 +76,7 @@ export {
   formatTitleTierText,
   toMemberTitleBadge,
   evaluateTeamTitles,
+  extractAngelDevilEventFromReceipt,
   extractCardInteractionsFromReceipt,
   extractGambleEventFromReceipt,
   extractNonOverlappingStreakKeys,
@@ -104,6 +107,7 @@ const ToggleTitleVisibilitySchema = z.object({
 interface CardTitleDataBundle {
   currentWeekCardInteractions: TitleEngineCardInteraction[];
   gambleEventsByUser: Map<string, TitleEngineGambleEvent[]>;
+  angelDevilEventsByUser: Map<string, TitleEngineAngelDevilEvent[]>;
   ssrPityUsers: Set<string>;
   ssrPityReceiptKeysByUser: Map<string, string[]>;
   discoveredCardCountByUser: Map<string, number>;
@@ -193,7 +197,7 @@ export class PunchTitlesService {
     };
   }
 
-  /** 获取当前登录成员的完整称号面板（非近三级成员仍可浏览全量 26 项称号图鉴，但不参与解锁与佩戴）。 */
+  /** 获取当前登录成员的完整称号面板（非近三级成员仍可浏览全量 29 项称号图鉴，但不参与解锁与佩戴）。 */
   async getMyTitles(teamId: string, userId: string) {
     const snapshot = await this.computeTeamSnapshot(teamId, true);
     const mine = snapshot.byUserId.get(userId);
@@ -383,7 +387,7 @@ export class PunchTitlesService {
     currentWeekStartMs: number,
   ): Promise<CardTitleDataBundle> {
     const currentWeekStartIso = new Date(currentWeekStartMs).toISOString();
-    // 赌狗卡与 SSR 大保底均支持按次/按轮次累计升阶，覆盖全部活跃应考成员（SQL 均已严格下推过滤，极轻量）
+    // 卡牌成就支持按次或按轮次累计升阶，历史回执由 SQL 按活跃应考成员和卡牌过滤。
     const activeMemberIds = members.map((m) => m.id);
     const needSsrPityUserIds = activeMemberIds;
     const needGambleUserIds = activeMemberIds;
@@ -394,6 +398,7 @@ export class PunchTitlesService {
       weekArchivedReceipts,
       gambleArchivedReceipts,
       ssrPityRows,
+      angelDevilArchivedReceipts,
       ...tradeSummaries
     ] = await Promise.all([
       this.cardGameRepo.findOne({ where: { teamId } }),
@@ -457,6 +462,31 @@ export class PunchTitlesService {
             [teamId, needSsrPityUserIds],
           ) as Promise<Array<{ actorId: string; receiptKey: string }>>)
         : Promise.resolve([]),
+      // 4. 仅拉取天使卡与万箭穿心的历史使用回执，由纯引擎判定是否有效发动。
+      activeMemberIds.length > 0
+        ? (this.cardActionArchiveRepo.query(
+            `SELECT receipt_key AS "receiptKey",
+                    actor_id AS "actorId",
+                    at,
+                    result
+             FROM punch_card_action_receipts
+             WHERE team_id = $1
+               AND actor_id = ANY($2::text[])
+               AND result->>'action' = 'use'
+               AND (
+                 result->'actionCard'->>'id' IN ('sr-angel', 'card-12', 'ssr-arrows', 'card-21')
+                 OR result->'actionCard'->>'name' IN ('天使卡', '万箭穿心')
+               )`,
+            [teamId, activeMemberIds],
+          ) as Promise<
+            Array<{
+              receiptKey: string;
+              actorId: string;
+              at: string;
+              result: Record<string, unknown> | null;
+            }>
+          >)
+        : Promise.resolve([]),
       ...weekKeys.map((wk) => this.economyLedger.getWeeklyTradeMinutesSummary(wk)),
     ]);
 
@@ -510,6 +540,7 @@ export class PunchTitlesService {
     // 2. 合并按需下推的归档结果与实时 game.receipts（按 receiptKey 分别去重）
     const currentWeekCardInteractions: TitleEngineCardInteraction[] = [];
     const gambleEventsByUser = new Map<string, TitleEngineGambleEvent[]>();
+    const angelDevilEventsByUser = new Map<string, TitleEngineAngelDevilEvent[]>();
     const ssrPityUsers = new Set<string>();
     const ssrPityKeySetByUser = new Map<string, Set<string>>();
     const addSsrPityKey = (uid: string, rk: string) => {
@@ -528,6 +559,17 @@ export class PunchTitlesService {
     }
     const seenWeekReceiptKeys = new Set<string>();
     const seenGambleReceiptKeys = new Set<string>();
+    const seenAngelDevilReceiptKeys = new Set<string>();
+    const addAngelDevilEvent = (receipt: Parameters<typeof extractAngelDevilEventFromReceipt>[0]) => {
+      const { actorId, receiptKey } = receipt;
+      if (!actorId || seenAngelDevilReceiptKeys.has(receiptKey)) return;
+      seenAngelDevilReceiptKeys.add(receiptKey);
+      const event = extractAngelDevilEventFromReceipt(receipt);
+      if (!event) return;
+      const list = angelDevilEventsByUser.get(actorId) ?? [];
+      list.push(event);
+      angelDevilEventsByUser.set(actorId, list);
+    };
 
     for (const row of weekArchivedReceipts) {
       if (row.receiptKey) seenWeekReceiptKeys.add(row.receiptKey);
@@ -556,6 +598,9 @@ export class PunchTitlesService {
         list.push(gamble.event);
         gambleEventsByUser.set(gamble.actorId, list);
       }
+    }
+    for (const row of angelDevilArchivedReceipts) {
+      addAngelDevilEvent(row);
     }
 
     const receipts = game?.receipts as
@@ -586,6 +631,7 @@ export class PunchTitlesService {
             gambleEventsByUser.set(gamble.actorId, list);
           }
         }
+        addAngelDevilEvent({ ...receipt, receiptKey: key });
         if (receipt.actorId && hasSsrPityInReceipt(receipt)) {
           addSsrPityKey(receipt.actorId, key);
         }
@@ -600,6 +646,7 @@ export class PunchTitlesService {
     return {
       currentWeekCardInteractions,
       gambleEventsByUser,
+      angelDevilEventsByUser,
       ssrPityUsers,
       ssrPityReceiptKeysByUser,
       discoveredCardCountByUser,
@@ -661,7 +708,7 @@ export class PunchTitlesService {
     }
   }
 
-  /** 计算（或命中 30 秒缓存 / single-flight 去重）全团队成员的 26 项称号评估快照，并原子持久化新解锁的长期称号。 */
+  /** 计算（或命中 30 秒缓存 / single-flight 去重）全团队成员的 29 项称号评估快照，并原子持久化新解锁的长期称号。 */
   private async computeTeamSnapshot(teamId: string, bypassCache: boolean): Promise<CachedTeamTitles> {
     const now = new Date();
     const weekKey = getShanghaiWeekKey(now);
@@ -833,6 +880,7 @@ export class PunchTitlesService {
       entertainmentByUserWeek: cardBundle.entertainmentByUserWeek,
       currentWeekCardInteractions: cardBundle.currentWeekCardInteractions,
       gambleEventsByUser: cardBundle.gambleEventsByUser,
+      angelDevilEventsByUser: cardBundle.angelDevilEventsByUser,
       ssrPityUsers: cardBundle.ssrPityUsers,
       ssrPityReceiptKeysByUser: cardBundle.ssrPityReceiptKeysByUser,
       releaseContributors,

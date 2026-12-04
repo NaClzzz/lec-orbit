@@ -46,7 +46,7 @@ import {
   buildOrbitSharePackage,
   generateScheduleIcs,
 } from '../src/shared/schedule';
-import { AuthService } from './auth/authService';
+import { AuthService, ORBIT_SHARED_PARTITION } from './auth/authService';
 import { parseOrbitProtocolUrl } from './auth/protocol';
 import { LocalDocHost } from './doc/localDocHost';
 import {
@@ -57,6 +57,7 @@ import { MiniAppPackageManager } from './miniapp/packageManager';
 import { requestMacLocationPermission, scanNearbyWifi } from './network/wifiScanner';
 import { SwpuScheduleImporter } from './schedule/swpuImporter';
 import { ConfigStore } from './storage/configStore';
+import { DeviceSessionStore } from './storage/deviceSessionStore';
 import { LocalDB } from './storage/localDb';
 import { SecretStore } from './storage/secretStore';
 import { TrayManager } from './tray/trayManager';
@@ -412,6 +413,10 @@ function registerScheduleIpcHandlers(): void {
 
 function registerIpcHandlers(): void {
   ipcMain.handle('orbit:auth:getState', () => authService.getState());
+  ipcMain.handle('orbit:auth:retryRestore', () => authService.restoreSession());
+  ipcMain.handle('orbit:auth:openDeviceSessions', () =>
+    shell.openExternal(new URL('/account/sessions', getOrbitEndpoints().ssoEndpoint).href),
+  );
   ipcMain.handle('orbit:auth:signInWithPassword', (_e, raw) =>
     authService.signInWithPassword(PasswordSignInInputSchema.parse(raw)),
   );
@@ -529,9 +534,13 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('orbit:system:getConfig', () => configStore.get());
+  const rendererConfigPatch = OrbitConfigPatchSchema.omit({
+    ignoreUnreadableSavedLogin: true,
+    ignoreSavedDeviceLogin: true,
+  });
   ipcMain.handle('orbit:system:updateConfig', (_e, rawPatch) => {
     const prev = configStore.get();
-    const next = configStore.update(OrbitConfigPatchSchema.parse(rawPatch));
+    const next = configStore.update(rendererConfigPatch.parse(rawPatch));
     if (prev.theme !== next.theme) {
       windowManager.syncTheme(next.theme);
       miniAppContainerManager?.syncTheme(next.theme);
@@ -676,6 +685,36 @@ function registerIpcHandlers(): void {
   ipcMain.handle('orbit:floating:setExpanded', (_e, raw) =>
     windowManager.setFloatingBallExpanded(z.boolean().parse(raw)),
   );
+  const FloatingPointSchema = z.object({
+    x: z.number().finite(),
+    y: z.number().finite(),
+  });
+  const EndFloatingDragSchema = z
+    .union([
+      z.boolean(),
+      z.object({
+        commit: z.boolean().optional(),
+        point: FloatingPointSchema.optional(),
+      }),
+    ])
+    .optional();
+
+  ipcMain.handle('orbit:floating:startDrag', (_e, raw) => {
+    const point = FloatingPointSchema.optional().parse(raw);
+    windowManager.startFloatingBallDrag(point);
+  });
+  ipcMain.handle('orbit:floating:dragMove', (_e, raw) => {
+    const point = FloatingPointSchema.optional().parse(raw);
+    windowManager.dragFloatingBall(point);
+  });
+  ipcMain.handle('orbit:floating:endDrag', (_e, raw) => {
+    const parsed = EndFloatingDragSchema.parse(raw);
+    if (typeof parsed === 'boolean') {
+      windowManager.endFloatingBallDrag(parsed);
+    } else {
+      windowManager.endFloatingBallDrag(parsed?.commit ?? true, parsed?.point);
+    }
+  });
   ipcMain.handle('orbit:floating:moveTo', (_e, raw) => {
     const pos = z.object({ x: z.number(), y: z.number() }).parse(raw);
     windowManager.moveFloatingBall(pos.x, pos.y);
@@ -694,26 +733,25 @@ function registerIpcHandlers(): void {
   ipcMain.handle('orbit:hub:listInstalled', () => miniAppPackageManager.listInstalled());
   ipcMain.handle('orbit:hub:getRuntimeSnapshot', () => miniAppContainerManager.getRuntimeSnapshot());
 
-  ipcMain.handle('orbit:hub:launch', (_e, raw) => {
-    const payload = z
-      .object({
-        appId: MiniAppIdSchema,
-        mode: MiniAppDisplayModeSchema.optional(),
-        remoteBundle: z
-          .object({
-            version: z.string().min(1).max(64),
-            bundleUrl: z.string().url(),
-            bundleSha256: z.string().max(128).default(''),
-            bundleSize: z.number().int().min(0).optional(),
-            manifest: OrbitAppManifestSchema.optional(),
-            iconUrl: z.string().optional(),
-          })
-          .optional(),
-        launchRoom: MiniAppLaunchRoomContextSchema.optional(),
-      })
-      .parse(raw);
-    return miniAppContainerManager.launch(payload);
+  const hubLaunchSchema = z.object({
+    appId: MiniAppIdSchema,
+    mode: MiniAppDisplayModeSchema.optional(),
+    remoteBundle: z.object({
+      version: z.string().min(1).max(64),
+      bundleUrl: z.string().url(),
+      bundleSha256: z.string().max(128).default(''),
+      bundleSize: z.number().int().min(0).optional(),
+      manifest: OrbitAppManifestSchema.optional(),
+      iconUrl: z.string().optional(),
+    }).optional(),
+    launchRoom: MiniAppLaunchRoomContextSchema.optional(),
   });
+  ipcMain.handle('orbit:hub:prepare', (_e, raw) =>
+    miniAppContainerManager.prepareRemoteBundle(hubLaunchSchema.parse(raw)));
+  ipcMain.handle('orbit:hub:cancelLaunch', (_e, rawAppId) =>
+    miniAppContainerManager.cancelLaunch(MiniAppIdSchema.parse(rawAppId)));
+  ipcMain.handle('orbit:hub:launch', (_e, raw) =>
+    miniAppContainerManager.launch(hubLaunchSchema.parse(raw)));
 
   ipcMain.handle('orbit:hub:launchLocalDir', (_e, raw) => {
     const payload = z
@@ -800,10 +838,10 @@ function registerIpcHandlers(): void {
     miniAppContainerManager.dispatchRealtimeEvent(payload);
   });
 
-  ipcMain.handle('orbit:hub:uninstall', (_e, rawAppId) => {
+  ipcMain.handle('orbit:hub:uninstall', async (_e, rawAppId) => {
     const appId = MiniAppIdSchema.parse(rawAppId);
     miniAppContainerManager.close(appId);
-    miniAppPackageManager.uninstall(appId);
+    await miniAppPackageManager.uninstall(appId);
   });
 
   ipcMain.handle('orbit:hub:clearCache', () => {
@@ -1107,10 +1145,21 @@ app.whenReady().then(async () => {
   const userDataDir = app.getPath('userData');
   configStore = new ConfigStore(userDataDir);
   secretStore = new SecretStore(userDataDir);
+  authService = new AuthService(
+    secretStore,
+    configStore,
+    new DeviceSessionStore(userDataDir),
+    () => windowManager.resetDocSession(),
+  );
+  const sharedAuthSession = authService.getSharedSession();
+  if (!sharedAuthSession.isPersistent()) {
+    // Older versions may still have LecSSO/Doc cookies in the formerly shared partition.
+    await session.fromPartition(ORBIT_SHARED_PARTITION).clearStorageData({ storages: ['cookies'] })
+      .catch(() => console.warn('[orbit:auth] 无法清理旧共享分区的认证 Cookie'));
+  }
   localDb = new LocalDB(userDataDir);
-  localDocHost = new LocalDocHost();
+  localDocHost = new LocalDocHost({ getSession: () => sharedAuthSession });
   await localDocHost.start();
-  authService = new AuthService(secretStore, configStore);
   updater = new OrbitUpdater({
     onBeforeInstall: () => {
       cleanupBeforeQuit();
@@ -1151,6 +1200,10 @@ app.whenReady().then(async () => {
         console.error('[orbit:main] silent approveInternalDocSignIn failed:', err);
         return false;
       }
+    },
+    {
+      getSharedSession: () => sharedAuthSession,
+      canAutoBridgeDocSignIn: () => authService.canAutoBridgeDocSignIn(),
     },
   );
 

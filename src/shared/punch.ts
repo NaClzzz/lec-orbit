@@ -71,6 +71,8 @@ export type TitleIconKey =
   | 'zap'
   | 'crosshair'
   | 'flame'
+  | 'contrast'
+  | 'feather'
   | 'egg'
   | 'swords'
   | 'hourglass'
@@ -271,6 +273,8 @@ export interface WeeklyStatPoint {
 
 export interface MyWeeklyStats {
   week?: string;
+  recordedDurationSeconds?: number;
+  manualAdjustmentSeconds?: number;
   totalDurationSeconds: number;
   targetDurationSeconds?: number;
   qualified?: boolean;
@@ -723,6 +727,7 @@ export interface CardGameView {
   weeklyPaidDrawsCardBonus?: number;
   coinCostPerDraw?: number;
   conversionRules?: Record<CardConversionAction, Partial<Record<CardRarity, CardConversionRule>>>;
+  batchFuseMaxGroups?: number;
   conversionViewer?: { subject: string; scope: string };
   pity: {
     sinceSR: number;
@@ -764,6 +769,12 @@ export interface CardGameView {
 
 export type CardConversionAction = 'fuse' | 'split';
 export type CardConversionBoostTier = 0 | 1 | 2 | 3;
+export type CardBatchFuseRarity = Exclude<CardRarity, 'SSR'>;
+
+export interface CardConversionPair {
+  cardId: string;
+  secondCardId: string;
+}
 
 export interface CardConversionBoostOption {
   tier: 1 | 2 | 3;
@@ -779,7 +790,7 @@ export interface CardConversionRule {
   boostTiers?: readonly CardConversionBoostOption[];
 }
 
-export interface CardGameActionInput {
+interface SingleCardGameActionInput {
   requestKey: string;
   action: 'draw' | 'use' | 'gift' | CardConversionAction;
   count?: 1 | 10;
@@ -793,10 +804,27 @@ export interface CardGameActionInput {
   copyCardId?: string;
 }
 
+interface BatchFuseInput {
+  action: 'fuse-batch';
+  requestKey: string;
+  conversionScope: string;
+  rarity: CardBatchFuseRarity;
+  pairs: CardConversionPair[];
+  boostTier?: CardConversionBoostTier;
+}
+
+export type CardGameActionInput = SingleCardGameActionInput | BatchFuseInput;
+
+interface CardResultItem {
+  id: string;
+  name: string;
+  rarity: CardRarity;
+}
+
 export interface CardGameActionResult {
   message: string;
   action?: CardGameActionInput['action'];
-  actionCard?: { id: string; name: string; rarity: CardRarity };
+  actionCard?: CardResultItem;
   effects?: CardActionEffect[];
   gainedCardId?: string;
   gainedCardIds?: string[];
@@ -808,7 +836,20 @@ export interface CardGameActionResult {
   conversion?: {
     success: boolean;
     successRate: number;
-    consumedCards: { id: string; name: string; rarity: CardRarity }[];
+    consumedCards: CardResultItem[];
+  };
+  batchConversion?: {
+    rarity: CardBatchFuseRarity;
+    outputRarity: CardRarity;
+    groups: {
+      success: boolean;
+      successRate: number;
+      gainedCard?: CardResultItem;
+      consumedCards: CardResultItem[];
+      retainedCard?: CardResultItem;
+    }[];
+    successCount: number;
+    failCount: number;
   };
 }
 
@@ -871,6 +912,19 @@ export function formatClockDuration(totalSeconds: number): string {
 }
 
 /** 将秒数格式化为中文易读时长，如「3 小时 25 分」。 */
+/** 赠礼余量 + 基础付费上限以外尚可用的额度；基础额度不计入。 */
+export function remainingExtraDraws(game: Pick<CardGameView, 'giftDraws' | 'weeklyPaidDrawsBaseLimit' | 'weeklyPaidDrawsLimit' | 'weeklyPaidDrawsUsed' | 'weeklyPaidDrawsOvertimeBonus' | 'weeklyPaidDrawsCardBonus'>): number {
+  const base = game.weeklyPaidDrawsBaseLimit ?? 20;
+  const limit = game.weeklyPaidDrawsLimit ?? base + (game.weeklyPaidDrawsOvertimeBonus ?? 0) + (game.weeklyPaidDrawsCardBonus ?? 0);
+  return game.giftDraws + Math.max(0, limit - Math.max(base, game.weeklyPaidDrawsUsed ?? 0));
+}
+
+/** 周统计明细缺失时不以含娱乐时长的综合值冒充打卡时长。 */
+export function weeklyFocusSeconds(stats: MyWeeklyStats | null, liveSeconds: number): number | null {
+  if (stats?.recordedDurationSeconds == null || stats.manualAdjustmentSeconds == null) return null;
+  return Math.max(0, stats.recordedDurationSeconds + stats.manualAdjustmentSeconds + liveSeconds);
+}
+
 export function formatReadableDuration(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
   const h = Math.floor(safe / 3600);

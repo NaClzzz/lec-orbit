@@ -40,6 +40,8 @@ const browserFallback: OrbitBridge = {
   isPackaged: false,
   auth: {
     getState: async () => fallbackAuth,
+    retryRestore: async () => fallbackAuth,
+    openDeviceSessions: async () => undefined,
     signInWithPassword: async () => ({
       status: 'error',
       message: '当前处于纯浏览器预览模式，请通过 pnpm dev 启动 Electron 客户端完成 LecSSO 登录。',
@@ -161,6 +163,9 @@ const browserFallback: OrbitBridge = {
       theme: 'system',
     }),
     setExpanded: async () => undefined,
+    startDrag: async () => undefined,
+    dragMove: async () => undefined,
+    endDrag: async () => undefined,
     moveTo: async () => undefined,
     snapToEdge: async () => undefined,
     togglePunch: async () => undefined,
@@ -171,6 +176,11 @@ const browserFallback: OrbitBridge = {
     listBuiltins: async () => [],
     listInstalled: async () => [],
     getRuntimeSnapshot: async () => ({ apps: [] }),
+    prepare: async (input) => {
+      if (!input.remoteBundle) return null;
+      throw new Error('工坊容器仅在 Orbit 桌面客户端中运行。');
+    },
+    cancelLaunch: async () => false,
     launch: async () => {
       throw new Error('工坊容器仅在 Orbit 桌面客户端中运行。');
     },
@@ -198,6 +208,7 @@ const browserFallback: OrbitBridge = {
     setAppPref: async (appId, patch) => ({ appId, ...patch }),
     listAppPrefs: async () => [],
     onRuntimeChanged: () => () => undefined,
+    onInstallProgress: () => () => undefined,
     onToastRequested: () => () => undefined,
     dispatchRealtimeEvent: async () => undefined,
   },

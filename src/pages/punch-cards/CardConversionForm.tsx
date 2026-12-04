@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { Button, Message, Select } from '@lec-space/liquidglass';
 import { Coins } from 'lucide-react';
 import type {
+  CardBatchFuseRarity,
   CardCollectionItem,
   CardConversionAction,
   CardConversionBoostTier,
+  CardConversionPair,
   CardConversionRule,
 } from '@shared/punch';
 import type { CardConversionDraft } from './useCardConversion';
@@ -29,6 +31,63 @@ const TIER_LABELS: Record<CardConversionBoostTier, string> = {
   2: '二档',
   3: '三档',
 };
+
+interface ConversionTierOption {
+  tier: CardConversionBoostTier;
+  cost: number;
+  rate: number;
+}
+
+function conversionTierOptions(rule: CardConversionRule): ConversionTierOption[] {
+  const paidTiers = rule.boostTiers?.length
+    ? rule.boostTiers
+    : [{ tier: 1 as const, cost: rule.boostCost, rate: rule.boostedRate }];
+  return [{ tier: 0, cost: 0, rate: rule.baseRate }, ...paidTiers];
+}
+
+function ConversionBoostTiers({ options, activeTier, balance, busy, groups, onChange }: {
+  options: ConversionTierOption[];
+  activeTier: CardConversionBoostTier;
+  balance: number;
+  busy: boolean;
+  groups?: number;
+  onChange: (tier: CardConversionBoostTier) => void;
+}) {
+  return (
+    <div className={styles.conversionTierSection}>
+      <div className={styles.conversionTierHeader}>
+        <Coins size={16} aria-hidden="true" />
+        <strong>乐币加成档位</strong>
+        <small>可用 {balance} 乐币</small>
+      </div>
+      <div className={styles.conversionTierGrid} role="radiogroup" aria-label="乐币加成档位">
+        {options.map((option) => {
+          const selected = option.tier === activeTier;
+          const total = option.cost * (groups ?? 1);
+          return (
+            <button
+              key={option.tier}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              className={`${styles.conversionTierBtn} ${selected ? styles.conversionTierBtnActive : ''}`}
+              disabled={busy || (total > 0 && total > balance && (groups !== undefined || !selected))}
+              onClick={() => onChange(option.tier)}
+            >
+              <span className={styles.conversionTierName}>{TIER_LABELS[option.tier]}</span>
+              <strong className={styles.conversionTierRate}>{option.rate}%</strong>
+              <small className={styles.conversionTierCost}>
+                {groups === undefined
+                  ? option.cost === 0 ? '免费' : `${option.cost} 乐币`
+                  : `${option.cost} 乐币/组 · 共 ${total} 乐币`}
+              </small>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export function CardConversionForm({
   mode,
@@ -55,13 +114,7 @@ export function CardConversionForm({
         }))
     : [];
 
-  const paidTiers = rule.boostTiers?.length
-    ? rule.boostTiers
-    : [{ tier: 1 as const, cost: rule.boostCost, rate: rule.boostedRate }];
-  const tierOptions: Array<{ tier: CardConversionBoostTier; cost: number; rate: number }> = [
-    { tier: 0, cost: 0, rate: rule.baseRate },
-    ...paidTiers,
-  ];
+  const tierOptions = conversionTierOptions(rule);
   const activeOption = tierOptions.find((item) => item.tier === boostTier) ?? tierOptions[0];
   const selectedCost = activeOption.cost;
   const selectedRate = activeOption.rate;
@@ -96,36 +149,13 @@ export function CardConversionForm({
         </div>
       </dl>
 
-      <div className={styles.conversionTierSection}>
-        <div className={styles.conversionTierHeader}>
-          <Coins size={16} aria-hidden="true" />
-          <strong>乐币加成档位</strong>
-          <small>可用 {balance} 乐币</small>
-        </div>
-        <div className={styles.conversionTierGrid} role="radiogroup" aria-label="乐币加成档位">
-          {tierOptions.map((option) => {
-            const selected = option.tier === activeOption.tier;
-            const unaffordable = option.cost > 0 && balance < option.cost;
-            return (
-              <button
-                key={option.tier}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                className={`${styles.conversionTierBtn} ${selected ? styles.conversionTierBtnActive : ''}`}
-                disabled={busy || (unaffordable && !selected)}
-                onClick={() => setBoostTier(option.tier)}
-              >
-                <span className={styles.conversionTierName}>{TIER_LABELS[option.tier]}</span>
-                <strong className={styles.conversionTierRate}>{option.rate}%</strong>
-                <small className={styles.conversionTierCost}>
-                  {option.cost === 0 ? '免费' : `${option.cost} 乐币`}
-                </small>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <ConversionBoostTiers
+        options={tierOptions}
+        activeTier={activeOption.tier}
+        balance={balance}
+        busy={busy}
+        onChange={setBoostTier}
+      />
 
       <p className={styles.conversionNote}>
         {fuse ? '失败时随机保留一张材料，消耗另一张。' : '失败时保留原卡。'}
@@ -159,6 +189,123 @@ export function CardConversionForm({
   );
 }
 
+interface BatchFuseFormProps extends Omit<CardConversionFormProps, 'mode' | 'card' | 'rule'> {
+  rules: Partial<Record<CardBatchFuseRarity, CardConversionRule>>;
+  maxGroups: number;
+}
+
+const BATCH_FUSE_RARITIES: CardBatchFuseRarity[] = ['N', 'R', 'SR'];
+
+export function BatchFuseForm({
+  rules, maxGroups, collection, balance, starved, busy, error, onClose, onSubmit,
+}: BatchFuseFormProps) {
+  const choices = BATCH_FUSE_RARITIES.flatMap((rarity) => {
+    const rule = rules[rarity];
+    if (!rule) return [];
+    const cards = collection.filter((card) => card.rarity === rarity && card.quantity > 0)
+      .sort((a, b) => b.quantity - a.quantity || a.id.localeCompare(b.id));
+    const total = cards.reduce((sum, card) => sum + card.quantity, 0);
+    return [{ rarity, rule, cards, limit: Math.min(maxGroups, Math.floor(total / 2)) }];
+  });
+  const [rarity, setRarity] = useState<string>(choices.find((choice) => choice.limit > 0)?.rarity ?? choices[0]?.rarity ?? '');
+  const [groupCount, setGroupCount] = useState(1);
+  const [boostTier, setBoostTier] = useState<CardConversionBoostTier>(0);
+  const selected = choices.find((choice) => choice.rarity === rarity);
+  const limit = selected?.limit ?? 0;
+  const count = Math.min(groupCount, limit);
+  const tierOptions = selected ? conversionTierOptions(selected.rule) : [];
+  const activeOption = tierOptions.find((option) => option.tier === boostTier) ?? tierOptions[0];
+  const totalCost = (activeOption?.cost ?? 0) * count;
+  const insufficientBalance = totalCost > 0 && totalCost > balance;
+  const materialIds: string[] = [];
+  const materials: { id: string; name: string; quantity: number }[] = [];
+  for (const card of selected?.cards ?? []) {
+    const quantity = Math.min(card.quantity, count * 2 - materialIds.length);
+    if (quantity === 0) break;
+    materials.push({ id: card.id, name: card.name ?? card.id, quantity });
+    materialIds.push(...Array<string>(quantity).fill(card.id));
+  }
+  const pairs: CardConversionPair[] = [];
+  for (let i = 0; i < materialIds.length; i += 2) {
+    pairs.push({ cardId: materialIds[i], secondCardId: materialIds[i + 1] });
+  }
+
+  return (
+    <div className={styles.conversionForm}>
+      <div className={styles.batchFuseFields}>
+        <div className={styles.selectField}>
+          <label htmlFor="batch-fuse-rarity">材料品质</label>
+          <Select
+            id="batch-fuse-rarity"
+            value={rarity}
+            options={choices.map(({ rarity }) => ({ value: rarity, label: rarity }))}
+            disabled={busy}
+            onValueChange={(value) => {
+              setRarity(value);
+              setGroupCount(1);
+              setBoostTier(0);
+            }}
+          />
+        </div>
+        <div className={styles.selectField}>
+          <div id="batch-fuse-count-label">组数</div>
+          <div className={styles.batchFuseStepper} role="group" aria-labelledby="batch-fuse-count-label">
+            <Button variant="glass" size="small" aria-label="减少一组" disabled={busy || count <= 1} onClick={() => setGroupCount(count - 1)}>−</Button>
+            <output>{count} / {limit} 组</output>
+            <Button variant="glass" size="small" aria-label="增加一组" disabled={busy || count >= limit} onClick={() => setGroupCount(count + 1)}>+</Button>
+            <Button variant="glass" size="small" disabled={busy || count >= limit} onClick={() => setGroupCount(limit)}>最大</Button>
+          </div>
+        </div>
+      </div>
+      {selected && activeOption && count > 0 ? (
+        <>
+          <div>
+            <strong>投入材料</strong>
+            <ul className={styles.batchFuseMaterials}>
+              {materials.map((card) => <li key={card.id}>{card.name} ×{card.quantity}</li>)}
+            </ul>
+          </div>
+          <p className={styles.conversionNote}>优先投入持有量最多的卡牌。每组失败时随机返还一张材料，消耗另一张。</p>
+          <dl className={styles.conversionSummary}>
+            <div><dt>单组成功率</dt><dd>{activeOption.rate}%</dd></div>
+            <div>
+              <dt>预计产出</dt>
+              <dd>随机 {selected.rule.outputRarity} {count === 1 ? '1' : `1～${count}`} 张（至少一组成功时）</dd>
+            </div>
+            <div><dt>总费用</dt><dd>{totalCost} 乐币</dd></div>
+          </dl>
+          <ConversionBoostTiers
+            options={tierOptions}
+            activeTier={activeOption.tier}
+            balance={balance}
+            busy={busy}
+            groups={count}
+            onChange={setBoostTier}
+          />
+          {totalCost > 0 && <p className={styles.conversionNote}>总费用按投入组数计算，失败组也扣费。</p>}
+        </>
+      ) : <Message tone="info">至少需要两张同品质卡牌才能融卡。</Message>}
+      {insufficientBalance && <Message tone="info">乐币不足，可以选择免费档位。</Message>}
+      {starved && <Message tone="info">兵粮寸断期间无法融卡。</Message>}
+      {error && <Message tone="error">{error}</Message>}
+      <div className={styles.detailFooter}>
+        <Button variant="glass" size="small" disabled={busy} onClick={onClose}>关闭</Button>
+        <Button
+          variant="filled"
+          size="small"
+          loading={busy}
+          disabled={busy || starved || count === 0 || insufficientBalance}
+          onClick={() => {
+            if (selected && activeOption) onSubmit({ action: 'fuse-batch', rarity: selected.rarity, pairs, boostTier: activeOption.tier });
+          }}
+        >
+          确认批量融卡
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 interface CardConversionPendingProps {
   label: string;
   busy: boolean;
@@ -177,7 +324,7 @@ export function CardConversionPending({
   return (
     <div className={styles.conversionForm}>
       <Message tone="info">
-        {label}待确认。关闭弹窗、刷新页面或重启应用后仍会保留。请先确认这笔操作，再发起新的融卡或拆卡。
+        {label}待确认。关闭弹窗、刷新页面或重启应用后仍会保留。请先确认这笔操作，再发起新的融卡、拆卡或批量融卡。
         {missing && (expired
           ? ' 已超过 24 小时的重试期限。仍可查询原回执，或放弃待确认记录。'
           : ' 暂无回执，可以使用原编号重试结算。')}

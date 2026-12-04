@@ -756,8 +756,9 @@ export const punchApi = {
   },
 
   async fetchMyWeeklyStats(): Promise<MyWeeklyStats> {
-    const { data } = await client.get<{
-      items?: Array<{
+    type Breakdown = Pick<MyWeeklyStats, 'recordedDurationSeconds' | 'manualAdjustmentSeconds'>;
+    const { data } = await client.get<Breakdown & {
+      items?: Array<Breakdown & {
         weekKey?: string;
         totalDurationSeconds?: number;
         weeklyGoalSeconds?: number;
@@ -776,6 +777,8 @@ export const punchApi = {
       const target = Number(latest.weeklyGoalSeconds ?? data.weeklyGoalSeconds ?? 18 * 3600);
       return {
         week: latest.weekKey ?? '',
+        recordedDurationSeconds: latest.recordedDurationSeconds,
+        manualAdjustmentSeconds: latest.manualAdjustmentSeconds,
         totalDurationSeconds: total,
         targetDurationSeconds: target,
         qualified: Boolean(latest.assessmentComplete ?? total >= target),
@@ -786,6 +789,8 @@ export const punchApi = {
     const target = Number(data.targetDurationSeconds ?? data.weeklyGoalSeconds ?? 18 * 3600);
     return {
       week: data.week ?? '',
+      recordedDurationSeconds: data.recordedDurationSeconds,
+      manualAdjustmentSeconds: data.manualAdjustmentSeconds,
       totalDurationSeconds: total,
       targetDurationSeconds: target,
       qualified: Boolean(data.qualified ?? total >= target),
@@ -855,15 +860,16 @@ export const punchApi = {
   async fetchPoints(week?: string): Promise<PointsSummary> {
     const { data } = await client.get<{
       totalPoints?: number;
+      wallet?: { coinBalance?: number };
       drawPoints?: { balance?: number; earned?: number; bonus?: number };
       cardsCount?: number;
     }>(PUNCH_ENDPOINTS.myPoints, {
       params: week ? { week } : undefined,
     });
     return {
-      totalPoints: Number(data.totalPoints ?? 0),
+      totalPoints: Number(data.wallet?.coinBalance ?? data.totalPoints ?? 0),
       weekPoints:
-        typeof data.drawPoints?.balance === 'number' ? data.drawPoints.balance : undefined,
+        typeof data.drawPoints?.earned === 'number' ? data.drawPoints.earned : undefined,
       cardsCount: typeof data.cardsCount === 'number' ? data.cardsCount : undefined,
     };
   },

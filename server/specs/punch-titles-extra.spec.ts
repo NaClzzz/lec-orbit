@@ -12,11 +12,14 @@ import {
 import {
   addShanghaiDays,
   evaluateTeamTitles,
+  extractAngelDevilEventFromReceipt,
   extractCardInteractionsFromReceipt,
   extractGambleEventFromReceipt,
   extractNonOverlappingStreakKeys,
   hasSsrPityInReceipt,
   shanghaiDayStartMs,
+  type EvaluateTeamTitlesInput,
+  type TitleEngineAngelDevilEvent,
   type TitleEngineSession,
 } from '../src/modules/punch/punch-title-engine.js';
 import { PunchTitlesService } from '../src/modules/punch/punch-titles.service.js';
@@ -74,15 +77,15 @@ function makeWeekdayMorningSchedule(): BusyScheduleSnapshot {
   };
 }
 
-describe('Orbit 扩展称号系统（15 个新增称号 + 课表联动与兜底）', () => {
+describe('Orbit 扩展称号系统（18 个扩展称号 + 课表联动与兜底）', () => {
   // 2026-09-16 为周三（第 2 周），prevWeek1 = 2026-09-07（第 1 周周一）
   const now = new Date(shanghaiDayStartMs('2026-09-16', 20, 0));
   const prevWeekKey = '2026-09-07';
   const curWeekKey = '2026-09-14';
   const oldCreatedAt = new Date(shanghaiDayStartMs('2026-08-01', 0, 0));
 
-  test('称号目录共包含 26 项（11 原有 + 15 新增）且提出人与称号表对齐', () => {
-    expect(TITLE_CATALOG.length).toBe(26);
+  test('称号目录共包含 29 项（11 原有 + 18 新增）且提出人与称号表对齐', () => {
+    expect(TITLE_CATALOG.length).toBe(29);
     const byId = new Map(TITLE_CATALOG.map((t) => [t.id, t]));
     expect(byId.get('punch-god')?.proposer).toBe('李子佳');
     expect(byId.get('good-student')?.proposer).toBe('匡思进');
@@ -90,6 +93,9 @@ describe('Orbit 扩展称号系统（15 个新增称号 + 课表联动与兜底�
     expect(byId.get('dragon-king')?.proposer).toBe('牛闻举');
     expect(byId.get('gamble-king')?.proposer).toBe('钟晨彬');
     expect(byId.get('quit-gambling')?.proposer).toBe('钟晨彬');
+    expect(byId.get('angel')?.proposer).toBe('钟晨彬');
+    expect(byId.get('devil')?.proposer).toBe('钟晨彬');
+    expect(byId.get('schrodinger-holiness')?.proposer).toBe('钟晨彬');
     expect(byId.get('almost-gone')?.proposer).toBe('曾权军');
     expect(byId.get('contributor-king')?.proposer).toBe('曾权军');
     expect(byId.get('lancer-luck-e')?.proposer).toBe('曾权军');
@@ -725,6 +731,31 @@ describe('Orbit 扩展称号系统（15 个新增称号 + 课表联动与兜底�
       },
     };
 
+    const at = '2026-09-15T10:00:00+08:00';
+    const angelReceipt = {
+      receiptKey: 'archive-angel',
+      actorId: mockMember.id,
+      at,
+      result: {
+        action: 'use',
+        actionCard: { id: 'card-12' },
+        effects: ['u1', 'u2', 'u3'].map((id) => ({
+          target: { id }, kind: 'time', outcome: 'applied', deltaSeconds: 1800,
+        })),
+      },
+    };
+    const sharedAngelReceipt = { ...angelReceipt, receiptKey: 'shared-angel' };
+    const devilReceipt = {
+      actorId: mockMember.id,
+      at,
+      result: {
+        action: 'use',
+        actionCard: { id: 'card-21' },
+        effects: ['u2', 'u3'].map((id) => ({
+          target: { id }, kind: 'time', outcome: 'applied', deltaSeconds: -900,
+        })),
+      },
+    };
     const mockCardActionRepo = {
       find: async () => {
         cardArchiveFindCalls += 1;
@@ -732,7 +763,7 @@ describe('Orbit 扩展称号系统（15 个新增称号 + 课表联动与兜底�
       },
       query: async (sql: string, params: unknown[]) => {
         archiveQueries.push({ sql, params });
-        return [];
+        return sql.includes('sr-angel') ? [angelReceipt, sharedAngelReceipt] : [];
       },
     };
 
@@ -752,7 +783,12 @@ describe('Orbit 扩展称号系统（15 个新增称号 + 课表联动与兜底�
       {
         findOne: async () => ({
           state: { members: { u1: { discovered: ['c1', 'c2', 'c3', 'c4', 'c5'] } } },
-          receipts: {},
+            receipts: {
+              [sharedAngelReceipt.receiptKey]: sharedAngelReceipt,
+              'live-devil-1': devilReceipt,
+              'live-devil-2': devilReceipt,
+              'live-devil-3': devilReceipt,
+            },
         }),
       } as never,
       { find: async () => [] } as never,
@@ -766,14 +802,25 @@ describe('Orbit 扩展称号系统（15 个新增称号 + 课表联动与兜底�
     );
 
     // 1. 并发两次读触发 single-flight：仅执行 1 次团队查询，且通过原子 SQL（非 userRepo.save）持久化新解锁长期称号与成就记录
-    await Promise.all([
+    const [titlesByUser] = await Promise.all([
       svc.getTeamDisplayTitlesByUserId('team-1'),
       svc.getTeamDisplayTitlesByUserId('team-1'),
     ]);
     expect(userFindCalls).toBe(1);
     expect(userSaveCalls).toBe(0);
     expect(cardArchiveFindCalls).toBe(0);
-    expect(archiveQueries.length).toBe(3);
+    expect(archiveQueries.length).toBe(4);
+    const angelDevilQuery = archiveQueries.find((q) => q.sql.includes('sr-angel'))!;
+    expect(angelDevilQuery.params).toEqual(['team-1', ['u1']]);
+    expect(angelDevilQuery.sql).toContain('WHERE team_id = $1');
+    expect(angelDevilQuery.sql).toContain('actor_id = ANY($2::text[])');
+    expect(angelDevilQuery.sql).toContain("result->>'action' = 'use'");
+    expect(angelDevilQuery.sql).toContain("IN ('sr-angel', 'card-12', 'ssr-arrows', 'card-21')");
+    expect(angelDevilQuery.sql).toContain("IN ('天使卡', '万箭穿心')");
+    expect(titlesByUser.get('u1')?.[0]).toMatchObject({ id: 'schrodinger-holiness', unlockCount: 2 });
+    const achievementParams = achievementInserts.flatMap((q) => q.params);
+    expect(achievementParams).toContain('schrodinger:archive-angel:live-devil-1');
+    expect(achievementParams).toContain('schrodinger:shared-angel:live-devil-2');
     expect(userQueries.some((q) => q.sql.includes('SET persistent_title_ids'))).toBe(true);
     expect(
       achievementInserts.some(
@@ -987,8 +1034,8 @@ describe('Orbit 扩展称号系统（15 个新增称号 + 课表联动与兜底�
     expect(itemOf('collection-king').stackable).toBe(false);
     expect(itemOf('collection-king').unlockCount).toBe(1);
 
-    // 全目录 26 项中恰有 24 项可升阶、2 项一次性
-    expect(TITLE_CATALOG.filter((t) => t.stackable).length).toBe(24);
+    // 全目录 29 项中恰有 27 项可升阶、2 项一次性
+    expect(TITLE_CATALOG.filter((t) => t.stackable).length).toBe(27);
     expect(TITLE_CATALOG.filter((t) => !t.stackable).length).toBe(2);
   });
 
@@ -1079,5 +1126,284 @@ describe('Orbit 扩展称号系统（15 个新增称号 + 课表联动与兜底�
         (r) => r.titleId === 'uneasy' && r.occurrenceKey === `week:${prevWeekKey}`,
       ),
     ).toBe(true);
+  });
+
+  test('新增 3 项称号：天使（3 次天使卡≥3人）、魔鬼（2 次万箭穿心≥2队友）与薛定谔的圣洁（24h 双卡配对）', () => {
+    // 1. 回执提取：严格拦截复制卡与未达有效人数门槛的空放
+    expect(
+      extractAngelDevilEventFromReceipt({
+        receiptKey: 'r-copy-angel',
+        actorId: 'u1',
+        at: '2026-09-15T10:00:00+08:00',
+        result: {
+          action: 'use',
+          actionCard: { id: 'card-25', name: '复制卡' },
+          copiedCard: { id: 'card-12', name: '天使卡' },
+          effects: [
+            { target: { id: 'u1' }, kind: 'time', outcome: 'applied', deltaSeconds: 900 },
+            { target: { id: 'u2' }, kind: 'time', outcome: 'applied', deltaSeconds: 900 },
+            { target: { id: 'u3' }, kind: 'time', outcome: 'applied', deltaSeconds: 900 },
+          ],
+        },
+      }),
+    ).toBeNull();
+
+    expect(
+      extractAngelDevilEventFromReceipt({
+        receiptKey: 'r-angel-small',
+        actorId: 'u1',
+        at: '2026-09-15T10:00:00+08:00',
+        result: {
+          action: 'use',
+          actionCard: { id: 'card-12', name: '天使卡' },
+          effects: [
+            { target: { id: 'u1' }, kind: 'time', outcome: 'applied', deltaSeconds: 1800 },
+            { target: { id: 'u2' }, kind: 'time', outcome: 'applied', deltaSeconds: 1800 },
+            { target: { id: 'u2' }, kind: 'time', outcome: 'applied', deltaSeconds: 1800 },
+          ],
+        },
+      }),
+    ).toMatchObject({ kind: 'angel', affectedCount: 2 });
+
+    expect(
+      extractAngelDevilEventFromReceipt({
+        receiptKey: 'r-devil-blocked',
+        actorId: 'u1',
+        at: '2026-09-15T10:00:00+08:00',
+        result: {
+          action: 'use',
+          actionCard: { id: 'card-21', name: '万箭穿心' },
+          effects: [
+            { target: { id: 'u2' }, kind: 'time', outcome: 'blocked', deltaSeconds: 0 },
+            { target: { id: 'u3' }, kind: 'time', outcome: 'blocked', deltaSeconds: 0 },
+          ],
+        },
+      }),
+    ).toBeNull();
+
+    const devilResult = {
+      action: 'use',
+      actionCard: { id: 'ssr-arrows' },
+      effects: ['u2', 'u3'].map((id) => ({
+        target: { id }, kind: 'time', outcome: 'applied', deltaSeconds: -900,
+      })),
+    };
+    const devilReceipt = { receiptKey: 'r-devil', actorId: 'u1', at: '2026-09-15T10:00:00+08:00' };
+    for (const result of [
+      { ...devilResult, copiedCard: { id: 'card-21' } },
+      { ...devilResult, actionCard: { id: 'sr-copy', name: '万箭穿心' } },
+      { ...devilResult, actionCard: { id: 'ssr-arrows', name: '复制卡' } },
+      { ...devilResult, action: 'draw' },
+    ]) {
+      expect(extractAngelDevilEventFromReceipt({ ...devilReceipt, result })).toBeNull();
+    }
+    expect(
+      extractAngelDevilEventFromReceipt({
+        ...devilReceipt,
+        result: {
+          ...devilResult,
+          effects: [devilResult.effects[0], { ...devilResult.effects[1], actualTarget: { id: 'u1' } }],
+        },
+      }),
+    ).toMatchObject({ kind: 'devil', affectedCount: 1 });
+    expect(extractAngelDevilEventFromReceipt({
+      ...devilReceipt,
+      result: { ...devilResult, actionCard: { name: '万箭穿心' } },
+    })).toMatchObject({ kind: 'devil', affectedCount: 2 });
+
+    const makeAngel = (key: string, iso: string): TitleEngineAngelDevilEvent =>
+      extractAngelDevilEventFromReceipt({
+        receiptKey: key,
+        actorId: 'u_both',
+        at: iso,
+        result: {
+          action: 'use',
+          actionCard: { id: 'card-12', name: '天使卡' },
+          effects: [
+            { target: { id: 'u_both' }, kind: 'time', outcome: 'applied', deltaSeconds: 1800 },
+            { target: { id: 'u2' }, kind: 'time', outcome: 'applied', deltaSeconds: 1800 },
+            { target: { id: 'u3' }, kind: 'time', outcome: 'applied', deltaSeconds: 1800 },
+          ],
+        },
+      })!;
+
+    const makeDevil = (key: string, iso: string): TitleEngineAngelDevilEvent =>
+      extractAngelDevilEventFromReceipt({
+        receiptKey: key,
+        actorId: 'u_both',
+        at: iso,
+        result: {
+          action: 'use',
+          actionCard: { id: 'card-21', name: '万箭穿心' },
+          effects: [
+            { target: { id: 'u2' }, kind: 'time', outcome: 'applied', deltaSeconds: -900 },
+            { target: { id: 'u3' }, kind: 'time', outcome: 'applied', deltaSeconds: -900 },
+          ],
+        },
+      })!;
+
+    const titleIds = ['schrodinger-holiness', 'devil', 'angel'];
+    const input: EvaluateTeamTitlesInput = {
+      now,
+      members: [
+        { id: 'u_both', enrollYear: 2025, createdAt: oldCreatedAt },
+        { id: 'u_far', enrollYear: 2025, createdAt: oldCreatedAt },
+        { id: 'u_waiting', enrollYear: 2025, createdAt: oldCreatedAt },
+      ],
+      sessions: [],
+      manualAdjustmentsByUserWeek: new Map(),
+      entertainmentByUserWeek: new Map(),
+      currentWeekCardInteractions: [],
+      angelDevilEventsByUser: new Map([
+        [
+          'u_both',
+          [
+            makeDevil('d2', '2026-09-15T20:00:00+08:00'),
+            makeAngel('a3', '2026-09-15T09:00:00+08:00'),
+            makeAngel('a2', '2026-09-15T08:00:00+08:00'), // 优先与 d2 配对，a3 留到下一次
+            makeDevil('d1', '2026-09-09T10:00:00+08:00'), // 万箭穿心先发动，恰好相隔 24 小时
+            makeAngel('a1', '2026-09-10T10:00:00+08:00'),
+            makeDevil('d2', '2026-09-15T20:00:00+08:00'), // 重复回执不占用 a3
+          ],
+        ],
+        [
+          'u_far',
+          [
+            makeAngel('fa1', '2026-09-10T08:00:00+08:00'),
+            makeDevil('fd1', '2026-09-11T14:00:00+08:00'), // 间隔 30h > 24h
+          ],
+        ],
+        ['u_waiting', [makeDevil('wd', '2026-09-16T19:00:00+08:00')]],
+      ]),
+    };
+    const res = evaluateTeamTitles(input);
+
+    const both = res.get('u_both')!;
+    for (const id of titleIds) {
+      expect(both.catalog.find((c) => c.id === id)).toMatchObject({
+        unlocked: true, persistent: true, hideable: true, hidden: false, forced: false, stackable: true,
+      });
+    }
+    expect(both.displayTitles[0]?.id).toBe('schrodinger-holiness');
+    const sch = both.catalog.find((c) => c.id === 'schrodinger-holiness')!;
+    expect(sch.unlocked).toBe(true);
+    expect(sch.unlockCount).toBe(2);
+    expect(computeTitleAchievementTier(sch.unlockCount ?? 0, sch.stackable).stars).toBe(1);
+    expect(both.newlyUnlockedPersistentTitleIds).toEqual(titleIds);
+    expect(both.newAchievementRecords.filter((r) => titleIds.includes(r.titleId)).map((r) => r.occurrenceKey))
+      .toEqual(['schrodinger:a1:d1', 'schrodinger:a2:d2', 'devil:batch:d2', 'angel:batch:a3']);
+
+    const replay = evaluateTeamTitles({
+      ...input,
+      existingAchievementKeysByUser: new Map([['u_both', new Map([
+        ['schrodinger-holiness', new Set(['schrodinger:a1:d1', 'schrodinger:a2:d2'])],
+        ['devil', new Set(['devil:batch:d2'])],
+        ['angel', new Set(['angel:batch:a3'])],
+      ])]]),
+    }).get('u_both')!;
+    expect(replay.newAchievementRecords.filter((r) => titleIds.includes(r.titleId))).toEqual([]);
+    expect(replay.catalog.find((c) => c.id === 'schrodinger-holiness')?.unlockCount).toBe(2);
+
+    const far = res.get('u_far')!;
+    expect(far.catalog.find((c) => c.id === 'angel')).toMatchObject({
+      unlocked: false, progressText: '已有效发动天使卡 1/3 次',
+    });
+    expect(far.catalog.find((c) => c.id === 'devil')).toMatchObject({
+      unlocked: false, progressText: '已有效发动万箭穿心 1/2 次',
+    });
+    expect(far.catalog.find((c) => c.id === 'schrodinger-holiness')).toMatchObject({
+      unlocked: false, progressText: '待在 24 小时内有效发动天使卡与万箭穿心',
+    });
+    expect(res.get('u_waiting')?.catalog.find((c) => c.id === 'schrodinger-holiness')?.progressText)
+      .toBe('已有效发动万箭穿心，等待 24 小时内有效发动天使卡');
+  });
+
+  test('三项卡牌称号在历史回执缺失后仍保留，可关闭并恢复展示', () => {
+    const titleIds = ['schrodinger-holiness', 'devil', 'angel'];
+    const members = titleIds.flatMap((id) => [false, true].map((hidden) => ({
+      id: `${id}:${hidden}`,
+      enrollYear: 2025,
+      createdAt: oldCreatedAt,
+      persistentTitleIds: titleIds,
+      equippedTitleId: id,
+      hiddenTitleIds: hidden ? [id] : [],
+    })));
+    const res = evaluateTeamTitles({
+      now,
+      members,
+      sessions: [],
+      manualAdjustmentsByUserWeek: new Map(),
+      entertainmentByUserWeek: new Map(),
+      currentWeekCardInteractions: [],
+    });
+    for (const id of titleIds) {
+      const hidden = res.get(`${id}:true`)!;
+      expect(hidden.newlyUnlockedPersistentTitleIds).toEqual([]);
+      expect(hidden.catalog.find((c) => c.id === id)).toMatchObject({
+        unlocked: true, unlockCount: 1, hidden: true, equipped: false,
+      });
+      expect(hidden.displayTitles.some((t) => t.id === id)).toBe(false);
+      const visible = res.get(`${id}:false`)!;
+      expect(visible.catalog.find((c) => c.id === id)).toMatchObject({ hidden: false, equipped: true });
+      expect(visible.displayTitles[0]?.id).toBe(id);
+    }
+  });
+
+  test('回归 PR #41 评审：薛定谔的圣洁不继承单卡人数门槛，且严格遵守恰好 24h 与 24h+1ms 双向顺序边界', () => {
+    const tBase = Date.parse('2026-09-10T10:00:00+08:00');
+    const DAY_MS = 24 * 3_600_000;
+    const mkEvt = (
+      receiptKey: string,
+      kind: 'angel' | 'devil',
+      atMs: number,
+      affectedCount: number,
+    ): TitleEngineAngelDevilEvent => ({ receiptKey, kind, atMs, affectedCount });
+
+    const res = evaluateTeamTitles({
+      now,
+      members: [
+        // 交叉用例：天使实际加时 2 人（<3）+ 24h 内万箭实际扣时 1 人（<2）-> 薛定谔解锁，天使/魔鬼进度仍为 0
+        { id: 'u_cross', enrollYear: 2025, createdAt: oldCreatedAt },
+        // 恰好 24h（天使先、万箭后）-> 解锁
+        { id: 'u_exact_ad', enrollYear: 2025, createdAt: oldCreatedAt },
+        // 恰好 24h（万箭先、天使后）-> 解锁
+        { id: 'u_exact_da', enrollYear: 2025, createdAt: oldCreatedAt },
+        // 超过 24h 1ms（天使先、万箭后）-> 不解锁
+        { id: 'u_over_ad', enrollYear: 2025, createdAt: oldCreatedAt },
+        // 超过 24h 1ms（万箭先、天使后）-> 不解锁
+        { id: 'u_over_da', enrollYear: 2025, createdAt: oldCreatedAt },
+      ],
+      sessions: [],
+      manualAdjustmentsByUserWeek: new Map(),
+      entertainmentByUserWeek: new Map(),
+      currentWeekCardInteractions: [],
+      angelDevilEventsByUser: new Map([
+        ['u_cross', [mkEvt('ca1', 'angel', tBase, 2), mkEvt('cd1', 'devil', tBase + 2 * 3_600_000, 1)]],
+        ['u_exact_ad', [mkEvt('ea1', 'angel', tBase, 3), mkEvt('ed1', 'devil', tBase + DAY_MS, 2)]],
+        ['u_exact_da', [mkEvt('ed2', 'devil', tBase, 2), mkEvt('ea2', 'angel', tBase + DAY_MS, 3)]],
+        ['u_over_ad', [mkEvt('oa1', 'angel', tBase, 3), mkEvt('od1', 'devil', tBase + DAY_MS + 1, 2)]],
+        ['u_over_da', [mkEvt('od2', 'devil', tBase, 2), mkEvt('oa2', 'angel', tBase + DAY_MS + 1, 3)]],
+      ]),
+    });
+
+    const cross = res.get('u_cross')!;
+    expect(cross.catalog.find((c) => c.id === 'schrodinger-holiness')?.unlocked).toBe(true);
+    expect(cross.catalog.find((c) => c.id === 'angel')?.unlocked).toBe(false);
+    expect(cross.catalog.find((c) => c.id === 'angel')?.progressText).toContain('0/3');
+    expect(cross.catalog.find((c) => c.id === 'devil')?.unlocked).toBe(false);
+    expect(cross.catalog.find((c) => c.id === 'devil')?.progressText).toContain('0/2');
+
+    expect(
+      res.get('u_exact_ad')!.catalog.find((c) => c.id === 'schrodinger-holiness')?.unlocked,
+    ).toBe(true);
+    expect(
+      res.get('u_exact_da')!.catalog.find((c) => c.id === 'schrodinger-holiness')?.unlocked,
+    ).toBe(true);
+    expect(
+      res.get('u_over_ad')!.catalog.find((c) => c.id === 'schrodinger-holiness')?.unlocked,
+    ).toBe(false);
+    expect(
+      res.get('u_over_da')!.catalog.find((c) => c.id === 'schrodinger-holiness')?.unlocked,
+    ).toBe(false);
   });
 });

@@ -5,7 +5,7 @@
  */
 import { lazy, Suspense, useMemo, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react';
 import { Avatar, Button, Progress, SegmentedControl, Switch, Tag } from '@lec-space/liquidglass';
-import { Clock3, Flame, Trophy, Users } from '@lec-space/icons';
+import { Clock3, Flame, Users } from '@lec-space/icons';
 import {
   Bell,
   BellOff,
@@ -14,12 +14,18 @@ import {
   CheckCircle2,
   ChevronRight,
   Circle,
+  Coins,
   Crown,
   IdCard,
   MapPin,
 } from 'lucide-react';
 import {
   formatClockDuration,
+  formatAdminAdjustment,
+  remainingExtraDraws,
+  getCurrentPunchIsoWeek,
+  isoWeekToMondayKey,
+  type CardGameView,
   formatReadableDuration,
   type AttendanceSnapshot,
   type NetworkPolicyStatus,
@@ -56,7 +62,8 @@ export interface HomeWidgetRenderContext {
   attendance: AttendanceSnapshot | null;
   liveSessionSeconds: number;
   todayTotalSeconds: number;
-  weekTotalSeconds: number;
+  weekTotalSeconds: number | null;
+  cardGame: CardGameView | null;
   weekTargetSeconds: number;
   weekPercent: number;
   frenzyActive: boolean;
@@ -109,8 +116,17 @@ export function HomeWidgetContent({ placement, ctx }: WidgetProps): JSX.Element 
       return <StudioPresenceWidget placement={placement} ctx={ctx} />;
     case 'weekly-progress':
       return <WeeklyProgressWidget placement={placement} ctx={ctx} />;
+    case 'entertainment-time': {
+      const game = ctx.cardGame?.week === isoWeekToMondayKey(getCurrentPunchIsoWeek(new Date(ctx.nowMs)))
+        ? ctx.cardGame : null;
+      return <div className={styles.widgetFill}>
+        <span className={styles.widgetTitle}>本周卡牌娱乐时长</span>
+        <strong className={styles.kpiValue}>{game ? formatAdminAdjustment(game.entertainmentSeconds) : '待同步'}</strong>
+        <span className={styles.widgetSubHint}>额外抽卡次数：{game ? remainingExtraDraws(game) : '—'} 次</span>
+      </div>;
+    }
     case 'team-points':
-      return <TeamPointsWidget placement={placement} ctx={ctx} />;
+      return <CoinBalanceWidget placement={placement} ctx={ctx} />;
     case 'focus-reminder':
       return <FocusReminderWidget placement={placement} ctx={ctx} />;
     case 'today-courses':
@@ -574,12 +590,12 @@ function WeeklyProgressWidget({ placement, ctx }: WidgetProps): JSX.Element {
     <div className={styles.widgetFill}>
       <div className={styles.widgetHeaderRow}>
         <span className={styles.widgetTitle}>本周考核</span>
-        <Tag tone={ctx.weekPercent >= 100 ? 'success' : 'info'}>{ctx.weekPercent}%</Tag>
+        <Tag tone={ctx.weekPercent >= 100 ? 'success' : 'info'}>{ctx.weekTotalSeconds === null ? '待同步' : `${ctx.weekPercent}%`}</Tag>
       </div>
 
       <div className={styles.kpiMainRow}>
         <strong className={tall ? styles.kpiValueLarge : styles.kpiValue}>
-          {formatReadableDuration(ctx.weekTotalSeconds)}
+          {ctx.weekTotalSeconds === null ? '—' : formatReadableDuration(ctx.weekTotalSeconds)}
         </strong>
         <span className={styles.kpiSub}>/ 目标 {formatReadableDuration(ctx.weekTargetSeconds)}</span>
       </div>
@@ -588,7 +604,7 @@ function WeeklyProgressWidget({ placement, ctx }: WidgetProps): JSX.Element {
         <div className={styles.progressFill} style={{ width: `${ctx.weekPercent}%` }} />
       </div>
 
-      {tall && (
+      {tall && ctx.weekTotalSeconds !== null && (
         <p className={styles.widgetSubHint} style={{ marginTop: 'auto' }}>
           {ctx.weekPercent >= 100
             ? '本周目标已达标，继续保持节奏！'
@@ -601,7 +617,7 @@ function WeeklyProgressWidget({ placement, ctx }: WidgetProps): JSX.Element {
   );
 }
 
-function TeamPointsWidget({ placement, ctx }: WidgetProps): JSX.Element {
+function CoinBalanceWidget({ placement, ctx }: WidgetProps): JSX.Element {
   const mini = placement.w === 1 && placement.h === 1;
   const total = ctx.points?.totalPoints ?? 0;
 
@@ -609,12 +625,12 @@ function TeamPointsWidget({ placement, ctx }: WidgetProps): JSX.Element {
     return (
       <div className={`${styles.widgetFill} ${styles.miniTile}`}>
         <div className={styles.miniTileHead}>
-          <Trophy size={15} className={styles.accentIcon} />
-          <span className={styles.miniTileLabel}>积分</span>
+          <Coins size={15} className={styles.accentIcon} />
+          <span className={styles.miniTileLabel}>乐币</span>
         </div>
         <div className={styles.miniTileValue}>
           <strong>{total}</strong>
-          <span>分</span>
+          <span>枚</span>
         </div>
       </div>
     );
@@ -624,15 +640,15 @@ function TeamPointsWidget({ placement, ctx }: WidgetProps): JSX.Element {
     <div className={styles.widgetFill}>
       <div className={styles.widgetHeaderRow}>
         <span className={styles.widgetTitle}>
-          <Trophy size={15} className={styles.accentIcon} /> 团队积分
+          <Coins size={15} className={styles.accentIcon} /> 乐币
         </span>
         {typeof ctx.points?.weekPoints === 'number' && ctx.points.weekPoints > 0 && (
-          <Tag tone="success">本周 +{ctx.points.weekPoints}</Tag>
+          <Tag tone="success">本周收入 {ctx.points.weekPoints} 枚</Tag>
         )}
       </div>
       <div className={styles.kpiMainRow}>
         <strong className={styles.kpiValueLarge}>{total}</strong>
-        <span className={styles.kpiSub}>累计积分</span>
+        <span className={styles.kpiSub}>枚可用</span>
       </div>
     </div>
   );

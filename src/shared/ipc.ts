@@ -4,6 +4,7 @@ import type {
   MiniAppBounds,
   MiniAppBuiltinItem,
   MiniAppDisplayMode,
+  MiniAppInstallProgress,
   MiniAppLaunchDevUrlInput,
   MiniAppLaunchInput,
   MiniAppLaunchLocalDirInput,
@@ -92,6 +93,8 @@ export const OrbitConfigSchema = z.object({
   lastLoginHandle: z.string().optional(),
   lastSeenAppVersion: z.string().optional(),
   cachedProfile: AuthUserProfileSchema.nullable().optional(),
+  ignoreUnreadableSavedLogin: z.boolean().optional(),
+  ignoreSavedDeviceLogin: z.boolean().optional(),
   docHibernateMinutes: z.number().int().min(3).max(120).default(15),
   developerMode: z.boolean().default(false),
   globalShortcut: z.string().default('CommandOrControl+Shift+K'),
@@ -112,6 +115,12 @@ export const AuthStateSchema = z.object({
   profile: AuthUserProfileSchema.nullable(),
   isStudioMember: z.boolean(),
   isAdmin: z.boolean(),
+  canRememberDevice: z.boolean().optional(),
+  restoreStatus: z.enum(['restoring', 'unavailable', 'ended', 'invalid', 'legacy-unreadable']).optional(),
+  notice: z.enum([
+    'remembered', 'save-failed', 'remote-revoke-failed', 'local-clear-failed',
+    'local-clear-and-device-revoke-failed',
+  ]).optional(),
 });
 export type AuthState = z.infer<typeof AuthStateSchema>;
 
@@ -136,6 +145,7 @@ export type SignInStepResult = z.infer<typeof SignInStepResultSchema>;
 export const PasswordSignInInputSchema = z.object({
   handle: z.string().trim().min(1, '请输入账号 Handle'),
   password: z.string().min(1, '请输入密码'),
+  rememberDevice: z.boolean().optional(),
 });
 export type PasswordSignInInput = z.infer<typeof PasswordSignInInputSchema>;
 
@@ -150,6 +160,7 @@ export const ExternalSignInOptionsSchema = z
   .object({
     provider: z.enum(['github', 'feishu']).optional(),
     firstScreen: z.enum(['sign_in', 'register']).optional(),
+    rememberDevice: z.boolean().optional(),
   })
   .optional();
 export type ExternalSignInOptions = z.infer<typeof ExternalSignInOptionsSchema>;
@@ -407,6 +418,8 @@ export interface OrbitBridge {
   isPackaged: boolean;
   auth: {
     getState: () => Promise<AuthState>;
+    retryRestore: () => Promise<AuthState>;
+    openDeviceSessions: () => Promise<void>;
     signInWithPassword: (input: PasswordSignInInput) => Promise<SignInStepResult>;
     verifyMfa: (input: MfaVerifyInput) => Promise<SignInStepResult>;
     signInWithEmbeddedWindow: (
@@ -488,6 +501,9 @@ export interface OrbitBridge {
   floating: {
     getState: () => Promise<FloatingBallState>;
     setExpanded: (expanded: boolean) => Promise<void>;
+    startDrag: (point?: { x: number; y: number }) => Promise<void>;
+    dragMove: (point?: { x: number; y: number }) => Promise<void>;
+    endDrag: (commit?: boolean, point?: { x: number; y: number }) => Promise<void>;
     moveTo: (x: number, y: number) => Promise<void>;
     snapToEdge: () => Promise<void>;
     togglePunch: () => Promise<void>;
@@ -498,6 +514,8 @@ export interface OrbitBridge {
     listBuiltins: () => Promise<MiniAppBuiltinItem[]>;
     listInstalled: () => Promise<InstalledMiniAppRecord[]>;
     getRuntimeSnapshot: () => Promise<MiniAppRuntimeSnapshot>;
+    prepare: (input: MiniAppLaunchInput) => Promise<InstalledMiniAppRecord | null>;
+    cancelLaunch: (appId: string) => Promise<boolean>;
     launch: (input: MiniAppLaunchInput) => Promise<RunningMiniAppState>;
     launchLocalDir: (input: MiniAppLaunchLocalDirInput) => Promise<RunningMiniAppState>;
     launchDevUrl: (input: MiniAppLaunchDevUrlInput) => Promise<RunningMiniAppState>;
@@ -517,6 +535,7 @@ export interface OrbitBridge {
     setAppPref: (appId: string, patch: Partial<Omit<MiniAppUserPref, 'appId'>>) => Promise<MiniAppUserPref>;
     listAppPrefs: () => Promise<MiniAppUserPref[]>;
     onRuntimeChanged: (listener: (snapshot: MiniAppRuntimeSnapshot) => void) => () => void;
+    onInstallProgress: (listener: (progress: MiniAppInstallProgress) => void) => () => void;
     onToastRequested: (listener: (payload: { appId: string; appName: string; message: string; tone?: 'info' | 'success' | 'warning' | 'error' }) => void) => () => void;
     dispatchRealtimeEvent: (payload: { appId: string; roomId?: string | null; event: string; payload?: unknown; ts?: number }) => Promise<void>;
   };

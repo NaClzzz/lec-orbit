@@ -30,8 +30,10 @@ import {
   MiniAppTipInputSchema,
   MiniAppWagerCreateInputSchema,
   OrbitAppManifestSchema,
+  type InstalledMiniAppRecord,
   type MiniAppBounds,
   type MiniAppDisplayMode,
+  type MiniAppInstallProgress,
   type MiniAppLaunchDevUrlInput,
   type MiniAppLaunchInput,
   type MiniAppLaunchLocalDirInput,
@@ -79,6 +81,7 @@ interface RunningMiniAppInstance {
   appId: string;
   manifest: OrbitAppManifest;
   source: MiniAppLaunchSource;
+  bundleSha256?: string;
   mode: MiniAppDisplayMode;
   sidepanelWidth: number;
   iconUrl?: string;
@@ -128,6 +131,7 @@ function isLocalhostDevUrl(rawUrl: string): boolean {
 
 export class MiniAppContainerManager {
   private readonly instances = new Map<string, RunningMiniAppInstance>();
+  private readonly activeInstallProgress = new Map<string, MiniAppInstallProgress>();
   private readonly webContentsToAppId = new Map<number, string>();
   private readonly protocolTargets = new Map<string, ActiveProtocolTarget>();
   private readonly registeredSessions = new Set<string>();
@@ -172,6 +176,7 @@ export class MiniAppContainerManager {
       supportedModes: inst.manifest.window.supportedModes,
       sidepanelWidth: inst.sidepanelWidth,
       source: inst.source,
+      bundleSha256: inst.bundleSha256,
       crossOriginIsolated: inst.manifest.runtime.crossOriginIsolated,
       loading: inst.loading,
       error: inst.error,
@@ -1251,14 +1256,63 @@ export class MiniAppContainerManager {
       : supported[0] ?? 'workspace';
   }
 
+  async prepareRemoteBundle(input: MiniAppLaunchInput): Promise<InstalledMiniAppRecord | null> {
+    const { appId, remoteBundle } = input;
+    if (!remoteBundle) return null;
+    return this.deps.packageManager.ensureRemoteInstalled(
+      {
+        appId,
+        version: remoteBundle.version,
+        bundleUrl: remoteBundle.bundleUrl,
+        bundleSha256: remoteBundle.bundleSha256,
+      },
+      (progress) => this.reportInstallProgress(progress),
+    );
+  }
+
+  async cancelLaunch(appId: string): Promise<boolean> {
+    const cancelled = this.deps.packageManager.cancelInstall(appId);
+    if (this.instances.get(appId)?.loading) {
+      await this.close(appId);
+      return true;
+    }
+    return cancelled;
+  }
+
+  private reportInstallProgress(progress: MiniAppInstallProgress): void {
+    const { appId, stage } = progress;
+    if (stage === 'done' || stage === 'cancelled' || stage === 'error') {
+      this.activeInstallProgress.delete(appId);
+    } else {
+      this.activeInstallProgress.set(appId, progress);
+    }
+
+    const mainWindow = this.deps.getMainWindow();
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    safeSendToWindow(mainWindow, 'orbit:hub:installProgress', progress);
+
+    const active = [...this.activeInstallProgress.values()];
+    if (active.length === 0) {
+      mainWindow.setProgressBar(-1);
+    } else if (active.some((item) => item.stage === 'verifying' || item.percent === null)) {
+      mainWindow.setProgressBar(2, { mode: 'indeterminate' });
+    } else {
+      const total = active.reduce((sum, item) => sum + (item.percent ?? 0), 0);
+      mainWindow.setProgressBar(total / active.length / 100);
+    }
+  }
+
   async launch(input: MiniAppLaunchInput): Promise<RunningMiniAppState> {
     const existing = this.instances.get(input.appId);
     const sameRunningVersion =
       existing &&
       (!input.remoteBundle ||
-        existing.manifest.version === input.remoteBundle.version ||
         existing.source === 'local-dir' ||
-        existing.source === 'dev-url');
+        existing.source === 'dev-url' ||
+        (existing.manifest.version === input.remoteBundle.version &&
+          (existing.source !== 'installed' ||
+            (Boolean(existing.bundleSha256) &&
+              existing.bundleSha256!.toLowerCase() === input.remoteBundle.bundleSha256.toLowerCase()))));
     if (sameRunningVersion) {
       if (input.mode && input.mode !== existing.mode) {
         this.switchMode(existing.appId, input.mode);
@@ -1286,24 +1340,9 @@ export class MiniAppContainerManager {
       });
     }
 
-    if (input.remoteBundle) {
-      const installed = await this.deps.packageManager.ensureRemoteInstalled({
-        appId: input.appId,
-        version: input.remoteBundle.version,
-        bundleUrl: input.remoteBundle.bundleUrl,
-        bundleSha256: input.remoteBundle.bundleSha256,
-      });
-      return this.mountBundle({
-        manifest: installed.manifest,
-        rootDir: installed.installDir,
-        source: 'installed',
-        requestedMode: input.mode,
-        iconUrl: input.remoteBundle.iconUrl,
-        launchRoom: input.launchRoom,
-      });
-    }
-
-    const installed = this.deps.packageManager.getInstalled(input.appId);
+    const installed = input.remoteBundle
+      ? await this.prepareRemoteBundle(input)
+      : this.deps.packageManager.getInstalled(input.appId);
     if (!installed) {
       throw new Error(`未找到已安装的应用：${input.appId}`);
     }
@@ -1311,7 +1350,9 @@ export class MiniAppContainerManager {
       manifest: installed.manifest,
       rootDir: installed.installDir,
       source: 'installed',
+      bundleSha256: installed.sha256.toLowerCase(),
       requestedMode: input.mode,
+      iconUrl: input.remoteBundle?.iconUrl,
       launchRoom: input.launchRoom,
     });
   }
@@ -1367,6 +1408,7 @@ export class MiniAppContainerManager {
     localDir?: string;
     iconUrl?: string;
     source: MiniAppLaunchSource;
+    bundleSha256?: string;
     requestedMode?: MiniAppDisplayMode;
     launchRoom?: MiniAppLaunchRoomContext;
   }): RunningMiniAppState {
@@ -1408,6 +1450,7 @@ export class MiniAppContainerManager {
       appId,
       manifest,
       source: params.source,
+      bundleSha256: params.bundleSha256,
       mode: targetMode,
       sidepanelWidth,
       iconUrl: params.iconUrl,
@@ -1422,6 +1465,9 @@ export class MiniAppContainerManager {
 
     const wc = view.webContents;
     this.instances.set(appId, instance);
+    if (params.source === 'installed' && params.rootDir) {
+      this.deps.packageManager.mountInstalledDir(appId, params.rootDir);
+    }
     this.webContentsToAppId.set(wc.id, appId);
 
     // 仅针对正式安装作品与官方示例上报在线在玩状态（每 30 秒续期心跳）
@@ -1799,6 +1845,7 @@ export class MiniAppContainerManager {
     const inst = this.instances.get(appId);
     if (!inst) return;
     this.instances.delete(appId);
+    this.protocolTargets.delete(appId);
 
     if (inst.presenceTimer) {
       clearInterval(inst.presenceTimer);
@@ -1847,6 +1894,10 @@ export class MiniAppContainerManager {
       // 忽略关闭异常
     }
 
+    if (inst.source === 'installed') {
+      void this.deps.packageManager.releaseInstalledDir(appId).catch((error) =>
+        console.warn('[orbit:hub] obsolete build cleanup failed', error));
+    }
     this.emitRuntimeChanged();
   }
 

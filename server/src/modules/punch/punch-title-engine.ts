@@ -1,6 +1,6 @@
 /**
- * 称号系统纯计算引擎（零外部时区库依赖，严格按 Asia/Shanghai UTC+8 自然日与考核周评估全部 26 个称号）。
- * 覆盖原 LecPunch 11 个基础称号 + Orbit 15 个扩展称号（含课表联动与无课表分层兜底、长期持久化与显隐控制）。
+ * 称号系统纯计算引擎（零外部时区库依赖，严格按 Asia/Shanghai UTC+8 自然日与考核周评估全部 29 个称号）。
+ * 覆盖原 LecPunch 11 个基础称号 + Orbit 18 个扩展称号（含课表联动与无课表分层兜底、长期持久化与显隐控制）。
  */
 import type { BusyScheduleSnapshot } from '../calendar/entities/member-busy-snapshot.entity.js';
 import { comprehensiveDurationSeconds, weeklyGoalSeconds } from './punch-shared.util.js';
@@ -96,6 +96,13 @@ export interface TitleEngineGambleEvent {
   won: boolean;
 }
 
+export type TitleEngineAngelDevilEvent = {
+  receiptKey: string;
+  kind: 'angel' | 'devil';
+  atMs: number;
+  affectedCount: number;
+};
+
 export interface TitleEngineReleaseContributor {
   tagName: string;
   publishedAt: Date;
@@ -114,6 +121,8 @@ export interface EvaluateTeamTitlesInput {
   currentWeekCardInteractions: TitleEngineCardInteraction[];
   /** 成员全历史「我赌你的枪里没有子弹」使用记录（用于「赌王」「求求你戒赌吧」）。 */
   gambleEventsByUser?: Map<string, TitleEngineGambleEvent[]>;
+  /** 成员全历史有效发动「天使卡」「万箭穿心」的事件。 */
+  angelDevilEventsByUser?: Map<string, TitleEngineAngelDevilEvent[]>;
   /** 全历史曾触发 SSR 大保底的成员 ID 集合（兼容旧调用方）。 */
   ssrPityUsers?: Set<string>;
   /** 成员全历史触发 SSR 大保底的去重回执键列表（用于按次累计「自古枪兵幸运e」升阶）。 */
@@ -622,6 +631,57 @@ export function extractGambleEventFromReceipt(receipt: {
   return { actorId, event: { atMs, won } };
 }
 
+/** 从真实生效的时长变化中提取「天使卡」或「万箭穿心」的有效发动事件。 */
+export function extractAngelDevilEventFromReceipt(receipt: {
+  receiptKey: string;
+  actorId?: string;
+  at?: string;
+  result?: Record<string, unknown> | null;
+}): TitleEngineAngelDevilEvent | null {
+  const { receiptKey, actorId, at } = receipt;
+  if (!receiptKey || !actorId || !at) return null;
+  const atMs = Date.parse(at);
+  if (Number.isNaN(atMs)) return null;
+
+  const result = receipt.result as
+    | {
+        action?: string;
+        actionCard?: { id?: string; name?: string };
+        copiedCard?: unknown;
+        effects?: Array<{
+          target?: { id?: string };
+          actualTarget?: { id?: string };
+          kind?: string;
+          outcome?: string;
+          deltaSeconds?: number;
+        }>;
+      }
+    | undefined
+    | null;
+  if (result?.action !== 'use' || result.copiedCard !== undefined) return null;
+
+  const { id, name } = result.actionCard ?? {};
+  if (id === 'sr-copy' || id === 'card-25' || name === '复制卡') return null;
+  const isAngel = id === 'sr-angel' || id === 'card-12' || name === '天使卡';
+  const isDevil = id === 'ssr-arrows' || id === 'card-21' || name === '万箭穿心';
+  if ((!isAngel && !isDevil) || !Array.isArray(result.effects)) return null;
+
+  const affected = new Set<string>();
+  for (const effect of result.effects) {
+    if (effect.kind !== 'time' || effect.outcome !== 'applied') continue;
+    const delta = effect.deltaSeconds ?? 0;
+    if (isAngel) {
+      if (delta > 0 && effect.target?.id) affected.add(effect.target.id);
+    } else {
+      const targetId = effect.actualTarget?.id ?? effect.target?.id;
+      if (delta < 0 && targetId && targetId !== actorId) affected.add(targetId);
+    }
+  }
+
+  if (affected.size === 0) return null;
+  return { receiptKey, kind: isAngel ? 'angel' : 'devil', atMs, affectedCount: affected.size };
+}
+
 /** 判断一条抽卡回执是否触发了 SSR 大保底（用于「自古枪兵幸运e」）。 */
 export function hasSsrPityInReceipt(receipt: {
   actorId?: string;
@@ -879,7 +939,7 @@ export function projectMemberTitleDisplay(
   };
 }
 
-/** 评估全团队所有成员的 26 项自动称号、展示亮牌与进度文案。 */
+/** 评估全团队所有成员的 29 项自动称号、展示亮牌与进度文案。 */
 export function evaluateTeamTitles(
   input: EvaluateTeamTitlesInput,
 ): Map<string, MemberTitleEvaluation> {
@@ -1234,6 +1294,58 @@ export function evaluateTeamTitles(
     const gambleKingUnlocked = maxWinStreak >= 5 || persistentSet.has('gamble-king');
     const quitGamblingUnlocked = curLoseStreak >= 5;
 
+    // 天使 / 魔鬼按不重叠的发动轮次累计，薛定谔的圣洁按不重叠的双卡配对累计。
+    const angelDevilEvents = [...(input.angelDevilEventsByUser?.get(member.id) ?? [])].sort(
+      (a, b) => a.atMs - b.atMs || a.receiptKey.localeCompare(b.receiptKey),
+    );
+    const seenAngelDevilKeys = new Set<string>();
+    const angelEvents: TitleEngineAngelDevilEvent[] = [];
+    const devilEvents: TitleEngineAngelDevilEvent[] = [];
+    for (const event of angelDevilEvents) {
+      if (seenAngelDevilKeys.has(event.receiptKey)) continue;
+      seenAngelDevilKeys.add(event.receiptKey);
+      (event.kind === 'angel' ? angelEvents : devilEvents).push(event);
+    }
+    // 仅在单卡称号批次中按人数门槛筛选（天使 ≥3 人、魔鬼 ≥2 名队友）；薛定谔的圣洁仅要求双卡均真实生效（affectedCount > 0）
+    const qualifiedAngelEvents = angelEvents.filter((event) => event.affectedCount >= 3);
+    const qualifiedDevilEvents = devilEvents.filter((event) => event.affectedCount >= 2);
+    const angelBatchKeys = qualifiedAngelEvents
+      .filter((_, i) => (i + 1) % 3 === 0)
+      .map((event) => `angel:batch:${event.receiptKey}`);
+    const devilBatchKeys = qualifiedDevilEvents
+      .filter((_, i) => (i + 1) % 2 === 0)
+      .map((event) => `devil:batch:${event.receiptKey}`);
+    const schrodingerPairKeys: string[] = [];
+    let angelIndex = 0;
+    let devilIndex = 0;
+    while (angelIndex < angelEvents.length && devilIndex < devilEvents.length) {
+      const angel = angelEvents[angelIndex];
+      const devil = devilEvents[devilIndex];
+      const gap = angel.atMs - devil.atMs;
+      if (gap < -DAY_MS) {
+        angelIndex += 1;
+      } else if (gap > DAY_MS) {
+        devilIndex += 1;
+      } else {
+        schrodingerPairKeys.push(`schrodinger:${angel.receiptKey}:${devil.receiptKey}`);
+        angelIndex += 1;
+        devilIndex += 1;
+      }
+    }
+
+    const angelUnlocked = angelBatchKeys.length > 0 || persistentSet.has('angel');
+    const devilUnlocked = devilBatchKeys.length > 0 || persistentSet.has('devil');
+    const schrodingerUnlocked = schrodingerPairKeys.length > 0 || persistentSet.has('schrodinger-holiness');
+    let schrodingerProgressText = '待在 24 小时内有效发动天使卡与万箭穿心';
+    const latestAngelDevilEvent = angelDevilEvents.at(-1);
+    if (schrodingerUnlocked) {
+      schrodingerProgressText = '已解锁（长期保留）';
+    } else if (latestAngelDevilEvent && nowMs - latestAngelDevilEvent.atMs <= DAY_MS) {
+      schrodingerProgressText = latestAngelDevilEvent.kind === 'angel'
+        ? '已有效发动天使卡，等待 24 小时内有效发动万箭穿心'
+        : '已有效发动万箭穿心，等待 24 小时内有效发动天使卡';
+    }
+
     // 17. 龙王
     const dragonKingUnlocked = dragonKingUsers.has(member.id);
 
@@ -1385,6 +1497,22 @@ export function evaluateTeamTitles(
           ? '已达成 5 连胜赌神战绩（长期保留）'
           : `当前连胜 ${Math.min(5, curWinStreak)}/5 次（历史最高 ${Math.min(5, maxWinStreak)}/5）`,
       },
+      'schrodinger-holiness': {
+        unlocked: schrodingerUnlocked,
+        progressText: schrodingerProgressText,
+      },
+      devil: {
+        unlocked: devilUnlocked,
+        progressText: devilUnlocked
+          ? '已解锁（长期保留）'
+          : `已有效发动万箭穿心 ${qualifiedDevilEvents.length}/2 次`,
+      },
+      angel: {
+        unlocked: angelUnlocked,
+        progressText: angelUnlocked
+          ? '已解锁（长期保留）'
+          : `已有效发动天使卡 ${qualifiedAngelEvents.length}/3 次`,
+      },
       'most-honest': {
         unlocked: mostHonestUnlocked,
         progressText: mostHonestUnlocked
@@ -1512,7 +1640,7 @@ export function evaluateTeamTitles(
     const prevMonthKey = `${prevYear}-${pad2(prevMonth)}`;
     const memberExistingByTitle = input.existingAchievementKeysByUser?.get(member.id);
 
-    // 为全部 26 项称号提取本次评估窗口内命中的幂等达成键（用于 5 进制逢 5 进 1 升阶计数）
+    // 为全部 29 项称号提取本次评估窗口内命中的幂等达成键（用于 5 进制逢 5 进 1 升阶计数）
     const detectedKeysByTitleId: Record<string, string[]> = {
       'punch-god': [
         ...(curWeekRecorded > FIFTY_HOURS_SECONDS ? [`week:${currentWeekKey}`] : []),
@@ -1543,6 +1671,9 @@ export function evaluateTeamTitles(
         memberExistingByTitle?.get('legend-allnighter'),
       ),
       'gamble-king': gambleWinStreakKeys,
+      'schrodinger-holiness': schrodingerPairKeys,
+      devil: devilBatchKeys,
+      angel: angelBatchKeys,
       'most-honest': [
         ...(curClassEval.honestQualified ? [`week:${currentWeekKey}`] : []),
         ...(prevClassEval.honestQualified ? [`week:${prevWeek1Key}`] : []),

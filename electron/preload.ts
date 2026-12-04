@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type {
   MiniAppBounds,
   MiniAppDisplayMode,
+  MiniAppInstallProgress,
   MiniAppLaunchDevUrlInput,
   MiniAppLaunchInput,
   MiniAppLaunchLocalDirInput,
@@ -51,6 +52,8 @@ const bridge: OrbitBridge = {
   isPackaged: process.env.NODE_ENV === 'production',
   auth: {
     getState: () => ipcRenderer.invoke('orbit:auth:getState'),
+    retryRestore: () => ipcRenderer.invoke('orbit:auth:retryRestore'),
+    openDeviceSessions: () => ipcRenderer.invoke('orbit:auth:openDeviceSessions'),
     signInWithPassword: (input: PasswordSignInInput) =>
       ipcRenderer.invoke('orbit:auth:signInWithPassword', input),
     verifyMfa: (input: MfaVerifyInput) => ipcRenderer.invoke('orbit:auth:verifyMfa', input),
@@ -190,6 +193,10 @@ const bridge: OrbitBridge = {
   floating: {
     getState: () => ipcRenderer.invoke('orbit:floating:getState'),
     setExpanded: (expanded: boolean) => ipcRenderer.invoke('orbit:floating:setExpanded', expanded),
+    startDrag: (point) => ipcRenderer.invoke('orbit:floating:startDrag', point),
+    dragMove: (point) => ipcRenderer.invoke('orbit:floating:dragMove', point),
+    endDrag: (commit = true, point) =>
+      ipcRenderer.invoke('orbit:floating:endDrag', { commit, point }),
     moveTo: (x: number, y: number) => ipcRenderer.invoke('orbit:floating:moveTo', { x, y }),
     snapToEdge: () => ipcRenderer.invoke('orbit:floating:snapToEdge'),
     togglePunch: () => ipcRenderer.invoke('orbit:floating:togglePunch'),
@@ -205,6 +212,8 @@ const bridge: OrbitBridge = {
     listBuiltins: () => ipcRenderer.invoke('orbit:hub:listBuiltins'),
     listInstalled: () => ipcRenderer.invoke('orbit:hub:listInstalled'),
     getRuntimeSnapshot: () => ipcRenderer.invoke('orbit:hub:getRuntimeSnapshot'),
+    prepare: (input: MiniAppLaunchInput) => ipcRenderer.invoke('orbit:hub:prepare', input),
+    cancelLaunch: (appId: string) => ipcRenderer.invoke('orbit:hub:cancelLaunch', appId),
     launch: (input: MiniAppLaunchInput) => ipcRenderer.invoke('orbit:hub:launch', input),
     launchLocalDir: (input: MiniAppLaunchLocalDirInput) =>
       ipcRenderer.invoke('orbit:hub:launchLocalDir', input),
@@ -235,6 +244,12 @@ const bridge: OrbitBridge = {
         listener(snapshot);
       ipcRenderer.on('orbit:hub:runtimeChanged', wrapped);
       return () => ipcRenderer.removeListener('orbit:hub:runtimeChanged', wrapped);
+    },
+    onInstallProgress: (listener) => {
+      const wrapped = (_event: Electron.IpcRendererEvent, progress: MiniAppInstallProgress) =>
+        listener(progress);
+      ipcRenderer.on('orbit:hub:installProgress', wrapped);
+      return () => ipcRenderer.removeListener('orbit:hub:installProgress', wrapped);
     },
     onToastRequested: (listener) => {
       const wrapped = (

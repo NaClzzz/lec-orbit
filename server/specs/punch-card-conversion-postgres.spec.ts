@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { createHash, randomUUID } from 'node:crypto';
 import { expect, spyOn, test } from 'bun:test';
 import { DataSource } from 'typeorm';
+import { ZodError } from 'zod';
 import { getShanghaiWeekKey } from '../src/common/utils/week-key.js';
 import { loadAppConfig } from '../src/config/env.config.js';
 import { ALL_ENTITIES, ALL_MIGRATIONS } from '../src/database/data-source.js';
@@ -20,7 +21,28 @@ import type { S3StorageService } from '../src/modules/storage/s3-storage.service
 
 const dsn = process.env.ORBIT_TEST_POSTGRES_DSN?.trim();
 
-test.skipIf(!dsn)('融卡回执隔离账号和团队，付费按事务余额结算并去重', async () => {
+test('批量融卡的请求字段与其他卡牌操作隔离', () => {
+  const controller = new PunchCardsController({} as PunchCardsService, {} as PunchUsersService);
+  const pair = { cardId: 'n-shield', secondCardId: 'n-shield' };
+  const batch = { action: 'fuse-batch', rarity: 'N', pairs: [pair], conversionScope: 'a'.repeat(64), requestKey: 'batch' };
+  for (const extra of [
+    { targetId: 'player' }, { count: 1 }, { copyCardId: 'r-add' }, { boost: true }, { cardId: 'n-shield' },
+    { rarity: 'SSR' }, { pairs: [] }, { pairs: Array(11).fill(pair) }, { requestKey: undefined },
+    { conversionScope: undefined },
+  ]) {
+    expect(() => controller.performAction({} as PunchAuthUser, { ...batch, ...extra })).toThrow(ZodError);
+  }
+  const singleConversion = { requestKey: batch.requestKey, conversionScope: batch.conversionScope, cardId: pair.cardId };
+  for (const input of [
+    { action: 'draw', count: 1 }, { action: 'use', cardId: 'r-add' }, { action: 'gift', cardId: 'r-add', targetId: 'player' },
+    { ...singleConversion, action: 'fuse', secondCardId: pair.secondCardId }, { ...singleConversion, action: 'split' },
+  ]) {
+    expect(() => controller.performAction({} as PunchAuthUser, { ...input, pairs: batch.pairs })).toThrow(ZodError);
+    expect(() => controller.performAction({} as PunchAuthUser, { ...input, rarity: batch.rarity })).toThrow(ZodError);
+  }
+});
+
+test.skipIf(!dsn)('单次和批量融卡隔离回执，并在同一事务内结算乐币、库存与幂等重放', async () => {
   const schema = 'conversion_' + randomUUID().replaceAll('-', '');
   const cfg = loadAppConfig({ NODE_ENV: 'test' });
   const db = await new DataSource({
@@ -44,8 +66,8 @@ test.skipIf(!dsn)('融卡回执隔离账号和团队，付费按事务余额结�
     const state = createGameState();
     const week = getShanghaiWeekKey(now);
     getPlayerWeek(state, actor.userId, week);
-    state.members[actor.userId].inventory = { 'n-shield': 4 };
-    state.members[actor.userId].discovered = ['n-shield'];
+    state.members[actor.userId].inventory = { 'n-shield': 4, 'r-add': 8 };
+    state.members[actor.userId].discovered = ['n-shield', 'r-add'];
     const games = db.getRepository(PunchCardGameEntity);
     const receipts = db.getRepository(PunchCardActionArchiveEntity);
     const game = games.create({
@@ -119,6 +141,70 @@ test.skipIf(!dsn)('融卡回执隔离账号和团队，付费按事务余额结�
     expect(await db.getRepository(EconomyLedgerEntryEntity).countBy({
       userId: actor.ssoSub, reason: 'card_conversion', delta: -6,
     })).toBe(1);
+
+    const pair = { cardId: toPublicCardId('r-add'), secondCardId: toPublicCardId('r-add') };
+    const batch = {
+      action: 'fuse-batch', rarity: 'R', pairs: [pair, pair], boostTier: 1,
+      conversionScope: conversionViewer.scope, requestKey: 'batch',
+    };
+    expect((await cards.getMe(actor)).batchFuseMaxGroups).toBe(10);
+    await ledger.mintCoins({
+      userId: actor.ssoSub, amount: 36, reason: 'attendance', title: '批量融卡测试到账',
+      idempotencyKey: 'batch-conversion-test-mint', appId: 'lec-punch-cards',
+    });
+    const beforeBatch = await games.findOneByOrFail({ teamId: actor.teamId });
+    const beforeQuantity = (await cards.getMe(actor)).collection.find((card) => card.id === pair.cardId)!.quantity;
+    const [batchFirst, batchReplay] = await Promise.all([
+      controller.performAction(actor, batch),
+      controller.performAction(actor, { ...batch, pairs: [pair, { ...pair, cardId: 'r-add' }] }),
+    ]);
+    expect(batchFirst.result).toEqual(batchReplay.result);
+    const { batchConversion, gainedCardIds, spentCoins } = batchFirst.result as {
+      batchConversion: {
+        rarity: string;
+        outputRarity: string;
+        successCount: number;
+        failCount: number;
+        groups: { success: boolean; successRate: number; gainedCard?: { id: string }; consumedCards: { id: string }[]; retainedCard?: { id: string } }[];
+      };
+      gainedCardIds: string[];
+      spentCoins: number;
+    };
+    expect(batchConversion).toMatchObject({ rarity: 'R', outputRarity: 'SR' });
+    expect(batchConversion.groups).toHaveLength(2);
+    expect(batchConversion.successCount + batchConversion.failCount).toBe(2);
+    expect(spentCoins).toBe(24);
+    expect(gainedCardIds).toEqual(batchConversion.groups.flatMap((group) => group.gainedCard ? [group.gainedCard.id] : []));
+    for (const group of batchConversion.groups) {
+      expect(group.successRate).toBe(45);
+      expect(group.consumedCards.map((card) => card.id)).toEqual(group.success ? [pair.cardId, pair.cardId] : [pair.cardId]);
+      expect(group.retainedCard?.id).toBe(group.success ? undefined : pair.cardId);
+    }
+    expect(batchFirst.state.collection.find((card) => card.id === pair.cardId)?.quantity)
+      .toBe(beforeQuantity - 2 * batchConversion.successCount - batchConversion.failCount);
+    await expect(controller.actionStatus(actor, batch.requestKey, batch.conversionScope))
+      .resolves.toMatchObject({ result: batchFirst.result });
+    for (const change of [
+      { boostTier: 2 }, { rarity: 'N' }, { pairs: [pair] },
+      { pairs: [pair, { ...pair, secondCardId: toPublicCardId('r-blade') }] },
+    ]) {
+      await expect(controller.performAction(actor, { ...batch, ...change })).rejects.toMatchObject({ status: 409 });
+    }
+    const batchEntries = await db.getRepository(EconomyLedgerEntryEntity).findBy({
+      userId: actor.ssoSub, reason: 'card_conversion', delta: -24,
+    });
+    expect(batchEntries).toHaveLength(1);
+    expect(batchEntries[0].idempotencyKey).toContain('punch:card-fuse-batch:');
+    const afterBatch = await games.findOneByOrFail({ teamId: actor.teamId });
+    expect(afterBatch.revision).toBe(beforeBatch.revision + 1);
+    expect(await receipts.countBy({ actorId: actor.userId })).toBe(2);
+    const unaffordable = { ...batch, requestKey: 'batch-insufficient' };
+    await expect(controller.performAction(actor, unaffordable)).rejects.toMatchObject({ status: 400, message: expect.stringContaining('乐币不足') });
+    await expect(controller.actionStatus(actor, unaffordable.requestKey, unaffordable.conversionScope))
+      .rejects.toMatchObject({ status: 404 });
+    expect(await games.findOneByOrFail({ teamId: actor.teamId })).toMatchObject({ revision: afterBatch.revision, state: afterBatch.state });
+    expect(await receipts.countBy({ actorId: actor.userId })).toBe(2);
+    expect((await ledger.getWalletSummary(actor.ssoSub)).coinBalance).toBe(12);
   } finally {
     try {
       await db.query('DROP SCHEMA IF EXISTS "' + schema + '" CASCADE');

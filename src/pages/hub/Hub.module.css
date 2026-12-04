@@ -272,6 +272,21 @@
   flex-wrap: wrap;
 }
 
+.installProgress {
+  display: grid;
+  gap: 4px;
+  color: var(--orbit-text-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.installProgress progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  accent-color: #0a84ff;
+}
+
 .reviewBar {
   display: flex;
   flex-wrap: wrap;

@@ -48,6 +48,12 @@ export const GAMBLE_DAILY_NET_GAIN_LIMIT_SECONDS = 2 * 3600;
 
 export type CardConversionAction = 'fuse' | 'split';
 export type CardConversionBoostTier = 0 | 1 | 2 | 3;
+export const BATCH_FUSE_MAX_GROUPS = 10;
+
+export interface CardConversionPair {
+  cardId: string;
+  secondCardId: string;
+}
 
 export interface CardConversionBoostOption {
   tier: 1 | 2 | 3;
@@ -298,7 +304,7 @@ export interface GameContext {
   assessmentYears?: number[];
 }
 
-export interface GameAction {
+interface SingleGameAction {
   action: 'draw' | 'use' | 'gift' | CardConversionAction;
   count?: 1 | 10;
   cardId?: string;
@@ -310,6 +316,15 @@ export interface GameAction {
   /** 使用「复制卡」（sr-copy）时指定要复刻的本周已结算主动卡内部 ID。 */
   copyCardId?: string;
 }
+
+interface BatchFuseAction {
+  action: 'fuse-batch';
+  rarity: CardRarity;
+  pairs: CardConversionPair[];
+  boostTier?: CardConversionBoostTier;
+}
+
+export type GameAction = SingleGameAction | BatchFuseAction;
 
 export interface WeeklyPaidDrawLimitBreakdown {
   baseLimit: number;
@@ -353,6 +368,13 @@ export function getWeeklyPaidDrawLimitBreakdown(
   };
 }
 
+interface ConversionOutcome {
+  success: boolean;
+  successRate: number;
+  consumedCardIds: string[];
+  retainedCardId?: string;
+}
+
 export interface GameActionResult {
   message: string;
   gainedCardId?: string;
@@ -363,11 +385,13 @@ export interface GameActionResult {
   radianceCount?: number;
   paidDraws?: number;
   spentCoins?: number;
-  conversion?: {
-    success: boolean;
-    successRate: number;
-    consumedCardIds: string[];
-    retainedCardId?: string;
+  conversion?: ConversionOutcome;
+  batchConversion?: {
+    rarity: CardRarity;
+    outputRarity: CardRarity;
+    groups: (ConversionOutcome & { gainedCardId?: string })[];
+    successCount: number;
+    failCount: number;
   };
   affectedUserIds: string[];
   effects?: GameEffect[];
@@ -552,11 +576,42 @@ function pick<T>(items: T[], context: GameContext): T {
   return items[nextInt(context, items.length)];
 }
 
+function settleConversion(
+  state: GameState,
+  actorId: string,
+  materials: CardDefinition[],
+  pool: CardDefinition[],
+  successRate: number,
+  context: GameContext,
+) {
+  const fuse = materials.length === 2;
+  const success = bernoulliInt(context, successRate, 100);
+  const rewards = success ? Array.from({ length: fuse ? 1 : 2 }, () => pick(pool, context)) : [];
+  const retained = success ? undefined : fuse ? pick(materials, context) : materials[0];
+  const consumedCardIds = materials.map((material) => material.id);
+  if (retained) {
+    state.members[actorId].inventory[retained.id] += 1;
+    consumedCardIds.splice(consumedCardIds.indexOf(retained.id), 1);
+  }
+  for (const reward of rewards) receive(state, actorId, reward.id);
+
+  return {
+    rewards,
+    retained,
+    outcome: {
+      success,
+      successRate,
+      consumedCardIds,
+      ...(retained ? { retainedCardId: retained.id } : {}),
+    },
+  };
+}
+
 function convertCards(
   state: GameState,
   actorId: string,
   mode: CardConversionAction,
-  action: GameAction,
+  action: SingleGameAction,
   context: GameContext,
 ): GameActionResult {
   const card = getCard(action.cardId ?? '');
@@ -578,16 +633,8 @@ function convertCards(
   const selectedTier = boostTier > 0 ? rule.boostTiers.find((item) => item.tier === boostTier) : undefined;
   const spentCoins = selectedTier?.cost ?? 0;
   const successRate = selectedTier?.rate ?? rule.baseRate;
-  const success = bernoulliInt(context, successRate, 100);
   const pool = CARD_CATALOG.filter((item) => item.rarity === rule.outputRarity);
-  const rewards = success ? Array.from({ length: fuse ? 1 : 2 }, () => pick(pool, context)) : [];
-  const retained = success ? undefined : fuse ? pick(materials, context) : card;
-  const consumedCardIds = materials.map((material) => material.id);
-  if (retained) {
-    state.members[actorId].inventory[retained.id] += 1;
-    consumedCardIds.splice(consumedCardIds.indexOf(retained.id), 1);
-  }
-  for (const reward of rewards) receive(state, actorId, reward.id);
+  const { rewards, retained, outcome } = settleConversion(state, actorId, materials, pool, successRate, context);
 
   return {
     message: retained
@@ -596,12 +643,47 @@ function convertCards(
     gainedCardIds: rewards.map((reward) => reward.id),
     spentCoins,
     affectedUserIds: [actorId],
-    conversion: {
-      success,
-      successRate,
-      consumedCardIds,
-      ...(retained ? { retainedCardId: retained.id } : {}),
-    },
+    conversion: outcome,
+  };
+}
+
+function fuseBatch(
+  state: GameState,
+  actorId: string,
+  action: BatchFuseAction,
+  context: GameContext,
+): GameActionResult {
+  const { rarity, pairs } = action;
+  if (pairs.length < 1 || pairs.length > BATCH_FUSE_MAX_GROUPS) {
+    throw new Error(`批量融卡需要 1 至 ${BATCH_FUSE_MAX_GROUPS} 组材料`);
+  }
+  const rule = CARD_CONVERSION_RULES.fuse[rarity];
+  if (!rule) throw new Error('此品质的卡牌不能融卡');
+
+  const materials = pairs.map(({ cardId, secondCardId }) => [getCard(cardId), getCard(secondCardId)]);
+  // 判定前拿齐整批材料，失败返还的卡不能用来补足后续组。
+  for (const card of materials.flat()) {
+    if (card.rarity !== rarity) throw new Error('批量融卡需要同品质卡牌');
+    take(state, actorId, card.id);
+  }
+
+  const boostTier = resolveConversionBoostTier(action);
+  const selectedTier = rule.boostTiers.find((item) => item.tier === boostTier);
+  const successRate = selectedTier?.rate ?? rule.baseRate;
+  const pool = CARD_CATALOG.filter((item) => item.rarity === rule.outputRarity);
+  const groups = materials.map((pair) => {
+    const { rewards, outcome } = settleConversion(state, actorId, pair, pool, successRate, context);
+    return { ...outcome, ...(rewards[0] ? { gainedCardId: rewards[0].id } : {}) };
+  });
+  const gainedCardIds = groups.flatMap((group) => group.gainedCardId ? [group.gainedCardId] : []);
+  const successCount = gainedCardIds.length;
+  const failCount = groups.length - successCount;
+  return {
+    message: `批量融卡成功 ${successCount} 组，失败 ${failCount} 组`,
+    gainedCardIds,
+    spentCoins: (selectedTier?.cost ?? 0) * groups.length,
+    affectedUserIds: [actorId],
+    batchConversion: { rarity, outputRarity: rule.outputRarity, groups, successCount, failCount },
   };
 }
 
@@ -879,7 +961,8 @@ export function applyGameAction(
   action: GameAction,
   context: GameContext,
 ): GameActionResult {
-  if (action.count !== undefined && (action.action !== 'draw' || ![1, 10].includes(action.count))) {
+  if (action.action !== 'fuse-batch' && action.count !== undefined &&
+    (action.action !== 'draw' || ![1, 10].includes(action.count))) {
     throw new Error('仅抽卡支持 1 次或 10 次抽取');
   }
   const next = structuredClone(state);
@@ -892,9 +975,11 @@ export function applyGameAction(
   const actor = context.players.find((player) => player.id === actorId);
   if (!actor) throw new Error('当前成员没有卡牌访问资格');
   const week = getPlayerWeek(next, actorId, context.week);
-  if (action.action === 'fuse' || action.action === 'split') {
+  if (action.action === 'fuse' || action.action === 'split' || action.action === 'fuse-batch') {
     if ((week.starvedUntil ?? 0) > context.now) throw new Error('兵粮寸断期间不能获得新卡');
-    const result = convertCards(next, actorId, action.action, action, context);
+    const result = action.action === 'fuse-batch'
+      ? fuseBatch(next, actorId, action, context)
+      : convertCards(next, actorId, action.action, action, context);
     Object.assign(state, next);
     return result;
   }

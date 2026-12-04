@@ -459,7 +459,7 @@ function MemberRecords({ member }: { member: AdminMemberItem }) {
         />
       )}
       {confirm?.kind === 'delete' && (
-        <AdminConfirm title="删除打卡记录" description="删除后会同步冲正关联的积分与乐币，此操作无法撤销。"
+        <AdminConfirm title="删除打卡记录" description="删除后会同步冲正关联的乐币记录，此操作无法撤销。"
           confirmLabel="确认删除" busy={action.busy} onClose={() => setConfirm(null)}
           onConfirm={() => void remove(confirm.record)} />
       )}
