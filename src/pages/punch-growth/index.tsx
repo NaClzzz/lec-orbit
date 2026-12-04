@@ -343,7 +343,7 @@ export function PunchGrowthPage(): JSX.Element {
             </div>
             <div className={styles.kpiValue}>
               {points?.totalPoints ?? 0}
-              <span className={styles.kpiUnit}> 分</span>
+              <span className={styles.kpiUnit}> 枚</span>
             </div>
             <div className={styles.kpiSub}>当前持有卡牌 {points?.cardsCount ?? 0} 张</div>
           </div>

@@ -17,7 +17,7 @@ import type {
   CardGameActionResult,
   CardRarity,
 } from '@shared/punch';
-import { formatReadableDuration } from '@shared/punch';
+import { formatReadableDuration, remainingExtraDraws } from '@shared/punch';
 import { MemberCombobox, type MemberComboboxOption } from '@/components/MemberCombobox';
 import { notifyToast } from '@/services/orbitToast';
 import { punchApi } from '@/services/punchApi';
@@ -408,7 +408,7 @@ export function PunchCardsPage(): JSX.Element {
     (actionMode === 'use' && effectiveTargetMode !== undefined && effectiveTargetMode !== 'none');
 
   const costPerDraw = game?.coinCostPerDraw ?? 60;
-  const currency = game?.points.rule === 'unified-coin-v2' ? '乐币' : '积分';
+  const currency = '乐币';
   const freePool = (game?.freeRemaining ?? 0) + (game?.giftDraws ?? 0);
   const singlePaidDraws = Math.max(0, 1 - freePool);
   const tenPaidDraws = Math.max(0, 10 - freePool);
@@ -416,12 +416,6 @@ export function PunchCardsPage(): JSX.Element {
   const tenCost = tenPaidDraws * costPerDraw;
   const weeklyPaidUsed = game?.weeklyPaidDrawsUsed ?? 0;
   const weeklyPaidLimit = game?.weeklyPaidDrawsLimit ?? 20;
-  const weeklyPaidOvertimeBonus = game?.weeklyPaidDrawsOvertimeBonus ?? 0;
-  const weeklyPaidCardBonus = game?.weeklyPaidDrawsCardBonus ?? 0;
-  const weeklyPaidBonusParts = [
-    ...(weeklyPaidOvertimeBonus > 0 ? [`达标超额 +${weeklyPaidOvertimeBonus}`] : []),
-    ...(weeklyPaidCardBonus > 0 ? [`加时卡 +${weeklyPaidCardBonus}`] : []),
-  ];
   const paidQuotaFull = weeklyPaidUsed >= weeklyPaidLimit;
   const starvedUntil = game?.statuses.starvedUntil;
   const starved = Boolean(starvedUntil && Date.parse(starvedUntil) > Date.now());
@@ -483,12 +477,12 @@ export function PunchCardsPage(): JSX.Element {
                 </span>
               </div>
               <div className={styles.statBlock}>
-                <span className={styles.statLabel}>免费 / 赠礼次数</span>
+                <span className={styles.statLabel}>额外抽卡次数</span>
                 <strong className={styles.statValue}>
-                  {game.freeRemaining + game.giftDraws}
+                  {remainingExtraDraws(game)} 次
                 </strong>
                 <span className={styles.statHint}>
-                  免费 {game.freeRemaining} 次 · 赠礼 {game.giftDraws} 次
+                  含赠礼余量与额外付费额度；本周基础免费剩余 {game.freeRemaining} 次
                 </span>
               </div>
               <div className={styles.statBlock}>
@@ -530,7 +524,6 @@ export function PunchCardsPage(): JSX.Element {
                 </span>
                 <span className={paidQuotaFull ? styles.drawQuotaFull : undefined}>
                   本周付费额度：{weeklyPaidUsed}/{weeklyPaidLimit} 抽
-                  {weeklyPaidBonusParts.length > 0 && `（含${weeklyPaidBonusParts.join('、')}，下周一恢复常规上限）`}
                   {paidQuotaFull ? '（已满额，下周一重置）' : ''}
                 </span>
               </div>

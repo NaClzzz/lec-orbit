@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import {
   formatReadableDuration,
+  weeklyFocusSeconds,
   getCurrentIsoWeek,
   type TeamActiveMember,
 } from '@shared/punch';
@@ -132,6 +133,7 @@ export function PunchTodayPage(): JSX.Element {
   const teamActive = useOrbitStore((s) => s.teamActive);
   const frenzyActive = useOrbitStore((s) => s.feverActive);
   const weeklyStats = useOrbitStore((s) => s.weeklyStats);
+  const cardGame = useOrbitStore((s) => s.cardGame);
   const points = useOrbitStore((s) => s.points);
   const teamRanking = useOrbitStore((s) => s.teamRanking);
   const myTitles = useOrbitStore((s) => s.myTitles);
@@ -428,13 +430,12 @@ export function PunchTodayPage(): JSX.Element {
   }, [attendance, nowMs]);
 
   const todayTotalSeconds = (attendance?.todayDurationSeconds ?? 0) + liveSessionSeconds;
-  const weekTotalSeconds =
-    (weeklyStats?.totalDurationSeconds ?? attendance?.weekDurationSeconds ?? 0) + liveSessionSeconds;
+  const weekTotalSeconds = weeklyFocusSeconds(weeklyStats, liveSessionSeconds);
   const weekTargetSeconds =
     weeklyStats?.targetDurationSeconds ?? attendance?.weekTargetSeconds ?? 18 * 3600;
   const weekPercent = Math.min(
     100,
-    Math.round((weekTotalSeconds / Math.max(1, weekTargetSeconds)) * 100),
+    Math.floor(((weekTotalSeconds ?? 0) / Math.max(1, weekTargetSeconds)) * 100),
   );
 
   // 同步系统托盘实时计时
@@ -904,6 +905,7 @@ export function PunchTodayPage(): JSX.Element {
     liveSessionSeconds,
     todayTotalSeconds,
     weekTotalSeconds,
+    cardGame,
     weekTargetSeconds,
     weekPercent,
     frenzyActive,

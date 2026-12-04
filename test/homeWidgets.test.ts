@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { remainingExtraDraws, weeklyFocusSeconds } from '../src/shared/punch';
 import {
   DEFAULT_HOME_LAYOUT,
   HOME_LAYOUT_PRESETS,
@@ -16,6 +17,19 @@ import {
 } from '../src/shared/homeWidgets';
 
 describe('首页自由小组件看板引擎 (homeWidgets)', () => {
+  test('额外抽数合并赠礼和未用的额外付费额度，不包含基础额度或已消费的加成', () => {
+    const game = { giftDraws: 2, weeklyPaidDrawsBaseLimit: 20, weeklyPaidDrawsLimit: 25 };
+    expect(remainingExtraDraws({ ...game, weeklyPaidDrawsUsed: 3 })).toBe(7);
+    expect(remainingExtraDraws({ ...game, weeklyPaidDrawsUsed: 23 })).toBe(4);
+    expect(remainingExtraDraws({ ...game, weeklyPaidDrawsUsed: 25 })).toBe(2);
+    expect(remainingExtraDraws({ giftDraws: 0 })).toBe(0);
+  });
+  test('考核组件只采用打卡、人工调时和实时会话，旧版综合值不能作为回退', () => {
+    const stats = { recordedDurationSeconds: 3600, manualAdjustmentSeconds: -600, totalDurationSeconds: 8400 };
+    expect(weeklyFocusSeconds(stats, 120)).toBe(3120);
+    expect(weeklyFocusSeconds({ ...stats, totalDurationSeconds: 0 }, 120)).toBe(3120);
+    expect(weeklyFocusSeconds({ totalDurationSeconds: 8400 }, 0)).toBeNull();
+  });
   test('根据窗口宽度动态计算列数，且行高恒定协调不被高视口强行拉变形', () => {
     const compact = computeGridMetrics(680, 440);
     expect(compact.cols).toBe(4);

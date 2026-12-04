@@ -11,6 +11,7 @@ export type HomeWidgetId =
   | 'duty-roster'
   | 'studio-presence'
   | 'weekly-progress'
+  | 'entertainment-time'
   | 'team-points'
   | 'focus-reminder'
   | 'today-courses'
@@ -163,7 +164,7 @@ export const HOME_WIDGET_CATALOG: Record<HomeWidgetId, HomeWidgetDefinition> = {
   'weekly-progress': {
     id: 'weekly-progress',
     title: '本周考核进度',
-    description: '本周累计专注时长、目标完成率与进度条',
+    description: '真实打卡与管理员调时的合计及目标进度，不含娱乐时长',
     category: 'core',
     required: false,
     defaultW: 2,
@@ -178,10 +179,17 @@ export const HOME_WIDGET_CATALOG: Record<HomeWidgetId, HomeWidgetDefinition> = {
       { label: '详卡 2×2', w: 2, h: 2 },
     ],
   },
+  'entertainment-time': {
+    id: 'entertainment-time', title: '娱乐时长',
+    description: '本周卡牌娱乐时长净增减与剩余额外抽卡次数',
+    category: 'studio', required: false, defaultW: 3, defaultH: 1,
+    minW: 3, maxW: 4, minH: 1, maxH: 2,
+    sizePresets: [{ label: '标准 3×1', w: 3, h: 1 }, { label: '详卡 3×2', w: 3, h: 2 }],
+  },
   'team-points': {
     id: 'team-points',
-    title: '团队积分',
-    description: '查看工作室个人累计团队积分与活跃度',
+    title: '乐币',
+    description: '查看个人乐币余额与本周收入',
     category: 'studio',
     required: false,
     defaultW: 1,
@@ -274,7 +282,7 @@ export const HOME_LAYOUT_PRESETS: HomeLayoutPreset[] = [
   {
     id: 'balanced',
     name: '均衡默认',
-    description: '打卡、考核、积分、值日、在岗伙伴与日程任务一屏尽览',
+    description: '打卡、考核、乐币、值日、在岗伙伴与日程任务一屏尽览',
     baseCols: 6,
     baseRows: 4,
     items: [
