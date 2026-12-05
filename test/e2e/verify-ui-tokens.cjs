@@ -1,11 +1,10 @@
 /** 在真实构建产物上验证四类窗口的主题、辅助功能偏好与通知避让。 */
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { app, BrowserWindow } = require('electron');
 
-const css = readFileSync(require.resolve('@lec-space/ui/styles'), 'utf8');
-const tokens = ['--lg-bg', '--lg-surface', '--lg-fg', '--lg-fg-muted', '--lg-muted', '--lg-brand', '--lg-ring', '--lg-ring-width', '--lg-border', '--lg-glass-fallback-bg', '--lg-glass-fallback-border'];
+const css = require('sass').compile(require.resolve('@lec-space/ui/styles')).css;
+const tokens = ['--lg-bg', '--lg-surface', '--lg-fg', '--lg-fg-muted', '--lg-muted', '--lg-brand', '--lg-ring', '--lg-brand-fg', '--lg-chart-1', '--lg-ring-width', '--lg-border', '--lg-glass-fallback-bg', '--lg-glass-fallback-border'];
 const preferences = [
   ['prefers-reduced-motion', 'reduce'],
   ['prefers-reduced-transparency', 'reduce'],
@@ -31,10 +30,30 @@ async function verify({ css, tokens, features, hasToast }) {
     doc.documentElement.dataset.theme = scheme;
     const actual = getComputedStyle(target);
     const expected = frame.contentWindow.getComputedStyle(doc.documentElement);
+    const highContrast = matchMedia('(prefers-contrast: more)').matches;
+    const dark = scheme === 'dark';
+    const brand = dark ? (highContrast ? '#a5d2ff' : '#7bb6f2') : (highContrast ? '#245b91' : '#3876ba');
+    const orbitTokens = {
+      '--lg-brand': brand,
+      '--lg-chart-1': brand,
+      '--lg-brand-fg': dark ? '#0b1220' : '#ffffff',
+      '--lg-ring': highContrast ? brand : dark ? '#8cc1f5' : '#6ba8ea',
+    };
     for (const token of tokens) {
-      const value = expected.getPropertyValue(token).trim();
-      if (!value || actual.getPropertyValue(token).trim() !== value) throw Error('令牌不匹配 ' + token);
+      const value = orbitTokens[token] ?? expected.getPropertyValue(token).trim();
+      const current = actual.getPropertyValue(token).trim();
+      if (!value || (orbitTokens[token] ? current.toLowerCase() !== value : current !== value)) {
+        throw Error('令牌不匹配 ' + token + ' 实际 ' + current + ' 预期 ' + value);
+      }
     }
+    // 按 WCAG 的 sRGB 相对亮度公式检查构建产物中的实心品牌按钮配色。
+    const luminance = token => actual.getPropertyValue(token).trim().slice(1).match(/../g)
+      .map(hex => parseInt(hex, 16) / 255)
+      .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+      .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const [darker, lighter] = [luminance('--lg-brand'), luminance('--lg-brand-fg')].sort((a, b) => a - b);
+    const ratio = (lighter + 0.05) / (darker + 0.05);
+    if (ratio < 4.5) throw Error('品牌按钮对比度不足 ' + ratio);
     if (region) {
       for (const width of [0, 320, 400, 640]) {
         document.documentElement.style.setProperty('--orbit-sidepanel-offset', width + 'px');
