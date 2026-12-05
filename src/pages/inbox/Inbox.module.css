@@ -214,8 +214,13 @@
 .headerActions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-shrink: 0;
+}
+
+.headerActions > * + .unreadToggle {
+  border-inline-start: 1px solid var(--lg-border);
+  padding-inline-start: 12px;
 }
 
 .unreadToggle {
@@ -250,61 +255,25 @@
 }
 
 .item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-flow: row nowrap;
+  align-items: flex-start;
   gap: 12px;
-  padding: 12px;
-  margin: 0;
-  border-radius: 10px;
-  border-bottom: 1px solid var(--lg-border);
-  transition: background 120ms ease;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 74px;
-}
-
-.liteActionBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 11px;
-  border-radius: 999px;
-  border: 1px solid var(--lg-border);
-  background: var(--lg-surface);
-  color: var(--lg-fg);
-  font-size: 12px;
-  font-weight: 550;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease;
-}
-
-.liteActionBtn:hover:not(:disabled) {
-  background: rgba(59, 130, 246, 0.1);
-  border-color: rgba(59, 130, 246, 0.35);
-}
-
-.liteActionBtn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.item:hover {
-  background: rgba(148, 163, 184, 0.08);
-}
-
-.list li:last-child .item {
-  border-bottom: none;
+  padding: 14px 16px;
+  text-align: left;
 }
 
 .itemClickable {
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
-  gap: 12px;
-  min-width: 0;
-  flex: 1;
+  gap: 4px;
   cursor: pointer;
-  outline: none;
+  border-radius: 4px;
+}
+
+.itemClickable:focus-visible {
+  outline: 2px solid var(--lg-ring);
+  outline-offset: 2px;
 }
 
 .itemMetaRow {
@@ -633,6 +602,7 @@
 }
 
 .itemMain {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -647,6 +617,7 @@
 }
 
 .itemTitle {
+  overflow-wrap: anywhere;
   font-size: 14px;
   font-weight: 600;
 }
@@ -659,11 +630,18 @@
 }
 
 .itemTime {
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--lg-fg-muted);
 }
 
+.itemActions:empty {
+  display: none;
+}
+
 .itemActions {
+  flex-wrap: wrap;
+  padding-top: 4px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -684,6 +662,7 @@
 }
 
 .annTop {
+  cursor: pointer;
   cursor: pointer;
   display: flex;
   flex-direction: column;
@@ -945,4 +924,14 @@
 .linkForm {
   flex-direction: column;
   width: min(300px, 75vw);
+}
+
+.linkGlassTrigger {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+
+.linkGlassContent {
+  z-index: 60;
 }

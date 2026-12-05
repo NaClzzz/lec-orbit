@@ -1,3 +1,4 @@
+import { GlassButton } from '@lec-space/ui/button';
 /** 统一通知与公告中心：左侧「应用图标 + 名称」竖向频道列表，右侧实时消息流 / 审批卡片 / 队长富文本公告与 IM 全员已读回执。 */
 import { OrbitModalDialog } from '@/components/ui/OrbitModalDialog';
 import { SubmitReportDialog } from '@/components/SubmitReportDialog';
@@ -10,6 +11,8 @@ import { Empty } from '@lec-space/ui/empty';
 import { Input } from '@lec-space/ui/input';
 import { Callout } from '@lec-space/ui/callout';
 import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { activateSwitchOnEnter } from '@/components/ui/switchKeyboard';
+import { GlassSwitch } from '@lec-space/ui/switch';
 import { Switch } from '@lec-space/ui/plain-switch';
 import { Tag } from '@lec-space/ui/tag';
 import { BookOpen, Check, Clock3, Trash2 } from '@lec-space/icons';
@@ -19,7 +22,6 @@ import {
   BellRing,
   Bold,
   CheckCheck,
-  ChevronRight,
   Code,
   Code2,
   ExternalLink,
@@ -62,9 +64,9 @@ import {
 import { notifyToast } from '@/services/orbitToast';
 import { useOrbitStore } from '@/stores/useOrbitStore';
 import { getKnownAppDisplayName, parseNotificationReleaseDetail } from './releaseMeta';
-import { OrbitAlertDialog, OrbitContextMenu, OrbitPopover } from '@/components/ui';
+import { OrbitAlertDialog, OrbitContextMenu, OrbitGlassPopover } from '@/components/ui';
 import { ContextMenuTrigger, ContextMenuItem, ContextMenuContent } from '@lec-space/ui/context-menu';
-import { PopoverTrigger, PopoverContent } from '@lec-space/ui/plain-popover';
+import { GlassPopoverTrigger, GlassPopoverContent } from '@lec-space/ui/popover';
 import { Progress, ProgressTrack, ProgressIndicator } from '@lec-space/ui/progress';
 import { Statistic } from '@lec-space/ui/statistic';
 import { Skeleton } from '@lec-space/ui/skeleton';
@@ -255,7 +257,6 @@ export function InboxPage(): JSX.Element {
   const [editorError, setEditorError] = useState<string | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const [withdrawTarget, setWithdrawTarget] = useState<OrbitAnnouncement | null>(null);
-  const [withdrawError, setWithdrawError] = useState('');
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkDraft, setLinkDraft] = useState('');
   const [linkError, setLinkError] = useState('');
@@ -439,15 +440,10 @@ export function InboxPage(): JSX.Element {
   };
 
   const handleDeleteAnnouncement = async (id: string) => {
-    try {
-      await orbitServerApi.deleteAnnouncement(id);
-      if (viewingAnn?.id === id) setViewingAnn(null);
-      notifyToast({ tone: 'info', title: '公告已撤回删除' });
-      await refreshOrbitCenter();
-    } catch (err) {
-      setWithdrawError(err instanceof Error ? err.message : '撤回失败，请重试。');
-      throw err;
-    }
+    await orbitServerApi.deleteAnnouncement(id);
+    if (viewingAnn?.id === id) setViewingAnn(null);
+    notifyToast({ tone: 'info', title: '公告已撤回删除' });
+    await refreshOrbitCenter();
   };
 
   const handleMarkOrbitNotifRead = async (id: string) => {
@@ -641,7 +637,7 @@ export function InboxPage(): JSX.Element {
             </div>
           </div>
 
-          <div className={styles.headerActions}>
+          <div className={styles.headerActions} onKeyDownCapture={activateSwitchOnEnter}>
             {auth.authenticated && <SubmitReportDialog />}
             {activeChannel === 'announcements' ? (
               auth.isAdmin && (
@@ -656,19 +652,17 @@ export function InboxPage(): JSX.Element {
               )
             ) : (
               <>
-                <label className={styles.unreadToggle}>
-                  <span>仅未读</span>
-                  <Switch aria-label="仅未读" checked={unreadOnly} onCheckedChange={setUnreadOnly} />
-                </label>
+                <GlassSwitch className={styles.unreadToggle} label="仅未读" labelSide="left" size="sm"
+                  checked={unreadOnly} onCheckedChange={setUnreadOnly} />
                 {orbitNotifications.some((n) => !n.isRead) && (
-                  <Button
-                    variant="secondary"
+                  <GlassButton
+                    material="tinted"
                     size="sm"
-                    icon={<CheckCheck size={14} />}
+                    iconPosition="start" icon={<CheckCheck size={14} />}
                     onClick={() => void handleMarkAllRead()}
                   >
                     全部已读
-                  </Button>
+                  </GlassButton>
                 )}
               </>
             )}
@@ -753,7 +747,7 @@ export function InboxPage(): JSX.Element {
                               variant="destructive"
                               size="sm"
                               icon={<Trash2 size={13} />}
-                              onClick={() => { setWithdrawError(''); setWithdrawTarget(ann); }}
+                              onClick={() => setWithdrawTarget(ann)}
                             >
                               撤回
                             </Button>
@@ -859,191 +853,189 @@ export function InboxPage(): JSX.Element {
                   return (
                     <li key={item.id}>
                       <OrbitContextMenu avoidNativeView>
-                      <ContextMenuTrigger render={<Card className={styles.item} />} tabIndex={0} aria-label={item.title}>
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        className={styles.itemClickable}
-                        onClick={openNotifDetail}
-                        onKeyDown={(e) => {
-                          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-                            e.preventDefault();
-                            openNotifDetail();
-                          }
-                        }}
-                      >
-                        <span className={`${styles.appIcon} ${styles.appIconSm} ${styles[visual.accentClass]}`}>
-                          {visual.icon}
-                        </span>
-                        <div className={styles.itemMain}>
-                          <div className={styles.itemHead}>
-                            <span className={styles.itemTitle}>{item.title}</span>
-                            {activeChannel === 'ALL' && (
-                              <Tag size="sm" tone="brand">
-                                {sourceTagLabel(item.sourceApp)}
-                              </Tag>
-                            )}
-                            {roomLabel && <span className={styles.shaPill}>房间 {roomLabel}</span>}
-                            {release.isRelease && release.shortSha && (
-                              <span className={styles.shaPill}>{release.shortSha}</span>
-                            )}
-                            {!item.isRead && <Badge dot aria-label="未读" title="未读" />}
-                            {item.actionStatus === 'approved' && (
-                              <Tag size="sm" tone="success">
-                                {isRoomInvite ? '已接受' : '已同意'}
-                              </Tag>
-                            )}
-                            {item.actionStatus === 'denied' && (
-                              <Tag size="sm" tone="danger">
-                                {isRoomInvite ? '已婉拒' : '已拒绝'}
-                              </Tag>
-                            )}
-                            {item.actionStatus === 'expired' && (
-                              <Tag size="sm" tone="neutral">
-                                已过期
-                              </Tag>
-                            )}
-                          </div>
-                          <p className={styles.itemBody}>{displayBody}</p>
-                          <div className={styles.itemMetaRow}>
-                            <span className={styles.itemTime}>
-                              {new Date(item.createdAt).toLocaleString('zh-CN')}
-                            </span>
-                            {release.isRelease && release.previousShortSha && release.shortSha && (
-                              <span className={styles.itemDiffHint}>
-                                {release.previousShortSha} → {release.shortSha}
+                        <ContextMenuTrigger render={<Card className={styles.item} />} tabIndex={0} aria-label={item.title}>
+                          <span className={`${styles.appIcon} ${styles.appIconLg} ${styles[visual.accentClass]}`}>
+                            {visual.icon}
+                          </span>
+                          <div className={styles.itemMain}>
+                            <div
+                              role="button"
+                              tabIndex={0}
+                              className={styles.itemClickable}
+                              onClick={openNotifDetail}
+                              onKeyDown={(e) => {
+                                if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                                  e.preventDefault();
+                                  openNotifDetail();
+                                }
+                              }}
+                            >
+                              <div className={styles.itemHead}>
+                                <span className={styles.itemTitle}>{item.title}</span>
+                                {activeChannel === 'ALL' && (
+                                  <Tag size="sm" tone="brand">
+                                    {sourceTagLabel(item.sourceApp)}
+                                  </Tag>
+                                )}
+                                {roomLabel && <span className={styles.shaPill}>房间 {roomLabel}</span>}
+                                {release.isRelease && release.shortSha && (
+                                  <span className={styles.shaPill}>{release.shortSha}</span>
+                                )}
+                                {!item.isRead && <Badge dot aria-label="未读" title="未读" />}
+                                {item.actionStatus === 'approved' && (
+                                  <Tag size="sm" tone="success">
+                                    {isRoomInvite ? '已接受' : '已同意'}
+                                  </Tag>
+                                )}
+                                {item.actionStatus === 'denied' && (
+                                  <Tag size="sm" tone="danger">
+                                    {isRoomInvite ? '已婉拒' : '已拒绝'}
+                                  </Tag>
+                                )}
+                                {item.actionStatus === 'expired' && (
+                                  <Tag size="sm" tone="neutral">
+                                    已过期
+                                  </Tag>
+                                )}
+                              </div>
+                              <p className={styles.itemBody}>{displayBody}</p>
+                            </div>
+                            <div className={styles.itemMetaRow}>
+                              <span className={styles.itemTime}>
+                                {new Date(item.createdAt).toLocaleString('zh-CN')}
                               </span>
-                            )}
-                            {inlineMentions.length > 0 && (
-                              <MemberMentionList
-                                size="small"
-                                maxVisible={3}
-                                hints={inlineMentions}
-                                onSelectMember={setProfileSeed}
-                              />
-                            )}
+                              {release.isRelease && release.previousShortSha && release.shortSha && (
+                                <span className={styles.itemDiffHint}>
+                                  {release.previousShortSha} → {release.shortSha}
+                                </span>
+                              )}
+                              {inlineMentions.length > 0 && (
+                                <MemberMentionList
+                                  size="small"
+                                  maxVisible={3}
+                                  hints={inlineMentions}
+                                  onSelectMember={setProfileSeed}
+                                />
+                              )}
+                            </div>
+                            <div className={styles.itemActions}>
+                              {isRoomInvite && item.actionStatus === 'pending' && (
+                                <>
+                                  <Button
+                                    variant="primary"
+                                    size="sm"
+                                    icon={<Gamepad2 size={14} />}
+                                    aria-busy={busyActionId === `${item.id}:join`}
+                                    disabled={Boolean(busyActionId)}
+                                    onClick={() => {
+                                      setBusyActionId(`${item.id}:join`);
+                                      void acceptHubRoomInvite(item).finally(() => setBusyActionId(null));
+                                    }}
+                                  >
+                                    接受并进房
+                                  </Button>
+                                  <Button
+                                    variant="destructive"
+                                    size="sm"
+                                    icon={<X size={14} />}
+                                    aria-busy={busyActionId === `${item.id}:deny-invite`}
+                                    disabled={Boolean(busyActionId)}
+                                    onClick={() => {
+                                      setBusyActionId(`${item.id}:deny-invite`);
+                                      void denyHubRoomInvite(item).finally(() => setBusyActionId(null));
+                                    }}
+                                  >
+                                    婉拒
+                                  </Button>
+                                </>
+                              )}
+                              {isRoomInvite && item.actionStatus === 'approved' && (
+                                <Button variant="secondary" size="sm"
+                                  type="button"
+                                  className="orbit-inline-action"
+                                  disabled={Boolean(busyActionId)}
+                                  onClick={() => {
+                                    setBusyActionId(`${item.id}:rejoin`);
+                                    void acceptHubRoomInvite(item).finally(() => setBusyActionId(null));
+                                  }}
+                                >
+                                  <Gamepad2 size={13} />
+                                  <span>重新进房</span>
+                                </Button>
+                              )}
+                              {isDocRequest && item.actionStatus === 'pending' && (
+                                <>
+                                  <Button
+                                    variant="primary"
+                                    size="sm"
+                                    icon={<Check size={14} />}
+                                    aria-busy={busyActionId === `${item.id}:approve`}
+                                    disabled={Boolean(busyActionId)}
+                                    onClick={() => void handleApprovalDecision(item, 'approve')}
+                                  >
+                                    同意编辑
+                                  </Button>
+                                  <Button
+                                    variant="destructive"
+                                    size="sm"
+                                    icon={<X size={14} />}
+                                    aria-busy={busyActionId === `${item.id}:deny`}
+                                    disabled={Boolean(busyActionId)}
+                                    onClick={() => void handleApprovalDecision(item, 'deny')}
+                                  >
+                                    拒绝
+                                  </Button>
+                                </>
+                              )}
+                              {pageUrl && (
+                                <Button variant="secondary" size="sm"
+                                  type="button"
+                                  className="orbit-inline-action"
+                                  onClick={() => setActiveTab('doc')}
+                                >
+                                  <span>查看文档</span>
+                                </Button>
+                              )}
+                              {blogUrl && authorId.trim() && (
+                                <Button variant="secondary" size="sm"
+                                  type="button"
+                                  className="orbit-inline-action"
+                                  onClick={() => openBlogTarget(authorId, blogUrl.href)}
+                                >
+                                  <BookOpen size={13} />
+                                  <span>前往阅读</span>
+                                </Button>
+                              )}
+                              {release.isRelease && (
+                                <Button variant="secondary" size="sm"
+                                  type="button"
+                                  className="orbit-inline-action"
+                                  onClick={openNotifDetail}
+                                >
+                                  <span>查看更新</span>
+                                </Button>
+                              )}
+                              {!item.isRead && !needsPendingAction && (
+                                <Button variant="secondary" size="sm"
+                                  type="button"
+                                  className="orbit-inline-action"
+                                  onClick={() => {
+                                    if (item.legacyPunch) {
+                                      const rawId = String(item.payload?.legacyId ?? '');
+                                      if (rawId) void ackPunchNotification(rawId);
+                                    } else {
+                                      void handleMarkOrbitNotifRead(item.id);
+                                    }
+                                  }}
+                                >
+                                  <Check size={13} />
+                                  <span>标为已读</span>
+                                </Button>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      </div>
-
-                      <div className={styles.itemActions}>
-                        {isRoomInvite && item.actionStatus === 'pending' && (
-                          <>
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              icon={<Gamepad2 size={14} />}
-                              aria-busy={busyActionId === `${item.id}:join`}
-                              disabled={Boolean(busyActionId)}
-                              onClick={() => {
-                                setBusyActionId(`${item.id}:join`);
-                                void acceptHubRoomInvite(item).finally(() => setBusyActionId(null));
-                              }}
-                            >
-                              接受并进房
-                            </Button>
-                            <Button
-                              variant="destructive"
-                              size="sm"
-                              icon={<X size={14} />}
-                              aria-busy={busyActionId === `${item.id}:deny-invite`}
-                              disabled={Boolean(busyActionId)}
-                              onClick={() => {
-                                setBusyActionId(`${item.id}:deny-invite`);
-                                void denyHubRoomInvite(item).finally(() => setBusyActionId(null));
-                              }}
-                            >
-                              婉拒
-                            </Button>
-                          </>
-                        )}
-                        {isRoomInvite && item.actionStatus === 'approved' && (
-                          <Button variant="ghost" size="sm"
-                            type="button"
-                            className={styles.liteActionBtn}
-                            disabled={Boolean(busyActionId)}
-                            onClick={() => {
-                              setBusyActionId(`${item.id}:rejoin`);
-                              void acceptHubRoomInvite(item).finally(() => setBusyActionId(null));
-                            }}
-                          >
-                            <Gamepad2 size={13} />
-                            <span>重新进房</span>
-                          </Button>
-                        )}
-                        {isDocRequest && item.actionStatus === 'pending' && (
-                          <>
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              icon={<Check size={14} />}
-                              aria-busy={busyActionId === `${item.id}:approve`}
-                              disabled={Boolean(busyActionId)}
-                              onClick={() => void handleApprovalDecision(item, 'approve')}
-                            >
-                              同意编辑
-                            </Button>
-                            <Button
-                              variant="destructive"
-                              size="sm"
-                              icon={<X size={14} />}
-                              aria-busy={busyActionId === `${item.id}:deny`}
-                              disabled={Boolean(busyActionId)}
-                              onClick={() => void handleApprovalDecision(item, 'deny')}
-                            >
-                              拒绝
-                            </Button>
-                          </>
-                        )}
-                        {pageUrl && (
-                          <Button variant="ghost" size="sm"
-                            type="button"
-                            className={styles.liteActionBtn}
-                            onClick={() => setActiveTab('doc')}
-                          >
-                            <span>查看文档</span>
-                          </Button>
-                        )}
-                        {blogUrl && authorId.trim() && (
-                          <Button variant="ghost" size="sm"
-                            type="button"
-                            className={styles.liteActionBtn}
-                            onClick={() => openBlogTarget(authorId, blogUrl.href)}
-                          >
-                            <BookOpen size={13} />
-                            <span>前往阅读</span>
-                          </Button>
-                        )}
-                        {release.isRelease && (
-                          <Button variant="ghost" size="sm"
-                            type="button"
-                            className={styles.liteActionBtn}
-                            onClick={openNotifDetail}
-                          >
-                            <ChevronRight size={13} />
-                            <span>查看更新</span>
-                          </Button>
-                        )}
-                        {!item.isRead && !needsPendingAction && (
-                          <Button variant="ghost" size="sm"
-                            type="button"
-                            className={styles.liteActionBtn}
-                            onClick={() => {
-                              if (item.legacyPunch) {
-                                const rawId = String(item.payload?.legacyId ?? '');
-                                if (rawId) void ackPunchNotification(rawId);
-                              } else {
-                                void handleMarkOrbitNotifRead(item.id);
-                              }
-                            }}
-                          >
-                            <Check size={13} />
-                            <span>标为已读</span>
-                          </Button>
-                        )}
-                      </div>
-                    </ContextMenuTrigger>
-                      <ContextMenuContent><ContextMenuItem onClick={openNotifDetail}>查看消息详情</ContextMenuItem></ContextMenuContent>
+                        </ContextMenuTrigger>
+                        <ContextMenuContent><ContextMenuItem onClick={openNotifDetail}>查看消息详情</ContextMenuItem></ContextMenuContent>
                       </OrbitContextMenu>
                     </li>
                   );
@@ -1509,12 +1501,14 @@ export function InboxPage(): JSX.Element {
             <IconButton size="sm" aria-label="代码块" title="代码块" onClick={() => execEditorCmd('formatBlock', 'pre')}>
               <Code size={15} />
             </IconButton>
-            <OrbitPopover avoidNativeView open={linkOpen} onOpenChange={(open) => {
+            <OrbitGlassPopover avoidNativeView open={linkOpen} onOpenChange={(open) => {
               if (open) { rememberSelection(); setLinkDraft(''); setLinkError(''); }
               setLinkOpen(open);
             }}>
-              <PopoverTrigger render={<IconButton aria-label="插入链接" size="sm"><Link2 size={15} /></IconButton>} />
-              <PopoverContent align="start" aria-label="插入链接">
+              <GlassPopoverTrigger className={styles.linkGlassTrigger} aria-label="插入链接">
+                <Link2 size={15} aria-hidden="true" />
+              </GlassPopoverTrigger>
+              <GlassPopoverContent over="edge" side="bottom" align="start" className={styles.linkGlassContent} aria-label="插入链接">
                 <form className={styles.linkForm} onSubmit={(event) => { event.preventDefault(); insertLink(); }}>
                   <Field invalid={Boolean(linkError)}>
                     <FieldLabel>链接地址</FieldLabel>
@@ -1525,8 +1519,8 @@ export function InboxPage(): JSX.Element {
                   </Field>
                   <Button type="submit" variant="primary" size="sm">插入链接</Button>
                 </form>
-              </PopoverContent>
-            </OrbitPopover>
+              </GlassPopoverContent>
+            </OrbitGlassPopover>
             <Button variant="ghost" size="sm"
               type="button"
               className={styles.toolBtn}
@@ -1576,8 +1570,8 @@ export function InboxPage(): JSX.Element {
         </div>
       </OrbitModalDialog>
 
-      <OrbitAlertDialog open={Boolean(withdrawTarget)} title={'撤回《' + (withdrawTarget?.title ?? '') + '》'}
-        description="撤回后所有成员将不可见且无法恢复。" confirmLabel="撤回公告" error={withdrawError}
+      <OrbitAlertDialog requireSlideToConfirm open={Boolean(withdrawTarget)} title={'撤回《' + (withdrawTarget?.title ?? '') + '》'}
+        description="撤回后所有成员将不可见且无法恢复。" confirmLabel="撤回公告"
         onOpenChange={(open) => { if (!open) setWithdrawTarget(null); }}
         onConfirm={async () => { if (withdrawTarget) await handleDeleteAnnouncement(withdrawTarget.id); }} />
 

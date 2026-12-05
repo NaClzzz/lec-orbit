@@ -1,3 +1,4 @@
+import { GlassButton } from '@lec-space/ui/button';
 /**
  * Orbit「工坊（Hub）」页面：
  * - 统一承载工作室内部小程序与小游戏（支持 Web / Cocos / Unity / Godot）
@@ -11,10 +12,11 @@ import { Empty } from '@lec-space/ui/empty';
 import { Input, Textarea } from '@lec-space/ui/input';
 import { Callout } from '@lec-space/ui/callout';
 import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { GlassTabs } from '@lec-space/ui/tabs';
 import { Tag } from '@lec-space/ui/tag';
-import { OrbitAlertDialog, OrbitContextMenu, OrbitDropdownMenu, OrbitSearchField } from '@/components/ui';
+import { OrbitAlertDialog, OrbitContextMenu, OrbitGlassDropdownMenu, OrbitSearchField } from '@/components/ui';
 import { ContextMenuTrigger, ContextMenuItem, ContextMenuContent } from '@lec-space/ui/context-menu';
-import { DropdownMenuTrigger, DropdownMenuItem, DropdownMenuContent } from '@lec-space/ui/plain-dropdown-menu';
+import { GlassDropdownMenuTrigger, GlassDropdownMenuItem, GlassDropdownMenuContent } from '@lec-space/ui/dropdown-menu';
 import { Card } from '@lec-space/ui/plain-card';
 import { Badge } from '@lec-space/ui/plain-badge';
 import { Field, FieldLabel } from '@lec-space/ui/field';
@@ -856,7 +858,8 @@ export function HubPage(): JSX.Element {
       )}
 
       <div className={styles.toolbar}>
-        <SegmentedControl
+        <GlassTabs
+          aria-label="工坊分类"
           value={tab}
           onValueChange={(v) => setTab(v as HubFilterTab)}
           options={segItems}
@@ -962,17 +965,23 @@ export function HubPage(): JSX.Element {
                     <div className={styles.cardTitleRow}>
                       <h3 className={styles.cardTitle}>{card.name}</h3>
                       <span className={styles.cardVersion}>v{card.version}</span>
-                      <OrbitDropdownMenu avoidNativeView>
-                        <DropdownMenuTrigger render={<IconButton size="xs" aria-label={'更多作品操作：' + card.name}>⋯</IconButton>} />
-                        <DropdownMenuContent>{actions.map((action) => <DropdownMenuItem key={action.label}
-                          disabled={action.disabled} onClick={action.run}>{action.label}</DropdownMenuItem>)}</DropdownMenuContent>
-                      </OrbitDropdownMenu>
+                      <OrbitGlassDropdownMenu avoidNativeView>
+                        <GlassDropdownMenuTrigger className={styles.cardMoreTrigger} aria-label={'更多作品操作：' + card.name}>
+                          ⋯
+                        </GlassDropdownMenuTrigger>
+                        <GlassDropdownMenuContent align="end" className={styles.cardMoreMenu}>
+                          {actions.map((action) => (
+                            <GlassDropdownMenuItem key={action.label} value={action.label}
+                              disabled={action.disabled} onSelect={action.run}>{action.label}</GlassDropdownMenuItem>
+                          ))}
+                        </GlassDropdownMenuContent>
+                      </OrbitGlassDropdownMenu>
                     </div>
                     <div className={styles.cardTags}>
-                      <Tag tone={card.type === 'minigame' ? 'warning' : 'brand'}>
+                      <Tag size="sm" tone="neutral">
                         {card.type === 'minigame' ? '小游戏' : '小程序'}
                       </Tag>
-                      <Tag tone="neutral">{engineDisplayLabel(card.engine)}</Tag>
+                      <Tag size="sm" tone="neutral">{engineDisplayLabel(card.engine)}</Tag>
                       {card.isBuiltin && <Tag tone="success">官方示例</Tag>}
                       {!card.isBuiltin && card.isInstalled && (
                         <Tag tone="success" icon={<HardDrive size={10} />}>
@@ -980,12 +989,12 @@ export function HubPage(): JSX.Element {
                         </Tag>
                       )}
                       {card.crossOriginIsolated && (
-                        <Tag tone="brand" icon={<ShieldCheck size={10} />}>
+                        <Tag size="sm" tone="neutral" icon={<ShieldCheck size={10} />}>
                           SAB
                         </Tag>
                       )}
                       {hasCloudFunctions && (
-                        <Tag tone="brand" icon={<Cloud size={10} />}>
+                        <Tag size="sm" tone="neutral" icon={<Cloud size={10} />}>
                           云函数
                         </Tag>
                       )}
@@ -1063,7 +1072,50 @@ export function HubPage(): JSX.Element {
                         </span>
                       );
                     })()}
+                  </div>
+                )}
 
+                <div className={styles.cardActions}>
+                  {canOpen && (
+                    <>
+                      <GlassButton
+                        material="tinted"
+                        size="sm"
+                        iconPosition="start" icon={<Play size={13} />}
+                        disabled={isLaunching && !hasLaunchTask}
+                        onClick={() => void handleLaunchCard(card)}
+                      >
+                        {hasLaunchTask
+                          ? task.status === 'ready' ? '已就绪' : task.status === 'error' ? '查看详情' : '查看进度'
+                          : running ? '聚焦运行' : '打开'}
+                      </GlassButton>
+
+                      {card.supportedModes.includes('sidepanel') && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={<PanelRight size={13} />}
+                          disabled={isLaunching}
+                          onClick={() => void handleLaunchCard(card, 'sidepanel')}
+                        >
+                          右侧栏
+                        </Button>
+                      )}
+
+                      {card.supportedModes.includes('standalone') && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={<ExternalLink size={13} />}
+                          disabled={isLaunching}
+                          onClick={() => void handleLaunchCard(card, 'standalone')}
+                        >
+                          独立窗
+                        </Button>
+                      )}
+                    </>
+                  )}
+                  {!card.isBuiltin && card.catalogItem && (
                     <Button variant="ghost" size="sm"
                       type="button"
                       className={styles.statsLinkBtn}
@@ -1075,48 +1127,10 @@ export function HubPage(): JSX.Element {
                         })
                       }
                     >
-                      <BarChart3 size={11} /> 数据趋势
-                    </Button>
-                  </div>
-                )}
-
-                {canOpen && <div className={styles.cardActions}>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    icon={<Play size={13} />}
-                    disabled={isLaunching && !hasLaunchTask}
-                    onClick={() => void handleLaunchCard(card)}
-                  >
-                    {hasLaunchTask
-                      ? task.status === 'ready' ? '已就绪' : task.status === 'error' ? '查看详情' : '查看进度'
-                      : running ? '聚焦运行' : '打开'}
-                  </Button>
-
-                  {card.supportedModes.includes('sidepanel') && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      icon={<PanelRight size={13} />}
-                      disabled={isLaunching}
-                      onClick={() => void handleLaunchCard(card, 'sidepanel')}
-                    >
-                      右侧栏
+                      <BarChart3 size={13} /> 数据趋势
                     </Button>
                   )}
-
-                  {card.supportedModes.includes('standalone') && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      icon={<ExternalLink size={13} />}
-                      disabled={isLaunching}
-                      onClick={() => void handleLaunchCard(card, 'standalone')}
-                    >
-                      独立窗
-                    </Button>
-                  )}
-                </div>}
+                </div>
 
                 {installProgress && <InstallProgress progress={installProgress} />}
 
@@ -1423,16 +1437,16 @@ export function HubPage(): JSX.Element {
                       </div>
                     </Button>
                     {targetCard && (
-                      <Button variant="ghost" size="sm"
+                      <IconButton variant="secondary" size="sm"
                         type="button"
-                        className={styles.lbQuickPlayBtn}
+                        className={`orbit-inline-action ${styles.lbQuickPlayBtn}`}
                         disabled={!launchTasks.has(item.appId) &&
                           (launchingAppIds.has(item.appId) || installProgressByAppId.has(item.appId))}
-                        title={`打开《${item.name}》`}
+                        aria-label={`打开《${item.name}》`}
                         onClick={() => void handleLaunchCard(targetCard)}
                       >
                         <Play size={12} fill="currentColor" />
-                      </Button>
+                      </IconButton>
                     )}
                     </Card>
                   </li>

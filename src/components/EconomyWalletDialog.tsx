@@ -1,3 +1,4 @@
+import { GlassButton } from '@lec-space/ui/button';
 import { Empty } from '@lec-space/ui/empty';
 import { Skeleton } from '@lec-space/ui/progress';
 import { Statistic } from '@lec-space/ui/statistic';
@@ -27,7 +28,7 @@ const statusLabels: Record<string, string> = {
 export function EconomyWalletDialog() {
   const [open, setOpen] = useState(false);
   return <>
-    <Button size="sm" onClick={() => setOpen(true)}>钱包账单 / 打赏</Button>
+    <GlassButton material="tinted" size="sm" onClick={() => setOpen(true)}>钱包账单 / 打赏</GlassButton>
     {open && <WalletView onClose={() => setOpen(false)} />}
   </>;
 }

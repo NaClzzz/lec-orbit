@@ -1,3 +1,4 @@
+import { GlassButton } from '@lec-space/ui/button';
 import { OrbitAlertDialog } from '@/components/ui/OrbitAlertDialog';
 import { useState } from 'react';
 import { Button } from '@lec-space/ui/plain-button';
@@ -172,8 +173,8 @@ export function CardConversionForm({
 
       <div className={styles.detailFooter}>
         <Button variant="default" size="sm" disabled={busy} onClick={onClose}>关闭</Button>
-        <Button
-          variant="primary"
+        <GlassButton
+          material="tinted"
           size="sm"
           aria-busy={busy}
           disabled={!canSubmit || busy}
@@ -186,7 +187,7 @@ export function CardConversionForm({
           })}
         >
           {`确认${label}${selectedCost > 0 ? ` · ${selectedCost} 乐币` : ''}`}
-        </Button>
+        </GlassButton>
       </div>
     </div>
   );
@@ -294,8 +295,8 @@ export function BatchFuseForm({
       {error && <Callout tone="danger">{error}</Callout>}
       <div className={styles.detailFooter}>
         <Button variant="default" size="sm" disabled={busy} onClick={onClose}>关闭</Button>
-        <Button
-          variant="primary"
+        <GlassButton
+          material="tinted"
           size="sm"
           aria-busy={busy}
           disabled={busy || starved || count === 0 || insufficientBalance}
@@ -304,7 +305,7 @@ export function BatchFuseForm({
           }}
         >
           确认批量融卡
-        </Button>
+        </GlassButton>
       </div>
     </div>
   );

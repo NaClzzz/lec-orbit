@@ -39,6 +39,7 @@
 }
 
 .statBlock {
+  align-items: flex-start;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -99,6 +100,18 @@
     color: var(--lg-fg);
     font-weight: 650;
   }
+}
+
+.freeAllowance {
+  font-size: 13px;
+  color: var(--lg-fg);
+}
+
+.paidAllowance {
+  display: grid;
+  gap: 4px;
+  width: min(100%, 240px);
+  font-variant-numeric: tabular-nums;
 }
 
 .drawQuotaFull {
@@ -188,17 +201,24 @@
   color: var(--lg-fg);
   text-align: left;
   cursor: pointer;
+  box-shadow: 0 1px 7px color-mix(in srgb, var(--rarity-accent) 12%, transparent);
   transition: transform 160ms ease, box-shadow 160ms ease;
 }
 
-.cardTile:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.1);
+@media (hover: hover) {
+  .cardTile:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 4px 14px color-mix(in srgb, var(--rarity-accent) 24%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cardTile, .cardTile:hover { transition: none; transform: none; }
 }
 
 .cardTileLocked {
   opacity: 0.65;
-  cursor: default;
+  cursor: not-allowed;
 }
 
 .cardTileLocked:hover {
@@ -259,18 +279,22 @@
 }
 
 .rarityBorderSSR {
+  --rarity-accent: #f59e0b;
   border-color: rgba(245, 158, 11, 0.55);
 }
 
 .rarityBorderSR {
+  --rarity-accent: #a855f7;
   border-color: rgba(168, 85, 247, 0.48);
 }
 
 .rarityBorderR {
+  --rarity-accent: #0ea5e9;
   border-color: rgba(14, 165, 233, 0.42);
 }
 
 .rarityBorderN {
+  --rarity-accent: #94a3b8;
   border-color: var(--lg-border);
 }
 
@@ -314,6 +338,10 @@
   background: rgba(148, 163, 184, 0.18);
   color: var(--lg-fg-muted);
 }
+
+:global([data-theme='dark']) .rarityChipSSR { color: #fcd34d; }
+:global([data-theme='dark']) .rarityChipSR { color: #d8b4fe; }
+:global([data-theme='dark']) .rarityChipR { color: #7dd3fc; }
 
 .qtyBadge {
   font-size: 12px;

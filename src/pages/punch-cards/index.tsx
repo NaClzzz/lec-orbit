@@ -1,6 +1,6 @@
+import { GlassButton } from '@lec-space/ui/button';
 import { Statistic } from '@lec-space/ui/statistic';
 import { Progress, ProgressTrack, ProgressIndicator, Skeleton } from '@lec-space/ui/progress';
-import { Badge } from '@lec-space/ui/plain-badge';
 import { OrbitAlertDialog } from '@/components/ui';
 /** 卡牌工坊：抽卡、卡池图鉴、背包操作与互动收件箱。 */
 import { OrbitModalDialog } from '@/components/ui';
@@ -11,6 +11,7 @@ import { Card } from '@lec-space/ui/plain-card';
 import { Empty } from '@lec-space/ui/empty';
 import { Callout } from '@lec-space/ui/callout';
 import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { GlassTabs } from '@lec-space/ui/tabs';
 import { Tag } from '@lec-space/ui/tag';
 import { Gift, Shield, Sparkles, Wand2 } from 'lucide-react';
 import type {
@@ -479,7 +480,7 @@ export function PunchCardsPage(): JSX.Element {
               </div>
               <div className={styles.statBlock}>
                 <Statistic label="额外抽卡次数" value={remainingExtraDraws(game)} suffix="次" />
-                <Tag size="sm">本周免费剩余 {game.freeRemaining} 次</Tag>
+                <span className={styles.freeAllowance}>本周免费剩余 {game.freeRemaining} 次</span>
                 <span className={styles.statHint}>额外次数包含赠礼与付费额度</span>
               </div>
               <div className={styles.statBlock}>
@@ -496,33 +497,39 @@ export function PunchCardsPage(): JSX.Element {
 
             <div className={styles.drawBar}>
               <div className={styles.drawActions}>
-                <Button
-                  variant="default"
-                  icon={<Sparkles size={15} />}
+                <GlassButton
+                  material="tinted"
+                  iconPosition="start" icon={<Sparkles size={15} />}
                   aria-busy={busyAction === 'draw-1'}
                   disabled={Boolean(busyAction)}
                   onClick={() => void handleDraw(1)}
                 >
                   {singleCost === 0 ? '单抽一次（免费）' : `单抽一次（${singleCost} ${currency}）`}
-                </Button>
-                <Button
-                  variant="primary"
-                  icon={<Sparkles size={15} />}
+                </GlassButton>
+                <GlassButton
+                  material="tinted"
+                  iconPosition="start" icon={<Sparkles size={15} />}
                   aria-busy={busyAction === 'draw-10'}
                   disabled={Boolean(busyAction)}
                   onClick={() => void handleDraw(10)}
                 >
                   {tenCost === 0 ? '十连抽卡（免费）' : `十连抽卡（${tenCost} ${currency}）`}
-                </Button>
+                </GlassButton>
               </div>
               <div className={styles.drawRuleHint}>
                 <span>
                   抽卡定价：<strong>{costPerDraw} {currency} / 抽</strong>（十连 {costPerDraw * 10} {currency}，优先消耗免费与赠礼次数；卡牌娱乐时长不产出{currency}）
                 </span>
-                <Tag size="sm" tone={paidQuotaFull ? 'warning' : 'neutral'}>
-                  本周付费额度：{weeklyPaidUsed}/{weeklyPaidLimit} 抽
-                  {paidQuotaFull ? '（已满额，下周一重置）' : ''}
-                </Tag>
+                <div className={styles.paidAllowance}>
+                  <span className={paidQuotaFull ? styles.drawQuotaFull : undefined}>
+                    本周付费额度：{weeklyPaidUsed}/{weeklyPaidLimit} 抽{paidQuotaFull ? '（已满额，下周一重置）' : ''}
+                  </span>
+                  {weeklyPaidLimit > 0 && (
+                    <Progress tone="brand" value={weeklyPaidUsed} max={weeklyPaidLimit} aria-label="本周付费抽卡已用额度">
+                      <ProgressTrack><ProgressIndicator /></ProgressTrack>
+                    </Progress>
+                  )}
+                </div>
               </div>
             </div>
           </Card>
@@ -599,11 +606,12 @@ export function PunchCardsPage(): JSX.Element {
             <Progress value={discoveredCount} max={game.collection.length} aria-label="已发现的卡牌种类"><ProgressTrack><ProgressIndicator /></ProgressTrack></Progress>
           </Card>}
           <div className={styles.toolbar}>
-            <SegmentedControl
+            <GlassTabs
+              aria-label="卡牌工坊栏目"
               value={tab}
               onValueChange={(v) => setTab(v as CardsTab)}
               options={[
-                { value: 'inventory', label: <>我的背包 <Badge count={totalOwned} max={9999} showZero tone="neutral" /></> },
+                { value: 'inventory', label: `我的背包 (${totalOwned})` },
                 { value: 'catalog', label: `全部图鉴 (${discoveredCount}/${game.collection.length})` },
                 { value: 'events', label: `近期动态 (${game.events.length})` },
               ]}
@@ -622,8 +630,8 @@ export function PunchCardsPage(): JSX.Element {
                   ]}
                 />
                 {showBatchFuse && (
-                  <Button
-                    variant="default"
+                  <GlassButton
+                    material="tinted"
                     size="sm"
                     disabled={Boolean(busyAction || conversion.pending)}
                     onClick={() => {
@@ -632,7 +640,7 @@ export function PunchCardsPage(): JSX.Element {
                     }}
                   >
                     批量融卡
-                  </Button>
+                  </GlassButton>
                 )}
               </div>
             )}
