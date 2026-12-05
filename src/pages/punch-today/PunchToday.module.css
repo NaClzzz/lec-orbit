@@ -61,18 +61,37 @@
   max-width: 100%;
 }
 
+.editToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 5px;
+  max-width: 100%;
+  height: auto;
+}
+
+.editToolbar[data-ember='true'] {
+  border: 1px solid var(--lg-border);
+  border-radius: 20px;
+  background: var(--lg-surface);
+}
+
+.editGroup {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 6px;
+  border-left: 1px solid var(--lg-border);
+}
+
 .gridSpecBadge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 12px;
-  border-radius: 999px;
+  gap: 5px;
+  margin-inline: 6px 2px;
+  color: var(--lg-fg-muted);
   font-size: 12px;
-  font-weight: 600;
-  color: var(--lg-brand);
-  background: color-mix(in srgb, var(--lg-brand) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--lg-brand) 24%, transparent);
-  font-variant-numeric: tabular-nums;
 }
 
 .statusTrigger {
@@ -228,8 +247,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 12px;
-  background: color-mix(in srgb, var(--lg-brand-fg) 90%, transparent);
+  padding: 4px 10px;
+  background: var(--lg-surface-elevated);
   border-bottom: 1px solid var(--lg-border);
 }
 
@@ -275,59 +294,28 @@
 }
 
 .sizePresetGroup {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--lg-fg-muted) 16%, transparent);
-}
-
-.sizePresetBtn {
-  border: none;
-  background: transparent;
-  color: var(--lg-fg-muted);
-  font-size: 11px;
-  font-weight: 600;
-  padding: 4px 4px;
-  border-radius: 8px;
-  cursor: pointer;
+  --lg-seg-px: 7px;
+  background: var(--lg-well);
   font-variant-numeric: tabular-nums;
-  transition: background 120ms ease, color 120ms ease;
-}
-
-.sizePresetBtn:hover {
-  color: var(--lg-fg);
-  background: color-mix(in srgb, var(--lg-fg-muted) 22%, transparent);
-}
-
-.sizePresetBtnActive {
-  color: var(--lg-brand-fg);
-  background: var(--lg-brand);
-}
-
-.sizePresetBtnActive:hover {
-  color: var(--lg-brand-fg);
-  background: var(--lg-brand);
 }
 
 .widgetRemoveBtn {
-  width: 22px;
-  height: 22px;
-  border-radius: 999px;
-  border: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: color-mix(in srgb, var(--lg-danger) 14%, transparent);
-  color: var(--lg-danger);
+  width: 26px;
+  height: 26px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 9px;
+  border: 1px solid var(--lg-border);
+  color: var(--lg-fg-muted);
+  background: var(--lg-surface);
   cursor: pointer;
-  transition: background 120ms ease, transform 120ms ease;
 }
 
 .widgetRemoveBtn:hover {
-  background: color-mix(in srgb, var(--lg-danger) 26%, transparent);
-  transform: scale(1.06);
+  color: var(--lg-danger);
+  border-color: color-mix(in srgb, var(--lg-danger) 35%, transparent);
+  background: color-mix(in srgb, var(--lg-danger) 12%, var(--lg-surface));
 }
 
 .widgetInner {
@@ -340,8 +328,17 @@
 }
 
 .widgetInnerEditing {
-  padding-top: 12px;
+  padding: 6px 16px 8px;
+  /* 缩放柄占用右缘独立一栏，窄卡的底部日期也不会被覆盖。 */
+  padding-right: 26px;
 }
+
+.widgetInnerEditing :is(.widgetTitle, .miniTileHead),
+.widgetInnerEditing .widgetHeaderRow:has(> .widgetTitle:only-child) {
+  display: none;
+}
+
+.widgetInnerEditing .widgetFill { gap: 6px; }
 
 .resizeHandle {
   position: absolute;
@@ -474,6 +471,11 @@
   pointer-events: none;
 }
 
+/* 账号菜单和通知可覆盖任意小组件排版；浮层退场后恢复可见火焰。 */
+:global(body:has([data-glass-popup]:popover-open, .orbit-toast-region [data-glass-host])) .emberBackground {
+  display: none;
+}
+
 .emberBackground > canvas {
   opacity: 0.67;
 }
@@ -527,9 +529,25 @@
 }
 
 .focusAction {
-  background-image: linear-gradient(to bottom, color-mix(in srgb, var(--lg-surface-highlight) 16%, transparent), transparent);
-  box-shadow: inset 0 1px 0 var(--lg-surface-highlight);
+  color: var(--lg-brand-fg);
+  background-color: var(--lg-brand);
 }
+
+.focusAction[data-checkout] {
+  background-color: var(--lg-danger);
+}
+
+/* 签退使用危险色实底，保留与红底搭配的白字。 */
+.heroFooter > button[data-checkout] { color: white; }
+
+.heroFooter > button { min-width: 8.5em; }
+
+.heroFooter button[aria-busy="true"] {
+  opacity: 1;
+  cursor: progress;
+}
+
+.progressTrack { height: 5px; }
 
 .heroFooter {
   display: flex;
@@ -617,20 +635,6 @@
   white-space: nowrap;
   color: var(--lg-success);
   background: color-mix(in srgb, var(--lg-success) 16%, transparent);
-}
-
-/* 使用真实布局尺寸压缩控件，禁止使用 transform: scale 以免破坏内部滑块/透镜坐标 */
-.dutySegmented {
-  flex-shrink: 0;
-  height: 28px;
-  border-radius: 16px;
-  font-size: 12px;
-}
-
-.dutySegmentedCompact {
-  height: 24px;
-  border-radius: 12px;
-  font-size: 11px;
 }
 
 .dutyEmptyBox {
@@ -740,6 +744,12 @@
   min-width: 0;
 }
 
+.dutyMemberChip, .rankRow {
+  font: inherit;
+  text-align: start;
+  color: inherit;
+}
+
 .dutyMemberChip {
   display: inline-flex;
   align-items: center;
@@ -753,7 +763,7 @@
   transition: transform 140ms ease, border-color 140ms ease;
 }
 
-.dutyMemberChip:hover {
+.dutyMemberChip:hover:enabled {
   transform: translateY(-1px);
   border-color: color-mix(in srgb, var(--lg-brand) 35%, transparent);
 }
@@ -1265,6 +1275,8 @@
 }
 
 .rankRow {
+  width: 100%;
+  border: 1px solid transparent;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1350,7 +1362,7 @@
 }
 
 .myRankFooter:disabled {
-  cursor: default;
+  cursor: not-allowed;
 }
 
 /* ───────────────────────────────────────────────────────────────────────────

@@ -16,7 +16,7 @@ import { Skeleton } from '@lec-space/ui/skeleton';
 import { Statistic } from '@lec-space/ui/statistic';
 import { Progress, ProgressTrack, ProgressIndicator } from '@lec-space/ui/progress';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@lec-space/ui/table';
-import { LineChart } from '@lec-space/ui/charts/line';
+import { WeeklyTrend } from './WeeklyTrend';
 import { GrowthCalendar } from './GrowthCalendar';
 import { belongsToWeek, dailyMinutes, loadRecordsSince, punchDay, trendHours, type GrowthResult } from './growthData';
 import { useGrowthRows } from './useGrowthRows';
@@ -75,6 +75,8 @@ export function PunchGrowthPage(): JSX.Element {
   }, []);
   const weeklyStats = useOrbitStore((s) => s.weeklyStats);
   const points = useOrbitStore((s) => s.points);
+  // 背包 collection 每项对应一种卡牌，quantity 包含该种卡牌的重复持有张数。
+  const cardsCount = useOrbitStore(s => s.cardGame?.collection?.reduce((sum, item) => sum + item.quantity, 0));
   const myTitles = useOrbitStore((s) => s.myTitles);
   const equipTitle = useOrbitStore((s) => s.equipTitle);
   const setTitleVisibility = useOrbitStore((s) => s.setTitleVisibility);
@@ -192,7 +194,7 @@ export function PunchGrowthPage(): JSX.Element {
   const weekTargetSeconds = weeklyStats?.targetDurationSeconds ?? 0;
   const progressPct =
     weekTargetSeconds > 0
-      ? Math.min(100, Math.round((weekTotalSeconds / weekTargetSeconds) * 100))
+      ? Math.min(100, Math.floor((weekTotalSeconds / weekTargetSeconds) * 100))
       : null;
   const remainingSeconds = Math.max(0, weekTargetSeconds - weekTotalSeconds);
   const unlockedTitleCount = myTitles?.catalog.filter((c) => c.unlocked).length ?? 0;
@@ -607,25 +609,30 @@ export function PunchGrowthPage(): JSX.Element {
         {/* 顶部 4 卡紧凑指标条 */}
         <section className={styles.kpiStrip} aria-label="核心成长指标">
           <Card className={styles.kpiCard}>
-            <Statistic label="本周累计专注" value={account && weeklyStats ? formatReadableDuration(weekTotalSeconds) : pending} />
-            {account && weeklyStats && progressPct !== null && <Progress value={progressPct} aria-label={`考核进度 ${progressPct}%`}><ProgressTrack><ProgressIndicator /></ProgressTrack></Progress>}
+            <Statistic size="sm" label="本周累计专注" value={account && weeklyStats ? formatReadableDuration(weekTotalSeconds) : pending} />
+            {account && weeklyStats && progressPct !== null && <Progress tone={progressPct >= 100 ? 'success' : 'brand'} value={progressPct} aria-label={`考核进度 ${progressPct}%`}><ProgressTrack className={styles.progressTrack}><ProgressIndicator /></ProgressTrack></Progress>}
           </Card>
           <Card className={styles.kpiCard}>
-            <Statistic label="考核状态" value={account && weeklyStats ? weeklyStats.qualified ? '已达标' : '未达标' : pending}
-              description={account && weeklyStats ? (weekTargetSeconds > 0 ? `周目标 ${formatReadableDuration(weekTargetSeconds)} · 还差 ${formatReadableDuration(remainingSeconds)}` : '本周未设置时长目标') : undefined} />
+            <Statistic size="sm" label="考核状态" value={account && weeklyStats ? weeklyStats.qualified ? '已达标' : '未达标' : pending}
+              description={account && weeklyStats ? (weekTargetSeconds > 0
+                ? <><span className={styles.metricPhrase}>目标 {formatReadableDuration(weekTargetSeconds)}</span>{' · '}
+                  <span className={styles.metricPhrase}>还差 {formatReadableDuration(remainingSeconds)}</span></>
+                : '本周未设置时长目标') : undefined} />
           </Card>
-          <Card className={styles.kpiCard}><Statistic label="可用乐币" value={account && points ? points.totalPoints : pending}
-            suffix={account && points ? '枚' : undefined} description={account && points ? `持有卡牌 ${points.cardsCount} 张` : undefined} /></Card>
+          <Card className={styles.kpiCard}><Statistic size="sm" label="可用乐币" value={account && points ? points.totalPoints : pending}
+            suffix={account && points ? '枚' : undefined} description={account && Number.isFinite(cardsCount) ? `持有卡牌 ${cardsCount} 张` : undefined} /></Card>
           <Card className={styles.kpiCard}>
-            <Statistic size="sm" label="对外亮牌称号" value={account && myTitles ? myTitles.displayTitles.length : pending}
-              description={account && myTitles && <TitleBadgeList titles={myTitles.displayTitles} size="xs" maxVisible={2} />} />
-            <Button size="sm" variant="ghost" onClick={() => toggleDrawer('titles')}>查看称号图鉴</Button>
+            <Statistic size="sm" label="对外亮牌称号" value={account && myTitles ? myTitles.displayTitles.length : pending} />
+            <div className={styles.titleFooter}>
+              {account && myTitles && <TitleBadgeList titles={myTitles.displayTitles} size="xs" maxVisible={2} />}
+              <Button className={styles.titleLink} size="sm" variant="ghost" onClick={() => toggleDrawer('titles')}>查看称号图鉴</Button>
+            </div>
           </Card>
         </section>
 
         {/* 主区双栏：左打卡热力图 + 右周报工作台 */}
         <div className={styles.bentoGrid}>
-          <Card className={`${styles.panel} ${styles.calendarPanel}`}>
+          <Card className={styles.panel}>
             <div className={styles.panelHead}>
               <span className={styles.panelTitle}>月度打卡热力图</span>
               <Button variant="ghost" size="sm"
@@ -691,7 +698,7 @@ export function PunchGrowthPage(): JSX.Element {
             </div>}
           </Card>
 
-          <Card className={`${styles.panel} ${styles.reportPanel}`}>
+          <Card className={styles.panel}>
             <div className={styles.panelHead}>
               <div className={styles.panelTitleWrap}>
                 <span className={styles.panelTitle}>
@@ -710,7 +717,8 @@ export function PunchGrowthPage(): JSX.Element {
                 </span>
               </div>
               <Button
-                variant="primary"
+                className={styles.submitReport}
+                variant={reportText.trim() && auth.authenticated ? 'primary' : 'secondary'}
                 size="sm"
                 icon={<Save size={14} />}
                 aria-busy={submittingReport}
@@ -732,12 +740,9 @@ export function PunchGrowthPage(): JSX.Element {
             </div>
           </Card>
         </div>
-        <Card className={styles.panel} title="历史 12 周考核趋势">
-          {history.result.state === 'ready' && chartRows.length ? <LineChart data={chartRows} xKey="week" renderer="svg" yAxisSide="right" unit="小时" yAxisLabel="时长（小时）"
-            ariaLabel="各周实际与目标时长（小时）" showSymbols showDataTableToggle enableDashChannel
-            series={[{ key: 'actual', label: '实际时长' }, { key: 'goal', label: '目标时长', dash: '5 4' }]}
-            valueFormatter={value => `${Number(value.toFixed(2))} 小时`} onSelectDatum={row => openWeek(String(row.week))} /> : <Status {...history} />}
-        </Card>
+        {history.result.state === 'ready' && chartRows.length
+          ? <WeeklyTrend rows={chartRows} onSelectWeek={openWeek} />
+          : <Card className={styles.panel} title="历史考核趋势"><Status {...history} /></Card>}
       </div>
 
       {narrow ? <Drawer side="right" open={drawer !== null} onOpenChange={open => { if (!open) setDrawer(null); }}>

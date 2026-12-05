@@ -1,3 +1,4 @@
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
 import { useOrbitOverlay } from '@/components/ui';
 /**
  * LecPunch 今日专注主屏（自由小组件单屏看板）：
@@ -17,6 +18,7 @@ import {
 } from 'react';
 import { Avatar } from '@lec-space/ui/avatar';
 import { Button, IconButton } from '@lec-space/ui/plain-button';
+import { GlassToolbar } from '@lec-space/ui/toolbar';
 import { Card } from '@lec-space/ui/plain-card';
 import { Tag } from '@lec-space/ui/tag';
 import { PopoverContent } from '@lec-space/ui/plain-popover';
@@ -430,6 +432,7 @@ export function PunchTodayPage(): JSX.Element {
 
   const duty = dutyWeek(nowMs, schedule);
   const [busy, setBusy] = useState(false);
+  const punchPending = useRef(false);
   const [recheckingEnv, setRecheckingEnv] = useState(false);
   const [selectedMember, setSelectedMember] = useState<TeamActiveMember | null>(null);
   const [profileSeed, setProfileSeed] = useState<MemberProfileSeed | null>(null);
@@ -510,6 +513,9 @@ export function PunchTodayPage(): JSX.Element {
       setLoginModalOpen(true);
       return;
     }
+    // 同一帧内的重复激活也只提交一次签到或签退。
+    if (punchPending.current) return;
+    punchPending.current = true;
     setBusy(true);
     try {
       const res = await toggleCheckInOut();
@@ -523,6 +529,7 @@ export function PunchTodayPage(): JSX.Element {
             : undefined,
       });
     } finally {
+      punchPending.current = false;
       setBusy(false);
     }
   }, [auth.authenticated, attendance?.isCheckedIn, setLoginModalOpen, toggleCheckInOut]);
@@ -900,6 +907,7 @@ export function PunchTodayPage(): JSX.Element {
     teamActive,
     selectedMemberId: memberOpen ? selectedMember?.userId ?? null : null,
     onSelectMember: openMemberDetail,
+    onOpenProfile: setProfileSeed,
     duty,
     dutySchedule: schedule,
     dutyMessage,
@@ -921,6 +929,8 @@ export function PunchTodayPage(): JSX.Element {
   // 使用恒定舒适行高：日常态仅渲染实际占用的行数，编辑态在底部额外预留 2 行空槽支持跨页拖放
   const renderRows = editMode ? editCanvasRows : Math.max(1, resolvedLayout.usedRows);
   const rowHeightPx = Math.round(gridMetrics.cellHeight);
+  const showEmber = frenzyActive && config.frenzyFlamesEnabled;
+  const EditToolbar = showEmber ? 'div' : GlassToolbar;
   const totalSlotCount = gridMetrics.cols * renderRows;
 
   return (
@@ -958,46 +968,25 @@ export function PunchTodayPage(): JSX.Element {
 
         <div className={styles.headerActions}>
           {editMode ? (
-            <>
-              <span
-                className={styles.gridSpecBadge}
-                title="列数随窗口宽度自适应，保持组件设定尺寸不拉伸，可向下自由延展超过一页"
-              >
+            <EditToolbar role="toolbar" aria-label="自定义布局工具" className={styles.editToolbar} data-ember={showEmber}>
+              <span className={styles.gridSpecBadge} title="列数随窗口宽度调整，布局可向下延展">
                 <LayoutGrid size={13} /> {gridMetrics.cols} 列 · 自由延展
               </span>
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={<Plus size={13} />}
-                onClick={() => setDrawerOpen(true)}
-              >
-                小组件库
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={<RotateCcw size={13} />}
-                onClick={handleResetLayout}
-              >
-                重置
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={<X size={13} />}
-                onClick={handleCancelEditMode}
-              >
-                取消
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                icon={<Check size={13} />}
-                onClick={handleFinishEditMode}
-              >
-                完成布局
-              </Button>
-            </>
+              <div role="group" aria-label="调整布局" className={styles.editGroup}>
+                <Button variant="ghost" size="sm" shape="pill" icon={<Plus size={13} />} onClick={() => setDrawerOpen(true)}>
+                  小组件库
+                </Button>
+                <Button variant="ghost" size="sm" shape="pill" icon={<RotateCcw size={13} />} onClick={handleResetLayout}>
+                  重置
+                </Button>
+              </div>
+              <div role="group" aria-label="结束编辑" className={styles.editGroup}>
+                <Button variant="ghost" size="sm" shape="pill" onClick={handleCancelEditMode}>取消</Button>
+                <Button variant="primary" size="sm" shape="pill" icon={<Check size={13} />} onClick={handleFinishEditMode}>
+                  完成布局
+                </Button>
+              </div>
+            </EditToolbar>
           ) : (
             <>
               {networkStatus ? (
@@ -1132,25 +1121,20 @@ export function PunchTodayPage(): JSX.Element {
                     <div className={styles.widgetEditRight} data-widget-control="true">
                       {/* 1×1 窄卡片隐藏多档位尺寸按钮，保留标题与删除键，防止窄编辑顶栏拥挤裁切 */}
                       {item.w > 1 && (
-                        <div className={styles.sizePresetGroup}>
-                          {def.sizePresets
-                            .filter((p) => p.w <= gridMetrics.cols)
-                            .map((preset) => {
-                              const active = item.w === preset.w && item.h === preset.h;
-                              return (
-                                <Button variant="ghost" size="sm"
-                                  key={`${preset.w}x${preset.h}`}
-                                  type="button"
-                                  className={`${styles.sizePresetBtn} ${
-                                    active ? styles.sizePresetBtnActive : ''
-                                  }`}
-                                  onClick={() => handleQuickResize(item.id, preset.w, preset.h)}
-                                >
-                                  {preset.w}×{preset.h}
-                                </Button>
-                              );
-                            })}
-                        </div>
+                        <SegmentedControl
+                          size="sm"
+                          shape="pill"
+                          className={styles.sizePresetGroup}
+                          aria-label={`${def.title}尺寸`}
+                          value={`${item.w}×${item.h}`}
+                          options={def.sizePresets.filter((p) => p.w <= gridMetrics.cols).map(({ w, h }) => ({
+                            value: `${w}×${h}`, label: `${w}×${h}`,
+                          }))}
+                          onValueChange={(value) => {
+                            const preset = def.sizePresets.find(({ w, h }) => value === `${w}×${h}`);
+                            if (preset) handleQuickResize(item.id, preset.w, preset.h);
+                          }}
+                        />
                       )}
 
                       {!def.required && (

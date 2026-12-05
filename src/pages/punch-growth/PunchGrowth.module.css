@@ -8,6 +8,7 @@
 }
 
 .workspace {
+  container-type: inline-size;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -99,9 +100,9 @@
 .kpiCard {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px 16px;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
   border-radius: 16px;
   background: var(--lg-surface);
   border: 1px solid var(--lg-border);
@@ -123,7 +124,7 @@
 /* ── 主区双栏 Bento ── */
 .bentoGrid {
   display: grid;
-  grid-template-columns: minmax(300px, 370px) minmax(0, 1fr);
+  grid-template-columns: minmax(290px, 0.85fr) minmax(320px, 1.15fr);
   gap: 16px;
   align-items: stretch;
 }
@@ -566,13 +567,14 @@
   }
 }
 
-@container (max-width: 1100px) {
+@media (width < 1080px) {
   .kpiStrip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@container (max-width: 920px) {
+@container (max-width: 704px) {
+  .kpiStrip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bentoGrid {
     grid-template-columns: 1fr;
   }
@@ -583,7 +585,58 @@
 
 .workspace > * { flex-shrink: 0; }
 .narrowDrawer { padding: 0; min-height: 0; gap: 0; font-variant-numeric: tabular-nums; }
-.reportBody { width: 100%; max-width: 70ch; }
+.reportBody { width: 100%; }
+.kpiCard > :first-child { gap: 6px; }
+.metricPhrase { white-space: nowrap; }
+.titleFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.titleLink {
+  padding-inline: 0;
+  height: auto;
+  color: var(--lg-brand);
+}
+.progressTrack { height: 5px; }
+.calendar {
+  display: flex;
+  width: 100%;
+  padding: 0;
+}
+.calendar div:has(> table), .calendar table { width: 100%; }
+.submitReport:disabled {
+  opacity: 1;
+  color: var(--lg-fg-muted);
+  background: var(--lg-well);
+  border-color: var(--lg-border);
+  box-shadow: none;
+}
+/* 参考线文字与其描边同步贴近尾缘，给右侧刻度保留间距。 */
+.trend :global(.ts-chart__ref-label) {
+  text-anchor: end;
+  transform: translateX(calc(100% - 42px));
+}
+/* 深色卡片上的网格与刻度分开设定对比度，避免半透明刻度文字变暗。 */
+:global([data-theme='dark']) .trend :global(.ts-chart__grid) line {
+  stroke: var(--lg-fg-muted);
+  stroke-opacity: 0.32;
+}
+
+:global([data-theme='dark']) .trend :global(.ts-chart__axes) text {
+  fill: var(--lg-fg-muted);
+  fill-opacity: 1;
+}
+
+.trend button[aria-expanded] {
+  background: var(--lg-surface-elevated);
+  border: 1px solid var(--lg-border-strong);
+}
+.trend button[aria-expanded]:hover, .trend button[aria-expanded="true"] {
+  background: var(--lg-well);
+  color: var(--lg-brand);
+}
 .heatDay { width: 24px; height: 24px; border-radius: 8px; display: inline-grid; place-items: center; }
 .heatDay[data-heat="zero"] { outline: 1px dashed var(--lg-border-strong); }
 .heatDay[data-heat="low"] { background: color-mix(in srgb, var(--lg-brand) 14%, var(--lg-surface)); color: var(--lg-fg); }

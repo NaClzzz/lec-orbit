@@ -32,7 +32,7 @@ export function GrowthCalendar({ month, selected, minutes, today, onMonth, onSel
   return <div onClickCapture={event => reopen(event.target)} onKeyDownCapture={event => {
     if (event.key === 'Enter' || event.key === ' ') reopen(event.target);
   }}>
-    <Calendar month={month} value={selected} onMonthChange={onMonth} today={today} timeZone="Asia/Shanghai"
+    <Calendar className={styles.calendar} bordered={false} fixedWeeks={false} month={month} value={selected} onMonthChange={onMonth} today={today} timeZone="Asia/Shanghai"
       aria-label="月度专注日历" onValueChange={value => { if (typeof value === 'string') onSelect(value); }}
       renderDay={cell => <Day date={cell.date} minutes={minutes?.get(cell.date)} pending={!minutes} />} />
   </div>;

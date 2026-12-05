@@ -12,14 +12,20 @@ const key = buildHomeLayoutStorageKey(null);
 const original = createDefaultHomeLayoutDocument();
 localStorage.setItem(key, JSON.stringify(original));
 const fixture = window.fixture = { key, original, result: 'error' };
-// 记录申请图形上下文的画布，而不是依赖测试机是否提供硬件加速。
-const glCanvases = new Set();
+// 包含未挂到 DOM 的共享玻璃画布，记录每次实际取得上下文时的存活峰值。
+const contexts = new Set();
+let peak = 0;
 const getContext = HTMLCanvasElement.prototype.getContext;
+fixture.liveGL = () => [...contexts].filter(context => !context.isContextLost()).length;
+fixture.peakGL = () => peak;
 HTMLCanvasElement.prototype.getContext = function(kind, ...options) {
-  if (kind === 'webgl2') glCanvases.add(this);
-  return getContext.call(this, kind, ...options);
+  const context = getContext.call(this, kind, ...options);
+  if (kind === 'webgl2' && context) {
+    contexts.add(context);
+    peak = Math.max(peak, fixture.liveGL());
+  }
+  return context;
 };
-fixture.glRequests = () => glCanvases.size;
 fixture.fever = feverActive => useOrbitStore.setState({ feverActive });
 fixture.member = () => useOrbitStore.setState({ teamActive: [{ userId: 'fixture', displayName: '测试伙伴', checkedInAt: new Date().toISOString() }] });
 fixture.overlays = () => useOrbitStore.getState().activeOverlayCount;

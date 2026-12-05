@@ -22,11 +22,25 @@ export function belongsToWeek(day: string, monday: string): boolean {
   return delta >= 0 && delta < 7 * 86400_000;
 }
 
-/** 图表横轴从早到晚；逐周保留目标快照与零值，不为缺失的周补零。 */
+/** 以最新考核周为窗口终点，最多回看十二个自然周；缺测用 null 断线，零时长仍是有效观测。 */
 export function trendHours(rows: readonly { weekKey: string; totalDurationSeconds: number; weeklyGoalSeconds: number }[]) {
-  return [...rows].sort((left, right) => left.weekKey.localeCompare(right.weekKey)).slice(-12).map(row => ({
-    week: row.weekKey, actual: row.totalDurationSeconds / 3600, goal: row.weeklyGoalSeconds / 3600,
-  }));
+  const weekMs = 7 * 86400_000;
+  const byWeek = new Map(rows.filter(row => Number.isFinite(Date.parse(row.weekKey))).map(row => [row.weekKey, row]));
+  const weeks = [...byWeek.keys()].sort();
+  if (!weeks.length) return [];
+  const end = Date.parse(weeks[weeks.length - 1]);
+  const start = Math.max(Date.parse(weeks[0]), end - 11 * weekMs);
+  const data = [];
+  for (let time = start; time <= end; time += weekMs) {
+    const week = new Date(time).toISOString().slice(0, 10);
+    const row = byWeek.get(week);
+    data.push({
+      week,
+      actual: row && Number.isFinite(row.totalDurationSeconds) ? row.totalDurationSeconds / 3600 : null,
+      goal: row && Number.isFinite(row.weeklyGoalSeconds) ? row.weeklyGoalSeconds / 3600 : null,
+    });
+  }
+  return data;
 }
 
 /** 加载、失败与空数组分开建模，重试失败不会伪装成空数据。 */

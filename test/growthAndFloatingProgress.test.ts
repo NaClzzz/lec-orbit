@@ -20,7 +20,7 @@ describe('成长数据与胶囊进度', () => {
     expect(trendHours([
       { weekKey: '2026-11-30', totalDurationSeconds: 900, weeklyGoalSeconds: 7200 },
       { weekKey: '2026-11-16', totalDurationSeconds: 0, weeklyGoalSeconds: 3600 },
-    ])).toEqual([{ week: '2026-11-16', actual: 0, goal: 1 }, { week: '2026-11-30', actual: .25, goal: 2 }]);
+    ])).toEqual([{ week: '2026-11-16', actual: 0, goal: 1 }, { week: '2026-11-23', actual: null, goal: null }, { week: '2026-11-30', actual: .25, goal: 2 }]);
   });
 
   test('空分页正常返回，次页失败不展示不完整的空月', async () => {

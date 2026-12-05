@@ -1,5 +1,7 @@
 "use client";
 
+import { suspendGlassEngine } from "@lec-space/ui/engine";
+
 import {
   forwardRef,
   memo,
@@ -568,8 +570,7 @@ const buildSparkGeometry = () => {
   return geometry;
 };
 
-const createEmber = (root: HTMLDivElement, settingsRef: { current: Settings }): Controller | null => {
-  const canvas = document.createElement("canvas");
+const createEmber = (root: HTMLDivElement, canvas: HTMLCanvasElement, context: WebGL2RenderingContext, settingsRef: { current: Settings }): Controller | null => {
   canvas.setAttribute("aria-hidden", "true");
   canvas.style.position = "absolute";
   canvas.style.inset = "0";
@@ -581,7 +582,7 @@ const createEmber = (root: HTMLDivElement, settingsRef: { current: Settings }): 
 
   let renderer: THREE.WebGLRenderer;
   try {
-    renderer = new THREE.WebGLRenderer({ canvas, alpha: false, antialias: false, powerPreference: "high-performance" });
+    renderer = new THREE.WebGLRenderer({ canvas, context });
   } catch {
     canvas.remove();
     return null;
@@ -1054,7 +1055,6 @@ const createEmber = (root: HTMLDivElement, settingsRef: { current: Settings }): 
       plane.dispose();
       [simMaterial, sparkMaterial, flameMaterial, downMaterial, upMaterial, compositeMaterial].forEach((item) => item.dispose());
       renderer.dispose();
-      renderer.forceContextLoss();
       canvas.remove();
     },
     stoke: (x: number) => stoke(clamp(x, 0, 1) * (grid ? grid.cols : 0)),
@@ -1198,11 +1198,40 @@ const GlyphEmber = memo(forwardRef<GlyphEmberHandle, GlyphEmberProps>(function G
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    const controller = createEmber(root, settingsRef);
+    // Dock 在首页之外也会创建共享引擎。先释放其上下文，再启动 Three.js。
+    const resumeGlass = suspendGlassEngine();
+    if (!resumeGlass) return;
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("webgl2", { alpha: false, antialias: false, powerPreference: "high-performance" });
+    const loss = context?.getExtension("WEBGL_lose_context");
+    const release = () => {
+      loss?.loseContext();
+      canvas.remove();
+      if (!context || context.isContextLost()) resumeGlass();
+    };
+    if (!context || !loss) {
+      release();
+      return;
+    }
+    let controller: Controller | null;
+    try {
+      controller = createEmber(root, canvas, context, settingsRef);
+    } catch (error) {
+      release();
+      throw error;
+    }
+    if (!controller) {
+      release();
+      return;
+    }
     controllerRef.current = controller;
     return () => {
-      controller?.destroy();
-      controllerRef.current = null;
+      try {
+        controller.destroy();
+      } finally {
+        controllerRef.current = null;
+        release();
+      }
     };
   }, []);
 

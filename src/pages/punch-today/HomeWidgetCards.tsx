@@ -6,8 +6,9 @@
 import { lazy, Suspense, useMemo, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react';
 import { Avatar } from '@lec-space/ui/avatar';
 import { Badge } from '@lec-space/ui/plain-badge';
+import { GlassButton } from '@lec-space/ui/button';
 import { Button } from '@lec-space/ui/plain-button';
-import { Progress, ProgressTrack, ProgressIndicator } from '@lec-space/ui/progress';
+import { Progress, ProgressTrack, ProgressIndicator, Spinner } from '@lec-space/ui/progress';
 import { Statistic } from '@lec-space/ui/statistic';
 import { SegmentedControl } from '@lec-space/ui/segmented-control';
 import { Switch } from '@lec-space/ui/plain-switch';
@@ -52,6 +53,7 @@ import type { HomeWidgetPlacement } from '@shared/homeWidgets';
 import { TitleBadgeList } from '@/components/TitleBadge';
 import { getOrbitClient } from '@/services/orbitClient';
 import type { OrbitNavTab } from '@/stores/useOrbitStore';
+import type { MemberProfileSeed } from '@/components/MemberProfileDialog';
 import styles from './PunchToday.module.css';
 
 const GlyphEmber = lazy(() => import('./GlyphEmber'));
@@ -85,6 +87,8 @@ export interface HomeWidgetRenderContext {
 
   teamActive: TeamActiveMember[];
   selectedMemberId: string | null;
+  /** 值日名单和周榜共用工作室成员名片。 */
+  onOpenProfile: (seed: MemberProfileSeed) => void;
   onSelectMember: (member: TeamActiveMember, e: ReactMouseEvent<HTMLElement>) => void;
 
   duty: { index: number; dates: string };
@@ -152,11 +156,15 @@ function PunchTimerWidget({ placement, ctx }: WidgetProps): JSX.Element {
   const checksWifi = Boolean(ctx.networkStatus?.wifiFingerprintEnabled);
   const legacyNetworkBlock = ctx.networkStatus?.isAllowlisted === undefined && networkDenied && !checksWifi;
   const showEnvHint = ctx.authenticated && networkDenied && checksWifi;
-  // 0.7.0 的玻璃引擎卸载后仍常驻；普通态用静态高光，点燃时撤掉高光，只为火焰申请 WebGL2。
+  // 点燃符文火焰时，焦点区改用实面控件。
   const showEmber = ctx.frenzyActive && ctx.frenzyFlamesEnabled;
-  const actionLabel = !ctx.authenticated ? '登录 LecSSO 签到' : ctx.attendance?.isCheckedIn ? '结束专注并签退' : '开始今日签到';
+  const actionLabel = ctx.punchBusy
+    ? (ctx.attendance?.isCheckedIn ? '签退中…' : '签到中…')
+    : !ctx.authenticated ? '登录 LecSSO 签到' : ctx.attendance?.isCheckedIn ? '结束专注并签退' : '开始今日签到';
   const actionProps = {
     onClick: ctx.onTogglePunch,
+    icon: ctx.punchBusy ? <Spinner size="sm" aria-hidden="true" /> : undefined,
+    'data-checkout': ctx.attendance?.isCheckedIn || undefined,
     disabled: ctx.editMode || ctx.punchBusy || (ctx.authenticated && !ctx.attendance?.isCheckedIn && legacyNetworkBlock),
     'aria-busy': ctx.punchBusy,
   };
@@ -207,11 +215,13 @@ function PunchTimerWidget({ placement, ctx }: WidgetProps): JSX.Element {
       </div>
 
       <div className={styles.heroFooter}>
-        <Button {...actionProps} size={compact ? 'md' : 'lg'} shape="pill"
-          variant={ctx.attendance?.isCheckedIn ? 'destructive' : 'primary'}
-          className={showEmber ? undefined : styles.focusAction}>
-          {actionLabel}
-        </Button>
+        {showEmber ? (
+          <Button {...actionProps} size={compact ? 'md' : 'lg'} shape="pill"
+            variant={ctx.attendance?.isCheckedIn ? 'destructive' : 'primary'}>{actionLabel}</Button>
+        ) : (
+          <GlassButton {...actionProps} size={compact ? 'sm' : 'md'} material="tinted"
+            className={styles.focusAction} iconPosition="start">{actionLabel}</GlassButton>
+        )}
 
         {showEnvHint && (
           <div className={styles.envHint}>
@@ -248,28 +258,18 @@ function DutyRosterWidget({ placement, ctx }: WidgetProps): JSX.Element {
 
   // 合并在线成员与本周排行榜，提取头像与实时在岗状态
   const memberMetaMap = useMemo(() => {
-    const map = new Map<string, { avatar?: string; online: boolean }>();
-    const register = (
-      names: readonly (string | undefined)[],
-      avatar: string | undefined,
-      online: boolean,
-    ) => {
-      for (const raw of names) {
+    const map = new Map<string, MemberProfileSeed>();
+    const register = (member: TeamWeeklyRankingItem | TeamActiveMember, profile: MemberProfileSeed) => {
+      for (const raw of [member.realName, member.displayName, member.nickname, member.username]) {
         const key = normalizeDutyMemberName(raw);
         if (!key) continue;
-        const prev = map.get(key);
-        map.set(key, {
-          avatar: avatar || prev?.avatar,
-          online: online || Boolean(prev?.online),
-        });
+        const previous = map.get(key);
+        map.set(key, { ...previous, ...profile, id: member.userId, username: member.username,
+          avatar: member.avatar || previous?.avatar, realName: member.realName, displayName: member.displayName });
       }
     };
-    for (const item of ctx.teamRanking) {
-      register([item.realName, item.displayName, item.nickname, item.username], item.avatar, false);
-    }
-    for (const active of ctx.teamActive) {
-      register([active.realName, active.displayName, active.nickname, active.username], active.avatar, true);
-    }
+    for (const member of ctx.teamRanking) register(member, { ranking: member });
+    for (const member of ctx.teamActive) register(member, { active: member });
     return map;
   }, [ctx.teamActive, ctx.teamRanking]);
 
@@ -342,9 +342,12 @@ function DutyRosterWidget({ placement, ctx }: WidgetProps): JSX.Element {
   const renderMemberChip = (name: string, index: number, mini = false) => {
     const meta = memberMetaMap.get(normalizeDutyMemberName(name));
     const isMe = isDutyMemberMatch(name, currentUserCandidates);
-    const isOnline = Boolean(meta?.online);
+    const isOnline = Boolean(meta?.active);
     return (
-      <div
+      <button
+        type="button"
+        disabled={ctx.editMode}
+        onClick={() => ctx.onOpenProfile(meta ?? { displayName: name })}
         key={`${name}-${index}`}
         className={`${styles.dutyMemberChip} ${mini ? styles.dutyMemberChipMini : ''} ${
           isMe ? styles.dutyMemberChipMine : ''
@@ -366,7 +369,7 @@ function DutyRosterWidget({ placement, ctx }: WidgetProps): JSX.Element {
             </span>
           )}
         </span>
-      </div>
+      </button>
     );
   };
 
@@ -405,7 +408,7 @@ function DutyRosterWidget({ placement, ctx }: WidgetProps): JSX.Element {
 
         {hasSchedule ? (
           <SegmentedControl
-            className={`${styles.dutySegmented} ${singleRow ? styles.dutySegmentedCompact : ''}`}
+            shape="pill"
             size={singleRow ? "sm" : "md"}
             options={segmentItems}
             value={activeTab}
@@ -508,10 +511,10 @@ function DutyRosterWidget({ placement, ctx }: WidgetProps): JSX.Element {
         ) : (
           <div className={`${styles.dutyProgressFooter} ${singleRow ? styles.dutyProgressCompact : ''}`}>
             <Progress
-              className={styles.dutyProgressBar}
+              className={styles.dutyProgressBar} tone="brand"
               max={1} value={showingThis ? details.progress : 0}
               aria-label="本周值日进度"
-            ><ProgressTrack><ProgressIndicator /></ProgressTrack></Progress>
+            ><ProgressTrack className={styles.progressTrack}><ProgressIndicator /></ProgressTrack></Progress>
             <span className={styles.dutyProgressText}>
               {ultraCompact ? activeDates : `${activeDates} · ${progressSummary}`}
             </span>
@@ -604,7 +607,7 @@ function WeeklyProgressWidget({ placement, ctx }: WidgetProps): JSX.Element {
         <span className={styles.kpiSub}>/ 目标 {formatReadableDuration(ctx.weekTargetSeconds)}</span>
       </div>
 
-      {ctx.weekTotalSeconds !== null && <Progress value={ctx.weekPercent} aria-label="本周考核完成比例"><ProgressTrack><ProgressIndicator /></ProgressTrack></Progress>}
+      {ctx.weekTotalSeconds !== null && <Progress tone={ctx.weekPercent >= 100 ? 'success' : 'brand'} value={ctx.weekPercent} aria-label="本周考核完成比例"><ProgressTrack className={styles.progressTrack}><ProgressIndicator /></ProgressTrack></Progress>}
 
       {tall && ctx.weekTotalSeconds !== null && (
         <p className={styles.widgetSubHint} style={{ marginTop: 'auto' }}>
@@ -952,7 +955,7 @@ function WeeklyRankingWidget({ ctx }: WidgetProps): JSX.Element {
   // 不做固定条数截断：根据卡片高度自然铺满，超出区域支持内部平滑滚动查看完整榜单
   const rankingList = ctx.teamRanking;
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
-  const myRowRef = useRef<HTMLDivElement | null>(null);
+  const myRowRef = useRef<HTMLButtonElement | null>(null);
 
   const myEntry = useMemo(() => {
     if (!ctx.currentSubject && !ctx.currentUsername) return null;
@@ -1015,7 +1018,10 @@ function WeeklyRankingWidget({ ctx }: WidgetProps): JSX.Element {
               const rank = member.rank ?? index + 1;
               const isMe = myEntry?.item.userId === member.userId;
               return (
-                <div
+                <button
+                  type="button"
+                  disabled={ctx.editMode}
+                  onClick={() => ctx.onOpenProfile({ id: member.userId, displayName: member.displayName, username: member.username, ranking: member })}
                   key={member.userId}
                   ref={isMe ? myRowRef : undefined}
                   className={`${styles.rankRow} ${isMe ? styles.rankRowMe : ''}`}
@@ -1042,7 +1048,7 @@ function WeeklyRankingWidget({ ctx }: WidgetProps): JSX.Element {
                   <span className={styles.rankDuration}>
                     {formatReadableDuration(member.totalDurationSeconds)}
                   </span>
-                </div>
+                </button>
               );
             })}
           </div>
