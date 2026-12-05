@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import { UIProvider, type ColorScheme } from '@lec-space/ui/provider';
-import { ToastRegion } from '@lec-space/ui/toast';
+import { GlassToastRegion } from '@lec-space/ui/glass-toast';
 import { useOrbitStore } from '@/stores/useOrbitStore';
 
 export interface OrbitUIProviderProps {
@@ -27,7 +27,7 @@ export function OrbitUIProvider({
       onOverlayChange={syncNativeOverlay ? setCount : undefined}>
       {children}
       {withToastRegion && (
-        <ToastRegion side="top" align="end" maxVisible={3} className="orbit-toast-region" aria-label="通知" />
+        <GlassToastRegion blur={5} tint={0.76} side="top" align="end" maxVisible={3} className="orbit-toast-region" aria-label="通知" />
       )}
     </UIProvider>
   );

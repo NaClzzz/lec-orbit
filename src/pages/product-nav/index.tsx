@@ -6,16 +6,15 @@ import { OrbitSearchField } from '@/components/ui';
 import { Card } from '@lec-space/ui/plain-card';
 import { CopyButton } from '@lec-space/ui/copy-button';
 import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@lec-space/ui/tooltip';
 import { Tag } from '@lec-space/ui/tag';
 import { Clock3, ExternalLink } from '@lec-space/icons';
 import {
-  ArrowUpRight,
   Code2,
   Gamepad2,
   GitBranch,
   Globe,
   HardDrive,
-  Palette,
   ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -70,7 +69,10 @@ function renderProductIcon(icon: ProductIconKey): { node: JSX.Element; isBrandIm
         isBrandImg: true,
       };
     case 'icons':
-      return { node: <Palette size={20} /> };
+      return {
+        node: <img src="./icons-icon.png" alt="" className={styles.brandImg} />,
+        isBrandImg: true,
+      };
     case 'hub-docs':
       return { node: <Gamepad2 size={20} /> };
     case 'logto':
@@ -140,14 +142,12 @@ export function ProductNavPage(): JSX.Element {
   };
 
   const handleCardPrimaryAction = (item: StudioProductItem) => {
-    if (item.inAppTab === 'doc') {
-      setActiveTab('doc');
+    if (item.inAppTab) {
+      setActiveTab(item.inAppTab);
       return;
     }
     openExternal(item);
   };
-
-
 
   return (
     <div className={styles.page}>
@@ -215,6 +215,7 @@ export function ProductNavPage(): JSX.Element {
                   return (
                     <Card
                       key={item.id}
+                      padding="sm"
                       className={styles.card}
                       style={{ '--card-accent': item.accent } as CSSProperties}
                     >
@@ -225,15 +226,16 @@ export function ProductNavPage(): JSX.Element {
                           {rendered.node}
                         </span>
                         <div className={styles.titleBlock}>
-                          <div className={styles.titleRow}>
-                            <h3 className={styles.name}><button className={styles.productLink} onClick={() => handleCardPrimaryAction(item)}>{item.name}</button></h3>
-                            {item.badge && (
-                              <Tag tone={item.badge.tone === 'info' ? 'brand' : item.badge.tone}>{item.badge.label}</Tag>
-                            )}
-                          </div>
+                          <h3 className={styles.name}>
+                            <button className={styles.productLink} onClick={() => handleCardPrimaryAction(item)}>{item.name}</button>
+                          </h3>
                           <span className={styles.subtitle}>{item.subtitle}</span>
                         </div>
-                        <ArrowUpRight size={16} className={styles.openArrow} aria-hidden />
+                        {item.badge && (
+                          <Tag className={styles.statusTag} size="sm" tone={item.badge.tone === 'info' ? 'brand' : item.badge.tone}>
+                            {item.badge.label}
+                          </Tag>
+                        )}
                       </div>
 
                       <p className={styles.description}>{item.description}</p>
@@ -244,20 +246,25 @@ export function ProductNavPage(): JSX.Element {
                         </span>
                         <div className={styles.footerActions}>
                           {item.inAppTab && (
-                            <Button size="sm" variant="secondary" onClick={() => handleCardPrimaryAction(item)}
-                            >
+                            <Button size="sm" variant="secondary" className="orbit-inline-action" onClick={() => handleCardPrimaryAction(item)}>
                               应用内打开
                             </Button>
                           )}
-                          <CopyButton value={item.url} copyText={(url) => getOrbitClient().system.copyText(url)}
-                            size="sm" variant="ghost" aria-label={`复制 ${item.name} 链接`} />
-                          <IconButton variant="ghost" size="sm"
-                            title="在浏览器中打开"
-                            aria-label={`在浏览器中打开 ${item.name}`}
-                            onClick={() => openExternal(item)}
-                          >
-                            <ExternalLink size={13} />
-                          </IconButton>
+                          <Tooltip>
+                            <TooltipTrigger render={
+                              <CopyButton value={item.url} copyText={(url) => getOrbitClient().system.copyText(url)}
+                                size="sm" variant="ghost" aria-label={`复制 ${item.name} 链接`} />
+                            } />
+                            <TooltipContent>复制链接</TooltipContent>
+                          </Tooltip>
+                          <Tooltip>
+                            <TooltipTrigger render={
+                              <IconButton variant="ghost" size="sm" aria-label={`在浏览器中打开 ${item.name}`} onClick={() => openExternal(item)}>
+                                <ExternalLink size={13} aria-hidden="true" />
+                              </IconButton>
+                            } />
+                            <TooltipContent>在浏览器中打开</TooltipContent>
+                          </Tooltip>
                         </div>
                       </div>
                     </Card>

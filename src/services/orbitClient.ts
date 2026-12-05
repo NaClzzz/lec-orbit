@@ -14,7 +14,7 @@ import {
   SWPU_CHENGDU_DEFAULT_SLOTS,
 } from '@shared/schedule';
 
-const fallbackConfig: OrbitConfig = OrbitConfigSchema.parse({});
+let fallbackConfig: OrbitConfig = OrbitConfigSchema.parse({});
 
 const fallbackAuth: AuthState = {
   authenticated: false,
@@ -116,7 +116,10 @@ const browserFallback: OrbitBridge = {
   },
   system: {
     getConfig: async () => fallbackConfig,
-    updateConfig: async (patch) => OrbitConfigSchema.parse({ ...fallbackConfig, ...patch }),
+    updateConfig: async (patch) => {
+      fallbackConfig = OrbitConfigSchema.parse({ ...fallbackConfig, ...patch });
+      return fallbackConfig;
+    },
     openExternal: async (url) => {
       window.open(url, '_blank', 'noopener,noreferrer');
     },

@@ -53,7 +53,7 @@ app.whenReady().then(async () => {
   assert.equal(await js('fixture.restore.length'), 0);
   await click('关闭');
   await wait(`!(${login})`);
-  await js("document.querySelector('button[title=\"点击登录 LecSSO\"]').click()");
+  await click('登录 LecSSO', 'document.querySelector("aside")');
   await click('重试');
   await wait('fixture.restore.length === 1');
   await wait(`${content}?.includes('正在恢复登录…')`);
@@ -76,7 +76,7 @@ app.whenReady().then(async () => {
   await js(`(${checkbox}).click()`);
   await click('关闭');
   await wait(`!(${login})`);
-  await js("document.querySelector('button[title=\"点击登录 LecSSO\"]').click()");
+  await click('登录 LecSSO', 'document.querySelector("aside")');
   await click('重新登录');
   await wait(checkbox);
   assert.equal(await js(`(${checkbox}).getAttribute('aria-checked') === 'true'`), false);
@@ -121,7 +121,7 @@ app.whenReady().then(async () => {
   await wait("!document.querySelector('[role=dialog]:not([hidden])') && document.body.textContent.includes('已记住这台设备。')");
   assert.deepEqual(await js('fixture.mfa[0]'), { method: 'totp', code: '123456' });
 
-  await js("document.querySelector('button[title$=\"点击查看个人信息\"]').click()");
+  await click('orbit-test 的账号菜单', 'document.querySelector("aside")');
   const profile = "document.querySelector('[aria-label=个人信息卡]')";
   await click('退出登录', profile);
   await wait(`${content}?.includes('已退出 Orbit。未能撤销此设备的登录')`);
@@ -131,7 +131,7 @@ app.whenReady().then(async () => {
 
   await js("fixture.nextSignOut = 'local-clear-failed'; fixture.authenticated()");
   await wait(`!(${login})`);
-  await js("document.querySelector('button[title$=\"点击查看个人信息\"]').click()");
+  await click('orbit-test 的账号菜单', 'document.querySelector("aside")');
   await click('设置', profile);
   await click('退出登录', 'document.querySelector("main")');
   await wait(`${content}?.includes('未能清除本机保存的登录。')`);

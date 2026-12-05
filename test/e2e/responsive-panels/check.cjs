@@ -5,6 +5,10 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 960, height: 720, show: false, titleBarStyle: 'hidden',
     ...(process.platform === 'win32' && { titleBarOverlay: { height: 36 } }),
     webPreferences: { backgroundThrottling: false } });
+  const tabWarnings = [];
+  win.webContents.on('console-message', ({ message }) => {
+    if (/got `?value`? and `?defaultValue`?/i.test(message)) tabWarnings.push(message);
+  });
   const js = code => win.webContents.executeJavaScript(code);
   const frame = () => js('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
   await win.loadURL(process.argv.at(-1));
@@ -57,6 +61,7 @@ app.whenReady().then(async () => {
     assert.deepEqual(await js('fixture.writes.map(({minMatchCount,minRssi})=>[minMatchCount,minRssi])'), [[1,-82],[1,-75]]);
     await js('fixture.release()'); await frame();
   }
+  assert.deepEqual(tabWarnings, [], '受控分段选择器重复传入了默认值');
   assert.deepEqual(failures, []);
   console.log('PASS responsive panels: zoom, containment, platform offsets, narrow widths, modal focus and pending writes');
   app.exit(0);

@@ -307,11 +307,12 @@ export function WifiFingerprintCard(): JSX.Element {
               <SegmentedControl
                 aria-label="最少命中信号点数量"
                 className={styles.wifiThresholdOptions}
+                size="sm"
                 value={String(Math.min(3, Math.max(1, config.minMatchCount)))}
                 onValueChange={(v) => void handleThresholdChange({ minMatchCount: Number(v) })}
                 options={[
                   { value: '1', label: '1 个', disabled: saving },
-                  { value: '2', label: <span>2 个<span className={styles.thresholdUnit}>（推荐）</span></span>, disabled: saving },
+                  { value: '2', label: '2 个', disabled: saving },
                   { value: '3', label: '3 个', disabled: saving },
                 ]}
               />
@@ -321,20 +322,21 @@ export function WifiFingerprintCard(): JSX.Element {
               <div>
                 <div className={styles.settingTitle}>最低信号强度门限</div>
                 <div className={styles.settingDesc}>
-                  过滤隔着几栋楼或走廊远处的微弱信号，防止在工作室外蹭到边角信号打卡
+                  严格 −75、标准 −82、宽松 −88 dBm。数值越高，可排除的远处弱信号越多。
                 </div>
               </div>
               <SegmentedControl
                 aria-label="最低信号强度门限"
                 className={styles.wifiThresholdOptions}
+                size="sm"
                 value={
                   config.minRssi >= -78 ? '-75' : config.minRssi <= -85 ? '-88' : '-82'
                 }
                 onValueChange={(v) => void handleThresholdChange({ minRssi: Number(v) })}
                 options={[
-                  { value: '-75', label: <span>严格<span className={styles.thresholdUnit}> -75 dBm</span></span>, disabled: saving },
-                  { value: '-82', label: <span>标准<span className={styles.thresholdUnit}> -82 dBm</span></span>, disabled: saving },
-                  { value: '-88', label: <span>宽松<span className={styles.thresholdUnit}> -88 dBm</span></span>, disabled: saving },
+                  { value: '-75', label: '−75', disabled: saving },
+                  { value: '-82', label: '−82', disabled: saving },
+                  { value: '-88', label: '−88', disabled: saving },
                 ]}
               />
             </div>

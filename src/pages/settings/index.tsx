@@ -1,16 +1,19 @@
+import { GlassButton } from '@lec-space/ui/button';
+import { GlassSlider } from '@lec-space/ui/slider';
 import { PasswordInput } from '@lec-space/ui/password-input';
 import { Tag } from '@lec-space/ui/tag';
-import { Switch } from '@lec-space/ui/plain-switch';
+import { activateSwitchOnEnter } from '@/components/ui/switchKeyboard';
+import { GlassSwitch } from '@lec-space/ui/switch';
 import { SegmentedControl } from '@lec-space/ui/segmented-control';
 import { Callout } from '@lec-space/ui/callout';
 import { Input } from '@lec-space/ui/input';
-import { OrbitModalDialog } from '@/components/ui';
+import { OrbitAlertDialog, OrbitModalDialog } from '@/components/ui';
 import { Card } from '@lec-space/ui/plain-card';
 import { Button } from '@lec-space/ui/plain-button';
 import { Avatar } from '@lec-space/ui/avatar';
 /** 偏好设置页：账号与身份管理（复用 Logto Account API 换头像与改密码）、外观主题、托盘与缓存更新。 */
 import { SubmitReportDialog } from '@/components/SubmitReportDialog';
-import { useState, type FormEvent, type JSX } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react';
 
 import {
   Download,
@@ -19,18 +22,19 @@ import {
   Trash2,
   Upload,
 } from '@lec-space/icons';
-import { Camera, KeyRound, ShieldCheck, Sparkles } from 'lucide-react';
+import { Check, Camera, KeyRound, ShieldCheck, Sparkles } from 'lucide-react';
 import { getOrbitEndpoints } from '@shared/env';
 import type { ThemePreference } from '@shared/ipc';
 import { UpdateChangelogDialog } from '@/components/UpdateChangelogDialog';
 import { getOrbitClient } from '@/services/orbitClient';
 import { notifyToast } from '@/services/orbitToast';
 import { useOrbitStore } from '@/stores/useOrbitStore';
+import { backdropPresets, resolveBackdropPreset, type BackdropTheme } from '@/components/ui/backdropPresets';
 import { SocialBindingsCard } from './SocialBindingsCard';
 import { StudioInvitesCard } from './StudioInvitesCard';
 import styles from './Settings.module.css';
 
-export function SettingsPage(): JSX.Element {
+export function SettingsPage({ theme }: { theme: BackdropTheme }): JSX.Element {
   const auth = useOrbitStore((s) => s.auth);
   const config = useOrbitStore((s) => s.config);
   const feverThreshold = useOrbitStore((s) => s.feverThreshold);
@@ -42,6 +46,7 @@ export function SettingsPage(): JSX.Element {
 
   const updateInfo = useOrbitStore((s) => s.updateInfo);
   const setUpdateInfo = useOrbitStore((s) => s.setUpdateInfo);
+  const [clearCacheOpen, setClearCacheOpen] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [changelogDialogOpen, setChangelogDialogOpen] = useState(false);
 
@@ -55,6 +60,46 @@ export function SettingsPage(): JSX.Element {
         description: err instanceof Error ? err.message : '请稍后重试',
       });
     }
+  };
+
+  // 程序坞（Dock）滑块拖动期间立即乐观更新 store 实时预览，并防抖落盘避免高频写文件。
+  const dockSaveTimerRef = useRef<number | null>(null);
+  const pendingDockPatchRef = useRef<Parameters<typeof updateConfig>[0]>({});
+  useEffect(() => () => {
+    if (dockSaveTimerRef.current !== null) {
+      window.clearTimeout(dockSaveTimerRef.current);
+      if (Object.keys(pendingDockPatchRef.current).length > 0) {
+        void updateConfig(pendingDockPatchRef.current);
+      }
+    }
+  }, [updateConfig]);
+
+  const dockBaseSize = Math.max(28, Math.min(46, Math.round(config.dockBaseSize ?? 38)));
+  const dockMagnification = Math.max(1, Math.min(1.75, Number((config.dockMagnification ?? 1.35).toFixed(2))));
+  const isDockCustom = dockBaseSize !== 38 || Math.abs(dockMagnification - 1.35) > 0.005;
+
+  const scheduleDockUpdate = (patch: { dockBaseSize?: number; dockMagnification?: number }) => {
+    useOrbitStore.setState((state) => ({ config: { ...state.config, ...patch } }));
+    pendingDockPatchRef.current = { ...pendingDockPatchRef.current, ...patch };
+    if (dockSaveTimerRef.current !== null) window.clearTimeout(dockSaveTimerRef.current);
+    dockSaveTimerRef.current = window.setTimeout(() => {
+      const toSave = pendingDockPatchRef.current;
+      pendingDockPatchRef.current = {};
+      dockSaveTimerRef.current = null;
+      void safeUpdateConfig(toSave);
+    }, 160);
+  };
+
+  const resetDockPreferences = () => {
+    if (dockSaveTimerRef.current !== null) {
+      window.clearTimeout(dockSaveTimerRef.current);
+      dockSaveTimerRef.current = null;
+    }
+    pendingDockPatchRef.current = {};
+    useOrbitStore.setState((state) => ({
+      config: { ...state.config, dockBaseSize: 38, dockMagnification: 1.35 },
+    }));
+    void safeUpdateConfig({ dockBaseSize: 38, dockMagnification: 1.35 });
   };
 
   const handleInstallUpdate = async () => {
@@ -229,20 +274,12 @@ export function SettingsPage(): JSX.Element {
   };
 
   const handleClearCache = async () => {
-    try {
-      await getOrbitClient().storage.clearUserCache();
-      notifyToast({
-        tone: 'success',
-        title: '本地缓存已清理',
-        description: '已清空接口缓存与文档访问记录，周报草稿保持完好。',
-      });
-    } catch (err) {
-      notifyToast({
-        tone: 'error',
-        title: '清理本地缓存失败',
-        description: err instanceof Error ? err.message : '请稍后重试。',
-      });
-    }
+    await getOrbitClient().storage.clearUserCache();
+    notifyToast({
+      tone: 'success',
+      title: '本地缓存已清理',
+      description: '已清空接口缓存与文档访问记录，周报草稿保持完好。',
+    });
   };
 
   const handleCheckUpdate = async () => {
@@ -292,14 +329,14 @@ export function SettingsPage(): JSX.Element {
         </div>
         {auth.authenticated && <SubmitReportDialog />}
         {auth.authenticated && auth.isAdmin && (
-          <Button
-            variant="default"
+          <GlassButton
+            material="tinted"
             size="sm"
-            icon={<ShieldCheck size={14} />}
+            iconPosition="start" icon={<ShieldCheck size={14} />}
             onClick={() => setActiveTab('captain-admin')}
           >
             前往队长管理
-          </Button>
+          </GlassButton>
         )}
       </header>
 
@@ -366,9 +403,9 @@ export function SettingsPage(): JSX.Element {
                 </Button>
               </div>
             ) : (
-              <Button variant="primary" onClick={() => setLoginModalOpen(true)}>
+              <GlassButton material="tinted" onClick={() => setLoginModalOpen(true)}>
                 立即登录
-              </Button>
+              </GlassButton>
             )}
           </div>
         </Card>
@@ -380,9 +417,10 @@ export function SettingsPage(): JSX.Element {
           <StudioInvitesCard key={auth.profile.subject} />
         )}
 
-        <Card title="外观与桌面行为">
-          <div className={styles.settingGrid}>
-            <div className={styles.settingTile}>
+        <section aria-labelledby="appearance-title">
+          <h2 className={styles.groupTitle} id="appearance-title">外观与桌面行为</h2>
+          <div className={styles.settingGrid} onKeyDownCapture={activateSwitchOnEnter}>
+            <div className={`${styles.settingTile} ${styles.themeTile}`}>
               <div className={styles.settingTileInfo}>
                 <div className={styles.settingTitle}>界面主题</div>
                 <div className={styles.settingDesc}>跟随系统或固定浅色 / 深色玻璃外观</div>
@@ -398,69 +436,125 @@ export function SettingsPage(): JSX.Element {
               />
             </div>
 
-            <div className={styles.settingTile}>
-              <div className={styles.settingTileInfo}>
-                <div className={styles.settingTitle}>狂热打卡符文火焰</div>
-                <div className={styles.settingDesc}>
-                  同时在岗达 {feverThreshold} 人时显示动画，关闭不影响加成
+            <div className={styles.backdropBlock} role="group" aria-labelledby="backdrop-title">
+              <div id="backdrop-title" className={styles.settingTitle}>窗口底板</div>
+              <div className={styles.presetGrid}>
+                {Object.values(backdropPresets).map(preset => {
+                  const activePreset = resolveBackdropPreset(config.backdropPreset);
+                  return (
+                  <button key={preset.id} type="button" className={styles.presetCard} aria-pressed={activePreset === preset.id}
+                    onClick={() => void safeUpdateConfig({ backdropPreset: preset.id })}>
+                    <span className={styles.presetPreview} style={{ background: theme === 'dark' ? preset.previewDark : preset.previewLight }} />
+                    <span className={styles.presetText}><strong>{preset.name}</strong><small>{preset.description}</small></span>
+                    {activePreset === preset.id && <Check className={styles.presetCheck} size={14} aria-hidden="true" />}
+                  </button>
+                  );
+                })}
+              </div>
+            </div>
+            <GlassSwitch className={`${styles.settingTile} ${styles.motionTile}`} labelSide="left" size="md"
+              label={<span className={styles.settingTitle}>底板柔缓流动</span>}
+              description={<span className={styles.settingDesc}>
+                {backdropPresets[resolveBackdropPreset(config.backdropPreset)].supportsMotion
+                  ? '前台流光缓缓移动，并实时折射进导航玻璃。切至后台自动暂停。'
+                  : '当前为静态底板。此偏好会在切换至流光底板时生效。'}
+              </span>}
+              checked={config.backdropMotion ?? true} onCheckedChange={(checked) => void safeUpdateConfig({ backdropMotion: checked })} />
+
+            <div className={styles.dockBlock} role="group" aria-labelledby="dock-prefs-title">
+              <div className={styles.dockBlockHeader}>
+                <div>
+                  <div id="dock-prefs-title" className={styles.settingTitle}>程序坞（Dock）</div>
+                  <div className={styles.settingDesc}>实时调节左侧竖版 Dock 图标大小与悬停波峰放大倍率（矮窗时自动适配高度）</div>
+                </div>
+                {isDockCustom && (
+                  <Button variant="ghost" size="sm" onClick={resetDockPreferences}>恢复默认</Button>
+                )}
+              </div>
+              <div className={styles.dockSliderGrid}>
+                <div className={styles.dockSliderCol}>
+                  <div className={styles.dockSliderHead}>
+                    <span className={styles.dockSliderLabel}>大小</span>
+                    <span className={styles.dockSliderValue}>{dockBaseSize} px</span>
+                  </div>
+                  <GlassSlider
+                    size="sm"
+                    label="程序坞大小"
+                    showValue={false}
+                    min={28}
+                    max={46}
+                    step={2}
+                    value={dockBaseSize}
+                    onValueChange={(next) => scheduleDockUpdate({ dockBaseSize: Math.round(next) })}
+                  />
+                  <div className={styles.dockScaleTicks} aria-hidden="true">
+                    <span>小</span>
+                    <span>大</span>
+                  </div>
+                </div>
+
+                <div className={styles.dockSliderCol}>
+                  <div className={styles.dockSliderHead}>
+                    <span className={styles.dockSliderLabel}>放大</span>
+                    <span className={styles.dockSliderValue}>
+                      {dockMagnification <= 1.005 ? '关闭' : `${dockMagnification.toFixed(2)}×`}
+                    </span>
+                  </div>
+                  <GlassSlider
+                    size="sm"
+                    label="程序坞放大"
+                    showValue={false}
+                    min={1}
+                    max={1.75}
+                    step={0.05}
+                    value={dockMagnification}
+                    onValueChange={(next) => scheduleDockUpdate({ dockMagnification: Number(next.toFixed(2)) })}
+                  />
+                  <div className={styles.dockScaleTicksThree} aria-hidden="true">
+                    <span>关闭</span>
+                    <span>小</span>
+                    <span>大</span>
+                  </div>
                 </div>
               </div>
-              <Switch
-                aria-label="狂热打卡符文火焰"
-                checked={config.frenzyFlamesEnabled}
-                onCheckedChange={(checked) =>
-                  void safeUpdateConfig({ frenzyFlamesEnabled: checked })
-                }
-              />
             </div>
 
-            <div className={styles.settingTile}>
-              <div className={styles.settingTileInfo}>
-                <div className={styles.settingTitle}>桌面打卡悬浮球</div>
-                <div className={styles.settingDesc}>切至后台或最小化时浮现，回主窗自动收起</div>
-              </div>
-              <Switch
-                aria-label="桌面打卡悬浮球" checked={config.floatingBallEnabled}
-                onCheckedChange={(checked) =>
-                  void safeUpdateConfig({ floatingBallEnabled: checked })
-                }
-              />
-            </div>
+            <GlassSwitch className={styles.settingTile} labelSide="left" size="md"
+              label={<span className={styles.settingTitle}>狂热打卡符文火焰</span>}
+              description={<span className={styles.settingDesc}>同时在岗达 {feverThreshold} 人时显示动画，关闭不影响加成</span>}
+              checked={config.frenzyFlamesEnabled}
+              onCheckedChange={(checked) => void safeUpdateConfig({ frenzyFlamesEnabled: checked })}
+            />
 
-            <div className={styles.settingTile}>
-              <div className={styles.settingTileInfo}>
-                <div className={styles.settingTitle}>专注日程提醒</div>
-                <div className={styles.settingDesc}>按打卡时长与日程发送轻柔桌面通知</div>
-              </div>
-              <Switch
-                aria-label="专注日程提醒" checked={config.remindersEnabled}
-                onCheckedChange={(checked) => void safeUpdateConfig({ remindersEnabled: checked })}
-              />
-            </div>
+            <GlassSwitch className={styles.settingTile} labelSide="left" size="md"
+              label={<span className={styles.settingTitle}>桌面打卡悬浮球</span>}
+              description={<span className={styles.settingDesc}>切至后台或最小化时浮现，回主窗自动收起</span>}
+              checked={config.floatingBallEnabled}
+              onCheckedChange={(checked) => void safeUpdateConfig({ floatingBallEnabled: checked })}
+            />
 
-            <div className={styles.settingTile}>
-              <div className={styles.settingTileInfo}>
-                <div className={styles.settingTitle}>关闭时最小化到托盘</div>
-                <div className={styles.settingDesc}>保持打卡计时与通知常驻后台运行</div>
-              </div>
-              <Switch
-                aria-label="关闭时最小化到托盘" checked={config.closeToTray}
-                onCheckedChange={(checked) => void safeUpdateConfig({ closeToTray: checked })}
-              />
-            </div>
+            <GlassSwitch className={styles.settingTile} labelSide="left" size="md"
+              label={<span className={styles.settingTitle}>专注日程提醒</span>}
+              description={<span className={styles.settingDesc}>按打卡时长与日程发送轻柔桌面通知</span>}
+              checked={config.remindersEnabled}
+              onCheckedChange={(checked) => void safeUpdateConfig({ remindersEnabled: checked })}
+            />
 
-            <div className={styles.settingTile}>
-              <div className={styles.settingTileInfo}>
-                <div className={styles.settingTitle}>开机自动启动</div>
-                <div className={styles.settingDesc}>打包安装后生效，便于日常考勤与 SSO 授权</div>
-              </div>
-              <Switch
-                aria-label="开机自动启动" checked={config.autoLaunch}
-                onCheckedChange={(checked) => void safeUpdateConfig({ autoLaunch: checked })}
-              />
-            </div>
+            <GlassSwitch className={styles.settingTile} labelSide="left" size="md"
+              label={<span className={styles.settingTitle}>关闭时最小化到托盘</span>}
+              description={<span className={styles.settingDesc}>保持打卡计时与通知常驻后台运行</span>}
+              checked={config.closeToTray}
+              onCheckedChange={(checked) => void safeUpdateConfig({ closeToTray: checked })}
+            />
+
+            <GlassSwitch className={styles.settingTile} labelSide="left" size="md"
+              label={<span className={styles.settingTitle}>开机自动启动</span>}
+              description={<span className={styles.settingDesc}>打包安装后生效，便于日常考勤与 SSO 授权</span>}
+              checked={config.autoLaunch}
+              onCheckedChange={(checked) => void safeUpdateConfig({ autoLaunch: checked })}
+            />
           </div>
-        </Card>
+        </section>
 
         <Card>
           <div className={styles.footerRow}>
@@ -486,7 +580,7 @@ export function SettingsPage(): JSX.Element {
                 variant="default"
                 size="sm"
                 icon={<Trash2 size={14} />}
-                onClick={() => void handleClearCache()}
+                onClick={() => setClearCacheOpen(true)}
               >
                 清理缓存
               </Button>
@@ -528,6 +622,9 @@ export function SettingsPage(): JSX.Element {
         </Card>
       </div>
 
+      <OrbitAlertDialog open={clearCacheOpen} onOpenChange={setClearCacheOpen} requireSlideToConfirm
+        title="清理本地缓存" description="将清空本机接口缓存与文档访问记录。周报草稿会保留。"
+        confirmLabel="清理缓存" onConfirm={handleClearCache} />
       <UpdateChangelogDialog
         open={changelogDialogOpen}
         onOpenChange={setChangelogDialogOpen}

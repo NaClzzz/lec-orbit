@@ -1,6 +1,6 @@
-import { useOrbitOverlay } from '@/components/ui';
 /** Orbit 桌面主壳：左上角头像信息卡、精简侧栏导航、卡牌工坊、内嵌文档与悬浮球/授权子窗路由。 */
 import {
+  Fragment,
   Suspense,
   lazy,
   useEffect,
@@ -12,8 +12,13 @@ import {
   type ReactNode,
 } from 'react';
 import { OrbitCommandPalette } from '@/components/OrbitCommandPalette';
-import { OrbitDropdownMenu } from '@/components/ui/OrbitOverlayLayer';
-import { DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@lec-space/ui/plain-dropdown-menu';
+import { OrbitBackdrop, useBackdropFlow } from '@/components/ui/OrbitBackdrop';
+import { backdropPresets, resolveBackdropPreset } from '@/components/ui/backdropPresets';
+import { OrbitGlassDropdownMenu } from '@/components/ui/OrbitOverlayLayer';
+import { GlassDropdownMenuTrigger, GlassDropdownMenuContent, GlassDropdownMenuItem } from '@lec-space/ui/dropdown-menu';
+import { GlassDock, GlassDockItem, GlassDockSeparator } from '@lec-space/ui/dock';
+import { GlassSidebar, GlassSidebarContent, GlassSidebarFooter, GlassSidebarItem } from '@lec-space/ui/sidebar';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@lec-space/ui/tooltip';
 import { Avatar } from '@lec-space/ui/avatar';
 import { Badge } from '@lec-space/ui/plain-badge';
 import { Button } from '@lec-space/ui/plain-button';
@@ -28,7 +33,7 @@ import {
   Settings,
   Users,
 } from '@lec-space/icons';
-import { Compass, Gamepad2, GraduationCap, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { ChevronDown, PanelLeftClose, PanelLeftOpen, Search, Compass, Gamepad2, GraduationCap, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { formatReadableDuration, getCurrentIsoWeek } from '@shared/punch';
 import { evaluateFocusReminder } from '@shared/reminders';
 import { evaluateCalendarReminders } from '@shared/calendar';
@@ -46,7 +51,6 @@ import { useHubLaunchStore } from '@/stores/useHubLaunchStore';
 import { useOrbitStore, type OrbitNavTab } from '@/stores/useOrbitStore';
 import { useScheduleStore } from '@/stores/useScheduleStore';
 import { ApprovePage } from '@/pages/approve';
-import { BlogHubPage } from '@/pages/blog-hub';
 // 队长管理页包含 TipTap 富文本邮件编辑器，按需懒加载避免拖累非队长用户的首屏渲染与包体
 const CaptainAdminPage = lazy(() =>
   import('@/pages/captain-admin').then((m) => ({ default: m.CaptainAdminPage })),
@@ -61,7 +65,7 @@ import { LoginModal } from '@/pages/login';
 import { ProductNavPage } from '@/pages/product-nav';
 import { PunchCardsPage } from '@/pages/punch-cards';
 import { PunchGrowthPage } from '@/pages/punch-growth';
-import { PunchStudioPage } from '@/pages/punch-studio';
+import { StudioHubWorkspace } from '@/pages/punch-studio/StudioHubWorkspace';
 import { PunchTodayPage } from '@/pages/punch-today';
 import { SchedulePage } from '@/pages/schedule';
 import { SettingsPage } from '@/pages/settings';
@@ -70,8 +74,8 @@ import styles from './App.module.css';
 interface NavItem {
   id: OrbitNavTab;
   label: string;
-  /** 侧边栏压缩为窄栏（飞书 Icon Rail）时展示的精简短标签 */
-  shortLabel: string;
+  /** 该入口之前开启新的导航分组。 */
+  startsGroup?: boolean;
   icon: ReactNode;
   badgeCount?: number;
 }
@@ -80,14 +84,14 @@ const SIDEBAR_PREFS_STORAGE_KEY = 'orbit:sidebar-prefs:v1';
 /** 压缩窄栏宽度：82px 完整包住 macOS 顶部三色红绿灯并留出呼吸边距 */
 const SIDEBAR_COLLAPSED_WIDTH = 82;
 const SIDEBAR_DEFAULT_WIDTH = 214;
-const SIDEBAR_MIN_EXPANDED_WIDTH = 160;
-const SIDEBAR_MAX_EXPANDED_WIDTH = 280;
+const SIDEBAR_MIN_EXPANDED_WIDTH = 180;
+const SIDEBAR_MAX_EXPANDED_WIDTH = 260;
 /** 滞回阈值：向左拖过 122px 吸附折叠，向右拖过 138px 展开，避免在临界线反复抖动 */
 const SIDEBAR_COLLAPSE_ENTER_X = 122;
 const SIDEBAR_COLLAPSE_EXIT_X = 138;
 
 interface SidebarPrefs {
-  collapsed: boolean;
+  mode: 'dock' | 'sidebar';
   expandedWidth: number;
 }
 
@@ -102,22 +106,24 @@ function readInitialSidebarPrefs(): SidebarPrefs {
   try {
     const raw = window.localStorage.getItem(SIDEBAR_PREFS_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<SidebarPrefs>;
+      // 旧版同名键保存 collapsed，保留用户主动选择的文字侧栏和拖拽宽度。
+      const parsed = JSON.parse(raw) as Partial<SidebarPrefs> & { collapsed?: boolean };
       return {
-        collapsed: Boolean(parsed.collapsed),
+        mode: parsed.mode === 'sidebar' || (parsed.mode === undefined && parsed.collapsed === false) ? 'sidebar' : 'dock',
         expandedWidth:
           typeof parsed.expandedWidth === 'number' && Number.isFinite(parsed.expandedWidth)
             ? clampSidebarExpandedWidth(parsed.expandedWidth)
             : SIDEBAR_DEFAULT_WIDTH,
       };
     }
-    if (window.localStorage.getItem('orbit:sidebar-collapsed:v1') === '1') {
-      return { collapsed: true, expandedWidth: SIDEBAR_DEFAULT_WIDTH };
+    const legacy = window.localStorage.getItem('orbit:sidebar-collapsed:v1');
+    if (legacy === '0' || legacy === '1') {
+      return { mode: legacy === '0' ? 'sidebar' : 'dock', expandedWidth: SIDEBAR_DEFAULT_WIDTH };
     }
   } catch {
     // 忽略本地存储异常
   }
-  return { collapsed: false, expandedWidth: SIDEBAR_DEFAULT_WIDTH };
+  return { mode: 'dock', expandedWidth: SIDEBAR_DEFAULT_WIDTH };
 }
 
 function saveSidebarPrefs(prefs: SidebarPrefs): void {
@@ -126,6 +132,39 @@ function saveSidebarPrefs(prefs: SidebarPrefs): void {
   } catch {
     // 忽略本地存储异常
   }
+}
+
+/** 仅在矮窗被更新或后台任务占用空间时缩小图标，同时把用户偏好的基础尺寸与放大倍率交给 Dock 算法。 */
+function OrbitDock({ children, count, nativeTooltip, live, preferredSize, magnification }: {
+  children: ReactNode;
+  count: number;
+  nativeTooltip: boolean;
+  live: boolean;
+  preferredSize: number;
+  magnification: number;
+}) {
+  const stage = useRef<HTMLElement>(null);
+  const [baseSize, setBaseSize] = useState(preferredSize);
+  useLayoutEffect(() => {
+    const node = stage.current;
+    if (!node) return;
+    const resize = () => setBaseSize(Math.max(22, Math.min(preferredSize, Math.floor((node.clientHeight - 88) / count))));
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [count, preferredSize]);
+  const distance = Math.round(112 + Math.max(0, magnification - 1) * 48);
+  return (
+    // 前景导航不参与背景取样。低磨砂保留底板细格和渐变，托盘只保留方片自身的投影。
+    <nav data-glass-skip="" className={styles.dockStage} aria-label="主导航" ref={stage}>
+      <GlassDock data-orbit-nav-glass="" live={live} orientation="vertical" baseSize={baseSize} magnification={magnification} distance={distance}
+        tint={0.25} blur={1.25} optics={{ shadow: 0 }} className={`${styles.dock} orbit-no-drag`}
+        tooltipMode={nativeTooltip ? 'native' : 'popover'}>
+        {children}
+      </GlassDock>
+    </nav>
+  );
 }
 
 export function App(): JSX.Element {
@@ -175,8 +214,11 @@ export function App(): JSX.Element {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const sidebarPrefsRef = useRef(sidebarPrefs);
   sidebarPrefsRef.current = sidebarPrefs;
-  const sidebarCollapsed = sidebarPrefs.collapsed;
-  const sidebarWidth = sidebarPrefs.collapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarPrefs.expandedWidth;
+  const dockBaseSize = Math.max(28, Math.min(46, Math.round(config.dockBaseSize ?? 38)));
+  const dockMagnification = Math.max(1, Math.min(1.75, config.dockMagnification ?? 1.35));
+  const collapsedSidebarWidth = Math.max(76, dockBaseSize + 44);
+  const sidebarCollapsed = sidebarPrefs.mode === 'dock';
+  const sidebarWidth = sidebarCollapsed ? collapsedSidebarWidth : sidebarPrefs.expandedWidth;
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [whatsNewState, setWhatsNewState] = useState<{
     open: boolean;
@@ -586,6 +628,9 @@ export function App(): JSX.Element {
     return () => mq.removeEventListener?.('change', onChange);
   }, []);
 
+  const activeBackdropPreset = resolveBackdropPreset(config.backdropPreset);
+  const backdropMotionEnabled = config.backdropMotion ?? true;
+  const isBackdropFlowing = useBackdropFlow(!isAuxiliaryWindow && backdropMotionEnabled && backdropPresets[activeBackdropPreset].supportsMotion);
   const resolvedTheme: 'light' | 'dark' =
     config.theme === 'system' ? (systemDark ? 'dark' : 'light') : config.theme;
 
@@ -608,9 +653,9 @@ export function App(): JSX.Element {
 
   const toggleSidebarCollapsed = () => {
     setSidebarPrefs((prev) => {
-      const nextCollapsed = !prev.collapsed;
+      const nextMode = prev.mode === 'dock' ? 'sidebar' : 'dock';
       let nextExpandedWidth = prev.expandedWidth;
-      if (!nextCollapsed) {
+      if (nextMode === 'sidebar') {
         // 展开侧栏时结合当前伴随栏占位动态夹紧，防止 960px 窄窗下折叠→开伴随栏→展开侧栏压扁主区
         const sidepanelOffset = parseInt(
           getComputedStyle(document.documentElement).getPropertyValue('--orbit-sidepanel-offset') || '0',
@@ -623,7 +668,7 @@ export function App(): JSX.Element {
         );
         nextExpandedWidth = Math.min(nextExpandedWidth, maxDynamic);
       }
-      const next = { ...prev, collapsed: nextCollapsed, expandedWidth: nextExpandedWidth };
+      const next: SidebarPrefs = { mode: nextMode, expandedWidth: nextExpandedWidth };
       saveSidebarPrefs(next);
       return next;
     });
@@ -645,7 +690,7 @@ export function App(): JSX.Element {
   useEffect(() => {
     const onWinResize = () => {
       const cur = sidebarPrefsRef.current;
-      if (cur.collapsed) return;
+      if (cur.mode === 'dock') return;
       const sidepanelOffset = parseInt(
         getComputedStyle(document.documentElement).getPropertyValue('--orbit-sidepanel-offset') || '0',
         10,
@@ -668,7 +713,6 @@ export function App(): JSX.Element {
     };
   }, []);
 
-  const acquireDragOverlay = useOrbitOverlay(false);
   const handleSidebarEdgePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -678,8 +722,6 @@ export function App(): JSX.Element {
     handleEl.setPointerCapture?.(pointerId);
 
     setSidebarResizing(true);
-    // 拖拽期间临时隐藏原生 WebContentsView，避免鼠标滑入内嵌文档/工坊视图上方松手丢失事件
-    const releaseDragOverlay = acquireDragOverlay();
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
 
@@ -695,15 +737,15 @@ export function App(): JSX.Element {
       pendingX = null;
 
       const shellEl = shellRef.current;
-      const shouldCollapse = latestPrefs.collapsed
+      const shouldCollapse = latestPrefs.mode === 'dock'
         ? pointerX < SIDEBAR_COLLAPSE_EXIT_X
         : pointerX < SIDEBAR_COLLAPSE_ENTER_X;
 
       if (shouldCollapse) {
-        if (!latestPrefs.collapsed) {
-          latestPrefs = { ...latestPrefs, collapsed: true };
-          shellEl?.style.setProperty('--orbit-sidebar-width', `${SIDEBAR_COLLAPSED_WIDTH}px`);
-          document.documentElement.style.setProperty('--orbit-sidebar-width', `${SIDEBAR_COLLAPSED_WIDTH}px`);
+        if (latestPrefs.mode !== 'dock') {
+          latestPrefs = { ...latestPrefs, mode: 'dock' };
+          shellEl?.style.setProperty('--orbit-sidebar-width', `${collapsedSidebarWidth}px`);
+          document.documentElement.style.setProperty('--orbit-sidebar-width', `${collapsedSidebarWidth}px`);
           setSidebarPrefs(latestPrefs);
         }
       } else {
@@ -718,8 +760,8 @@ export function App(): JSX.Element {
           Math.min(SIDEBAR_MAX_EXPANDED_WIDTH, window.innerWidth - safeSidepanel - 360 - 24),
         );
         const nextWidth = Math.min(maxDynamicWidth, clampSidebarExpandedWidth(pointerX));
-        const wasCollapsed = latestPrefs.collapsed;
-        latestPrefs = { collapsed: false, expandedWidth: nextWidth };
+        const wasCollapsed = latestPrefs.mode === 'dock';
+        latestPrefs = { mode: 'sidebar', expandedWidth: nextWidth };
         // 直接改写 CSS 变量，展开态无级拖动全程 0 React Re-render
         shellEl?.style.setProperty('--orbit-sidebar-width', `${nextWidth}px`);
         document.documentElement.style.setProperty('--orbit-sidebar-width', `${nextWidth}px`);
@@ -757,7 +799,6 @@ export function App(): JSX.Element {
       document.body.style.userSelect = '';
       setSidebarPrefs(latestPrefs);
       saveSidebarPrefs(latestPrefs);
-      window.requestAnimationFrame(releaseDragOverlay);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', finishDrag);
@@ -780,32 +821,30 @@ export function App(): JSX.Element {
 
   const navItems: NavItem[] = useMemo(
     () => [
-      { id: 'punch-today', label: '今日专注', shortLabel: '专注', icon: <Clock3 size={18} /> },
-      { id: 'schedule', label: '日程课表', shortLabel: '日程', icon: <GraduationCap size={18} /> },
-      { id: 'punch-growth', label: '成长记录', shortLabel: '成长', icon: <CalendarDays size={18} /> },
-      { id: 'punch-cards', label: '卡牌工坊', shortLabel: '卡牌', icon: <Sparkles size={18} /> },
-      { id: 'punch-studio', label: '工作室', shortLabel: '工作室', icon: <Users size={18} /> },
-      { id: 'doc', label: '团队文档', shortLabel: '文档', icon: <BookOpen size={18} /> },
+      { id: 'punch-today', label: '今日专注', icon: <Clock3 size={16} /> },
+      { id: 'schedule', label: '日程课表', icon: <GraduationCap size={16} /> },
+      { id: 'punch-growth', label: '成长记录', icon: <CalendarDays size={16} /> },
+      { id: 'punch-cards', startsGroup: true, label: '卡牌工坊', icon: <Sparkles size={16} /> },
+      { id: 'punch-studio', label: '工作室', icon: <Users size={16} /> },
+      { id: 'doc', label: '团队文档', icon: <BookOpen size={16} /> },
       {
         id: 'hub',
         label: '工坊',
-        shortLabel: '工坊',
-        icon: <Gamepad2 size={18} />,
+        icon: <Gamepad2 size={16} />,
         badgeCount: hubRuntime.apps.length || undefined,
       },
-      { id: 'inbox', label: '通知中心', shortLabel: '通知', icon: <Bell size={18} />, badgeCount: unreadCount },
+      { id: 'inbox', startsGroup: true, label: '通知中心', icon: <Bell size={16} />, badgeCount: unreadCount },
       // 仅工作室现任队长展示「队长管理」独立一级导航入口，避免普通成员界面冗余
       ...(auth.authenticated && auth.isAdmin
         ? [
             {
               id: 'captain-admin' as OrbitNavTab,
               label: '队长管理',
-              shortLabel: '管理',
-              icon: <ShieldCheck size={18} />,
+              icon: <ShieldCheck size={16} />,
             },
           ]
         : []),
-      { id: 'products', label: '应用导航', shortLabel: '应用', icon: <Compass size={18} /> },
+      { id: 'products', label: '应用导航', icon: <Compass size={16} /> },
     ],
     [unreadCount, hubRuntime.apps.length, auth.authenticated, auth.isAdmin],
   );
@@ -853,12 +892,196 @@ export function App(): JSX.Element {
         : 'Applicant'
     : '点击登录 LecSSO';
 
-  const ProfileTrigger = auth.authenticated ? DropdownMenuTrigger : 'button';
+  const profileLabel = auth.authenticated ? `${displayName} 的账号菜单` : '登录 LecSSO';
+  const profileIdentity = (
+    <span className={styles.profileIdentity}>
+      <span className={styles.avatarWrap}>
+        <Avatar className={styles.sidebarAvatar} src={auth.profile?.avatar} alt="" fallback={displayName.slice(0, 1)} />
+        <span aria-hidden="true" className={`${styles.presenceDot} ${attendance?.isCheckedIn ? styles.presenceDotActive : ''}`} />
+      </span>
+      {!sidebarCollapsed && (
+        <>
+          <span className={styles.profileInfo}>
+            <span className={styles.profileName}>{auth.authenticated ? displayName : '登录 LecSSO'}</span>
+            <span className={styles.profileRole}>{roleLabel}</span>
+          </span>
+          {auth.authenticated && <ChevronDown size={14} className={styles.profileChevron} aria-hidden="true" />}
+        </>
+      )}
+    </span>
+  );
+  const profileTrigger = auth.authenticated && ready ? (
+    <GlassDropdownMenuTrigger key={sidebarCollapsed ? 'dock' : 'sidebar'} className={`${styles.avatarTrigger} orbit-no-drag`} aria-label={profileLabel}>
+      {profileIdentity}
+    </GlassDropdownMenuTrigger>
+  ) : (
+    <button type="button" className={`${styles.avatarTrigger} orbit-no-drag`} aria-label={profileLabel}
+      disabled={!ready} onClick={() => setLoginModalOpen(true)}>{profileIdentity}</button>
+  );
+  const shortcut = isMac ? '⌘K' : 'Ctrl K';
+  const commandButton = (
+    <button
+      type="button"
+      className={`${styles.commandButton} orbit-no-drag`}
+      aria-label="打开命令面板"
+      aria-disabled={!ready || undefined}
+      onClick={() => { if (ready) useOrbitStore.getState().setCommandPaletteOpen(true); }}
+    >
+      {sidebarCollapsed ? <kbd>{shortcut}</kbd> : <Search size={16} aria-hidden="true" />}
+      {!sidebarCollapsed && <><span>命令面板</span><kbd>{shortcut}</kbd></>}
+    </button>
+  );
   const handleSignOut = () => {
     setProfileMenuOpen(false);
     void signOut();
   };
 
+  const modeLabel = sidebarCollapsed ? '展开为文字侧栏' : '收起为 Dock';
+  const modeButton = (
+    <button type="button" aria-label={modeLabel} className={`${styles.commandButton} orbit-no-drag`} onClick={toggleSidebarCollapsed}>
+      {sidebarCollapsed ? <PanelLeftOpen size={16} /> : <><PanelLeftClose size={16} /><span>{modeLabel}</span></>}
+    </button>
+  );
+  const navigation = navItems.map((item) => {
+    const active = activeTab === item.id || (item.id === 'punch-studio' && activeTab === 'blogs');
+    const select = () => {
+      if (item.id === 'captain-admin' && active) setCaptainAdminSection(null);
+      else setActiveTab(item.id);
+    };
+    const count = item.badgeCount || undefined;
+    return (
+      <Fragment key={item.id}>
+        {item.startsGroup && (sidebarCollapsed ? <GlassDockSeparator /> : <hr className={styles.groupDivider} />)}
+        {sidebarCollapsed ? (
+          <GlassDockItem data-tab={item.id} active={active}
+            aria-current={active ? 'page' : undefined} label={item.label} icon={item.icon}
+            aria-label={count ? `${item.label}，${count} ${item.id === 'inbox' ? '条未读' : '个运行中'}` : item.label}
+            badge={count && <Badge count={count} tone={item.id === 'inbox' ? 'danger' : 'neutral'} size="sm" />}
+            onClick={select} />
+        ) : (
+          <GlassSidebarItem className={styles.sidebarItem} icon={item.icon} badge={count} active={active} onClick={select}>
+            {item.label}
+          </GlassSidebarItem>
+        )}
+      </Fragment>
+    );
+  });
+  const footer = (
+    <>
+      <MiniAppBackgroundTray sidebarCollapsed={sidebarCollapsed} />
+
+      {updateInfo &&
+        (updateInfo.stage === 'downloading' ||
+          updateInfo.stage === 'downloaded' ||
+          (updateInfo.available && !updateBannerDismissed)) &&
+        (sidebarCollapsed ? (
+          <button
+            type="button"
+            className={`${styles.updateRailBtn} orbit-no-drag`}
+            title={
+              updateInfo.stage === 'downloaded'
+                ? `v${updateInfo.latestVersion} 已就绪，点击重启更新`
+                : `发现新版本 v${updateInfo.latestVersion}，点击查看更新`
+            }
+            onClick={() => {
+              if (updateInfo.stage === 'downloaded') {
+                void getOrbitClient().system.installUpdate();
+              } else {
+                setUpdateDialogOpen(true);
+              }
+            }}
+          >
+            <Download size={16} />
+            <span className={styles.updateRailDot} />
+          </button>
+        ) : (
+          <div className={styles.updateCard}>
+            <div className={styles.updateCardHead}>
+              <span className={styles.updateCardTitle}>
+                {updateInfo.stage === 'downloaded'
+                  ? `v${updateInfo.latestVersion} 已就绪`
+                  : updateInfo.stage === 'downloading'
+                    ? `后台更新 v${updateInfo.latestVersion}`
+                    : `新版本 v${updateInfo.latestVersion}`}
+              </span>
+              {updateInfo.stage === 'available' && (
+                <button
+                  type="button"
+                  className={styles.updateDismissBtn}
+                  aria-label="稍后提醒"
+                  onClick={dismissUpdateBanner}
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+
+            {updateInfo.stage === 'downloading' && (
+              <div className={styles.updateProgressTrack}>
+                <div
+                  className={styles.updateProgressFill}
+                  style={{ width: `${updateInfo.progressPercent ?? 0}%` }}
+                />
+              </div>
+            )}
+
+            <div className={styles.updateCardActions}>
+              {updateInfo.stage === 'downloaded' ? (
+                <>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    className={styles.updatePrimaryBtn}
+                    onClick={() => void getOrbitClient().system.installUpdate()}
+                  >
+                    {updateInfo.canAutoInstall ? '重启以更新' : '打开安装包'}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setUpdateDialogOpen(true)}
+                  >
+                    改了啥
+                  </Button>
+                </>
+              ) : updateInfo.stage === 'downloading' ? (
+                <span className={styles.updatePctText}>
+                  {(updateInfo.progressPercent ?? 0) >= 95 && updateInfo.canAutoInstall
+                    ? '正在准备更新包…'
+                    : `已下载 ${updateInfo.progressPercent ?? 0}%`}
+                </span>
+              ) : (
+                <>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon={<Download size={13} />}
+                    className={styles.updatePrimaryBtn}
+                    onClick={() => void getOrbitClient().system.downloadUpdate()}
+                  >
+                    下载
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setUpdateDialogOpen(true)}
+                  >
+                    改了啥
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+        ))}
+
+      {sidebarCollapsed ? (
+        <>
+          <Tooltip><TooltipTrigger render={commandButton} /><TooltipContent side="right">命令面板 · {shortcut}</TooltipContent></Tooltip>
+          <Tooltip><TooltipTrigger render={modeButton} /><TooltipContent side="right">{modeLabel}</TooltipContent></Tooltip>
+        </>
+      ) : <>{commandButton}{modeButton}</>}
+    </>
+  );
   return (
     <OrbitUIProvider colorScheme={config.theme} syncNativeOverlay withToastRegion>
         <div
@@ -874,6 +1097,7 @@ export function App(): JSX.Element {
           }`}
           style={{ ['--orbit-sidebar-width' as string]: `${sidebarWidth}px` }}
         >
+          <OrbitBackdrop preset={activeBackdropPreset} motion={backdropMotionEnabled} theme={resolvedTheme} flowing={isBackdropFlowing} />
           {isMac && (
             <div className={`${styles.macTopDragStrip} orbit-drag`} aria-hidden="true" />
           )}
@@ -884,51 +1108,23 @@ export function App(): JSX.Element {
             </header>
           )}
           <aside
+            data-nav-mode={sidebarPrefs.mode}
             className={`${styles.sidebar} ${isMac ? styles.sidebarMac : ''} ${
               sidebarCollapsed ? styles.sidebarCollapsed : ''
             } orbit-drag`}
           >
             <div className={`${styles.topBar} orbit-drag`}>
-              <OrbitDropdownMenu key={auth.profile?.subject ?? "guest"} avoidNativeView open={auth.authenticated && profileMenuOpen} onOpenChange={setProfileMenuOpen}>
-                <ProfileTrigger
-                  type="button"
-                  className={`${styles.avatarTrigger} ${
-                    sidebarCollapsed ? styles.avatarTriggerCollapsed : ''
-                  } orbit-no-drag ${profileMenuOpen ? styles.avatarTriggerOpen : ''}`}
-                  disabled={!ready}
-                  aria-label={auth.authenticated ? `${displayName} 的账号菜单` : '登录 LecSSO'}
-                  onClick={auth.authenticated ? undefined : () => setLoginModalOpen(true)}
-                  title={auth.authenticated ? `${displayName} · 点击查看个人信息` : '点击登录 LecSSO'}
-                >
-                  <span className={styles.avatarWrap}>
-                    <Avatar
-                      src={auth.profile?.avatar}
-                      alt={displayName} fallback={displayName.slice(0, 1)}
-                      size={sidebarCollapsed ? 'md' : 'sm'}
-                    />
-                    <span
-                      className={`${styles.presenceDot} ${
-                        attendance?.isCheckedIn ? styles.presenceDotActive : ''
-                      }`}
-                    />
-                  </span>
-                  {!sidebarCollapsed && (
-                    <div className={styles.profileInfo}>
-                      <span className={styles.profileName}>
-                        {auth.authenticated ? displayName : '登录 LecSSO'}
-                      </span>
-                      <span className={styles.profileRole}>{roleLabel}</span>
-                    </div>
-                  )}
-                </ProfileTrigger>
+              <OrbitGlassDropdownMenu key={auth.profile?.subject ?? "guest"} avoidNativeView open={auth.authenticated && profileMenuOpen} onOpenChange={setProfileMenuOpen}>
+                {profileTrigger}
 
                 {auth.authenticated && (
-                  <DropdownMenuContent
+                  <GlassDropdownMenuContent
                     className={`${styles.profilePopover} orbit-no-drag`}
-                    side={sidebarCollapsed ? 'right' : 'bottom'} align="start"
+                    side="right" align="start"
                     aria-label="个人信息卡"
                   >
-                    <div className={styles.popoverHeader}>
+                    {/* 所有自定义内容块均标记 data-glass-item，跟随液态玻璃展开完成后统一逐项淡入，避免提前悬空显字。 */}
+                    <div data-glass-item="" className={styles.popoverHeader}>
                       <Avatar src={auth.profile?.avatar} alt={displayName} fallback={displayName.slice(0, 1)} size="md" />
                       <div className={styles.popoverIdentity}>
                         <div className={styles.popoverNameRow}>
@@ -941,7 +1137,7 @@ export function App(): JSX.Element {
                       </div>
                     </div>
 
-                    <div className={styles.popoverStats}>
+                    <div data-glass-item="" className={styles.popoverStats}>
                       <div className={styles.popoverStatItem}>
                         <span className={styles.popoverStatLabel}>当前状态</span>
                         <span className={styles.popoverStatValue}>
@@ -958,164 +1154,38 @@ export function App(): JSX.Element {
                       </div>
                     </div>
 
-                    <div className={styles.popoverDivider} />
+                    <div data-glass-item="" className={styles.quickPresets} role="group" aria-label="窗口底板">
+                      <span>底板</span>
+                      {Object.values(backdropPresets).map(preset => (
+                        <button key={preset.id} type="button" title={preset.name} aria-label={preset.name}
+                          aria-pressed={activeBackdropPreset === preset.id}
+                          style={{ background: resolvedTheme === 'dark' ? preset.previewDark : preset.previewLight }}
+                          onClick={() => void updateConfig({ backdropPreset: preset.id }).catch(() =>
+                            notifyToast({ tone: 'error', title: '窗口底板保存失败' }))} />
+                      ))}
+                    </div>
+                    <div data-glass-item="" className={styles.popoverDivider} />
 
-                    <DropdownMenuItem value="settings" icon={<Settings size={14} />} onSelect={() => setActiveTab('settings')}>设置</DropdownMenuItem>
-                    <DropdownMenuItem value="sign-out" destructive icon={<LogOut size={14} />} onSelect={handleSignOut}>退出登录</DropdownMenuItem>
-                  </DropdownMenuContent>
+                    <GlassDropdownMenuItem value="settings" onSelect={() => setActiveTab('settings')}><Settings size={14} />设置</GlassDropdownMenuItem>
+                    <GlassDropdownMenuItem value="sign-out" destructive onSelect={handleSignOut}><LogOut size={14} />退出登录</GlassDropdownMenuItem>
+                  </GlassDropdownMenuContent>
                 )}
-              </OrbitDropdownMenu>
+              </OrbitGlassDropdownMenu>
             </div>
 
-            <nav className={styles.nav} aria-label="主导航">
-              {navItems.map((item) => {
-                const isActive =
-                  activeTab === item.id || (item.id === 'punch-studio' && activeTab === 'blogs');
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    title={sidebarCollapsed ? item.label : undefined}
-                    className={`${styles.navItem} ${
-                      sidebarCollapsed ? styles.navItemCollapsed : ''
-                    } ${isActive ? styles.navItemActive : ''}`}
-                    onClick={() => {
-                      // 已停留在队长管理二级子页时再次点击主导航「队长管理」，一键回到平铺总览
-                      if (item.id === 'captain-admin' && activeTab === 'captain-admin') {
-                        setCaptainAdminSection(null);
-                        return;
-                      }
-                      setActiveTab(item.id);
-                    }}
-                  >
-                    <span className={styles.navIcon}>
-                      {item.icon}
-                      {sidebarCollapsed && item.badgeCount ? (
-                        <span className={styles.navBadgeCollapsed}>
-                          {item.badgeCount > 99 ? '99+' : item.badgeCount}
-                        </span>
-                      ) : null}
-                    </span>
-                    <span
-                      className={sidebarCollapsed ? styles.navShortLabel : styles.navLabel}
-                    >
-                      {sidebarCollapsed ? item.shortLabel : item.label}
-                    </span>
-                    {!sidebarCollapsed && item.badgeCount ? <Badge count={item.badgeCount} /> : null}
-                  </button>
-                );
-              })}
-            </nav>
-
-            <Button variant="ghost" size="sm" className="orbit-no-drag" disabled={!ready}
-              aria-label="打开命令面板" title="打开命令面板" onClick={() => useOrbitStore.getState().setCommandPaletteOpen(true)}>
-              {!sidebarCollapsed && '命令面板 '}<kbd>{isMac ? '⌘K' : 'Ctrl+K'}</kbd>
-            </Button>
-            <MiniAppBackgroundTray sidebarCollapsed={sidebarCollapsed} />
-
-            {updateInfo &&
-              (updateInfo.stage === 'downloading' ||
-                updateInfo.stage === 'downloaded' ||
-                (updateInfo.available && !updateBannerDismissed)) &&
-              (sidebarCollapsed ? (
-                <button
-                  type="button"
-                  className={`${styles.updateRailBtn} orbit-no-drag`}
-                  title={
-                    updateInfo.stage === 'downloaded'
-                      ? `v${updateInfo.latestVersion} 已就绪，点击重启更新`
-                      : `发现新版本 v${updateInfo.latestVersion}，点击查看更新`
-                  }
-                  onClick={() => {
-                    if (updateInfo.stage === 'downloaded') {
-                      void getOrbitClient().system.installUpdate();
-                    } else {
-                      setUpdateDialogOpen(true);
-                    }
-                  }}
-                >
-                  <Download size={16} />
-                  <span className={styles.updateRailDot} />
-                </button>
-              ) : (
-                <div className={styles.updateCard}>
-                  <div className={styles.updateCardHead}>
-                    <span className={styles.updateCardTitle}>
-                      {updateInfo.stage === 'downloaded'
-                        ? `v${updateInfo.latestVersion} 已就绪`
-                        : updateInfo.stage === 'downloading'
-                          ? `后台更新 v${updateInfo.latestVersion}`
-                          : `新版本 v${updateInfo.latestVersion}`}
-                    </span>
-                    {updateInfo.stage === 'available' && (
-                      <button
-                        type="button"
-                        className={styles.updateDismissBtn}
-                        aria-label="稍后提醒"
-                        onClick={dismissUpdateBanner}
-                      >
-                        <X size={12} />
-                      </button>
-                    )}
-                  </div>
-
-                  {updateInfo.stage === 'downloading' && (
-                    <div className={styles.updateProgressTrack}>
-                      <div
-                        className={styles.updateProgressFill}
-                        style={{ width: `${updateInfo.progressPercent ?? 0}%` }}
-                      />
-                    </div>
-                  )}
-
-                  <div className={styles.updateCardActions}>
-                    {updateInfo.stage === 'downloaded' ? (
-                      <>
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          className={styles.updatePrimaryBtn}
-                          onClick={() => void getOrbitClient().system.installUpdate()}
-                        >
-                          {updateInfo.canAutoInstall ? '重启以更新' : '打开安装包'}
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => setUpdateDialogOpen(true)}
-                        >
-                          改了啥
-                        </Button>
-                      </>
-                    ) : updateInfo.stage === 'downloading' ? (
-                      <span className={styles.updatePctText}>
-                        {(updateInfo.progressPercent ?? 0) >= 95 && updateInfo.canAutoInstall
-                          ? '正在准备更新包…'
-                          : `已下载 ${updateInfo.progressPercent ?? 0}%`}
-                      </span>
-                    ) : (
-                      <>
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          icon={<Download size={13} />}
-                          className={styles.updatePrimaryBtn}
-                          onClick={() => void getOrbitClient().system.downloadUpdate()}
-                        >
-                          下载
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => setUpdateDialogOpen(true)}
-                        >
-                          改了啥
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              ))}
+            {sidebarCollapsed ? (
+              <>
+                <OrbitDock live={isBackdropFlowing} count={navItems.length} preferredSize={dockBaseSize} magnification={dockMagnification} nativeTooltip={activeTab === 'doc' || activeTab === 'blogs' || activeTab === 'hub'}>
+                  {navigation}
+                </OrbitDock>
+                <div className={styles.dockFooter}>{footer}</div>
+              </>
+            ) : (
+              <GlassSidebar data-orbit-nav-glass="" live={isBackdropFlowing} width="100%" className={styles.glassSidebar}>
+                <GlassSidebarContent className={styles.sidebarNav} aria-label="主导航">{navigation}</GlassSidebarContent>
+                <GlassSidebarFooter className={styles.sidebarFooter}>{footer}</GlassSidebarFooter>
+              </GlassSidebar>
+            )}
 
             <div
               role="separator"
@@ -1140,9 +1210,8 @@ export function App(): JSX.Element {
                   {activeTab === 'schedule' && <SchedulePage />}
                   {activeTab === 'punch-growth' && <PunchGrowthPage />}
                   {activeTab === 'punch-cards' && <PunchCardsPage />}
-                  {activeTab === 'punch-studio' && <PunchStudioPage />}
+                  {(activeTab === 'punch-studio' || activeTab === 'blogs') && <StudioHubWorkspace activeTab={activeTab} />}
                   {activeTab === 'doc' && <DocWorkspacePage />}
-                  {activeTab === 'blogs' && <BlogHubPage />}
                   {activeTab === 'hub' && <HubPage />}
                   {activeTab === 'inbox' && <InboxPage />}
                   {activeTab === 'captain-admin' && (
@@ -1151,7 +1220,7 @@ export function App(): JSX.Element {
                     </Suspense>
                   )}
                   {activeTab === 'products' && <ProductNavPage />}
-                  {activeTab === 'settings' && <SettingsPage />}
+                  {activeTab === 'settings' && <SettingsPage theme={resolvedTheme} />}
                 </>
               )}
             </main>

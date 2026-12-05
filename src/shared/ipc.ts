@@ -81,9 +81,18 @@ export const AuthUserProfileSchema = z.object({
 });
 export type AuthUserProfile = z.infer<typeof AuthUserProfileSchema>;
 
+export const BackdropPresetSchema = z.enum(['glacier', 'grid', 'sunset', 'sage', 'prism', 'pure']);
+export type BackdropPreset = z.infer<typeof BackdropPresetSchema>;
+
 export const OrbitConfigSchema = z.object({
   schemaVersion: z.number().int().default(1),
   theme: ThemePreferenceSchema.default('system'),
+  backdropPreset: BackdropPresetSchema.default('glacier'),
+  backdropMotion: z.boolean().default(true),
+  /** 竖版程序坞（Dock）基础图标尺寸（px，矮窗时仍会自动按安全高度上限收敛）。 */
+  dockBaseSize: z.number().int().min(28).max(46).default(38),
+  /** 竖版程序坞（Dock）悬停波峰放大倍率（1 表示关闭放大）。 */
+  dockMagnification: z.number().min(1).max(1.75).default(1.35),
   closeToTray: z.boolean().default(true),
   autoLaunch: z.boolean().default(false),
   remindersEnabled: z.boolean().default(true),

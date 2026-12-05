@@ -1,4 +1,6 @@
-import type { ReactNode } from 'react';
+import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
+import { GlassSlideToConfirm } from '@lec-space/ui/slide-to-confirm';
+import styles from './OrbitAlertDialog.module.css';
 import { Button } from '@lec-space/ui/plain-button';
 import { Alert, AlertAction, AlertActions, AlertBackdrop, AlertContent, AlertDescription, AlertTitle } from '@lec-space/ui/alert';
 
@@ -21,22 +23,64 @@ export interface OrbitAlertDialogProps {
   error?: string | null;
   /** 由业务处理提交结果并主动关闭；等待期间禁止关闭。 */
   busy?: boolean;
+  /** 高危操作必须滑到末端或使用键盘完成确认。 */
+  requireSlideToConfirm?: boolean;
+  pendingLabel?: string;
+  successLabel?: string;
+  errorLabel?: string;
   onConfirm: () => void | Promise<void>;
 }
 
 /** 将取消放在首位。提供 busy 时由业务回调决定关闭时机，否则由 Alert 等待异步操作。 */
-export function OrbitAlertDialog({ open, onOpenChange, title, description, confirmLabel, alternative, cancelLabel = '取消', confirmDisabled, confirmVariant = 'destructive', error, busy, onConfirm }: OrbitAlertDialogProps) {
+export function OrbitAlertDialog({ open, onOpenChange, title, description, confirmLabel, alternative, cancelLabel = '取消', confirmDisabled, confirmVariant = 'destructive', error, busy,
+  requireSlideToConfirm = false, pendingLabel = '执行中…', successLabel = '已完成',
+  errorLabel = '未完成，滑动重试', onConfirm }: OrbitAlertDialogProps) {
+  const [slideState, setSlideState] = useState<'idle' | 'pending' | 'success'>('idle');
+  const [slideError, setSlideError] = useState('');
+  const locked = busy || slideState !== 'idle';
+
+  useEffect(() => {
+    if (!open) {
+      setSlideState('idle');
+      setSlideError('');
+    }
+  }, [open]);
+
+  const closeAfterSuccess = useEffectEvent(() => onOpenChange(false));
+  useEffect(() => {
+    if (!open || slideState !== 'success') return;
+    const timer = window.setTimeout(closeAfterSuccess, 600);
+    return () => window.clearTimeout(timer);
+  }, [open, slideState]);
+
+  const submitSlide = async () => {
+    setSlideError('');
+    setSlideState('pending');
+    try {
+      await onConfirm();
+      setSlideState('success');
+    } catch (cause) {
+      setSlideState('idle');
+      setSlideError(cause instanceof Error ? cause.message : errorLabel);
+      throw cause;
+    }
+  };
+
   return (
-    <Alert open={open} dismissible={!busy} onOpenChange={onOpenChange}>
+    <Alert open={open} dismissible={!locked} onOpenChange={onOpenChange}>
       <AlertBackdrop />
       <AlertContent>
         <AlertTitle>{title}</AlertTitle>
         <AlertDescription>{description}</AlertDescription>
-        {error && <p role="alert">{error}</p>}
+        {(error || slideError) && <p role="alert">{error || slideError}</p>}
         <AlertActions>
-          <AlertAction disabled={busy}>{cancelLabel}</AlertAction>
+          <AlertAction disabled={locked}>{cancelLabel}</AlertAction>
           {alternative}
-          {busy === undefined ? <AlertAction variant={confirmVariant} disabled={confirmDisabled} action={onConfirm}>{confirmLabel}</AlertAction>
+          {requireSlideToConfirm ? (
+            <GlassSlideToConfirm className={styles.slide} fillClassName={styles.dangerFill}
+              disabled={confirmDisabled || (busy && slideState === 'idle')} pendingLabel={pendingLabel} successLabel={successLabel}
+              errorLabel={errorLabel} onConfirm={submitSlide}>{`滑动以${confirmLabel}`}</GlassSlideToConfirm>
+          ) : busy === undefined ? <AlertAction variant={confirmVariant} disabled={confirmDisabled} action={onConfirm}>{confirmLabel}</AlertAction>
             : <Button variant={confirmVariant} disabled={busy || confirmDisabled} aria-busy={busy} onClick={onConfirm}>{confirmLabel}</Button>}
         </AlertActions>
       </AlertContent>

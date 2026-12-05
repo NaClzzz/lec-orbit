@@ -21,7 +21,7 @@
 .pillQuickIn, .actionIn { background: var(--lg-brand); color: var(--lg-brand-fg); }
 .pillQuickOut, .actionOut { background: var(--lg-danger); color: var(--lg-brand-fg); }
 .pillQuickConfirm, .actionConfirm { background: var(--lg-surface); color: var(--lg-fg); border: 1px solid var(--lg-warning); }
-.root button:disabled { opacity: .55; cursor: default; }
+.root button:disabled { opacity: .55; cursor: not-allowed; }
 .root button:focus-visible, .pill:focus-visible { outline: 2px solid var(--lg-ring); outline-offset: 2px; }
 .island { width: 272px; padding: 12px 16px; border-radius: 20px; display: grid; gap: 12px; }
 .statusCluster, .topTools { display: flex; align-items: center; gap: 4px; }

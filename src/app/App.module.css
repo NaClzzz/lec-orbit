@@ -1,6 +1,6 @@
 .shell {
   display: grid;
-  grid-template-columns: var(--orbit-sidebar-width, 214px) minmax(0, 1fr);
+  grid-template-columns: var(--orbit-sidebar-width, 82px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   width: 100vw;
   height: 100vh;
@@ -24,6 +24,7 @@
 
 /* 托盘式外间距：让右侧实体内容层与软件窗口外缘保持柔和呼吸感 */
 .mainArea {
+  z-index: 1;
   display: flex;
   gap: 8px;
   min-width: 0;
@@ -81,7 +82,7 @@
   gap: 8px;
   height: 100%;
   min-height: 0;
-  padding: 12px 10px 14px 12px;
+  padding: 10px 8px 10px;
   background: transparent;
   user-select: none;
   overflow: visible;
@@ -109,70 +110,72 @@
   justify-content: center;
 }
 
+/* 账号卡与窄栏共用同一个焦点和菜单触发点；与 GlassDropdownMenuTrigger 保持全胶囊同心圆角，避免玻璃四角露白边。 */
 .avatarTrigger {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-start;
+  gap: var(--lg-space-2);
   width: 100%;
-  padding: 8px;
+  height: auto;
+  min-height: 46px;
+  padding: 6px 12px 6px 7px;
   border: 1px solid var(--lg-border);
-  border-radius: 13px;
+  border-radius: var(--lg-radius-pill, 9999px);
   background: var(--lg-surface);
   color: var(--lg-fg);
+  font-family: inherit;
+  text-align: start;
   cursor: pointer;
-  text-align: left;
-  transition: background 140ms ease, border-color 140ms ease, padding 140ms ease;
+  transition: background 140ms ease, border-color 140ms ease;
 }
 
-.avatarTriggerCollapsed {
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  justify-content: center;
-  border-radius: 50%;
+.avatarTrigger[data-glass-ready] {
   border-color: transparent;
   background: transparent;
 }
 
-.avatarTriggerCollapsed:hover,
-.avatarTriggerCollapsed.avatarTriggerOpen {
-  background: var(--lg-muted);
-  border-color: var(--lg-border);
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--lg-fg) 10%, transparent);
+.sidebarCollapsed .avatarTrigger {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  justify-content: center;
+  border-color: transparent;
+  background: transparent;
 }
 
-.avatarTrigger:hover,
-.avatarTriggerOpen {
+.profileIdentity { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; }
+.sidebarCollapsed .profileIdentity { justify-content: center; }
+.sidebarCollapsed .avatarTrigger { border-radius: 50%; }
+.avatarTrigger:not([data-glass-ready]):hover,
+.avatarTrigger:not([data-glass-ready])[aria-expanded="true"] {
   background: var(--lg-surface-elevated);
-  border-color: color-mix(in srgb, var(--lg-brand) 32%, transparent);
+  border-color: var(--lg-border-strong);
 }
 
-.avatarWrap {
-  position: relative;
-  display: inline-flex;
-  flex-shrink: 0;
-}
+.avatarWrap { position: relative; display: inline-flex; flex: none; }
+.sidebarAvatar { --lg-avatar-size: 32px; }
 
 .presenceDot {
   position: absolute;
-  right: -1px;
-  bottom: -1px;
-  width: 9px;
-  height: 9px;
+  inset-inline-end: 0;
+  bottom: 0;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--lg-fg-faint);
-  border: 2px solid var(--lg-surface-elevated);
+  box-shadow: 0 0 0 1.5px var(--lg-surface);
 }
 
-.presenceDotActive {
-  background: var(--lg-success);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--lg-success) 70%, transparent);
-}
+.presenceDotActive { background: var(--lg-success); }
 
 .profileInfo {
   display: flex;
   flex-direction: column;
+  flex: 1;
   min-width: 0;
+  line-height: 1.4;
 }
 
 .profileName {
@@ -183,24 +186,15 @@
   text-overflow: ellipsis;
 }
 
-.profileRole {
-  font-size: 11px;
-  color: var(--lg-fg-muted);
-}
+.profileRole { font-size: 11.5px; color: var(--lg-fg-muted); }
+.profileChevron { flex: none; color: var(--lg-fg-muted); }
 
 .profilePopover {
   width: 268px;
-  padding: 14px;
-  border-radius: 16px;
-  border: 1px solid var(--lg-border);
-  background: var(--lg-surface-elevated);
-  box-shadow: 0 18px 42px color-mix(in srgb, var(--lg-fg) 18%, transparent);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  padding: 12px;
+  border-radius: 22px;
   z-index: 60;
 }
-
 
 .popoverHeader {
   display: flex;
@@ -236,6 +230,7 @@
 }
 
 .popoverStats {
+  margin-block: 10px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
@@ -262,149 +257,87 @@
 }
 
 .popoverDivider {
+  margin-bottom: 4px;
   height: 1px;
   background: var(--lg-border);
 }
 
-.nav {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+/* 宽度由外层轨道控制。头像独立于玻璃托盘，展开态也只使用一层玻璃。 */
+.glassSidebar { flex: 1; transition: none; }
+.sidebarNav { gap: 4px; padding: 10px; }
+.sidebarItem { flex: none; color: var(--lg-fg); border-radius: 12px; }
+.groupDivider { width: calc(100% - 14px); border: 0; border-top: 1px solid var(--lg-border); margin: 6px auto; }
+.sidebarFooter { flex-direction: column; align-items: stretch; padding: 10px; gap: 6px; }
+
+.dockStage {
   flex: 1;
-  width: 100%;
   min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-
-.nav::-webkit-scrollbar {
-  width: 0;
-}
-
-.navItem {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   width: 100%;
-  padding: 8px 12px;
-  border: none;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--lg-fg);
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 140ms ease, color 140ms ease, padding 140ms ease;
+  container-type: size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  /* 允许磨砂标签越过轨道，显示在右侧内容面上方。 */
+  overflow: visible;
+}
+.dock {
+  gap: clamp(3px, calc((100cqh - 445px) / 11), 10px);
+}
+.dock [data-slot="badge"][data-tone="danger"] { --lg-badge-fg: #fff; }
+.dockFooter { display: flex; flex: none; align-items: center; flex-direction: column; gap: 6px; }
+@container (max-height: 470px) {
+  .dock { gap: 3px; padding-block: 8px; }
 }
 
-.navItemCollapsed {
-  flex-direction: column;
-  justify-content: center;
-  gap: 4px;
-  padding: 7px 4px;
-  border-radius: 11px;
-}
-
-.navItem:hover {
-  background: color-mix(in srgb, var(--lg-fg) 5%, transparent);
-}
-
-:global([data-theme='dark']) .navItem:hover {
-  background: color-mix(in srgb, var(--lg-fg) 6%, transparent);
-}
-
-.navItemActive {
-  background: var(--lg-muted);
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--lg-fg) 10%, transparent);
-  color: var(--lg-brand);
-  font-weight: 600;
-}
-
-.navItemActive:hover {
-  background: var(--lg-muted);
-}
-
-.navIcon {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.navBadgeCollapsed {
-  position: absolute;
-  top: -5px;
-  right: -9px;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--lg-danger);
-  color: var(--lg-brand-fg);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 15px;
-  text-align: center;
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--lg-fg) 22%, transparent);
-}
-
-.navLabel {
-  flex: 1;
+.commandButton {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.navShortLabel {
-  font-size: 11px;
-  line-height: 1.15;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sidebarFooter {
-  flex-shrink: 0;
-  width: 100%;
   display: flex;
-  justify-content: center;
-  padding-top: 4px;
-}
-
-.collapseToggleBtn {
-  display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
-  gap: 8px;
+  gap: var(--lg-space-2);
   width: 100%;
-  padding: 7px 10px;
-  border: none;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--lg-border);
   border-radius: 10px;
-  background: transparent;
+  background: var(--lg-surface);
   color: var(--lg-fg-muted);
-  font-size: 12.5px;
-  font-weight: 500;
+  font: 500 13px var(--orbit-font);
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease;
 }
 
-.collapseToggleBtn:hover {
-  background: color-mix(in srgb, var(--lg-fg) 6%, transparent);
-  color: var(--lg-fg);
+.commandButton kbd {
+  margin-inline-start: auto;
+  padding: 2px 5px;
+  border: 1px solid var(--lg-border);
+  border-radius: 4px;
+  background: var(--lg-muted);
+  font: 500 11px var(--orbit-font);
 }
 
-:global([data-theme='dark']) .collapseToggleBtn:hover {
-  background: color-mix(in srgb, var(--lg-fg) 7%, transparent);
-}
-
-.collapseToggleBtnCollapsed {
-  width: 40px;
-  height: 36px;
+.commandButton:hover { background: var(--lg-surface-elevated); color: var(--lg-fg); }
+.commandButton:active { background: var(--lg-muted); }
+.commandButton:focus-visible,
+.avatarTrigger:focus-visible,
+.sidebarItem:focus-visible { outline: 2px solid var(--lg-brand); outline-offset: -2px; }
+.commandButton[aria-disabled="true"], .avatarTrigger[aria-disabled="true"] { opacity: .5; }
+.sidebarCollapsed .commandButton {
+  width: 34px;
+  height: 34px;
   padding: 0;
   justify-content: center;
+  border-radius: 50%;
+  color: var(--lg-fg);
+  box-shadow: 0 2px 5px rgb(0 0 0 / 8%);
+}
+.sidebarCollapsed .commandButton kbd { background: none; border: 0; margin: 0; padding: 0; }
+@media (max-height: 680px) {
+  .sidebarCollapsed { gap: 4px; padding-bottom: 6px; }
+  .dockFooter { gap: 3px; }
+  .sidebarCollapsed .commandButton { width: 30px; min-height: 30px; height: 30px; }
 }
 
 .updateRailBtn {
@@ -412,9 +345,9 @@
   width: 40px;
   height: 36px;
   border-radius: 11px;
-  border: 1px solid color-mix(in srgb, var(--lg-brand) 26%, transparent);
-  background: color-mix(in srgb, var(--lg-brand) 12%, transparent);
-  color: var(--lg-brand);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
+  color: var(--lg-fg);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -423,7 +356,7 @@
 }
 
 .updateRailBtn:hover {
-  background: color-mix(in srgb, var(--lg-brand) 20%, transparent);
+  background: var(--lg-surface-elevated);
   transform: translateY(-1px);
 }
 
@@ -456,7 +389,7 @@
   right: 1px;
   width: 2px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--lg-brand) 45%, transparent);
+  background: var(--lg-border-strong);
 }
 
 /* 右侧被统一底板托起的圆角悬浮内容承载层（飞书 / macOS Inset Sheet 风格） */
@@ -473,6 +406,11 @@
   overflow: hidden;
 }
 
+/* 深色工作区在整窗底板与实面卡片之间形成独立一层。 */
+:global([data-theme='dark']) .content {
+  background: var(--orbit-content-bg);
+}
+
 .loadingState {
   display: flex;
   align-items: center;
@@ -486,8 +424,8 @@
   margin-top: auto;
   padding: 10px 11px;
   border-radius: 14px;
-  background: color-mix(in srgb, var(--lg-brand) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--lg-brand) 22%, transparent);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -503,7 +441,7 @@
 .updateCardTitle {
   font-size: 12px;
   font-weight: 650;
-  color: var(--lg-brand);
+  color: var(--lg-fg);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -597,13 +535,34 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .shell, .avatarTrigger, .navItem, .collapseToggleBtn, .updateRailBtn, .updateProgressFill {
+  .shell, .avatarTrigger, .sidebarItem, .updateRailBtn, .updateProgressFill {
     transition: none;
   }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .sidebar, .profilePopover { background: var(--lg-surface); }
+  .glassSidebar, .profilePopover { background: var(--lg-surface); }
 }
 @media (prefers-contrast: more) {
-  .sidebar, .profilePopover, .navItemActive { outline: 1px solid var(--lg-border-strong); }
+  .glassSidebar, .profilePopover, .sidebarItem[data-active] { outline: 1px solid var(--lg-border-strong); }
 }
+
+.quickPresets {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 4px 12px;
+  color: var(--lg-fg-muted);
+  font-size: 12px;
+}
+
+.quickPresets span { margin-inline-end: auto; }
+.quickPresets button {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--lg-border);
+  cursor: pointer;
+}
+.quickPresets button[aria-pressed='true'],
+.quickPresets button:focus-visible { outline: 2px solid var(--lg-brand); outline-offset: 2px; }

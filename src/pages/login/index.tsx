@@ -1,3 +1,4 @@
+import { GlassButton } from '@lec-space/ui/button';
 /** Orbit 登录弹窗：原生账号密码登录，内置 MFA 两步验证，以及 GitHub / 飞书 / 注册外部默认浏览器直达登录。 */
 import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react';
 import { Button } from '@lec-space/ui/plain-button';
@@ -322,15 +323,15 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
             </div>
           )}
           <div className={styles.actions}>
-            <Button
-              variant="primary"
+            <GlassButton
+              material="tinted"
               type="submit"
               aria-busy={submitting && !waitingBrowser}
               disabled={submitting}
               className={styles.primaryBtn}
             >
               登录
-            </Button>
+            </GlassButton>
             <div className={styles.dividerRow}>
               <span className={styles.dividerLine} />
               <span className={styles.dividerText}>其他登录方式</span>
@@ -387,9 +388,9 @@ export function LoginModal({ open, onOpenChange }: LoginModalProps): JSX.Element
           </Field>
           {error && <Callout tone="danger">{error}</Callout>}
           <div className={styles.actions}>
-            <Button variant="primary" type="submit" disabled={submitting} aria-busy={submitting} className={styles.primaryBtn}>
+            <GlassButton material="tinted" type="submit" disabled={submitting} aria-busy={submitting} className={styles.primaryBtn}>
               验证并完成登录
-            </Button>
+            </GlassButton>
             <div className={styles.secondaryRow}>
               <Button
                 variant="secondary"

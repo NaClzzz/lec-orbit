@@ -32,3 +32,32 @@ test('ConfigStore 遇到损坏 JSON 文件时安全回退默认配置不崩溃',
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('窗口底板兼容旧配置，六种方案和流动开关可独立保存', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lec-orbit-backdrop-'));
+  try {
+    assert.equal(new ConfigStore(dir).get().backdropPreset, 'glacier');
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ schemaVersion: 1, theme: 'dark' }));
+    const store = new ConfigStore(dir);
+    assert.equal(store.get().theme, 'dark');
+    assert.equal(store.get().backdropPreset, 'glacier');
+    assert.equal(store.get().backdropMotion, true);
+    store.update({ backdropMotion: false });
+    for (const backdropPreset of ['grid', 'sunset', 'sage', 'prism', 'pure', 'glacier'] as const) {
+      store.update({ backdropPreset });
+      const saved = new ConfigStore(dir).get();
+      assert.equal(saved.backdropPreset, backdropPreset);
+      assert.equal(saved.backdropMotion, false);
+      assert.equal(saved.theme, 'dark');
+    }
+
+    assert.equal(store.get().dockBaseSize, 38);
+    assert.equal(store.get().dockMagnification, 1.35);
+    store.update({ dockBaseSize: 44, dockMagnification: 1 });
+    const reloadedDock = new ConfigStore(dir).get();
+    assert.equal(reloadedDock.dockBaseSize, 44);
+    assert.equal(reloadedDock.dockMagnification, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

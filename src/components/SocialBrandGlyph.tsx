@@ -6,7 +6,7 @@ import { Link2 } from 'lucide-react';
 export function SocialBrandGlyph({ target, size = 16 }: { target: string; size?: number }): JSX.Element {
   const normalized = target.toLowerCase();
   if (normalized === 'github') {
-    return <GitHubIcon size={size} />;
+    return <GitHubIcon className="orbit-github-glyph" size={size} />;
   }
   if (normalized === 'feishu' || normalized === 'lark') {
     return (

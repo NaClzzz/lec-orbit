@@ -1,6 +1,6 @@
+import { OrbitAlertDialog } from '@/components/ui';
 import { Tag } from '@lec-space/ui/tag';
 import { Callout } from '@lec-space/ui/callout';
-import { Card } from '@lec-space/ui/plain-card';
 import { Button } from '@lec-space/ui/plain-button';
 /** 第三方账号绑定管理卡片：实时读取 LecSSO 已启用的 GitHub / 飞书绑定状态，展示头像、@用户名/主页链接，并支持跳转系统浏览器完成绑定、换绑与解绑。 */
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
@@ -87,6 +87,7 @@ function buildIdentityPresentation(item: SocialConnectionItem): {
 }
 
 export function SocialBindingsCard(): JSX.Element {
+  const [unlinkTarget, setUnlinkTarget] = useState<SocialConnectionItem | null>(null);
   const [items, setItems] = useState<SocialConnectionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -152,10 +153,12 @@ export function SocialBindingsCard(): JSX.Element {
   };
 
   return (
-    <Card
-      title="第三方账号绑定"
-      description="绑定后可在 LecSSO 登录页一键快捷登录"
-      action={
+    <section aria-labelledby="social-bindings-title">
+      <header className={styles.groupHeader}>
+        <div>
+          <h2 className={styles.groupTitle} id="social-bindings-title">第三方账号绑定</h2>
+          <p className={styles.settingDesc}>绑定后可在 LecSSO 登录页快捷登录</p>
+        </div>
         <div className={styles.accountActions}>
           <Button
             variant="default"
@@ -175,8 +178,7 @@ export function SocialBindingsCard(): JSX.Element {
             账户安全中心
           </Button>
         </div>
-      }
-    >
+      </header>
       {error && (
         <div className={styles.socialMessage}>
           <Callout
@@ -226,10 +228,7 @@ export function SocialBindingsCard(): JSX.Element {
                         </span>
                       )}
                       {view.secondary && (
-                        <>
-                          <span className={styles.socialDot}>·</span>
-                          <span className={styles.socialSub}>{view.secondary}</span>
-                        </>
+                        <span className={styles.socialSub}>{view.secondary}</span>
                       )}
                     </div>
                   </div>
@@ -249,7 +248,7 @@ export function SocialBindingsCard(): JSX.Element {
                         variant="default"
                         size="sm"
                         icon={<Unlink size={13} />}
-                        onClick={() => void openSocialAction(item, 'remove')}
+                        onClick={() => setUnlinkTarget(item)}
                       >
                         解绑
                       </Button>
@@ -270,6 +269,11 @@ export function SocialBindingsCard(): JSX.Element {
           })
         )}
       </div>
-    </Card>
+      <OrbitAlertDialog open={Boolean(unlinkTarget)} onOpenChange={open => { if (!open) setUnlinkTarget(null); }}
+        requireSlideToConfirm title={`解绑 ${unlinkTarget?.name ?? ''} 账号`}
+        description="将打开 LecSSO 解绑页。完成解绑后，此账号将无法用于快捷登录。"
+        confirmLabel="前往解绑" successLabel="已打开解绑页"
+        onConfirm={async () => { if (unlinkTarget) await openSocialAction(unlinkTarget, 'remove'); }} />
+    </section>
   );
 }
