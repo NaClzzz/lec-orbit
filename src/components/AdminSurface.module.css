@@ -114,3 +114,47 @@
 .phase2WalletRow > div { min-width: 0; }
 
 .adminSurface, .adminStack { font-variant-numeric: tabular-nums; }
+
+.weekControls {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  border: 1px solid var(--lg-border);
+  background: var(--lg-well);
+}
+
+.weekControls button { font-size: 12px; }
+
+.weekControls > button {
+  padding-inline: 6px;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.weekControls > button:hover { color: var(--lg-brand); }
+
+.adminStack > [role="radiogroup"] { justify-self: start; }
+.adminToolbar > input[type="search"] { flex: 1 1 160px; width: auto; }
+
+.adminPrimary {
+  background: var(--lg-brand);
+  color: var(--lg-brand-fg);
+  white-space: nowrap;
+}
+.weekControls .weekTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding-inline: 8px;
+  border-radius: 7px;
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
+  color: var(--lg-fg);
+  white-space: nowrap;
+}

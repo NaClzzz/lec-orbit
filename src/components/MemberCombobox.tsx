@@ -1,5 +1,6 @@
+import { useOrbitOverlay } from '@/components/ui/useOrbitOverlay';
 /** 可搜索成员下拉选择器（替代原生 select，支持按真名 / Handle / 届别即时过滤与键盘导航）。 */
-import { useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type JSX, type KeyboardEvent } from 'react';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import styles from './MemberCombobox.module.css';
 
@@ -9,6 +10,8 @@ export interface MemberComboboxOption {
   username?: string;
   enrollYear?: number;
   avatar?: string | null;
+  /** 额外搜索词，例如中文姓名的拼音首字母。 */
+  searchAlias?: string;
 }
 
 interface MemberComboboxProps {
@@ -18,6 +21,8 @@ interface MemberComboboxProps {
   options: readonly MemberComboboxOption[];
   disabled?: boolean;
   onChange: (value: string) => void;
+  /** 排班的未提交输入由小组持有，以便保留批量文本和切换模式前的草稿。 */
+  draft?: { text: string; onEdit: (text: string) => void; onSubmit: (text: string) => void };
 }
 
 export function MemberCombobox({
@@ -27,11 +32,15 @@ export function MemberCombobox({
   options,
   disabled = false,
   onChange,
+  draft,
 }: MemberComboboxProps): JSX.Element {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState('');
+  const query = draft?.text ?? search;
+  const listId = useId();
+  useOrbitOverlay(open && !disabled);
   const [activeIndex, setActiveIndex] = useState(0);
 
   const selected = useMemo(
@@ -45,6 +54,7 @@ export function MemberCombobox({
     return options.filter((opt) => {
       const hay = [
         opt.name,
+        opt.searchAlias ?? '',
         opt.username ?? '',
         opt.enrollYear ? `${opt.enrollYear}级` : '',
       ]
@@ -61,7 +71,7 @@ export function MemberCombobox({
   useEffect(() => {
     if (disabled) {
       setOpen(false);
-      setQuery('');
+      setSearch('');
     }
   }, [disabled]);
 
@@ -70,7 +80,7 @@ export function MemberCombobox({
     const onPointerDown = (e: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
         setOpen(false);
-        setQuery('');
+        setSearch('');
       }
     };
     window.addEventListener('mousedown', onPointerDown);
@@ -81,10 +91,17 @@ export function MemberCombobox({
     if (disabled) return;
     onChange(opt.id);
     setOpen(false);
-    setQuery('');
+    setSearch('');
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter' && draft && query.trim() && (/[、,，]/.test(query) || !filtered.length)) {
+      e.preventDefault();
+      draft.onSubmit(query);
+      setOpen(false);
+      return;
+    }
     if (!open && (e.key === 'ArrowDown' || e.key === 'Enter')) {
       setOpen(true);
       return;
@@ -102,17 +119,18 @@ export function MemberCombobox({
       handleSelect(filtered[activeIndex]!);
     } else if (e.key === 'Escape') {
       setOpen(false);
-      setQuery('');
+      setSearch('');
     }
   };
 
   return (
-    <div ref={wrapRef} className={styles.field}>
+    <div ref={wrapRef} className={styles.field} onBlur={(event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    }}>
       <span className={styles.label}>{label}</span>
       <div
         className={`${styles.control} ${open && !disabled ? styles.controlOpen : ''}`}
         aria-disabled={disabled || undefined}
-        style={disabled ? { opacity: 0.6, pointerEvents: 'none' } : undefined}
         onClick={() => {
           if (disabled) return;
           setOpen(true);
@@ -141,6 +159,12 @@ export function MemberCombobox({
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-label={label}
+            aria-expanded={open}
+            aria-autocomplete="list"
+            aria-controls={open ? listId : undefined}
+            aria-activedescendant={open && filtered[activeIndex] ? listId + '-' + activeIndex : undefined}
             className={styles.input}
             value={query}
             disabled={disabled}
@@ -150,7 +174,8 @@ export function MemberCombobox({
             }}
             onChange={(e) => {
               if (disabled) return;
-              setQuery(e.target.value);
+              if (draft) draft.onEdit(e.target.value);
+              else setSearch(e.target.value);
               if (!open) setOpen(true);
             }}
             onKeyDown={handleKeyDown}
@@ -164,7 +189,7 @@ export function MemberCombobox({
             onClick={(e) => {
               e.stopPropagation();
               onChange('');
-              setQuery('');
+              setSearch('');
               setOpen(true);
               inputRef.current?.focus();
             }}
@@ -177,9 +202,9 @@ export function MemberCombobox({
       </div>
 
       {open && !disabled && (
-        <div className={styles.dropdown} role="listbox" aria-label={label}>
+        <div id={listId} className={styles.dropdown} role="listbox" aria-label={label}>
           {filtered.length === 0 ? (
-            <div className={styles.empty}>未找到匹配的队友</div>
+            <div className={styles.empty}>{draft && query.trim() ? '按回车添加输入的姓名' : '未找到匹配的队友'}</div>
           ) : (
             filtered.map((opt, idx) => {
               const isSelected = opt.id === value;
@@ -196,8 +221,10 @@ export function MemberCombobox({
                   onMouseEnter={() => setActiveIndex(idx)}
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    handleSelect(opt);
                   }}
+                  onClick={() => handleSelect(opt)}
+                  id={listId + '-' + idx}
+                  tabIndex={-1}
                 >
                   <span className={styles.miniAvatar} aria-hidden="true">
                     {opt.avatar ? (

@@ -23,7 +23,12 @@
   border: 1px solid var(--orbit-border);
   background: var(--orbit-surface-strong);
   color: var(--orbit-text);
-  cursor: text;
+  cursor: pointer;
+
+  &[aria-disabled="true"] {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
   transition: border-color 140ms ease, box-shadow 140ms ease;
 
   &:hover {
@@ -55,6 +60,9 @@
     color: var(--orbit-text-muted);
   }
 }
+
+.controlOpen .input:focus-visible { outline: none; }
+.control:focus-within { border-color: var(--lg-ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--lg-ring) 20%, transparent); }
 
 .selectedDisplay {
   flex: 1;

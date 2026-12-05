@@ -1,3 +1,6 @@
+import { MemberMention } from '@/components/MemberMention';
+import { MemberProfileDialog, type MemberProfileSeed } from '@/components/MemberProfileDialog';
+import { GlassButton } from '@lec-space/ui/button';
 import { Tag } from '@lec-space/ui/tag';
 import { Callout } from '@lec-space/ui/callout';
 import { Button } from '@lec-space/ui/plain-button';
@@ -15,6 +18,7 @@ export function AttendanceNetworkAllowlistPanel() {
   const list = useAdminQuery(punchApi.fetchAdminNetworkAllowlist, '加载打卡白名单失败');
   const action = useAdminAction();
   const refreshNetworkStatus = useOrbitStore((state) => state.refreshNetworkStatus);
+  const [profile, setProfile] = useState<MemberProfileSeed | null>(null);
   const [selectedId, setSelectedId] = useState('');
   const [change, setChange] = useState<{ member: AttendanceNetworkAllowlistItem; enabled: boolean } | null>(null);
   const rows = list.data?.items.filter((member) => member.enabled) ?? [];
@@ -51,9 +55,9 @@ export function AttendanceNetworkAllowlistPanel() {
               disabled={action.busy}
               onChange={setSelectedId}
             />
-            <Button variant="primary" disabled={!selected || action.busy} onClick={() => {
+            <GlassButton material="tinted" className={surfaceStyles.adminPrimary} disabled={!selected || action.busy} onClick={() => {
               if (selected) setChange({ member: selected, enabled: true });
-            }}>加入白名单</Button>
+            }}>加入白名单</GlassButton>
           </div>
         ) : (
           <p className={surfaceStyles.adminHint}>没有可添加的成员。</p>
@@ -66,8 +70,7 @@ export function AttendanceNetworkAllowlistPanel() {
               return (
                 <li key={member.id} className={styles.memberRow}>
                   <div className={surfaceStyles.adminToolbar}>
-                    <strong>{name}</strong>
-                    {handle && handle !== name && <span className={surfaceStyles.adminHint}>@{handle}</span>}
+                    <MemberMention size="regular" handle={handle} name={name} fallbackProfile={{ username: handle, displayName: name }} onSelectMember={setProfile} />
                     {member.status === 'test' && <Tag tone="brand">测试账号</Tag>}
                     {member.status === 'disabled' && <Tag tone="warning">已停用</Tag>}
                   </div>
@@ -84,6 +87,7 @@ export function AttendanceNetworkAllowlistPanel() {
           </ul>
         ) : <AdminEmpty title="暂无白名单成员" />}
       </AdminQueryState>
+      <MemberProfileDialog seed={profile} onClose={() => setProfile(null)} />
       {change && <AdminConfirm
         title={change.enabled ? '加入打卡白名单' : '移出打卡白名单'}
         description={change.enabled

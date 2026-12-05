@@ -1,8 +1,9 @@
+import { GlassButton } from '@lec-space/ui/button';
+import { GlassTabs } from '@lec-space/ui/tabs';
 import { Field, FieldLabel, FieldError } from '@lec-space/ui/field';
 import { Tag } from '@lec-space/ui/tag';
 import { Input, Textarea } from '@lec-space/ui/input';
 import { Switch } from '@lec-space/ui/plain-switch';
-import { SegmentedControl } from '@lec-space/ui/segmented-control';
 import { Callout } from '@lec-space/ui/callout';
 import { Button } from '@lec-space/ui/plain-button';
 import { useState } from 'react';
@@ -30,7 +31,7 @@ export function NetworkPolicyAdminPanel() {
   const [section, setSection] = useState('wifi');
   return (
     <div className={surfaceStyles.adminStack}>
-      <div className={styles.networkSections}><SegmentedControl aria-label="网络管理区" options={sections} value={section} onValueChange={setSection} /></div>
+      <div className={styles.networkSections}><GlassTabs aria-label="网络管理区" options={sections} value={section} onValueChange={setSection} /></div>
       {section === 'wifi' && <WifiFingerprintCard />}
       {section === 'policy' && <NetworkPolicySettings />}
       {section === 'allowlist' && <AttendanceNetworkAllowlistPanel />}
@@ -69,14 +70,13 @@ function NetworkPolicyForm({ initial }: { initial: NetworkPolicyAdminConfig }) {
   const clearing = (saved.allowedPublicIps.length > 0 && !allowedPublicIps.length)
     || (saved.allowedCidrs.length > 0 && !allowedCidrs.length);
 
-  const save = () => action.run(async () => {
+  const save = (confirmingClear = false) => action.run(async () => {
     const updated = await punchApi.updateAdminNetworkPolicy({ allowAnyNetwork, allowedPublicIps, allowedCidrs, trustProxy, trustedProxyHops });
     setSaved(updated);
     setIps(updated.allowedPublicIps.join('\n'));
     setCidrs(updated.allowedCidrs.join('\n'));
-    setConfirmClear(false);
     void refreshNetworkStatus();
-  }, '保存网络策略失败', 'IP 白名单策略已保存');
+  }, '保存网络策略失败', 'IP 白名单策略已保存', confirmingClear);
 
   return (
     <div className={surfaceStyles.adminStack}>
@@ -107,12 +107,12 @@ function NetworkPolicyForm({ initial }: { initial: NetworkPolicyAdminConfig }) {
           onValueChange={setHops} disabled={action.busy} aria-invalid={!validHops} />
           {!validHops && <span className={surfaceStyles.adminHint}>请输入 1 至 10 的整数。</span>}
         </label>
-        <div><Button type="submit" variant="primary" aria-busy={action.busy} disabled={!canSave || action.busy}>保存网络策略</Button></div>
+        <div><GlassButton material="tinted" className={surfaceStyles.adminPrimary} type="submit" aria-busy={action.busy} disabled={!canSave || action.busy}>保存网络策略</GlassButton></div>
       </form>
-      {confirmClear && <AdminConfirm title="清空白名单"
+      {confirmClear && <AdminConfirm requireSlideToConfirm title="清空白名单"
         description="保存后，已清空列表中的地址将不再参与打卡网络校验。确认保存此次变更？"
         confirmLabel="确认清空并保存" busy={action.busy} onClose={() => setConfirmClear(false)}
-        onConfirm={() => { if (canSave) void save(); }} />}
+        onConfirm={() => { if (canSave) return save(true); }} />}
     </div>
   );
 }

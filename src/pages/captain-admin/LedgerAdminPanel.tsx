@@ -1,3 +1,7 @@
+import { DatePicker } from '@lec-space/ui/date-picker';
+import { formatLocalDate } from '@shared/schedule';
+import { GlassButton } from '@lec-space/ui/button';
+import { GlassTabs } from '@lec-space/ui/tabs';
 import { Table } from '@lec-space/ui/table';
 import { ComposedChart } from '@lec-space/ui/charts/composed';
 import { Tag } from '@lec-space/ui/tag';
@@ -56,6 +60,7 @@ export function LedgerAdminPanel() {
   const reversalRequest = useRef<{ entryId: string; note: string; key: string } | null>(null);
   const [mutation, setMutation] = useState<{ entry: AdminLedgerEntry; kind: 'void' | 'reversal' } | null>(null);
   const [reason, setReason] = useState('');
+  const datePresets = [{ label: '今天', value: formatLocalDate(new Date()) }];
   const dateFrom = from ? new Date(from + 'T00:00:00').toISOString() : undefined;
   const dateTo = to ? new Date(to + 'T23:59:59.999').toISOString() : undefined;
   const validRange = !from || !to || from <= to;
@@ -84,15 +89,17 @@ export function LedgerAdminPanel() {
 
   return <div className={surfaceStyles.adminStack}>
     <div className={surfaceStyles.adminToolbar}>
-      <label>开始日期<Input type="date" value={from} onValueChange={setFrom} /></label>
-      <label>结束日期<Input type="date" value={to} onValueChange={setTo} /></label>
+      <div className={styles.dateFilter}><span>开始日期</span><DatePicker aria-label="开始日期" placeholder="选择开始日期"
+        value={from || null} onValueChange={(value) => setFrom(value ?? '')} presets={datePresets} /></div>
+      <div className={styles.dateFilter}><span>结束日期</span><DatePicker aria-label="结束日期" placeholder="选择结束日期"
+        value={to || null} onValueChange={(value) => setTo(value ?? '')} presets={datePresets} /></div>
       <label>收支类型<Select options={[{ value: 'all', label: '全部类型' }, ...types]} value={type} onValueChange={(value) => { if (value !== null) setType(value); }} /></label>
       {section === 'entries' && <label>流水状态<Select options={statuses} value={status} onValueChange={(value) => { if (value !== null) setStatus(value); }} /></label>}
       <label>分类<Input value={category} onValueChange={setCategory} maxLength={64} /></label>
     </div>
     {!validRange && <Callout tone="danger">结束日期须晚于或等于开始日期。</Callout>}
     <div className={surfaceStyles.adminToolbar}>
-      <Button size="sm" variant="primary" onClick={() => setEditor(true)}>新增记账</Button>
+      <GlassButton material="tinted" className={surfaceStyles.adminPrimary} size="sm" onClick={() => setEditor(true)}>新增记账</GlassButton>
       <Button size="sm" disabled={action.busy} onClick={() => void action.run(async () => {
         const csv = await punchApi.exportAdminLedgerCsv();
         downloadFile(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }), 'team-ledger.csv');
@@ -104,7 +111,7 @@ export function LedgerAdminPanel() {
       <div><dt>净结余</dt><dd>¥{formatLedgerYuan(summary.data.netCents)}</dd></div>
       <div><dt>有效笔数</dt><dd>{summary.data.entryCount}</dd></div>
     </dl>}</AdminQueryState>}
-    <SegmentedControl aria-label="账本视图" value={section} onValueChange={setSection}
+    <GlassTabs aria-label="账本视图" value={section} onValueChange={setSection}
       options={[{ value: 'entries', label: '明细台账' }, { value: 'trend', label: '收支趋势' }]} />
     {validRange && (section === 'entries' ? <AdminQueryState {...entries}>
       {entries.data?.length ? <Table className={styles.adminTable} aria-label="明细台账">
@@ -122,11 +129,11 @@ export function LedgerAdminPanel() {
             {entry.reversalOfEntryId && <p className={surfaceStyles.adminHint}>冲正原流水 {entry.reversalOfEntryId}</p>}
           </td>
           <td data-label="操作"><div className={surfaceStyles.adminToolbar}>
-            {entry.proofFileBase64 && <Button size="sm" onClick={() => setProof(entry)}>凭证</Button>}
+            {entry.proofFileBase64 && <Button className={styles.rowAction} size="sm" onClick={() => setProof(entry)}>凭证</Button>}
             {entry.status === 'active' && <>
               {!entry.reversalOfEntryId && !reversedIds.has(entry.id) &&
-                <Button size="sm" onClick={() => { setReason(''); setMutation({ entry, kind: 'reversal' }); }}>冲正</Button>}
-              <Button size="sm" variant="destructive" disabled={reversedIds.has(entry.id)} onClick={() => { setReason(''); setMutation({ entry, kind: 'void' }); }}>作废</Button>
+                <Button className={styles.rowAction} size="sm" onClick={() => { setReason(''); setMutation({ entry, kind: 'reversal' }); }}>冲正</Button>}
+              <Button className={styles.rowDanger} size="sm" variant="destructive" disabled={reversedIds.has(entry.id)} onClick={() => { setReason(''); setMutation({ entry, kind: 'void' }); }}>作废</Button>
             </>}
           </div></td>
         </tr>)}</tbody>

@@ -1,7 +1,10 @@
 import { Spinner } from '@lec-space/ui/progress';
 import { Skeleton } from '@lec-space/ui/skeleton';
 import { Callout } from '@lec-space/ui/callout';
-import { Input } from '@lec-space/ui/input';
+import { Calendar } from '@lec-space/ui/calendar';
+import { parseIsoWeek, isoDateToWeekInfo } from '@lec-space/ui/date-picker';
+import { GlassPopover, GlassPopoverTrigger, GlassPopoverContent } from '@lec-space/ui/popover';
+import { CalendarDays } from 'lucide-react';
 import { Empty } from '@lec-space/ui/empty';
 import { OrbitAlertDialog } from '@/components/ui';
 import { Button } from '@lec-space/ui/plain-button';
@@ -57,7 +60,7 @@ export function useAdminAction() {
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
 
-  const run = async (task: () => Promise<void>, errorTitle: string, successTitle?: string) => {
+  const run = async (task: () => Promise<void>, errorTitle: string, successTitle?: string, propagateError = false) => {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
@@ -66,6 +69,7 @@ export function useAdminAction() {
       if (successTitle) notifyToast({ tone: 'success', title: successTitle });
     } catch (error) {
       notifyAdminError(errorTitle, error);
+      if (propagateError) throw error;
     } finally {
       pending.current = false;
       setBusy(false);
@@ -97,18 +101,19 @@ export function AdminEmpty({ title }: { title: string }) {
 }
 
 /** 提交期间禁止重复操作，成功后由调用方关闭。 */
-export function AdminConfirm({ title, description, confirmLabel, destructive = true, busy, onClose, onConfirm }: {
+export function AdminConfirm({ title, description, confirmLabel, destructive = true, requireSlideToConfirm, busy, onClose, onConfirm }: {
   title: string;
   description: string;
   confirmLabel: string;
   destructive?: boolean;
+  requireSlideToConfirm?: boolean;
   busy: boolean;
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<void>;
 }) {
   return (
     <OrbitAlertDialog open title={title} description={description} confirmLabel={confirmLabel}
-      confirmVariant={destructive ? 'destructive' : 'primary'} busy={busy}
+      requireSlideToConfirm={requireSlideToConfirm} confirmVariant={destructive ? 'destructive' : 'primary'} busy={busy}
       onOpenChange={(open) => { if (!open && !busy) onClose(); }} onConfirm={onConfirm} />
   );
 }
@@ -118,17 +123,29 @@ export function AdminWeekPicker({ week, onChange, label = '周次' }: {
   onChange: (week: string) => void;
   label?: string;
 }) {
+  const [open, setOpen] = useState(false);
+  const info = parseIsoWeek(week);
   const shift = (days: number) => {
     const monday = new Date(isoWeekToMondayKey(week) + 'T12:00:00');
     monday.setDate(monday.getDate() + days);
     onChange(getCurrentIsoWeek(monday));
   };
   return (
-    <div className={styles.adminToolbar} role="group" aria-label={label}>
+    <div className={styles.weekControls} role="group" aria-label={label}>
       <Button size="sm" onClick={() => shift(-7)}>上一周</Button>
-      <Input type="week" aria-label={label} value={week} onValueChange={(value) => {
-        if (isoWeekToMondayKey(value)) onChange(value);
-      }} />
+      <GlassPopover open={open} onOpenChange={setOpen}>
+        <GlassPopoverTrigger data-glass-fill="" className={styles.weekTrigger} aria-label={label}>
+          <CalendarDays size={14} aria-hidden="true" />
+          {info ? `${info.year} 年第 ${info.week} 周（${info.startDate.slice(5)}–${info.endDate.slice(5)}）` : '选择周次'}
+        </GlassPopoverTrigger>
+        <GlassPopoverContent over="edge" side="bottom" align="start" aria-label="选择考勤周次">
+          <Calendar size="sm" bordered={false} weekStartsOn={1} value={info?.startDate ?? null}
+            defaultMonth={info?.startDate.slice(0, 7)} onValueChange={(date) => {
+              const selected = typeof date === 'string' && isoDateToWeekInfo(date);
+              if (selected) { onChange(selected.isoWeek); setOpen(false); }
+            }} />
+        </GlassPopoverContent>
+      </GlassPopover>
       <Button size="sm" onClick={() => onChange(getCurrentPunchIsoWeek())}>本周</Button>
       <Button size="sm" onClick={() => shift(7)}>下一周</Button>
     </div>

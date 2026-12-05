@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>伴程 · 队长管理</title>
+<div id="root"></div>
+<script>
+  // 从加载主窗前开始计数，同时覆盖挂在文档外的共享画布。
+  const contexts = new Set();
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  window.adminChecks = { peak: 0, weeks: [] };
+  HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
+    const context = getContext.call(this, kind, ...args);
+    if (kind === 'webgl2' && context) {
+      contexts.add(context);
+      const live = [...contexts].filter(item => !item.isContextLost()).length;
+      window.adminChecks.peak = Math.max(window.adminChecks.peak, live);
+    }
+    return context;
+  };
+</script>
+<script type="module" src="./fixture.jsx"></script></html>

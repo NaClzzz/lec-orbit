@@ -12,7 +12,7 @@ app.whenReady().then(async () => {
   const frame = () => js('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
 
   await win.loadURL(process.argv.at(-1));
-  for (let i = 0; i < 100 && !(await js(`!!document.querySelector('[role=tablist]')`)); i++) {
+  for (let i = 0; i < 100 && !(await js(`!!document.querySelector('[aria-label=考勤管理区]')`)); i++) {
     await new Promise((r) => setTimeout(r, 100));
   }
 
@@ -41,7 +41,7 @@ app.whenReady().then(async () => {
   }
   await js(`(() => {
     const opt = [...document.querySelectorAll('[role=option]')].find((el) => el.textContent?.includes('林清扬'));
-    opt.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    opt.click();
   })()`);
 
   for (let i = 0; i < 80 && !(await js(`document.querySelectorAll('table[aria-label="成员打卡记录"] tbody tr').length === 4`)); i++) {

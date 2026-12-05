@@ -8,10 +8,12 @@ import { MailBodyRichEditor, MailFormattingToolbar } from '../../../src/pages/ca
 import { punchApi } from '../../../src/services/punchApi';
 
 const fixture = window.fixture = { html: '', requests: [], webgl: 0 };
+const contexts = new Set();
 const context = HTMLCanvasElement.prototype.getContext;
 HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
-  if (kind === 'webgl2') fixture.webgl++;
-  return context.call(this, kind, ...args);
+  const result = context.call(this, kind, ...args);
+  if (kind === 'webgl2' && result) { contexts.add(result); fixture.webgl = contexts.size; }
+  return result;
 };
 punchApi.fetchAdminLedgerEntries = async () => [];
 punchApi.fetchAdminLedgerSummary = async () => ({ incomeCents: 1250, expenseCents: 2075, netCents: -825, entryCount: 2 });

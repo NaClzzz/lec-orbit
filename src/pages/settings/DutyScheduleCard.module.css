@@ -95,69 +95,25 @@
   color: var(--lg-fg-muted);
 }
 
-.addMemberBar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+.memberChip {
+  height: 28px;
+  padding: 0 5px 0 3px;
+  gap: 5px;
 }
 
-.memberInput {
-  flex: 1;
-  min-width: 180px;
+.chipAvatar {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  border-radius: 50%;
+  overflow: hidden;
+  font-size: 10px;
 }
 
-.rosterPopover {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 14px;
-  background: var(--lg-surface);
-  border: 1px solid var(--lg-border);
-}
-
-.rosterPopoverHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--lg-fg-muted);
-}
-
-.rosterChips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  max-height: 132px;
-  overflow-y: auto;
-}
-
-.rosterChipBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px 4px 4px;
-  border-radius: 999px;
-  border: 1px solid var(--lg-border);
-  background: var(--lg-muted);
-  color: var(--lg-fg);
-  font-size: 12px;
-  font-weight: 550;
-  cursor: pointer;
-  transition: transform 120ms ease, border-color 140ms ease, background 140ms ease;
-}
-
-.rosterChipBtn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--lg-brand) 38%, transparent);
-  background: color-mix(in srgb, var(--lg-brand) 12%, transparent);
-}
-
-.rosterChipBtn:disabled {
-  opacity: 0.45;
-  cursor: default;
+.memberChip button { cursor: pointer; }
+.memberChip button:hover {
+  color: var(--lg-danger);
+  background: color-mix(in srgb, var(--lg-danger) 14%, transparent);
 }
 
 .emptyGroupsBox {

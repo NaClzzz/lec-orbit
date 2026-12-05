@@ -1,3 +1,5 @@
+import { GlassButton } from '@lec-space/ui/button';
+import { GlassTabs } from '@lec-space/ui/tabs';
 import { Statistic } from '@lec-space/ui/statistic';
 import { Progress, ProgressTrack, ProgressIndicator } from '@lec-space/ui/progress';
 import { Tag } from '@lec-space/ui/tag';
@@ -7,10 +9,13 @@ import { SegmentedControl } from '@lec-space/ui/segmented-control';
 import { Pagination } from '@lec-space/ui/pagination';
 import { Callout } from '@lec-space/ui/callout';
 import { Input, Textarea } from '@lec-space/ui/input';
+import { Avatar } from '@lec-space/ui/avatar';
 import { Button } from '@lec-space/ui/plain-button';
+import { MemberProfileDialog, type MemberProfileSeed } from '@/components/MemberProfileDialog';
 import { OrbitModalDialog } from '@/components/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { resolveStudioMemberByHint } from '@shared/memberMatch';
 import {
   buildAdminWeeklyDurationsCsv, enrichAttendanceExportCsv, formatAdminTimeRange, formatMemberDisplayName,
   formatReadableDuration, getCurrentPunchIsoWeek, needsAttendanceCsvMemberEnrichment,
@@ -20,6 +25,7 @@ import {
 import { MemberCombobox } from '@/components/MemberCombobox';
 import { punchApi, PunchApiError } from '@/services/punchApi';
 import { notifyToast } from '@/services/orbitToast';
+import { useOrbitStore } from '@/stores/useOrbitStore';
 import {
   AdminConfirm, AdminEmpty, AdminQueryState, AdminWeekPicker,
   formatAdminAdjustment, formatAdminTime, useAdminAction, useAdminQuery,
@@ -72,6 +78,7 @@ function formatTotalDuration(seconds: number) {
 
 export function AttendanceAdminPanel() {
   const members = useAdminQuery(punchApi.fetchAdminMembers, '加载正式成员失败');
+  const studioMembers = useOrbitStore((s) => s.studioMembers);
   const [section, setSection] = useState('durations');
   const [adjustmentMemberId, setAdjustmentMemberId] = useState('');
   const [adjusting, setAdjusting] = useState(false);
@@ -84,14 +91,17 @@ export function AttendanceAdminPanel() {
   if (members.data !== undefined) {
     membersRef.current = members.data;
   }
-  const options = (members.data ?? []).map((member) => ({
-    id: member.id,
-    status: member.status,
-    name: formatMemberDisplayName(member),
-    username: member.username,
-    enrollYear: member.enrollYear,
-    avatar: member.avatarUrl,
-  }));
+  const options = (members.data ?? []).map((member) => {
+    const sso = resolveStudioMemberByHint({ handle: member.username, name: member.realName || member.displayName }, studioMembers);
+    return {
+      id: member.id,
+      status: member.status,
+      name: sso?.name || formatMemberDisplayName(member),
+      username: sso?.username || member.username,
+      enrollYear: sso?.enrollYear ?? member.enrollYear,
+      avatar: sso?.avatar || member.avatarBase64 || member.avatarUrl || undefined,
+    };
+  });
   const recordMember = members.data?.find((member) => member.id === recordMemberId);
 
   const downloadCsv = () => exporting.run(async () => {
@@ -120,11 +130,11 @@ export function AttendanceAdminPanel() {
 
   return (
     <div className={surfaceStyles.adminStack}>
-      <div className={surfaceStyles.adminToolbar}>
-        <SegmentedControl aria-label="考勤管理区" value={section} onValueChange={setSection} options={sections} />
-        <Button size="sm" onClick={() => setExportOpen(true)}>导出打卡记录 CSV</Button>
+      <div className={styles.attendanceHeader}>
+        <GlassTabs aria-label="考勤管理区" value={section} onValueChange={setSection} options={sections} />
+        <GlassButton material="tinted" className={surfaceStyles.adminPrimary} size="sm" onClick={() => setExportOpen(true)}>导出打卡记录 CSV</GlassButton>
       </div>
-      <WeeklyDurations active={section === 'durations'} onAdjust={(userId) => {
+      <WeeklyDurations active={section === 'durations'} members={members.data ?? []} onAdjust={(userId) => {
         setAdjustmentMemberId(userId);
         setSection('adjustments');
       }} onReview={(userId) => {
@@ -166,11 +176,14 @@ export function AttendanceAdminPanel() {
   );
 }
 
-function WeeklyDurations({ active, onAdjust, onReview }: {
+function WeeklyDurations({ active, members, onAdjust, onReview }: {
   active: boolean;
+  members: AdminMemberItem[];
   onAdjust: (userId: string) => void;
   onReview: (userId: string) => void;
 }) {
+  const studioMembers = useOrbitStore((s) => s.studioMembers);
+  const [profile, setProfile] = useState<MemberProfileSeed | null>(null);
   const [week, setWeek] = useState(getCurrentPunchIsoWeek);
   const [search, setSearch] = useState('');
   const [grade, setGrade] = useState('all');
@@ -194,28 +207,28 @@ function WeeklyDurations({ active, onAdjust, onReview }: {
 
   return (
     <div className={surfaceStyles.adminStack}>
-      <AdminWeekPicker week={week} onChange={(value) => { setWeek(value); setGrade('all'); }} label="时长统计周次" />
-      {!isCurrentWeek && (
-        <Callout tone="info">
-          当前查看的是历史周（{week}），手动调时仅支持本周，历史周行内「调时」入口已禁用。
-        </Callout>
-      )}
-      <div className={surfaceStyles.adminToolbar}>
-        <Input type="search" aria-label="搜索时长统计成员" placeholder="姓名、用户名或学号" value={search} onValueChange={setSearch} />
+      <div className={styles.attendanceFilters}>
+        <AdminWeekPicker week={week} onChange={(value) => { setWeek(value); setGrade('all'); }} label="时长统计周次" />
+        <Input type="search" aria-label="搜索时长统计成员" placeholder="姓名或学号" value={search} onValueChange={setSearch} />
         <Select aria-label="按年级筛选时长" value={grade} onValueChange={(value) => { if (value !== null) setGrade(value); }}
           options={[{ value: 'all', label: '全部年级' }, ...grades.map((year) => ({ value: String(year), label: year ? `${year} 级` : '未填写' }))]} />
         <Select aria-label="时长排序" value={sort} onValueChange={(value) => { if (value !== null) setSort(value); }} options={durationSortOptions} />
         <Button size="sm" disabled={!visible.length} onClick={() => {
           if (data) downloadAttendanceCsv(buildAdminWeeklyDurationsCsv({ ...data, items: visible }), `attendance-durations-${data.week}.csv`);
-        }}>导出时长汇总 CSV</Button>
+        }} aria-label="导出时长汇总 CSV">导出汇总</Button>
       </div>
+      {!isCurrentWeek && (
+        <Callout tone="info">
+          当前查看的是历史周（{week}），手动调时仅支持本周，历史周行内「调时」入口已禁用。
+        </Callout>
+      )}
       <AdminQueryState {...durations}>
         {summary && <div className={surfaceStyles.phase2Metrics}>
           <Statistic label="全队实际总时长" value={formatReadableDuration(summary.recordedDurationSeconds)} />
           <Statistic label="全队娱乐净时长" value={formatAdminAdjustment(summary.entertainmentSeconds)} className={entertainmentClass(summary.entertainmentSeconds)} />
           <Statistic label="全队手动调时" value={formatAdminAdjustment(summary.manualAdjustmentSeconds)} />
           <Statistic label="考核达标" value={summary.qualifiedCount + ' / ' + summary.requiredCount}>
-            {summary.requiredCount > 0 && <Progress value={summary.qualifiedCount} max={summary.requiredCount} aria-label="考核达标人数">
+            {summary.requiredCount > 0 && <Progress tone={summary.qualifiedCount >= summary.requiredCount ? 'success' : 'brand'} value={summary.qualifiedCount} max={summary.requiredCount} aria-label="考核达标人数">
               <ProgressTrack><ProgressIndicator /></ProgressTrack>
             </Progress>}
           </Statistic>
@@ -226,10 +239,21 @@ function WeeklyDurations({ active, onAdjust, onReview }: {
               <th>成员</th><th>实际时长</th><th>娱乐时长</th><th>手动调时</th><th>综合时长</th><th>考核状态</th>
               <th className={styles.adminActionsCol}>操作</th>
             </tr></thead>
-            <tbody>{visible.map((row) => (
+            <tbody>{visible.map((row) => {
+              const member = members.find((entry) => entry.id === row.userId);
+              const sso = resolveStudioMemberByHint({ handle: row.username || member?.username, name: row.realName || row.displayName }, studioMembers);
+              const name = sso?.name || formatMemberDisplayName(row);
+              const avatar = sso?.avatar || member?.avatarBase64 || member?.avatarUrl || undefined;
+              return (
               <tr key={row.userId}>
-                <td data-label="成员"><div>
-                  <strong>{formatMemberDisplayName(row)}</strong>
+                <td data-label="成员"><div className={styles.memberCellStack}>
+                  <button type="button" className={styles.memberIdentity} onClick={() => setProfile({
+                    id: sso?.id, username: sso?.username || row.username, displayName: name, realName: sso?.name || row.realName || undefined,
+                    avatar, studioMember: sso,
+                  })}>
+                    <Avatar size="sm" src={avatar} alt="" fallback={member?.avatarEmoji || name.slice(0, 1)} />
+                    {name}
+                  </button>
                   <div className={surfaceStyles.adminToolbar}>
                     <Tag tone="neutral">{row.enrollYear ? `${row.enrollYear} 级` : '未填写'}</Tag>
                     <span className={surfaceStyles.adminHint}>打卡 {row.sessionsCount} 次</span>
@@ -250,7 +274,7 @@ function WeeklyDurations({ active, onAdjust, onReview }: {
                     : row.assessmentComplete ? <Tag tone="success">达标</Tag> : <Tag tone="warning">未达标</Tag>}
                 </td>
                 <td data-label="操作"><div className={surfaceStyles.adminToolbar}>
-                  <Button
+                  <Button className={styles.rowAction}
                     size="sm"
                     disabled={!isCurrentWeek}
                     title={!isCurrentWeek ? '调时仅支持本周，历史周不可调时' : undefined}
@@ -265,18 +289,22 @@ function WeeklyDurations({ active, onAdjust, onReview }: {
                   >
                     调时
                   </Button>
-                  <Button size="sm" onClick={() => onReview(row.userId)}>核查</Button>
+                  <Button className={styles.rowAction} size="sm" onClick={() => onReview(row.userId)}>核查</Button>
                 </div></td>
               </tr>
-            ))}</tbody>
+              );
+            })}</tbody>
           </Table>
         ) : <AdminEmpty title={rows.length ? '没有符合条件的成员' : '暂无成员时长统计'} />}
       </AdminQueryState>
+      <MemberProfileDialog seed={profile} onClose={() => setProfile(null)} />
     </div>
   );
 }
 
 function Adjustments({ userId, members, onBusyChange }: { userId: string; members: AdminMemberItem[]; onBusyChange: (busy: boolean) => void }) {
+  const studioMembers = useOrbitStore((s) => s.studioMembers);
+  const [profile, setProfile] = useState<MemberProfileSeed | null>(null);
   const [week, setWeek] = useState(getCurrentPunchIsoWeek);
   const [operation, setOperation] = useState<AdminAdjustDurationInput['operation']>('add');
   const [minutes, setMinutes] = useState('');
@@ -354,9 +382,20 @@ function Adjustments({ userId, members, onBusyChange }: { userId: string; member
             <thead><tr><th>成员</th><th>调时</th><th>调整后</th><th>原因</th><th>时间</th></tr></thead>
             <tbody>{adjustments.data.items.map((item) => {
               const member = members.find((entry) => entry.id === item.userId);
+              const sso = resolveStudioMemberByHint({ handle: member?.username || item.username, name: member?.realName || member?.displayName }, studioMembers);
+              const name = sso?.name || (member ? formatMemberDisplayName(member) : item.username);
+              const avatar = sso?.avatar || member?.avatarBase64 || member?.avatarUrl || undefined;
               return (
                 <tr key={item.id}>
-                  <td data-label="成员">{member ? formatMemberDisplayName(member) : item.username}</td>
+                  <td data-label="成员">
+                    <button type="button" className={styles.memberIdentity} onClick={() => setProfile({
+                      id: sso?.id, username: sso?.username || member?.username || item.username, displayName: name, realName: sso?.name || member?.realName || undefined,
+                      avatar, studioMember: sso,
+                    })}>
+                      <Avatar size="sm" src={avatar} alt="" fallback={member?.avatarEmoji || name.slice(0, 1)} />
+                      {name}
+                    </button>
+                  </td>
                   <td data-label="调时">{formatAdminAdjustment(item.signedDurationSeconds)}</td>
                   <td data-label="调整后">{formatReadableDuration(item.resultingDurationSeconds)}</td>
                   <td data-label="原因">{item.reason || '—'}</td>
@@ -367,6 +406,7 @@ function Adjustments({ userId, members, onBusyChange }: { userId: string; member
           </Table>
         ) : <AdminEmpty title="该周暂无调时记录" />}
       </AdminQueryState>
+      <MemberProfileDialog seed={profile} onClose={() => setProfile(null)} />
     </div>
   );
 }

@@ -3446,12 +3446,13 @@
 /* ── 头封自由取色器与手写 HEX 色彩面板（MailBannerColorPicker） ── */
 
 .canvasBannerCustomBtn {
-  width: 17px;
-  height: 17px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
   border-radius: 999px;
   border: 1.5px solid color-mix(in srgb, var(--lg-fg-muted) 72%, transparent);
   background: conic-gradient(var(--lg-danger), var(--lg-warning), var(--lg-success), var(--lg-brand), var(--lg-brand), var(--lg-danger));
-  color: var(--lg-brand-fg);
+  color: var(--lg-fg);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3857,13 +3858,6 @@
   background: var(--lg-surface);
 }
 
-.adminIdentity {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
 .adminDetails {
   display: grid;
   grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
@@ -3977,7 +3971,59 @@
   .hubCard:hover, .shortcutCard:hover { transform: none; }
 }
 
-:is(.page, .splitShell, .dialogBody, .bannerColorPopover) :is(button, input, textarea, select, [tabindex]):focus-visible {
+/* 仅兜底管理端自定义裸控件的键盘焦点环，避免覆写 @lec-space/ui DatePicker/Input 等复合输入框内部元素产生双框。 */
+:is(.page, .splitShell, .dialogBody, .bannerColorPopover) :is(button, select, [tabindex]):not([data-slot]):not([data-slot] *):focus-visible {
   outline: var(--lg-ring-width) solid var(--lg-ring);
   outline-offset: 2px;
+}
+
+.attendanceHeader, .attendanceFilters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.splitShell { --lg-tabs-highlight-bg: color-mix(in srgb, var(--lg-brand) 15%, var(--lg-surface)); }
+.attendanceHeader { justify-content: space-between; }
+.attendanceFilters > * { min-width: 0; }
+.attendanceFilters > :is(input, [data-input-root]) { flex: 1 1 80px; width: 100px; }
+.attendanceFilters > [role="combobox"] { width: auto; }
+.attendanceFilters button { white-space: nowrap; }
+.dateFilter { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 8px; width: 155px; font-size: 13px; }
+.memberIdentity {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 10px 3px 4px;
+  background: var(--lg-well);
+  border: 0;
+  border-radius: 10px;
+  color: var(--lg-fg);
+  font: inherit;
+  font-weight: 600;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.memberIdentity:hover {
+  background: color-mix(in srgb, var(--lg-brand) 10%, var(--lg-well));
+  color: var(--lg-brand);
+}
+.memberCellStack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+.reportTime { display: block; margin-top: 5px; color: var(--lg-fg-muted); font-size: 11px; }
+.splitShell :is(button, a, select, [role="option"], [role="radio"], [role="switch"], [role="combobox"]):not(:disabled, [aria-disabled="true"]) { cursor: pointer; }
+.rowAction, .rowDanger {
+  --row-tint: var(--lg-brand);
+  background: color-mix(in srgb, var(--row-tint) 10%, var(--lg-surface));
+  border-color: color-mix(in srgb, var(--row-tint) 18%, transparent);
+  color: var(--row-tint);
+  box-shadow: none;
+}
+.rowDanger { --row-tint: var(--lg-danger); }
+:is(.rowAction, .rowDanger):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--row-tint) 18%, var(--lg-surface));
 }

@@ -13,7 +13,9 @@ export { resolveStudioMemberByHint, type MemberMentionHint };
 export interface MemberMentionProps extends MemberMentionHint {
   size?: MentionSize;
   tone?: MentionTone;
-  /** 点击已匹配工作室成员时触发（用于打开 MemberProfileDialog）。 */
+  /** 业务已确认的成员身份，用于目录尚未加载或账号已停用时打开基本名片。 */
+  fallbackProfile?: MemberProfileSeed;
+  /** 点击成员时打开名片。 */
   onSelectMember?: (seed: MemberProfileSeed) => void;
   className?: string;
 }
@@ -27,6 +29,7 @@ export function MemberMention({
   size = 'small',
   tone,
   onSelectMember,
+  fallbackProfile,
   className,
 }: MemberMentionProps): JSX.Element {
   const studioMembers = useOrbitStore((s) => s.studioMembers);
@@ -51,31 +54,30 @@ export function MemberMention({
       ? `https://github.com/${encodeURIComponent(githubLogin.trim())}`
       : null;
 
-  const tooltip = matched
-    ? `${matched.name || matched.username}${matched.social.github?.username ? ` · GitHub @${matched.social.github.username}` : ''}（点击查看工作室名片）`
+  const profile = matched ? {
+    id: matched.id,
+    username: matched.username,
+    displayName,
+    realName: matched.name ?? undefined,
+    avatar: matched.avatar,
+    studioMember: matched,
+  } : fallbackProfile;
+  const tooltip = profile && onSelectMember
+    ? `${displayName}${matched?.social.github?.username ? ` · GitHub @${matched.social.github.username}` : ''}（点击查看工作室名片）`
     : fallbackGithubUrl
       ? `GitHub @${githubLogin}（未绑定 LecSSO，点击打开 GitHub 主页）`
       : displayName;
-
-  const handleClick =
-    matched && onSelectMember
+  const handleClick = profile && onSelectMember
+    ? (e: React.MouseEvent<HTMLButtonElement>) => {
+        e.stopPropagation();
+        onSelectMember(profile);
+      }
+    : fallbackGithubUrl
       ? (e: React.MouseEvent<HTMLButtonElement>) => {
           e.stopPropagation();
-          onSelectMember({
-            id: matched.id,
-            username: matched.username,
-            displayName: matched.name || matched.username || displayName,
-            realName: matched.name ?? undefined,
-            avatar: matched.avatar,
-            studioMember: matched,
-          });
+          void getOrbitClient().system.openExternal(fallbackGithubUrl);
         }
-      : fallbackGithubUrl
-        ? (e: React.MouseEvent<HTMLButtonElement>) => {
-            e.stopPropagation();
-            void getOrbitClient().system.openExternal(fallbackGithubUrl);
-          }
-        : undefined;
+      : undefined;
 
   return (
     <Mention

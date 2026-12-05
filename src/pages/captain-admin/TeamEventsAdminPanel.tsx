@@ -1,3 +1,4 @@
+import { GlassButton } from '@lec-space/ui/button';
 import { Tag } from '@lec-space/ui/tag';
 import { Select } from '@lec-space/ui/plain-select';
 import { Callout } from '@lec-space/ui/callout';
@@ -30,7 +31,7 @@ export function TeamEventsAdminPanel() {
       <div className={surfaceStyles.adminToolbar}>
         <Select aria-label="按活动状态筛选" value={status} onValueChange={(value) => { if (value !== null) setStatus(value); }}
           options={[{ value: 'all', label: '全部状态' }, ...statuses]} />
-        <Button variant="primary" size="sm" onClick={() => setEditor('new')}>新建活动</Button>
+        <GlassButton material="tinted" className={surfaceStyles.adminPrimary} size="sm" onClick={() => setEditor('new')}>新建活动</GlassButton>
       </div>
       <AdminQueryState {...events}>
         {events.data?.length === 200 && <Callout tone="info">接口最多返回按活动时间排序的最近 200 场活动。</Callout>}
@@ -46,7 +47,7 @@ export function TeamEventsAdminPanel() {
                   </div>
                   {event.description && <p className={styles.adminLongText}>{event.description}</p>}
                 </div>
-                <Button size="sm" onClick={() => setEditor(event)}>编辑活动</Button>
+                <Button className={styles.rowAction} size="sm" onClick={() => setEditor(event)}>编辑活动</Button>
               </li>
             ))}
           </ul>

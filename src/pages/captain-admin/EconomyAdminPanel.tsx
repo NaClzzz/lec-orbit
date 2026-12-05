@@ -1,10 +1,11 @@
+import { GlassButton } from '@lec-space/ui/button';
+import { GlassTabs } from '@lec-space/ui/tabs';
 import { Table } from '@lec-space/ui/table';
 import { CopyButton } from '@lec-space/ui/copy-button';
 import { notifyToast } from '@/services/orbitToast';
 import { Tag } from '@lec-space/ui/tag';
 import { Switch } from '@lec-space/ui/plain-switch';
 import { Select } from '@lec-space/ui/plain-select';
-import { SegmentedControl } from '@lec-space/ui/segmented-control';
 import { Input, Textarea } from '@lec-space/ui/input';
 import { OrbitModalDialog } from '@/components/ui';
 import { Button } from '@lec-space/ui/plain-button';
@@ -28,7 +29,7 @@ const settleOptions = [{ value: 'win', label: '判定胜方' }, { value: 'draw',
 export function EconomyAdminPanel() {
   const [section, setSection] = useState('credentials');
   return <div className={surfaceStyles.adminStack}>
-    <SegmentedControl aria-label="经济管理区" options={sections} value={section} onValueChange={setSection} />
+    <GlassTabs aria-label="经济管理区" options={sections} value={section} onValueChange={setSection} />
     {section === 'credentials' && <Credentials />}
     {section === 'orders' && <Disputes />}
     {section === 'grant' && <EconomyTransferForm mode="grant" max={10000}
@@ -43,7 +44,7 @@ function Credentials() {
   const [issued, setIssued] = useState<EconomyIssuedCredential | null>(null);
   const action = useAdminAction();
   return <div className={surfaceStyles.adminStack}>
-    <div><Button variant="primary" size="sm" onClick={() => setEditor('new')}>签发 / 轮换凭证</Button></div>
+    <div><GlassButton material="tinted" className={surfaceStyles.adminPrimary} size="sm" onClick={() => setEditor('new')}>签发 / 轮换凭证</GlassButton></div>
     <AdminQueryState {...credentials}>
       {credentials.data?.length ? <Table className={styles.adminTable} aria-label="工坊应用凭证">
         <thead><tr><th>应用 ID</th><th>允许资产</th><th>单笔配额</th><th>每日订单</th><th>状态</th><th className={styles.adminActionsCol}>操作</th></tr></thead>
@@ -53,8 +54,8 @@ function Credentials() {
           <td data-label="每日订单">{value.dailyOrderLimit}</td>
           <td data-label="状态"><Tag tone={value.status === 'active' ? 'success' : 'neutral'}>{value.status === 'active' ? '有效' : value.status === 'revoked' ? '已吊销' : value.status}</Tag></td>
           <td data-label="操作"><div className={surfaceStyles.adminToolbar}>
-            <Button size="sm" onClick={() => setEditor(value)}>轮换</Button>
-            {value.status !== 'revoked' && <Button size="sm" variant="destructive" onClick={() => setRevoking(value)}>吊销</Button>}
+            <Button className={styles.rowAction} size="sm" onClick={() => setEditor(value)}>轮换</Button>
+            {value.status !== 'revoked' && <Button className={styles.rowDanger} size="sm" variant="destructive" onClick={() => setRevoking(value)}>吊销</Button>}
           </div></td>
         </tr>)}</tbody>
       </Table> : <AdminEmpty title="暂无已签发凭证" />}

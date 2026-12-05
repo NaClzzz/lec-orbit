@@ -1,3 +1,4 @@
+import { Avatar } from '@lec-space/ui/avatar';
 import { Table } from '@lec-space/ui/table';
 import { Tag } from '@lec-space/ui/tag';
 import { Select } from '@lec-space/ui/plain-select';
@@ -6,9 +7,11 @@ import { OrbitModalDialog } from '@/components/ui';
 import { Button } from '@lec-space/ui/plain-button';
 import { useCallback, useState } from 'react';
 
+import { resolveStudioMemberByHint } from '@shared/memberMatch';
 import { getCurrentPunchIsoWeek, type AdminWeeklyReportRow } from '@shared/punch';
 import { getOrbitClient } from '@/services/orbitClient';
 import { punchApi } from '@/services/punchApi';
+import { useOrbitStore } from '@/stores/useOrbitStore';
 import {
   AdminEmpty, AdminQueryState, AdminWeekPicker, formatAdminAdjustment, formatAdminTime,
   useAdminAction, useAdminQuery,
@@ -24,6 +27,7 @@ const statuses = [
 const reportStatus = { generated: '已提交', pending: '待生成', missing: '未提交' };
 
 export function WeeklyReportsAdminPanel() {
+  const studioMembers = useOrbitStore((s) => s.studioMembers);
   const [week, setWeek] = useState(getCurrentPunchIsoWeek);
   const [search, setSearch] = useState('');
   const [grade, setGrade] = useState('all');
@@ -33,14 +37,21 @@ export function WeeklyReportsAdminPanel() {
   const reports = useAdminQuery(load, '加载成员周报失败');
   const external = useAdminAction();
   const rows = reports.data?.items ?? [];
+  const resolveRowMember = (row: AdminWeeklyReportRow) => {
+    const sso = resolveStudioMemberByHint({ handle: row.username, name: row.displayName }, studioMembers);
+    const name = sso?.name || row.displayName || row.username;
+    const avatar = sso?.avatar || undefined;
+    return { sso, name, avatar };
+  };
   const grades = [...new Set(rows.map((row) => row.enrollYear))].sort((a, b) => b - a);
   const submitted = rows.filter((row) => row.status === 'generated').length;
   const term = search.trim().toLowerCase();
   const visible = rows.filter((row) => {
     const isSubmitted = row.status === 'generated';
+    const { name } = resolveRowMember(row);
     return (grade === 'all' || String(row.enrollYear) === grade)
       && (status === 'all' || isSubmitted === (status === 'submitted'))
-      && [row.displayName, row.username, String(row.enrollYear)].some((value) => (value ?? '').toLowerCase().includes(term));
+      && [name, row.displayName, row.username, String(row.enrollYear)].some((value) => (value ?? '').toLowerCase().includes(term));
   });
 
   return (
@@ -61,10 +72,15 @@ export function WeeklyReportsAdminPanel() {
         {visible.length ? (
           <Table className={styles.adminTable} aria-label="成员周报">
             <thead><tr><th>成员</th><th>年级</th><th>状态</th><th>日报</th><th>调时</th><th>更新时间</th></tr></thead>
-            <tbody>{visible.map((row) => (
+            <tbody>{visible.map((row) => {
+              const { name, avatar } = resolveRowMember(row);
+              return (
               <tr className={styles.adminClickableRow} key={row.userId} onClick={() => setSelected(row)}>
                 <td data-label="成员">
-                  <Button size="sm" onClick={(event) => { event.stopPropagation(); setSelected(row); }}>{row.displayName || row.username}</Button>
+                  <button type="button" className={styles.memberIdentity} onClick={(event) => { event.stopPropagation(); setSelected(row); }}>
+                    <Avatar size="sm" src={avatar} alt="" fallback={name.slice(0, 1)} />
+                    {name}
+                  </button>
                 </td>
                 <td data-label="年级">{row.enrollYear || '—'}</td>
                 <td data-label="状态"><Tag tone={row.status === 'generated' ? 'success' : 'neutral'}>{reportStatus[row.status]}</Tag></td>
@@ -72,14 +88,16 @@ export function WeeklyReportsAdminPanel() {
                 <td data-label="调时">{formatAdminAdjustment(row.attendanceAdjustment.manualAdjustmentSeconds)}</td>
                 <td data-label="更新时间">{formatAdminTime(row.report?.updatedAt)}</td>
               </tr>
-            ))}</tbody>
+              );
+            })}</tbody>
           </Table>
         ) : <AdminEmpty title="没有符合条件的周报成员" />}
       </AdminQueryState>
       {selected && (() => {
         const reportContent = (selected.content ?? selected.report?.content ?? '').trim();
+        const { name: selectedName } = resolveRowMember(selected);
         return (
-        <OrbitModalDialog open title={`${selected.displayName || selected.username} · ${week}`}
+        <OrbitModalDialog open title={`${selectedName} · ${week}`}
           onOpenChange={(open) => { if (!open) setSelected(null); }}
           footer={<Button onClick={() => setSelected(null)}>关闭</Button>}
         >

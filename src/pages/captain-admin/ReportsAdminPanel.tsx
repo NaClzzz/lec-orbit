@@ -1,3 +1,6 @@
+import { MemberMention, resolveStudioMemberByHint } from '@/components/MemberMention';
+import { MemberProfileDialog, type MemberProfileSeed } from '@/components/MemberProfileDialog';
+import { useOrbitStore } from '@/stores/useOrbitStore';
 import { Table } from '@lec-space/ui/table';
 import { Textarea } from '@lec-space/ui/input';
 import { Tag } from '@lec-space/ui/tag';
@@ -16,6 +19,8 @@ import surfaceStyles from '@/components/AdminSurface.module.css';
 const states = [{ value: 'open', label: '待处理' }, { value: 'processed', label: '已处理' }];
 
 export function ReportsAdminPanel() {
+  const [profile, setProfile] = useState<MemberProfileSeed | null>(null);
+  const studioMembers = useOrbitStore((state) => state.studioMembers);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<AdminReportItem | null>(null);
   const load = useCallback(() => punchApi.fetchAdminReports(page), [page]);
@@ -23,19 +28,28 @@ export function ReportsAdminPanel() {
   const data = reports.data;
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
 
+  function identity(handle?: string | null, name?: string | null) {
+    return resolveStudioMemberByHint({ handle, name }, studioMembers)
+      ? <MemberMention size="regular" handle={handle} name={name} onSelectMember={setProfile} />
+      : name || handle || '—';
+  }
+  function displayName(handle?: string | null, name?: string | null) {
+    return resolveStudioMemberByHint({ handle, name }, studioMembers)?.name || name || handle || '—';
+  }
+
   return <div className={surfaceStyles.adminStack}>
     <AdminQueryState {...reports}>
       {data?.items.length ? <Table className={styles.adminTable} aria-label="反馈与举报">
         <thead><tr><th>提交人</th><th>正文</th><th>图片</th><th>状态</th><th>处理人</th><th className={styles.adminActionsCol}>操作</th></tr></thead>
         <tbody>{data.items.map((item) => <tr key={item.id}>
-          <td data-label="提交人">{item.reporterDisplayName || item.reporterUsername}<br />{formatAdminTime(item.createdAt)}</td>
+          <td data-label="提交人">{identity(item.reporterUsername, item.reporterDisplayName)}<small className={styles.reportTime}>{formatAdminTime(item.createdAt)}</small></td>
           <td data-label="正文">{item.description.length > 100 ? item.description.slice(0, 100) + '…' : item.description}</td>
           <td data-label="图片"><Tag tone="neutral">{item.images.length} 张</Tag></td>
           <td data-label="状态"><Tag tone={item.processingStatus === 'processed' ? 'success' : 'warning'}>
             {item.processingStatus === 'processed' ? '已处理' : '待处理'}
           </Tag></td>
-          <td data-label="处理人">{item.processedByDisplayName || item.processedBy || '—'}<br />{formatAdminTime(item.processedAt)}</td>
-          <td data-label="操作"><Button size="sm" onClick={() => setSelected(item)}>查看反馈</Button></td>
+          <td data-label="处理人">{identity(item.processedBy, item.processedByDisplayName)}{item.processedAt && <small className={styles.reportTime}>{formatAdminTime(item.processedAt)}</small>}</td>
+          <td data-label="操作"><Button className={styles.rowAction} size="sm" onClick={() => setSelected(item)}>查看反馈</Button></td>
         </tr>)}</tbody>
       </Table> : <AdminEmpty title="暂无反馈" />}
       {data && <div className={surfaceStyles.adminToolbar}>
@@ -44,18 +58,20 @@ export function ReportsAdminPanel() {
         <Button size="sm" disabled={page >= pages} onClick={() => setPage(page + 1)}>下一页</Button>
       </div>}
     </AdminQueryState>
-    {selected && <ReportDetails key={selected.id} item={selected} onClose={() => setSelected(null)}
+    <MemberProfileDialog seed={profile} onClose={() => setProfile(null)} />
+    {selected && <ReportDetails reporterName={displayName(selected.reporterUsername, selected.reporterDisplayName)}
+      processorName={displayName(selected.processedBy, selected.processedByDisplayName)} key={selected.id} item={selected} onClose={() => setSelected(null)}
       onSaved={() => { setSelected(null); reports.reload(); }} />}
   </div>;
 }
 
-function ReportDetails({ item, onClose, onSaved }: { item: AdminReportItem; onClose: () => void; onSaved: () => void }) {
+function ReportDetails({ item, reporterName, processorName, onClose, onSaved }: { reporterName: string; processorName: string; item: AdminReportItem; onClose: () => void; onSaved: () => void }) {
   const [status, setStatus] = useState(item.processingStatus);
   const [note, setNote] = useState(item.processingNote ?? '');
   const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
   const action = useAdminAction();
   const expired = Boolean(item.imagesPurgedAt || (item.imagesExpireAt && Date.parse(item.imagesExpireAt) <= Date.now()));
-  return <OrbitModalDialog open title={`反馈 · ${item.reporterDisplayName || item.reporterUsername}`} onOpenChange={(open) => { if (!open) onClose(); }}
+  return <OrbitModalDialog open title={`反馈 · ${reporterName}`} onOpenChange={(open) => { if (!open) onClose(); }}
     dismissible={!action.busy} size="lg" footer={<>
       <Button disabled={action.busy} onClick={onClose}>关闭</Button>
       <Button variant="primary" aria-busy={action.busy} disabled={action.busy} onClick={() => void action.run(async () => {
@@ -64,7 +80,9 @@ function ReportDetails({ item, onClose, onSaved }: { item: AdminReportItem; onCl
       }, '处理反馈失败', '反馈已更新')}>保存处理结果</Button>
     </>}>
     <div className={surfaceStyles.adminStack}>
+      <div className={surfaceStyles.adminHint}>提交人 {reporterName} · {formatAdminTime(item.createdAt)}</div>
       <p className={styles.adminLongText}>{item.description}</p>
+      {item.processedAt && <div className={surfaceStyles.adminHint}>处理人 {processorName} · {formatAdminTime(item.processedAt)}</div>}
       {item.processingNote && <p className={styles.adminLongText}>上次处理备注：{item.processingNote}</p>}
       {expired ? <Callout tone="info">图片已过期清理</Callout> : item.images.length > 0 && <div className={surfaceStyles.phase2Images}>
         {item.images.map((image) => <ReportThumbnail key={image.id} reportId={item.id} image={image} onPreview={setPreview} />)}

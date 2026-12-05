@@ -22,6 +22,10 @@ app.whenReady().then(async () => {
   const debuggerClient = win.webContents.debugger;
   debuggerClient.attach('1.3');
   await win.loadURL(process.argv.at(-1));
+  await wait('Boolean(' + button('收支趋势') + ')');
+  // 顶栏玻璃可占用共享上下文，SVG 图表自身不应再创建上下文。
+  const toolbarContexts = await js('fixture.webgl');
+  assert.ok(toolbarContexts <= 1);
   await click('收支趋势');
   const chart = 'document.querySelector("svg[aria-roledescription=chart]")';
   await wait('Boolean(' + chart + ')');
@@ -31,7 +35,7 @@ app.whenReady().then(async () => {
   await wait("document.querySelector('[data-chart-live-region]').textContent.includes('20.75')");
   await click('数据表');
   await wait("[...document.querySelectorAll('tbody tr')].some(row => /2026-12.*-.*20\\.75/s.test(row.innerText))");
-  assert.equal(await js('fixture.webgl'), 0);
+  assert.equal(await js('fixture.webgl'), toolbarContexts);
   await click('按日');
   await wait("fixture.requests.at(-1) === 'day'");
   await wait("document.querySelector('svg[aria-roledescription=chart]')?.textContent.includes('12-01')");
@@ -46,6 +50,6 @@ app.whenReady().then(async () => {
   await wait('/<strong>录取通知<\\/strong>/.test(fixture.html)');
   await js(bold + '.focus()');
   await wait("document.querySelector('[role=tooltip]')?.innerText.includes('加粗')");
-  console.log('通过：月/日账本、负净额、分转元、键盘读数、等价表格、零 WebGL2，以及 Tiptap 加粗和提示。');
+  console.log('通过：月/日账本、负净额、分转元、键盘读数、等价表格、图表零新增 WebGL2，以及 Tiptap 加粗和提示。');
   app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); });

@@ -1,5 +1,5 @@
-import { OrbitPopover } from '@/components/ui';
-import { PopoverTrigger, PopoverContent } from '@lec-space/ui/plain-popover';
+import { OrbitGlassPopover } from '@/components/ui';
+import { GlassPopoverTrigger, GlassPopoverContent } from '@lec-space/ui/popover';
 import { ColorWell } from '@lec-space/ui/color-picker';
 import { Textarea } from '@lec-space/ui/input';
 import { Input } from '@lec-space/ui/input';
@@ -335,15 +335,15 @@ export function BannerColorPopover({
           onClick={() => onChange(key)}
         />
       ))}
-      <OrbitPopover avoidNativeView open={open} onOpenChange={setOpen}>
-        <PopoverTrigger render={<Button size="sm" className={styles.canvasBannerCustomBtn} />}
+      <OrbitGlassPopover avoidNativeView open={open} onOpenChange={setOpen}>
+        <GlassPopoverTrigger className={styles.canvasBannerCustomBtn}
           aria-label="自定义取色 / 多色渐变 / 手写 CSS 渐变">
-          <Palette size={12} />
-        </PopoverTrigger>
-        <PopoverContent side="bottom" align="end" className={styles.bannerColorPopover}>
+          <Palette size={12} aria-hidden="true" />
+        </GlassPopoverTrigger>
+        <GlassPopoverContent over="edge" side="bottom" align="end" className={styles.bannerColorPopover}>
           <CustomColorControls value={value} onChange={onChange} onClose={() => setOpen(false)} />
-        </PopoverContent>
-      </OrbitPopover>
+        </GlassPopoverContent>
+      </OrbitGlassPopover>
     </div>
   );
 }

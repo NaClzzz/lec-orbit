@@ -1,14 +1,17 @@
-import { OrbitAlertDialog, useOrbitOverlay } from '@/components/ui';
+import { OrbitAlertDialog } from '@/components/ui';
 import { Tag } from '@lec-space/ui/tag';
-import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { GlassTabs } from '@lec-space/ui/tabs';
+import { GlassButton } from '@lec-space/ui/button';
+import { MemberCombobox, type MemberComboboxOption } from '@/components/MemberCombobox';
+import surfaceStyles from '@/components/AdminSurface.module.css';
 import { Callout } from '@lec-space/ui/callout';
-import { Input, Textarea } from '@lec-space/ui/input';
+import { Textarea } from '@lec-space/ui/input';
 import { Card } from '@lec-space/ui/plain-card';
 import { Button } from '@lec-space/ui/plain-button';
 import { Avatar } from '@lec-space/ui/avatar';
-import { useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
 
-import { ArrowDown, ArrowUp, Plus, Trash2, UserPlus } from 'lucide-react';
+import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import {
   currentDutyAnchor,
   dutyWeekDetails,
@@ -29,6 +32,15 @@ type EditorMode = 'visual' | 'text';
 interface EditableDutyGroup {
   id: string;
   members: string[];
+}
+
+// Chromium 的中文拼音排序为每个声母提供 ICU 索引界标，避免随桌面端分发整套字典。
+const pinyinOrder = new Intl.Collator('zh-CN-u-co-pinyin');
+const initialLetters = Array.from('ZYXWTSRQPONMLKJHGFEDCBA');
+function nameInitials(name: string) {
+  return Array.from(name, (letter) => /\p{Script=Han}/u.test(letter)
+    ? initialLetters.find((initial) => pinyinOrder.compare('\uFDD0' + initial, letter) <= 0) ?? ''
+    : letter).join('').toLowerCase();
 }
 
 interface RosterCandidate {
@@ -63,9 +75,7 @@ export function DutyScheduleCard(): JSX.Element {
 
   // 可视化分组编辑状态（按稳定 group.id 绑定，移动/删除组绝不串行）
   const [memberInputs, setMemberInputs] = useState<Record<string, string>>({});
-  const [pickerGroupId, setPickerGroupId] = useState<string | null>(null);
   const [rankingCandidates, setRankingCandidates] = useState<RosterCandidate[]>([]);
-  useOrbitOverlay(pickerGroupId !== null);
   const [pendingModeSwitch, setPendingModeSwitch] = useState<{
     parsedGroups: string[][];
     pendingInputs: string[];
@@ -88,7 +98,6 @@ export function DutyScheduleCard(): JSX.Element {
       setLatest(null);
       setPendingModeSwitch(null);
       setMemberInputs({});
-      setPickerGroupId(null);
       textModeSnapshotRef.current = null;
       setBlocked('access');
       setStatus(error.status === 401 ? '登录已失效，请重新登录。' : '当前账号无权管理排班。', 'error');
@@ -111,7 +120,6 @@ export function DutyScheduleCard(): JSX.Element {
         setAnchor(result.anchor);
         setVersion(result.version);
         setMemberInputs({});
-        setPickerGroupId(null);
         setPendingModeSwitch(null);
         textModeSnapshotRef.current = null;
         setStatus('');
@@ -151,19 +159,19 @@ export function DutyScheduleCard(): JSX.Element {
 
   const rosterCandidates = useMemo(() => {
     const seen = new Set<string>();
-    const merged: RosterCandidate[] = [];
-    const push = (nameRaw: string | null | undefined, avatar?: string | null) => {
-      const name = (nameRaw ?? '').trim();
-      const key = normalizeDutyMemberName(name);
-      if (!name || !key || seen.has(key)) return;
+    const merged: MemberComboboxOption[] = [];
+    const push = (candidate: MemberComboboxOption) => {
+      const key = normalizeDutyMemberName(candidate.name);
+      if (!key || seen.has(key)) return;
       seen.add(key);
-      merged.push({ name, avatar: avatar || undefined });
+      merged.push({ ...candidate, searchAlias: nameInitials(candidate.name) });
     };
     for (const member of studioMembers) {
-      push(member.name || member.username, member.avatar);
+      const name = (member.name || member.username || '').trim();
+      push({ id: name, name, username: member.username ?? undefined, avatar: member.avatar, enrollYear: member.enrollYear ?? undefined });
     }
     for (const item of rankingCandidates) {
-      push(item.name, item.avatar);
+      push({ ...item, id: item.name });
     }
     return merged;
   }, [studioMembers, rankingCandidates]);
@@ -171,7 +179,7 @@ export function DutyScheduleCard(): JSX.Element {
   const avatarByName = useMemo(() => {
     const map = new Map<string, string | undefined>();
     for (const c of rosterCandidates) {
-      map.set(normalizeDutyMemberName(c.name), c.avatar);
+      map.set(normalizeDutyMemberName(c.name), c.avatar ?? undefined);
     }
     return map;
   }, [rosterCandidates]);
@@ -241,7 +249,6 @@ export function DutyScheduleCard(): JSX.Element {
       if (textModeSnapshotRef.current !== null && nextSerialized === textModeSnapshotRef.current) {
         textModeSnapshotRef.current = null;
         setPendingModeSwitch(null);
-        setPickerGroupId(null);
         setMode(target);
         return;
       }
@@ -267,7 +274,6 @@ export function DutyScheduleCard(): JSX.Element {
       setPendingModeSwitch(null);
       setDraftText(serialized);
     }
-    setPickerGroupId(null);
     setMode(target);
   }
 
@@ -277,7 +283,6 @@ export function DutyScheduleCard(): JSX.Element {
     setMemberInputs({});
     textModeSnapshotRef.current = null;
     setPendingModeSwitch(null);
-    setPickerGroupId(null);
     setMode('visual');
   }
 
@@ -288,7 +293,6 @@ export function DutyScheduleCard(): JSX.Element {
     }
     textModeSnapshotRef.current = null;
     setPendingModeSwitch(null);
-    setPickerGroupId(null);
     setMode('visual');
   }
 
@@ -300,7 +304,6 @@ export function DutyScheduleCard(): JSX.Element {
     }
     const created = createGroup([]);
     syncVisualGroups([...groups, created]);
-    setPickerGroupId(created.id);
   }
 
   function removeGroup(groupId: string) {
@@ -312,7 +315,6 @@ export function DutyScheduleCard(): JSX.Element {
       delete next[groupId];
       return next;
     });
-    if (pickerGroupId === groupId) setPickerGroupId(null);
   }
 
   function moveGroup(groupId: string, delta: -1 | 1) {
@@ -397,7 +399,7 @@ export function DutyScheduleCard(): JSX.Element {
           .map((item) => `${item.label}「${item.value}」`)
           .join('、');
         setStatus(
-          `输入框中还有未添加的姓名（${preview}），请先点击「添加」或清空后再保存。`,
+          `输入框中还有未添加的姓名（${preview}），请先按回车添加或清空后再保存。`,
           'error',
         );
         return;
@@ -430,7 +432,6 @@ export function DutyScheduleCard(): JSX.Element {
       setAnchor(normalizedGroups.length > 0 ? anchor || currentDutyAnchor(Date.now()) : null);
       setGroups(normalizedGroups.map((members) => createGroup(members)));
       setMemberInputs({});
-      setPickerGroupId(null);
       setDraftText(text);
       setSavedText(text);
       setStatus(normalizedGroups.length ? `已保存 ${normalizedGroups.length} 组排班` : '已清空排班', 'info');
@@ -465,7 +466,7 @@ export function DutyScheduleCard(): JSX.Element {
       title="值日生管理"
       description="每周一按组序自动轮换；支持可视化分组编排与批量文本编辑。清空全部小组后保存可取消排班。"
       action={
-        <SegmentedControl
+        <GlassTabs
           options={[
             { value: 'visual', label: '可视化分组', disabled: isDisabled },
             { value: 'text', label: '批量文本', disabled: isDisabled },
@@ -499,15 +500,14 @@ export function DutyScheduleCard(): JSX.Element {
                 新增小组
               </Button>
             )}
-            <Button
+            <GlassButton material="tinted" className={surfaceStyles.adminPrimary}
               size="sm"
-              variant="primary"
               disabled={!isDirty || busy || conflict || blocked !== null || pendingModeSwitch !== null}
               aria-busy={busy}
               onClick={() => void save()}
             >
               保存排班
-            </Button>
+            </GlassButton>
           </div>
         </div>
 
@@ -537,7 +537,6 @@ export function DutyScheduleCard(): JSX.Element {
                   !isEmptyGroup && previewGroups.length > 1 && previewWeek.nextIndex === effectiveIdx;
                 const groupMemberSet = new Set(group.members.map((n) => normalizeDutyMemberName(n)));
                 const inputValue = memberInputs[group.id] ?? '';
-                const pickerOpen = pickerGroupId === group.id;
                 const displayNumber = isEmptyGroup ? groupIdx + 1 : effectiveIdx + 1;
 
                 return (
@@ -590,10 +589,12 @@ export function DutyScheduleCard(): JSX.Element {
                       ) : (
                         group.members.map((name, memberIdx) => (
                           <Tag
+                            className={styles.memberChip} size="lg"
                             key={`${group.id}-${name}-${memberIdx}`}
                             tone={isThisWeek ? 'brand' : 'neutral'}
                             icon={
                               <Avatar
+                                className={styles.chipAvatar}
                                 src={avatarByName.get(normalizeDutyMemberName(name))}
                                 alt={name} fallback={name.slice(0, 1)}
                                 size="sm"
@@ -610,71 +611,20 @@ export function DutyScheduleCard(): JSX.Element {
                       )}
                     </div>
 
-                    <div className={styles.addMemberBar}>
-                      <Input
-                        className={styles.memberInput}
-                        value={inputValue}
-                        disabled={isDisabled}
-                        placeholder="输入姓名回车添加（支持顿号/逗号批量输入）"
-                        aria-label={`向第 ${displayNumber} 组添加成员`}
-                        onValueChange={(value: string) =>
-                          setMemberInputs((prev) => ({ ...prev, [group.id]: value }))
-                        }
-                        onKeyDown={(e: ReactKeyboardEvent<HTMLInputElement>) => {
-                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            addMembersToGroup(group.id, inputValue);
-                          }
-                        }}
-                      />
-                      <Button
-                        size="sm"
-                        disabled={isDisabled || !inputValue.trim()}
-                        onClick={() => addMembersToGroup(group.id, inputValue)}
-                      >
-                        添加
-                      </Button>
-                      {rosterCandidates.length > 0 && (
-                        <Button
-                          size="sm"
-                          icon={<UserPlus size={13} />}
-                          disabled={isDisabled}
-                          onClick={() => setPickerGroupId(pickerOpen ? null : group.id)}
-                        >
-                          {pickerOpen ? '收起花名册' : '从花名册选'}
-                        </Button>
-                      )}
-                    </div>
-
-                    {pickerOpen && rosterCandidates.length > 0 && (
-                      <div className={styles.rosterPopover}>
-                        <div className={styles.rosterPopoverHeader}>
-                          <span>点击成员快速加入第 {displayNumber} 组</span>
-                          <Button size="sm" onClick={() => setPickerGroupId(null)}>
-                            完成
-                          </Button>
-                        </div>
-                        <div className={styles.rosterChips}>
-                          {rosterCandidates.map((candidate) => {
-                            const exists = groupMemberSet.has(normalizeDutyMemberName(candidate.name));
-                            return (
-                              <button
-                                key={candidate.name}
-                                type="button"
-                                className={styles.rosterChipBtn}
-                                disabled={exists || isDisabled}
-                                onClick={() => addMembersToGroup(group.id, candidate.name)}
-                              >
-                                <Avatar src={candidate.avatar} alt={candidate.name} fallback={candidate.name.slice(0, 1)} size="sm" />
-                                <span>{candidate.name}</span>
-                                {exists && <span>✓</span>}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
+                    <MemberCombobox
+                      label={`向第 ${displayNumber} 组添加成员`}
+                      placeholder="搜索姓名、用户名或拼音首字母，支持批量粘贴"
+                      value=""
+                      options={rosterCandidates.filter((candidate) => !groupMemberSet.has(normalizeDutyMemberName(candidate.name))
+                        && (!candidate.username || !groupMemberSet.has(normalizeDutyMemberName(candidate.username))))}
+                      disabled={isDisabled}
+                      onChange={(name) => addMembersToGroup(group.id, name)}
+                      draft={{
+                        text: inputValue,
+                        onEdit: (text) => setMemberInputs((prev) => ({ ...prev, [group.id]: text })),
+                        onSubmit: (text) => addMembersToGroup(group.id, text),
+                      }}
+                    />
                   </section>
                 );
               })}

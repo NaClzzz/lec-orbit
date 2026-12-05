@@ -1,5 +1,5 @@
+import { GlassTabs } from '@lec-space/ui/tabs';
 import { Tag } from '@lec-space/ui/tag';
-import { SegmentedControl } from '@lec-space/ui/segmented-control';
 import { Callout } from '@lec-space/ui/callout';
 import { Button } from '@lec-space/ui/plain-button';
 /**
@@ -286,7 +286,7 @@ const executeMigrateLocalDrafts = async () => {
           <div className={styles.statusBar}>
             <div className={styles.statusGroup}>
               <span className={styles.mailCompactTitle}>招新发信</span>
-              <SegmentedControl aria-label="邮件管理区"
+              <GlassTabs aria-label="邮件管理区"
                 value={readOnly ? 'templates' : topView}
                 onValueChange={(v) => {
                   const next = v as MailTopView;
