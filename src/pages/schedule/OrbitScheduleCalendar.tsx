@@ -142,8 +142,8 @@ export function OrbitScheduleCalendar({ events, date, today, view, weekStartsOn 
       <Button aria-label="下一期" onClick={() => step(1)}>下一期</Button>
       <SegmentedControl aria-label="日历视图" value={view} options={views} onValueChange={onViewChange} />
     </div>}
-    <ScrollArea className={styles.calScroll} orientation="both">
-      <div className={month ? styles.calMonth : styles.calTime} style={{ '--days': dates.length } as CSSProperties}>
+    <ScrollArea className={styles.calScroll} viewportClassName={month ? styles.monthViewport : undefined} orientation="both">
+      <div className={month ? styles.calMonth : styles.calTime} style={{ '--days': dates.length, '--weeks': dates.length / 7 } as CSSProperties}>
         {!month && <div className={styles.calGutter}><div>时间</div><div>全天</div></div>}
         {dates.slice(0, month ? 7 : dates.length).map(day => <div key={day} className={styles.calHeader} data-today={day === today}>
           {getWeekdayName(parseLocalDate(day).getDay() || 7)} {!month && <button type="button" aria-current={day === today ? 'date' : undefined} onClick={() => { onDateChange(day); onViewChange('day'); }}>{Number(day.slice(-2))}</button>}

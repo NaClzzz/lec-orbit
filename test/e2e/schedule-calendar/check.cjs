@@ -54,6 +54,14 @@ app.whenReady().then(async () => {
   await wait("calendarFixture.accepted === '2' && calendarFixture.overlays() === 0");
   await click('月');
   await wait("document.querySelectorAll('[data-schedule-slot]').length === 42");
+  // 高窗口中最后一周应贴齐滚动视口底部，不能只按默认格高排布。
+  const monthGap = await js(`(() => {
+    document.querySelector('main').style.height = '780px';
+    const lastCell = document.querySelector('[data-schedule-slot="41/-1"]').parentElement;
+    const viewport = lastCell.closest('[data-slot=scroll-area-viewport]');
+    return viewport.getBoundingClientRect().bottom - lastCell.getBoundingClientRect().bottom;
+  })()`);
+  assert.ok(Math.abs(monthGap) <= 1, '月历底部与视口底部应对齐');
   await click('还有 2 项');
   await wait("!![...document.querySelectorAll('button')].find(el => el.textContent.trim() === '收起')");
   await click('收起');
@@ -65,6 +73,12 @@ app.whenReady().then(async () => {
   assert.deepEqual(await js('calendarFixture.slot'), { date: '2026-12-02', allDay: true });
   await js('calendarFixture.showWorkbench()');
   await wait("!!document.querySelector('[aria-label=迷你月历与当日联动面板]')");
+  await click('日历');
+  const taskLayer = '[role=checkbox][aria-label=显示待办任务]';
+  await wait(`!!document.querySelector('${taskLayer}')`);
+  await js(`document.querySelector('${taskLayer}').click()`);
+  await wait(`document.querySelector('${taskLayer}').getAttribute('aria-checked') === 'false'`);
+  await click('当日');
   await js("[...document.querySelectorAll('button[data-status]')].find(el => el.textContent.includes('评审会议')).click()");
   for (const [label, status] of [['接受', 'accepted'], ['待定', 'tentative'], ['谢绝', 'declined']]) {
     await click(label);

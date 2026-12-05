@@ -1,8 +1,8 @@
 import { Card } from '@lec-space/ui/plain-card';
 import { useScheduleConfirmation } from './useScheduleConfirmation';
-import { DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@lec-space/ui/plain-dropdown-menu';
-import { PopoverContent, PopoverTrigger } from '@lec-space/ui/plain-popover';
-import { OrbitDropdownMenu, OrbitPopover } from '@/components/ui';
+import { GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from '@lec-space/ui/dropdown-menu';
+import { GlassPopoverContent, GlassPopoverTrigger } from '@lec-space/ui/popover';
+import { OrbitGlassDropdownMenu, OrbitGlassPopover } from '@/components/ui';
 /**
  * Orbit 统一「日程课表」工作台（左主画布 + 右侧上下双栏联动布局）：
  * - 左/中主画布：
@@ -17,9 +17,10 @@ import { useEffect, useMemo, useState, type JSX } from 'react';
 import { Button, CloseButton } from '@lec-space/ui/plain-button';
 import { OrbitModalDialog } from '@/components/ui';
 import { Empty } from '@lec-space/ui/empty';
-import { OrbitScheduleCalendar, type ScheduleCalendarView, type ScheduleEvent, type ScheduleSlotSelection } from './OrbitScheduleCalendar';
-import { SegmentedControl } from '@lec-space/ui/segmented-control';
-import { Slider } from '@lec-space/ui/plain-slider';
+import { calendarDates, OrbitScheduleCalendar, type ScheduleCalendarView, type ScheduleEvent, type ScheduleSlotSelection } from './OrbitScheduleCalendar';
+import { GlassButtonGroup, GlassButtonGroupItem } from '@lec-space/ui/button-group';
+import { GlassTabs } from '@lec-space/ui/tabs';
+import { GlassSlider } from '@lec-space/ui/slider';
 import { Tag } from '@lec-space/ui/tag';
 import { layoutOverlappingIntervals } from '@shared/overlapLayout';
 import {
@@ -1107,6 +1108,7 @@ export function SchedulePage(): JSX.Element {
     viewingWeek === Math.max(1, Math.min(activeDetail.schedule.totalWeeks, currentActualWeek));
 
   // 统一顶栏标题（日视图带日期星期，周/月/节次视图统一展示「YYYY 年 M 月」以彻底消除切换跳变）
+  const calendarWeekStartsOn = activeDetail?.schedule.weekStartDay === 7 ? 0 : 1;
   const toolbarHeading = useMemo(() => {
     if (workspaceMode === 'schedule' && weekColumns.length > 0) {
       const first = weekColumns[0]!;
@@ -1114,6 +1116,11 @@ export function SchedulePage(): JSX.Element {
     }
     const parsed = parseLocalDate(selectedDate);
     if (Number.isNaN(parsed.getTime())) return selectedDate;
+    if (viewMode === 'week') {
+      const dates = calendarDates(selectedDate, 'week', calendarWeekStartsOn);
+      return new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' })
+        .formatRange(parseLocalDate(dates[0]!), parseLocalDate(dates[6]!));
+    }
     const y = parsed.getFullYear();
     const m = parsed.getMonth() + 1;
     const d = parsed.getDate();
@@ -1122,7 +1129,7 @@ export function SchedulePage(): JSX.Element {
       return `${y} 年 ${m} 月 ${d} 日 · ${getWeekdayName(isoDay)}`;
     }
     return `${y} 年 ${m} 月`;
-  }, [workspaceMode, weekColumns, selectedDate, viewMode]);
+  }, [workspaceMode, weekColumns, selectedDate, viewMode, calendarWeekStartsOn]);
 
   const activeTeachWeekBadge =
     workspaceMode === 'schedule' ? (activeDetail ? viewingWeek : null) : focusTeachWeek;
@@ -1219,6 +1226,210 @@ export function SchedulePage(): JSX.Element {
   return (
     <div className={styles.page}>
       {dialog}
+      <header className={styles.unifiedToolbar} role="toolbar" aria-label="日程课表工具栏">
+        <div className={styles.unifiedToolbarLeft}>
+          <Button variant="default" size="sm" onClick={handleJumpTodaySynced}>
+            今天
+          </Button>
+          <GlassButtonGroup size="sm" className={styles.periodNavigation} aria-label="切换周期">
+            <GlassButtonGroupItem disabled={!canStepPrev} aria-label="上一周期" onClick={() => handleStepPeriod(-1)}>
+              <ChevronLeft size={16} />
+            </GlassButtonGroupItem>
+            <GlassButtonGroupItem disabled={!canStepNext} aria-label="下一周期" onClick={() => handleStepPeriod(1)}>
+              <ChevronRight size={16} />
+            </GlassButtonGroupItem>
+          </GlassButtonGroup>
+        </div>
+        <div className={styles.periodTitle}>
+          <h2 className={styles.unifiedHeading} title={toolbarHeading}>{toolbarHeading}</h2>
+          {activeTeachWeekBadge != null && (
+            <Tag tone={workspaceMode === 'schedule' && !isViewingActualWeek ? 'warning' : 'brand'}>
+              第 {activeTeachWeekBadge} 周
+            </Tag>
+          )}
+          {searchQuery.trim() && (
+            <Tag tone="warning">筛选：{searchQuery.trim()}</Tag>
+          )}
+        </div>
+
+        <div className={styles.unifiedToolbarRight}>
+          <GlassTabs
+            aria-label="日程课表视图"
+            value={viewMode}
+            onValueChange={(next) => {
+              if (next === 'schedule') {
+                setViewMode('schedule');
+              } else if (next === 'day' || next === 'week' || next === 'month') {
+                setCalSubView(next);
+                setViewMode(next);
+              }
+            }}
+            options={[
+              { value: 'day', label: '日' },
+              { value: 'week', label: '周' },
+              { value: 'month', label: '月' },
+              { value: 'schedule', label: '节次' },
+            ]}
+          />
+          <OrbitGlassDropdownMenu avoidNativeView>
+            <GlassDropdownMenuTrigger data-glass-fill="" className={styles.createGlassTrigger} aria-label="新建日程、待办或导入课表">
+              <Plus size={14} aria-hidden="true" />
+              <span>新建</span>
+            </GlassDropdownMenuTrigger>
+            <GlassDropdownMenuContent align="end" className={styles.createGlassMenu}>
+              {createMenuItems.map(item => (
+                <GlassDropdownMenuItem key={item.label} value={item.label} onSelect={item.onSelect}>
+                  {item.icon}
+                  <span>{item.label}</span>
+                </GlassDropdownMenuItem>
+              ))}
+            </GlassDropdownMenuContent>
+          </OrbitGlassDropdownMenu>
+          {activeDetail && (
+            <OrbitGlassPopover avoidNativeView open={quickPanelOpen} onOpenChange={setQuickPanelOpen}>
+              <GlassPopoverTrigger className={styles.quickPanelGlassTrigger} aria-label="课表快捷设置">
+                <SlidersHorizontal size={14} aria-hidden="true" />
+              </GlassPopoverTrigger>
+              <GlassPopoverContent over="edge" side="bottom" align="end" className={styles.quickPanelGlassContent} aria-label="课表快捷设置">
+                <div className={styles.quickPanelInner}>
+                  <div className={styles.panelSection}>
+                    <div className={styles.panelSectionHead}>
+                      <span className={styles.panelSectionTitle}>周数</span>
+                      <Button variant="ghost" size="sm"
+                        type="button"
+                        className={styles.panelLinkBtn}
+                        onClick={() => {
+                          setQuickPanelOpen(false);
+                          setShareDialogOpen(true);
+                        }}
+                      >
+                        分享当前课表 / 导出 .ics
+                      </Button>
+                    </div>
+                    <div className={styles.sliderRow}>
+                      <div className={styles.sliderWrap}>
+                        <GlassSlider size="sm" label="查看周次" showValue={false}
+                          min={1}
+                          max={activeDetail.schedule.totalWeeks}
+                          value={viewingWeek}
+                          onValueChange={(w) => {
+                            setViewingWeek(w);
+                            if (workspaceMode !== 'schedule') setViewMode('schedule');
+                          }}
+                        />
+                      </div>
+                      <span className={styles.sliderValueBadge}>第 {viewingWeek} 周</span>
+                    </div>
+                  </div>
+
+                  <div className={styles.panelSection}>
+                    <div className={styles.panelSectionHead}>
+                      <span className={styles.panelSectionTitle}>切换课表</span>
+                      <Button variant="ghost" size="sm"
+                        type="button"
+                        className={styles.panelLinkBtn}
+                        onClick={() => {
+                          setQuickPanelOpen(false);
+                          setScheduleListOpen(true);
+                        }}
+                      >
+                        新建 / 管理课表
+                      </Button>
+                    </div>
+                    <div className={styles.scheduleCardsRow}>
+                      {schedules.map((item) => {
+                        const active = item.id === activeDetail.schedule.id;
+                        return (
+                          <Button variant="ghost" size="sm"
+                            key={item.id}
+                            type="button"
+                            className={`${styles.scheduleTile} ${active ? styles.scheduleTileActive : ''}`}
+                            onClick={() => void selectSchedule(item.id)}
+                          >
+                            <span className={styles.scheduleTileBox}>
+                              {active ? <Check size={20} /> : <CalendarDays size={18} />}
+                            </span>
+                            <span className={styles.scheduleTileName}>{item.name}</span>
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className={styles.toolGrid}>
+                    <Button variant="ghost" size="sm"
+                      type="button"
+                      className={styles.toolTile}
+                      onClick={() => {
+                        setQuickPanelOpen(false);
+                        setTimetableDialogOpen(true);
+                      }}
+                    >
+                      <Clock3 size={17} />
+                      <span>上课时间</span>
+                    </Button>
+                    <Button variant="ghost" size="sm"
+                      type="button"
+                      className={styles.toolTile}
+                      onClick={() => {
+                        setQuickPanelOpen(false);
+                        setSettingsDialogOpen(true);
+                      }}
+                    >
+                      <SlidersHorizontal size={17} />
+                      <span>课表设置</span>
+                    </Button>
+                    <Button variant="ghost" size="sm"
+                      type="button"
+                      className={styles.toolTile}
+                      onClick={() => {
+                        setQuickPanelOpen(false);
+                        setCourseListOpen(true);
+                      }}
+                    >
+                      <FolderKanban size={17} />
+                      <span>已添课程 ({activeDetail.courses.length})</span>
+                    </Button>
+                    <Button variant="ghost" size="sm"
+                      type="button"
+                      className={`${styles.toolTile} ${
+                        activeDetail.schedule.reminderEnabled ? styles.toolTileActive : ''
+                      }`}
+                      onClick={() => void handleToggleReminder()}
+                    >
+                      {activeDetail.schedule.reminderEnabled ? (
+                        <Bell size={17} />
+                      ) : (
+                        <BellOff size={17} />
+                      )}
+                      <span>上课提醒</span>
+                    </Button>
+                    <Button variant="ghost" size="sm"
+                      type="button"
+                      className={`${styles.toolTile} ${isDarkTheme ? styles.toolTileActive : ''}`}
+                      onClick={handleToggleTheme}
+                    >
+                      {isDarkTheme ? <Moon size={17} /> : <Sun size={17} />}
+                      <span>{isDarkTheme ? '浅色模式' : '夜间模式'}</span>
+                    </Button>
+                    <Button variant="ghost" size="sm"
+                      type="button"
+                      className={`${styles.toolTile} ${
+                        activeDetail.schedule.compactMode ? styles.toolTileActive : ''
+                      }`}
+                      onClick={() => void handleToggleCompact()}
+                    >
+                      <EyeOff size={17} />
+                      <span>简洁模式</span>
+                    </Button>
+                  </div>
+                </div>
+              </GlassPopoverContent>
+            </OrbitGlassPopover>
+          )}
+          {rightRailToggleBtn}
+        </div>
+      </header>
       <div className={styles.workspaceSplit}>
         {/* 左侧主画布：展开时预留右侧 300px 空间（单次重排，避免逐帧 width 动画触发全屏折射重绘导致掉帧） */}
         <main
@@ -1227,210 +1438,6 @@ export function SchedulePage(): JSX.Element {
           }`}
         >
           <Card padding="none" className={styles.mainBoardCard}>
-            <header className={styles.unifiedToolbar}>
-              <div className={styles.unifiedToolbarLeft}>
-                <Button variant="default" size="sm" onClick={handleJumpTodaySynced}>
-                  今天
-                </Button>
-                <div className={styles.unifiedNavArrows}>
-                  <Button variant="ghost" size="sm"
-                    type="button"
-                    className={styles.unifiedNavBtn}
-                    disabled={!canStepPrev}
-                    aria-label="上一周期"
-                    onClick={() => handleStepPeriod(-1)}
-                  >
-                    <ChevronLeft size={16} />
-                  </Button>
-                  <Button variant="ghost" size="sm"
-                    type="button"
-                    className={styles.unifiedNavBtn}
-                    disabled={!canStepNext}
-                    aria-label="下一周期"
-                    onClick={() => handleStepPeriod(1)}
-                  >
-                    <ChevronRight size={16} />
-                  </Button>
-                </div>
-                <h2 className={styles.unifiedHeading}>{toolbarHeading}</h2>
-                {activeTeachWeekBadge != null && (
-                  <Tag tone={workspaceMode === 'schedule' && !isViewingActualWeek ? 'warning' : 'brand'}>
-                    第 {activeTeachWeekBadge} 周
-                  </Tag>
-                )}
-                {searchQuery.trim() && (
-                  <Tag tone="warning">筛选：{searchQuery.trim()}</Tag>
-                )}
-              </div>
-
-              <div className={styles.unifiedToolbarRight}>
-                <SegmentedControl
-                  value={viewMode}
-                  onValueChange={(next) => {
-                    if (next === 'schedule') {
-                      setViewMode('schedule');
-                    } else if (next === 'day' || next === 'week' || next === 'month') {
-                      setCalSubView(next);
-                      setViewMode(next);
-                    }
-                  }}
-                  options={[
-                    { value: 'day', label: '日' },
-                    { value: 'week', label: '周' },
-                    { value: 'month', label: '月' },
-                    { value: 'schedule', label: '节次' },
-                  ]}
-                />
-                <OrbitDropdownMenu avoidNativeView>
-                  <DropdownMenuTrigger render={<Button variant="primary" size="sm" icon={<Plus size={14} />} />} aria-label="新建日程、待办或导入课表">新建</DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    {createMenuItems.map(item => <DropdownMenuItem key={item.label} onClick={item.onSelect}>{item.icon} {item.label}</DropdownMenuItem>)}
-                  </DropdownMenuContent>
-                </OrbitDropdownMenu>
-                {activeDetail && (
-                  <OrbitPopover avoidNativeView open={quickPanelOpen} onOpenChange={setQuickPanelOpen}>
-                    <PopoverTrigger render={<Button size="sm" />} aria-label="课表快捷设置"><SlidersHorizontal size={14} /></PopoverTrigger>
-                    <PopoverContent align="end" aria-label="课表快捷设置">
-                      <div className={styles.quickPanelInner}>
-                        <div className={styles.panelSection}>
-                          <div className={styles.panelSectionHead}>
-                            <span className={styles.panelSectionTitle}>周数</span>
-                            <Button variant="ghost" size="sm"
-                              type="button"
-                              className={styles.panelLinkBtn}
-                              onClick={() => {
-                                setQuickPanelOpen(false);
-                                setShareDialogOpen(true);
-                              }}
-                            >
-                              分享当前课表 / 导出 .ics
-                            </Button>
-                          </div>
-                          <div className={styles.sliderRow}>
-                            <div className={styles.sliderWrap}>
-                              <Slider
-                                min={1}
-                                max={activeDetail.schedule.totalWeeks}
-                                value={viewingWeek}
-                                onValueChange={(w) => {
-                                  setViewingWeek(w);
-                                  if (workspaceMode !== 'schedule') setViewMode('schedule');
-                                }}
-                              />
-                            </div>
-                            <span className={styles.sliderValueBadge}>第 {viewingWeek} 周</span>
-                          </div>
-                        </div>
-
-                        <div className={styles.panelSection}>
-                          <div className={styles.panelSectionHead}>
-                            <span className={styles.panelSectionTitle}>切换课表</span>
-                            <Button variant="ghost" size="sm"
-                              type="button"
-                              className={styles.panelLinkBtn}
-                              onClick={() => {
-                                setQuickPanelOpen(false);
-                                setScheduleListOpen(true);
-                              }}
-                            >
-                              新建 / 管理课表
-                            </Button>
-                          </div>
-                          <div className={styles.scheduleCardsRow}>
-                            {schedules.map((item) => {
-                              const active = item.id === activeDetail.schedule.id;
-                              return (
-                                <Button variant="ghost" size="sm"
-                                  key={item.id}
-                                  type="button"
-                                  className={`${styles.scheduleTile} ${active ? styles.scheduleTileActive : ''}`}
-                                  onClick={() => void selectSchedule(item.id)}
-                                >
-                                  <span className={styles.scheduleTileBox}>
-                                    {active ? <Check size={20} /> : <CalendarDays size={18} />}
-                                  </span>
-                                  <span className={styles.scheduleTileName}>{item.name}</span>
-                                </Button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        <div className={styles.toolGrid}>
-                          <Button variant="ghost" size="sm"
-                            type="button"
-                            className={styles.toolTile}
-                            onClick={() => {
-                              setQuickPanelOpen(false);
-                              setTimetableDialogOpen(true);
-                            }}
-                          >
-                            <Clock3 size={17} />
-                            <span>上课时间</span>
-                          </Button>
-                          <Button variant="ghost" size="sm"
-                            type="button"
-                            className={styles.toolTile}
-                            onClick={() => {
-                              setQuickPanelOpen(false);
-                              setSettingsDialogOpen(true);
-                            }}
-                          >
-                            <SlidersHorizontal size={17} />
-                            <span>课表设置</span>
-                          </Button>
-                          <Button variant="ghost" size="sm"
-                            type="button"
-                            className={styles.toolTile}
-                            onClick={() => {
-                              setQuickPanelOpen(false);
-                              setCourseListOpen(true);
-                            }}
-                          >
-                            <FolderKanban size={17} />
-                            <span>已添课程 ({activeDetail.courses.length})</span>
-                          </Button>
-                          <Button variant="ghost" size="sm"
-                            type="button"
-                            className={`${styles.toolTile} ${
-                              activeDetail.schedule.reminderEnabled ? styles.toolTileActive : ''
-                            }`}
-                            onClick={() => void handleToggleReminder()}
-                          >
-                            {activeDetail.schedule.reminderEnabled ? (
-                              <Bell size={17} />
-                            ) : (
-                              <BellOff size={17} />
-                            )}
-                            <span>上课提醒</span>
-                          </Button>
-                          <Button variant="ghost" size="sm"
-                            type="button"
-                            className={`${styles.toolTile} ${isDarkTheme ? styles.toolTileActive : ''}`}
-                            onClick={handleToggleTheme}
-                          >
-                            {isDarkTheme ? <Moon size={17} /> : <Sun size={17} />}
-                            <span>{isDarkTheme ? '浅色模式' : '夜间模式'}</span>
-                          </Button>
-                          <Button variant="ghost" size="sm"
-                            type="button"
-                            className={`${styles.toolTile} ${
-                              activeDetail.schedule.compactMode ? styles.toolTileActive : ''
-                            }`}
-                            onClick={() => void handleToggleCompact()}
-                          >
-                            <EyeOff size={17} />
-                            <span>简洁模式</span>
-                          </Button>
-                        </div>
-                      </div>
-                    </PopoverContent>
-                  </OrbitPopover>
-                )}
-                {rightRailToggleBtn}
-              </div>
-            </header>
-
             <div className={styles.mainBoardBody}>
               {workspaceMode === 'calendar' ? (
                 <div className={styles.scheduleCalendarHost}>
@@ -1446,7 +1453,7 @@ export function SchedulePage(): JSX.Element {
                     date={selectedDate}
                     onDateChange={handleSelectDateSynced}
                     today={todayStr}
-                    weekStartsOn={activeDetail?.schedule.weekStartDay === 7 ? 0 : 1}
+                    weekStartsOn={calendarWeekStartsOn}
                     maxEventsPerDay={4}
                     onSlotClick={handleSlotClick}
                     renderEventPopover={renderEventPopover}

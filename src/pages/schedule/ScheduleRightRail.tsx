@@ -12,7 +12,6 @@ import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type 
 import { Button } from '@lec-space/ui/plain-button';
 import { Calendar } from '@lec-space/ui/calendar';
 import { Checkbox } from '@lec-space/ui/plain-checkbox';
-import { Switch } from '@lec-space/ui/plain-switch';
 import { Input } from '@lec-space/ui/input';
 import { OrbitSearchField } from '@/components/ui';
 import { SegmentedControl } from '@lec-space/ui/segmented-control';
@@ -448,10 +447,9 @@ export function ScheduleRightRail({
         </div>
 
         <div className={styles.railMiniCalendarWrap}>
-          <Calendar
+          <Calendar className={styles.railCalendar} aria-label="月历定位" fixedWeeks={false}
             month={browseMonth} onMonthChange={setBrowseMonth}
             markers={markers} bordered={false} size="sm" locale="zh-CN" weekStartsOn={weekStart === 7 ? 0 : 1}
-
             value={selectedDate}
             today={todayStr}
             onValueChange={(next) => {
@@ -466,7 +464,7 @@ export function ScheduleRightRail({
       <Card padding="none" className={`${styles.railCard} ${styles.railPanelCard}`}>
         <div className={styles.railTabsWrap}>
           <SegmentedControl
-            value={activeTab}
+            aria-label="右栏视图" shape="pill" value={activeTab}
             onValueChange={(v) => setActiveTab(v as RightRailTab)}
             options={[
               { value: 'agenda', label: '当日' },
@@ -735,9 +733,9 @@ export function ScheduleRightRail({
 
                 <div className={styles.railLayerRow}>
                   <label className={styles.railLayerLabel}>
-                    <Switch
+                    <Checkbox
                       aria-label="显示待办任务" checked={showTasksLayer}
-                      onCheckedChange={onToggleTasksLayer}
+                      onCheckedChange={state => onToggleTasksLayer(state === true)}
                     />
                     <span className={styles.colorDot} style={{ backgroundColor: '#10B981' }} />
                     <span className={styles.railLayerName}>
@@ -806,9 +804,9 @@ export function ScheduleRightRail({
                   <div className={styles.railSubTitle}>课程表</div>
                   <div className={styles.railLayerRow}>
                     <label className={styles.railLayerLabel}>
-                      <Switch
+                      <Checkbox
                         aria-label="显示课程" checked={showCoursesLayer}
-                        onCheckedChange={onToggleCoursesLayer}
+                        onCheckedChange={state => onToggleCoursesLayer(state === true)}
                       />
                       <span className={styles.colorDot} style={{ backgroundColor: '#6366F1' }} />
                       <span className={styles.railLayerName}>{activeDetail.schedule.name}</span>

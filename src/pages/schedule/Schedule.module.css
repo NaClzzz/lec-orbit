@@ -517,6 +517,7 @@
 }
 
 .gridRowCell {
+  cursor: pointer;
   border-bottom: 1px dashed rgba(148, 163, 184, 0.14);
   transition: background 100ms ease;
 }
@@ -1747,7 +1748,7 @@
   padding-right: 300px;
 }
 
-/* 统一主画布：日/周/月/节次共享同一个卡片外壳与常驻顶栏，彻底消除切换跳变 */
+/* 日、周、月和节次视图共享主画布，工具栏在右栏展开时仍占满工作区。 */
 .mainBoardCard {
   flex: 1;
   min-width: 0;
@@ -1762,14 +1763,16 @@
 }
 
 .unifiedToolbar {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
-  min-height: 54px;
-  border-bottom: 1px solid var(--lg-border);
-  flex-shrink: 0;
+  padding: 6px 12px;
+  min-height: 48px;
+  border: 1px solid var(--lg-border);
+  border-radius: 16px;
+  background: var(--lg-surface);
+  flex: none;
 }
 
 .unifiedToolbarLeft {
@@ -1779,36 +1782,27 @@
   min-width: 0;
 }
 
-.unifiedNavArrows {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.periodNavigation {
+  width: max-content;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
 }
+.periodNavigation button { width: 28px; height: 28px; }
 
-.unifiedNavBtn {
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--lg-fg);
-  display: inline-flex;
+.periodTitle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
-  transition: background 120ms ease;
-}
-
-.unifiedNavBtn:hover:not(:disabled) {
-  background: rgba(148, 163, 184, 0.16);
-}
-
-.unifiedNavBtn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
+  gap: 6px;
+  overflow: hidden;
 }
 
 .unifiedHeading {
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin: 0 2px;
   font-size: 15.5px;
   font-weight: 700;
@@ -1818,6 +1812,7 @@
 }
 
 .unifiedToolbarRight {
+  justify-self: end;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1958,7 +1953,17 @@
 
 /* 适配组件库官方 Calendar 到 288px 右上卡片，消除翻月按钮裁切与底部横向滚动条 */
 .railMiniCalendarWrap {
-  padding: 4px 12px 12px;
+  padding: 0 16px 12px;
+}
+
+.railCalendar {
+  display: flex;
+  width: 100%;
+  padding: 0;
+}
+
+.railCalendar div:has(> table), .railCalendar table {
+  width: 100%;
 }
 
 /* 右下联动面板卡片 */
@@ -2265,6 +2270,7 @@
 }
 
 .railLayerRow {
+  min-height: 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2304,6 +2310,10 @@
   background: rgba(124, 58, 237, 0.12);
   color: #7c3aed;
   flex-shrink: 0;
+}
+
+:global([data-theme='dark']) .railTeamPill {
+  color: #c4b5fd;
 }
 
 .railLayerActions {
@@ -2346,7 +2356,7 @@
 
 .railLayerBtn:disabled {
   opacity: 0.45;
-  cursor: default;
+  cursor: not-allowed;
 }
 
 @keyframes orbitSpin {
@@ -3165,14 +3175,23 @@
 .calTools { display: flex; align-items: center; gap: var(--lg-space-2); padding: var(--lg-space-2); }
 .calScroll { flex: 1; min-height: 0; }
 .calMonth, .calTime { display: grid; align-content: start; font-size: var(--lg-text-caption); }
-.calMonth { grid-template-columns: repeat(7, minmax(72px, 1fr)); }
+.monthViewport > div:has(> .calMonth) {
+  height: 100%;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+}
+.calMonth {
+  grid-template-columns: repeat(7, minmax(72px, 1fr));
+  grid-template-rows: auto repeat(var(--weeks), minmax(96px, 1fr));
+  align-content: stretch;
+}
 .calTime { grid-template-columns: 48px repeat(var(--days), minmax(72px, 1fr)); }
 .calHeader, .calGutter { padding: var(--lg-space-2); font-weight: 600; color: var(--lg-fg-muted); background: var(--lg-surface); border-bottom: 1px solid var(--lg-border); }
 .calHeader { position: sticky; top: 0; z-index: 15; text-align: center; }
 .calHeader button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
 .calGutter { grid-row: span 2; display: flex; flex-direction: column; justify-content: space-between; }
 .calCell, .calAllDay, .calColumn { min-width: 0; border-inline-end: 1px solid var(--lg-border); border-block-end: 1px solid var(--lg-border); }
-.calCell { min-height: 96px; padding: var(--lg-space-1); }
+.calCell { overflow: auto; min-height: 0; padding: var(--lg-space-1); }
 .calCell[data-outside="true"] { color: var(--lg-fg-muted); background: var(--lg-well); }
 .calHeader[data-today="true"], .calCell[data-today="true"] { background: color-mix(in srgb, var(--lg-brand) 12%, var(--lg-surface)); }
 .calEvent { box-sizing: border-box; display: block; overflow: hidden; text-align: start; overflow-wrap: anywhere; width: 100%; padding: var(--lg-space-1); border-radius: var(--lg-radius-xs); border: 1px solid var(--lg-border); border-inline-start: 4px solid var(--event-color); background: color-mix(in srgb, var(--event-color) 15%, var(--lg-surface)); color: var(--lg-fg); font: inherit; line-height: 1.25; cursor: pointer; }
@@ -3198,3 +3217,31 @@
 .calCell > :not(.calSlot) { position: relative; }
 
 .railAgendaItem, .attendeeOptionBtn, .toolTile, .scheduleTile { height: auto; white-space: normal; }
+
+/* 日程顶栏「+ 新建」液态玻璃菜单触发器：通过 data-glass-fill 让玻璃本身与拉出面板同步着染品牌冰川蓝。 */
+.createGlassTrigger {
+  height: 32px;
+  padding: 0 13px;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  border-color: transparent;
+  background-color: var(--lg-brand);
+  color: var(--lg-brand-fg);
+}
+.createGlassTrigger svg { width: 14px; height: 14px; }
+.createGlassMenu {
+  z-index: 60;
+  color: var(--lg-brand-fg);
+}
+.createGlassMenu :global([role="menuitem"]) {
+  color: var(--lg-brand-fg);
+}
+.quickPanelGlassTrigger {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+.quickPanelGlassContent {
+  z-index: 60;
+}

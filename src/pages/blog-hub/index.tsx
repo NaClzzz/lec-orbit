@@ -6,10 +6,9 @@ import { Drawer, DrawerBackdrop, DrawerContent, DrawerHeader, DrawerTitle, Drawe
 import { Empty } from '@lec-space/ui/empty';
 import { Card } from '@lec-space/ui/plain-card';
 import { Callout } from '@lec-space/ui/callout';
-import { OrbitSearchField, OrbitPopover } from '@/components/ui';
-import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { OrbitSearchField, OrbitGlassPopover } from '@/components/ui';
 import { Skeleton } from '@lec-space/ui/skeleton';
-import { GlassToolbar, GlassToolbarSection, GlassToolbarButton } from '@lec-space/ui/toolbar';
+import { GlassToolbarButton } from '@lec-space/ui/toolbar';
 import { ArrowLeft, ArrowRight, BookOpen, Copy, ExternalLink, House, Pencil, Plus, RefreshCw, RotateCcw, Trash2, Users } from '@lec-space/icons';
 import { Rss } from 'lucide-react';
 import { parseBlogUrl, resolveBlogWriteUrl } from '@shared/blogUrl';
@@ -21,7 +20,7 @@ import { useOrbitStore } from '@/stores/useOrbitStore';
 import { BlogPostList } from './BlogPostList';
 import { HiddenBlogsDialog } from './HiddenBlogsDialog';
 import { MyBlogDialog } from './MyBlogDialog';
-import { PopoverContent, PopoverTrigger } from '@lec-space/ui/plain-popover';
+import { GlassPopoverContent, GlassPopoverTrigger } from '@lec-space/ui/popover';
 import { GlassButtonGroup } from '@lec-space/ui/button-group';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@lec-space/ui/tooltip';
 import styles from './BlogHub.module.css';
@@ -36,7 +35,15 @@ function BrowserAction({ label, children, disabled, onClick }: {
 }) {
   return (
     <Tooltip>
-      <TooltipTrigger render={<GlassToolbarButton iconOnly aria-label={label} disabled={disabled} onClick={onClick} />}>
+      <TooltipTrigger render={
+        <GlassToolbarButton
+          iconOnly
+          aria-label={label}
+          aria-disabled={disabled || undefined}
+          className={styles.browserAction}
+          onClick={() => { if (!disabled) onClick(); }}
+        />
+      }>
         {children}
       </TooltipTrigger>
       <TooltipContent side="top">{label}</TooltipContent>
@@ -70,7 +77,6 @@ export function BlogHubPage(): JSX.Element {
   const consumeBlogUrl = useOrbitStore((state) => state.consumeBlogUrl);
   const clearBlogTarget = useOrbitStore((state) => state.clearBlogTarget);
   const setLoginModalOpen = useOrbitStore((state) => state.setLoginModalOpen);
-  const setActiveTab = useOrbitStore((state) => state.setActiveTab);
 
   const [mode, setMode] = useState<'browse' | 'recent'>('browse');
   const [query, setQuery] = useState('');
@@ -80,7 +86,6 @@ export function BlogHubPage(): JSX.Element {
   const [hiddenManageOpen, setHiddenManageOpen] = useState(false);
   const [postsAuthor, setPostsAuthor] = useState<MemberBlogItem | null>(null);
   const [hideTarget, setHideTarget] = useState<MemberBlogItem | null>(null);
-  const [hideError, setHideError] = useState<string | null>(null);
 
   const hostRef = useRef<HTMLDivElement>(null);
   const desktop = isDesktopRuntime();
@@ -181,40 +186,15 @@ export function BlogHubPage(): JSX.Element {
 
   async function hideBlog(): Promise<void> {
     if (!hideTarget) return;
-    setHideError(null);
-    try {
-      await blogApi.adminHideBlog(hideTarget.userId);
-      clearBlogTarget(hideTarget.userId);
-      if (myBlog?.userId === hideTarget.userId) setMyBlog({ ...myBlog, status: 'HIDDEN' });
-      notifyToast({ tone: 'success', title: '博客已下架' });
-      setHideTarget(null);
-      void refreshMemberBlogs();
-    } catch (error) {
-      setHideError(error instanceof Error ? error.message : '下架博客失败');
-      throw error;
-    }
+    await blogApi.adminHideBlog(hideTarget.userId);
+    clearBlogTarget(hideTarget.userId);
+    if (myBlog?.userId === hideTarget.userId) setMyBlog({ ...myBlog, status: 'HIDDEN' });
+    notifyToast({ tone: 'success', title: '博客已下架' });
+    void refreshMemberBlogs();
   }
 
   return (
-    <section className={styles.page} aria-labelledby="blog-hub-title">
-      {orbit.platform === 'darwin' && <div className={`${styles.dragStrip} orbit-drag`} aria-hidden="true" />}
-      <header className={`${styles.header} orbit-no-drag`}>
-        <div className={styles.headerLeft}>
-          <h1 id="blog-hub-title">工作室动态</h1>
-          <SegmentedControl
-            value="blogs"
-            onValueChange={(value) => {
-              if (value === 'studio') setActiveTab('punch-studio');
-            }}
-            options={[
-              { value: 'studio', label: '动态与名录' },
-              {
-                value: 'blogs',
-                label: memberBlogs.length > 0 ? `成员博客 (${memberBlogs.length})` : '成员博客',
-              },
-            ]}
-          />
-        </div>
+    <section className={styles.page} aria-label="成员博客">
         {canAccess && (
           <div className={styles.headerControls}>
             {canHide && (
@@ -235,7 +215,6 @@ export function BlogHubPage(): JSX.Element {
             </Button>
           </div>
         )}
-      </header>
 
       {!canAccess ? (
         <Card className={styles.centered}>
@@ -274,20 +253,20 @@ export function BlogHubPage(): JSX.Element {
 
               {tags.length > 0 && (
                 <div className={styles.sidebarTagRow}>
-                  <OrbitPopover avoidNativeView open={tagFilterOpen} onOpenChange={setTagFilterOpen}>
-                    <PopoverTrigger render={<Button size="sm" className={styles.filterButton} />}
+                  <OrbitGlassPopover avoidNativeView open={tagFilterOpen} onOpenChange={setTagFilterOpen}>
+                    <GlassPopoverTrigger className={styles.filterButton}
                       aria-label={tag ? `按技术标签筛选，当前标签 ${tag}` : '按技术标签筛选'}>
                       {tag ?? '全部标签'}
-                    </PopoverTrigger>
-                    <PopoverContent align="start" aria-label="技术标签">
+                    </GlassPopoverTrigger>
+                    <GlassPopoverContent over="edge" side="bottom" align="start" className={styles.filterGlassContent} aria-label="技术标签">
                       <div className={styles.filterOptions}>
                         {[null, ...tags].map((value) => (
                           <Button key={value ?? ''} variant={tag === value ? 'primary' : 'secondary'} size="sm"
                             onClick={() => { setTag(value); setTagFilterOpen(false); }}>{value ?? '全部标签'}</Button>
                         ))}
                       </div>
-                    </PopoverContent>
-                  </OrbitPopover>
+                    </GlassPopoverContent>
+                  </OrbitGlassPopover>
                 </div>
               )}
 
@@ -358,7 +337,8 @@ export function BlogHubPage(): JSX.Element {
                         onClick={() => selected && readPost(selected.userId, selected.blogUrl)}><House size={16} /></BrowserAction>
                     </GlassButtonGroup>
                     <div className={styles.siteMeta}>
-                      {selected && <BlogSiteLogo blogUrl={selected.blogUrl} size={16} />}
+                      {selected && <Avatar size="sm" shape="circle" src={selected.avatarUrl || undefined} alt={memberName(selected)}
+                        fallback={<BlogSiteLogo blogUrl={selected.blogUrl} size={16} />} />}
                       <div className={styles.siteLabels}>
                         <strong title={selected?.blogTitle || blogState.title}>
                           {selected?.blogTitle || (selected ? memberName(selected) : blogState.title || current?.hostname)}
@@ -369,18 +349,18 @@ export function BlogHubPage(): JSX.Element {
                       </div>
                     </div>
 
-                    <GlassToolbar size="sm" aria-label="分享链接">
-                      <GlassToolbarSection>
+                    <div className={styles.trailingActions}>
+                      <GlassButtonGroup size="sm" aria-label="分享链接">
                         <BrowserAction label="复制当前链接" disabled={!current} onClick={() => void copyUrl()}><Copy size={16} /></BrowserAction>
                         <BrowserAction label="在系统浏览器打开" disabled={!current} onClick={openExternal}><ExternalLink size={16} /></BrowserAction>
-                      </GlassToolbarSection>
-                    </GlassToolbar>
-                    {selected && (selected.rssUrl || selected.latestPostAt || selected.blogMode === 'HOSTED') && (
-                      <Button variant="secondary" size="sm" icon={<BookOpen size={15} />} onClick={() => setPostsAuthor(selected)}>Ta 的文章</Button>
-                    )}
-                    {canHide && selected && (
-                      <BrowserAction label="下架该博客" onClick={() => { setHideError(null); setHideTarget(selected); }}><Trash2 size={16} /></BrowserAction>
-                    )}
+                      </GlassButtonGroup>
+                      {selected && (selected.rssUrl || selected.latestPostAt || selected.blogMode === 'HOSTED') && (
+                        <Button variant="secondary" size="sm" icon={<BookOpen size={15} />} onClick={() => setPostsAuthor(selected)}>Ta 的文章</Button>
+                      )}
+                      {canHide && selected && (
+                        <BrowserAction label="下架该博客" onClick={() => setHideTarget(selected)}><Trash2 size={16} /></BrowserAction>
+                      )}
+                    </div>
                   </div>
                 )}
                 <div ref={hostRef} className={styles.viewport} aria-label="博客阅读视口">
@@ -428,9 +408,9 @@ export function BlogHubPage(): JSX.Element {
           {postsAuthor && <BlogPostList key={postsAuthor.userId} authorId={postsAuthor.userId} onRead={readPost} />}
         </DrawerContent>
       </Drawer>
-      <OrbitAlertDialog open={Boolean(hideTarget)} onOpenChange={(next) => { if (!next) setHideTarget(null); }}
+      <OrbitAlertDialog requireSlideToConfirm open={Boolean(hideTarget)} onOpenChange={(next) => { if (!next) setHideTarget(null); }}
         title="下架成员博客" description={`下架后，${hideTarget?.blogTitle || (hideTarget && memberName(hideTarget)) || '该成员'}的博客和文章将从成员列表及最新动态中隐藏。`}
-        confirmLabel="确认下架" error={hideError} onConfirm={hideBlog} />
+        confirmLabel="确认下架" onConfirm={hideBlog} />
     </section>
   );
 }

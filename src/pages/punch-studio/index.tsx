@@ -13,7 +13,6 @@ import { Card } from '@lec-space/ui/plain-card';
 import { Select } from '@lec-space/ui/plain-select';
 import { Tag } from '@lec-space/ui/tag';
 import { Badge } from '@lec-space/ui/plain-badge';
-import { Statistic } from '@lec-space/ui/statistic';
 import { Progress, ProgressTrack, ProgressIndicator, Skeleton } from '@lec-space/ui/progress';
 import { Callout } from '@lec-space/ui/callout';
 import { SegmentedControl } from '@lec-space/ui/segmented-control';
@@ -423,35 +422,13 @@ export function PunchStudioPage(): JSX.Element {
 
   return (
     <div className={styles.page}>
-      <header className={styles.header}>
+      <div className={styles.header}>
         <div className={styles.headerLeft}>
-          <div className={styles.titleLine}>
-            <h1 className={styles.heading}>工作室动态</h1>
-            <div className={styles.statChips}>
-              <Statistic size="sm" label="在岗" value={teamActive.length} suffix="人" />
-              <Statistic size="sm" label="本周达标" value={totalQualifiedCount} suffix={' / ' + ranking.length} />
-              {ranking.length > 0 && <Progress value={totalQualifiedCount} max={ranking.length} aria-label="周榜成员达标比例"><ProgressTrack><ProgressIndicator /></ProgressTrack></Progress>}
-              {studioMembers.length > 0 && <Tag>成员 {studioMembers.length} 人</Tag>}
-            </div>
-          </div>
           <p className={styles.subheading}>
-            本周专注排行与工作室成员同屏速览 · 点击任意成员查看公开资料、GitHub 与飞书绑定状态
+            点击成员，查看公开资料与社交账号
           </p>
         </div>
         <div className={styles.actions}>
-          <SegmentedControl
-            value="studio"
-            onValueChange={(v) => {
-              if (v === 'blogs') setActiveTab('blogs');
-            }}
-            options={[
-              { value: 'studio', label: '动态与名录' },
-              {
-                value: 'blogs',
-                label: memberBlogs.length > 0 ? `成员博客 (${memberBlogs.length})` : '成员博客',
-              },
-            ]}
-          />
           {auth.authenticated && (
             <Button
               variant="default"
@@ -482,7 +459,18 @@ export function PunchStudioPage(): JSX.Element {
             </Button>
           )}
         </div>
-      </header>
+        <div className={styles.summary} role="group" aria-label="工作室概况">
+          <span>当前在岗 <strong>{teamActive.length}</strong> 人</span>
+          <span>本周达标 <strong>{totalQualifiedCount} / {ranking.length}</strong>
+            {ranking.length > 0 && (
+              <Progress className={styles.summaryProgress} tone="brand" value={totalQualifiedCount} max={ranking.length} aria-label="周榜成员达标比例">
+                <ProgressTrack className={styles.progressTrack}><ProgressIndicator /></ProgressTrack>
+              </Progress>
+            )}
+          </span>
+          {studioMembers.length > 0 && <span>工作室成员 <strong>{studioMembers.length}</strong> 人</span>}
+        </div>
+      </div>
 
       {/* 高密度双栏 Bento 主区：左栏周榜 + 右栏（近期活动 & 成员名录） */}
       <div className={styles.boardGrid}>
@@ -554,40 +542,22 @@ export function PunchStudioPage(): JSX.Element {
                         })
                       }
                     >
-                      <div className={styles.rankLeft}>
-                        <span className={`${styles.rankIndex} ${rankMedalClass}`}>{rankNo}</span>
-                        <div className={styles.avatarAnchor}>
-                          <Avatar
-                            src={item.avatar} alt={item.realName || item.displayName}
-                            fallback={Array.from(item.realName || item.displayName)[0]} size="sm"
-                          />
-                          {online && <span className={styles.onlineDotSm} title="正在工作室专注中" />}
-                        </div>
-                        <div className={styles.rankText}>
-                          <div className={styles.rankNameRow}>
-                            <span className={styles.rankName}>{item.displayName}</span>
-                            {item.teamName && (
-                              <span className={styles.rankTeamInline}>{item.teamName}</span>
-                            )}
-                            <TitleBadgeList
-                              titles={item.titles}
-                              size="xs"
-                              maxVisible={1}
-                              singleLine
-                              overflowPopover
-                            />
-                          </div>
-                        </div>
-                      </div>
-                      <div className={styles.rankRight}>
-                        {item.qualified && (
-                          <Tag size="sm" tone="success">达标</Tag>
-                        )}
-                        <span className={styles.rankDuration}>
-                          {formatReadableDuration(item.totalDurationSeconds)}
+                      <span className={`${styles.rankIndex} ${rankMedalClass}`}>{rankNo}</span>
+                      <span className={styles.avatarAnchor}>
+                        <Avatar src={item.avatar} alt={item.realName || item.displayName}
+                          fallback={Array.from(item.realName || item.displayName)[0]} size="sm" />
+                        {online && <span className={styles.onlineDotSm} title="正在工作室专注中" />}
+                      </span>
+                      <strong className={styles.rankName}>{item.displayName}</strong>
+                      <span className={styles.rankDuration}>{formatReadableDuration(item.totalDurationSeconds)}</span>
+                      <ChevronRight size={13} className={styles.rowChevron} />
+                      {(item.teamName || item.titles?.length || item.qualified) ? (
+                        <span className={styles.rankDetails}>
+                          {item.teamName && <span className={styles.rankTeamInline}>{item.teamName}</span>}
+                          <TitleBadgeList titles={item.titles} size="xs" maxVisible={1} overflowPopover />
+                          {item.qualified && <Tag size="sm" tone="success">达标</Tag>}
                         </span>
-                        <ChevronRight size={13} className={styles.rowChevron} />
-                      </div>
+                      ) : null}
                     </Button>
                   </li>
                 );
@@ -599,7 +569,7 @@ export function PunchStudioPage(): JSX.Element {
         {/* 右栏：近期活动与工作室成员名录 */}
         <div className={styles.rightColumn}>
           {(events.length > 0 || auth.isAdmin) && (
-            <Card className={styles.panel}>
+            <Card className={`${styles.panel} ${styles.eventsPanel}`}>
               <div className={styles.panelHeadRow}>
                 <div className={styles.panelTitle}>
                   <span className={styles.cardTitle}>
@@ -613,22 +583,13 @@ export function PunchStudioPage(): JSX.Element {
               <ul className={styles.eventList}>
                 {events.map((ev) => (
                   <li key={ev.id} className={styles.eventRow}>
-                    <div className={styles.eventMain}>
-                      <div className={styles.eventTitle}>{ev.title}</div>
-                      {ev.description && <p className={styles.eventDesc}>{ev.description}</p>}
-                    </div>
-                    <div className={styles.eventMeta}>
-                      {ev.startTime && (
-                        <span className={`${styles.litePill} ${styles.pillNeutral}`}>
-                          {new Date(ev.startTime).toLocaleDateString('zh-CN')}
-                        </span>
-                      )}
-                      {ev.location && (
-                        <span className={`${styles.litePill} ${styles.pillInfo}`}>
-                          {ev.location}
-                        </span>
-                      )}
-                    </div>
+                    <strong className={styles.eventTitle} title={ev.title}>{ev.title}</strong>
+                    {ev.startTime && <time className={styles.eventDate} dateTime={ev.startTime}>{new Date(ev.startTime).toLocaleDateString('zh-CN')}</time>}
+                    {(ev.location || ev.description) && (
+                      <p className={styles.eventDesc} title={[ev.location, ev.description].filter(Boolean).join(' · ')}>
+                        {[ev.location, ev.description].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -800,9 +761,6 @@ export function PunchStudioPage(): JSX.Element {
                                     <BlogSiteLogo blogUrl={memberBlog.blogUrl} size={11} />
                                     <span>Blog</span>
                                   </span>
-                                )}
-                                {!hasGithub && !hasFeishu && !hasBlog && (
-                                  <span className={styles.memberNoSocial}>名片</span>
                                 )}
                               </MemberSocialStrip>
                               {memberRank && memberRank.totalDurationSeconds > 0 ? (

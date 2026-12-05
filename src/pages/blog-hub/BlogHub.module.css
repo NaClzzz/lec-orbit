@@ -1,4 +1,5 @@
 .page {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -8,12 +9,6 @@
   color: var(--lg-fg);
 }
 
-.dragStrip {
-  flex: 0 0 11px;
-  margin: -16px -10px 0;
-}
-
-.header,
 .headerControls,
 .inlineStatus,
 .emptyActions {
@@ -21,25 +16,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-}
-
-.header {
-  justify-content: space-between;
-  flex-shrink: 0;
-}
-
-.headerLeft {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.header h1 {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
 }
 
 .splitWorkspace {
@@ -94,6 +70,7 @@
 }
 
 .sidebarTagRow {
+  padding-inline: 2px;
   display: flex;
   align-items: center;
 }
@@ -102,7 +79,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 4px 0;
+  border-top: 1px solid var(--lg-border);
+  padding: 8px 4px 0;
   font-size: 11px;
   font-weight: 650;
   color: var(--lg-fg-muted);
@@ -236,9 +214,16 @@
 }
 
 .filterButton.filterButton {
-  max-width: 116px;
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  max-width: 128px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.filterGlassContent {
+  z-index: 60;
 }
 
 .filterOptions,
@@ -263,29 +248,48 @@
 
 .toolbar {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-wrap: nowrap;
   align-items: center;
-  justify-content: space-between;
-  flex: 0 0 auto;
-  padding: 8px;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 48px;
+  flex: none;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--lg-border);
 }
 
+.trailingActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  white-space: nowrap;
+}
+
+.toolbar [role='group'] {
+  width: max-content;
+  flex: none;
+}
 
 .siteMeta {
   display: flex;
-  flex: 1 1 145px;
+  flex: 1;
   min-width: 0;
   align-items: center;
   gap: 8px;
+  overflow: hidden;
 }
 
 .siteLabels {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   min-width: 0;
   font-size: 13px;
   line-height: 1.35;
 }
 
+.siteLabels strong { flex-shrink: 0; max-width: 65%; }
 .siteLabels span,
 .postMeta time,
 .syncBox > span {
@@ -439,6 +443,10 @@
   color: var(--lg-fg-muted);
 }
 
+@container (max-width: 800px) {
+  .splitWorkspace { grid-template-columns: 180px minmax(0, 1fr); }
+}
+
 @media (max-width: 1030px) {
   .headerControls {
     justify-content: flex-start;
@@ -453,3 +461,9 @@
 }
 
 .postsDrawer { overflow-y: auto; }
+
+/* 保留键盘焦点，禁用态仍可读取按钮提示。 */
+.browserAction[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
