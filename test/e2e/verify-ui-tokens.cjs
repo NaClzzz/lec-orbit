@@ -1,9 +1,10 @@
 /** 在真实构建产物上验证四类窗口的主题、辅助功能偏好与通知避让。 */
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { app, BrowserWindow } = require('electron');
 
-const css = require('sass').compile(require.resolve('@lec-space/ui/styles')).css;
+const css = readFileSync(require.resolve('@lec-space/ui/styles'), 'utf8');
 const tokens = ['--lg-bg', '--lg-surface', '--lg-fg', '--lg-fg-muted', '--lg-muted', '--lg-brand', '--lg-ring', '--lg-brand-fg', '--lg-chart-1', '--lg-ring-width', '--lg-border', '--lg-glass-fallback-bg', '--lg-glass-fallback-border'];
 const preferences = [
   ['prefers-reduced-motion', 'reduce'],
