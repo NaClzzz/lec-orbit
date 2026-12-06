@@ -1454,7 +1454,7 @@ export function SchedulePage(): JSX.Element {
                     onDateChange={handleSelectDateSynced}
                     today={todayStr}
                     weekStartsOn={calendarWeekStartsOn}
-                    maxEventsPerDay={4}
+                    maxEventsPerDay={Number.POSITIVE_INFINITY}
                     onSlotClick={handleSlotClick}
                     renderEventPopover={renderEventPopover}
                   />

@@ -860,13 +860,14 @@ export function App(): JSX.Element {
     [unreadCount, hubRuntime.apps.length, auth.authenticated, auth.isAdmin],
   );
 
-  // 账号退出或切换为非队长身份时，自动离开队长管理页避免停留无权限视图
+  // 账号退出或切换为非队长身份时，自动离开队长管理页避免停留无权限视图；等待 ready 避免重载瞬间误跳回首页
   useEffect(() => {
+    if (!ready) return;
     if (activeTab === 'captain-admin' && (!auth.authenticated || !auth.isAdmin)) {
       setCaptainAdminSection(null);
       setActiveTab('punch-today');
     }
-  }, [activeTab, auth.authenticated, auth.isAdmin, setActiveTab, setCaptainAdminSection]);
+  }, [ready, activeTab, auth.authenticated, auth.isAdmin, setActiveTab, setCaptainAdminSection]);
 
   const isMac = getOrbitClient().platform === 'darwin';
 

@@ -117,9 +117,13 @@
   justify-content: flex-start;
   gap: var(--lg-space-2);
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   height: auto;
   min-height: 46px;
   padding: 6px 12px 6px 7px;
+  box-sizing: border-box;
+  overflow: hidden;
   border: 1px solid var(--lg-border);
   border-radius: var(--lg-radius-pill, 9999px);
   background: var(--lg-surface);
@@ -128,6 +132,13 @@
   text-align: start;
   cursor: pointer;
   transition: background 140ms ease, border-color 140ms ease;
+}
+
+/* GlassDropdownMenuTrigger 内部包裹 span 默认 inline-flex 且无宽限制，需约束宽度防止长账号名把下拉箭头挤出液态胶囊。 */
+.avatarTrigger > span {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .avatarTrigger[data-glass-ready] {

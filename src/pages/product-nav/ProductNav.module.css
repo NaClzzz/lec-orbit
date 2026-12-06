@@ -148,11 +148,32 @@
   box-shadow: 0 3px 10px color-mix(in srgb, var(--lg-fg) 16%, transparent);
 }
 
+.iconTileBrandLight {
+  background: #ffffff;
+  border-color: color-mix(in srgb, var(--lg-border) 60%, transparent);
+}
+
 .brandImg {
   width: 100%;
   height: 100%;
   display: block;
   object-fit: cover;
+}
+
+.brandImgContain {
+  width: 100%;
+  height: 100%;
+  padding: 2px;
+  display: block;
+  object-fit: contain;
+}
+
+.githubIcon {
+  display: block;
+}
+
+:global([data-theme='dark']) .githubIcon {
+  filter: invert(1);
 }
 
 .titleBlock {

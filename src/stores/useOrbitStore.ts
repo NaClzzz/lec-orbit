@@ -78,6 +78,93 @@ export type CaptainAdminSection = 'attendance' | 'weekly-reports' | 'members' | 
 
 export type GrowthSegment = 'calendar' | 'titles' | 'assessment' | 'report';
 
+const NAV_SESSION_KEY = 'orbit:session-nav:v1';
+
+const VALID_NAV_TABS: ReadonlySet<OrbitNavTab> = new Set([
+  'punch-today',
+  'schedule',
+  'punch-growth',
+  'punch-cards',
+  'punch-studio',
+  'doc',
+  'blogs',
+  'hub',
+  'inbox',
+  'captain-admin',
+  'products',
+  'settings',
+]);
+
+const VALID_CAPTAIN_SECTIONS: ReadonlySet<CaptainAdminSection> = new Set([
+  'attendance',
+  'weekly-reports',
+  'members',
+  'events',
+  'wifi',
+  'duty',
+  'mail',
+  'reports',
+  'ledger',
+  'economy',
+]);
+
+const VALID_GROWTH_SEGMENTS: ReadonlySet<GrowthSegment> = new Set([
+  'calendar',
+  'titles',
+  'assessment',
+  'report',
+]);
+
+export interface SessionNavState {
+  activeTab: OrbitNavTab;
+  captainAdminSection: CaptainAdminSection | null;
+  growthSegment: GrowthSegment;
+}
+
+/** 仅在当前窗口重载（Cmd/Ctrl + R）周期内保留所在页面与子页；全新冷启动自动回到今日专注。 */
+export function readSessionNavState(): SessionNavState {
+  const fallback: SessionNavState = {
+    activeTab: 'punch-today',
+    captainAdminSection: null,
+    growthSegment: 'calendar',
+  };
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return fallback;
+    const raw = window.sessionStorage.getItem(NAV_SESSION_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<SessionNavState> | null;
+    if (!parsed || typeof parsed !== 'object') return fallback;
+    return {
+      activeTab: typeof parsed.activeTab === 'string' && VALID_NAV_TABS.has(parsed.activeTab as OrbitNavTab)
+        ? (parsed.activeTab as OrbitNavTab)
+        : fallback.activeTab,
+      captainAdminSection:
+        parsed.captainAdminSection === null
+          ? null
+          : typeof parsed.captainAdminSection === 'string' &&
+              VALID_CAPTAIN_SECTIONS.has(parsed.captainAdminSection as CaptainAdminSection)
+            ? (parsed.captainAdminSection as CaptainAdminSection)
+            : fallback.captainAdminSection,
+      growthSegment:
+        typeof parsed.growthSegment === 'string' &&
+        VALID_GROWTH_SEGMENTS.has(parsed.growthSegment as GrowthSegment)
+          ? (parsed.growthSegment as GrowthSegment)
+          : fallback.growthSegment,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function writeSessionNavState(nav: SessionNavState): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    window.sessionStorage.setItem(NAV_SESSION_KEY, JSON.stringify(nav));
+  } catch {
+    // 忽略隐私/沙箱环境下 sessionStorage 不可写异常
+  }
+}
+
 interface OrbitStoreState {
   ready: boolean;
   /** 身份或角色切换后递增，用于隔离本次认证的读取。 */
@@ -357,12 +444,14 @@ function syncOverlayWithMain(state: OrbitStoreState): void {
   });
 }
 
+const initialSessionNav = readSessionNavState();
+
 export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   ready: false,
   authEpoch: 0,
-  activeTab: 'punch-today',
-  captainAdminSection: null,
-  growthSegment: 'calendar',
+  activeTab: initialSessionNav.activeTab,
+  captainAdminSection: initialSessionNav.captainAdminSection,
+  growthSegment: initialSessionNav.growthSegment,
   config: OrbitConfigSchema.parse({}),
   auth: initialAuth,
   authRestoreRetrying: false,
@@ -508,6 +597,11 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       void getOrbitClient().hub.setWorkspaceBounds({ x: 0, y: 0, width: 0, height: 0 });
     }
     set({ activeTab: tab });
+    writeSessionNavState({
+      activeTab: tab,
+      captainAdminSection: get().captainAdminSection,
+      growthSegment: get().growthSegment,
+    });
     if (!get().auth.authenticated) return;
     if (prev !== tab && blogTimer === undefined && (tab === 'blogs' || (restoring && tab === 'punch-studio'))) {
       void get().refreshMemberBlogs();
@@ -529,9 +623,23 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     }
   },
 
-  setGrowthSegment: (growthSegment) => set({ growthSegment }),
+  setGrowthSegment: (growthSegment) => {
+    set({ growthSegment });
+    writeSessionNavState({
+      activeTab: get().activeTab,
+      captainAdminSection: get().captainAdminSection,
+      growthSegment,
+    });
+  },
 
-  setCaptainAdminSection: (captainAdminSection) => set({ captainAdminSection }),
+  setCaptainAdminSection: (captainAdminSection) => {
+    set({ captainAdminSection });
+    writeSessionNavState({
+      activeTab: get().activeTab,
+      captainAdminSection,
+      growthSegment: get().growthSegment,
+    });
+  },
 
   openTitleCabinet: () => {
     set({ growthSegment: 'titles' });

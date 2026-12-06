@@ -477,23 +477,27 @@ export function PunchStudioPage(): JSX.Element {
         {/* 左栏：本周专注排行榜 */}
         <Card className={`${styles.panel} ${styles.rankingPanel}`}>
           <div className={styles.panelHeadRow}>
-            <div className={styles.panelTitle}>
-              <span className={styles.cardTitle}>
-                <Trophy size={15} /> 本周专注排行榜
-              </span>
-              <Badge tone="neutral" count={visibleRanking.length} showZero />
+            <div className={styles.panelTitleGroup}>
+              <div className={styles.panelTitle}>
+                <span className={styles.cardTitle}>
+                  <Trophy size={15} /> 本周专注排行榜
+                </span>
+                <Badge tone="neutral" count={visibleRanking.length} showZero />
+              </div>
+              {ranking.length > 0 && (recentRankGrades.length > 0 || olderRankGrades.length > 0) && (
+                <Select
+                  size="sm"
+                  className={styles.gradeSelect}
+                  aria-label="周榜年级筛选"
+                  value={rankGradeFilter}
+                  onValueChange={value => { if (value) setRankGradeFilter(value); }}
+                  options={[{ value: 'all', label: '全部年级' }, ...[...recentRankGrades, ...olderRankGrades].map(opt => ({ value: opt.key, label: opt.label + ' (' + opt.count + ')' }))]}
+                />
+              )}
             </div>
             <SegmentedControl aria-label="达标筛选" value={rankFilter} onValueChange={setRankFilter}
               options={[{ value: 'all', label: '全部' }, { value: 'qualified', label: `已达标 (${qualifiedCount})` }]} />
           </div>
-
-          {ranking.length > 0 && (recentRankGrades.length > 0 || olderRankGrades.length > 0) && (
-            <div className={styles.filterBar}>
-                <Select aria-label="周榜年级筛选" value={rankGradeFilter}
-                  onValueChange={value => { if (value) setRankGradeFilter(value); }}
-                  options={[{ value: 'all', label: '全部年级' }, ...[...recentRankGrades, ...olderRankGrades].map(opt => ({ value: opt.key, label: opt.label + ' (' + opt.count + ')' }))]} />
-              </div>
-          )}
 
           {visibleRanking.length === 0 ? (
             <Empty

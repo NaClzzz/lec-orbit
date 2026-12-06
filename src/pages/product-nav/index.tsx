@@ -8,16 +8,8 @@ import { CopyButton } from '@lec-space/ui/copy-button';
 import { SegmentedControl } from '@lec-space/ui/segmented-control';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@lec-space/ui/tooltip';
 import { Tag } from '@lec-space/ui/tag';
-import { Clock3, ExternalLink } from '@lec-space/icons';
-import {
-  Code2,
-  Gamepad2,
-  GitBranch,
-  Globe,
-  HardDrive,
-  ShieldCheck,
-  SlidersHorizontal,
-} from 'lucide-react';
+import { ExternalLink, GitHubIcon } from '@lec-space/icons';
+import { Code2 } from 'lucide-react';
 import {
   STUDIO_PRODUCTS,
   STUDIO_PRODUCT_GROUPS,
@@ -31,9 +23,10 @@ import styles from './ProductNav.module.css';
 
 type FilterGroup = 'all' | ProductGroupId;
 
-function renderProductIcon(icon: ProductIconKey): { node: JSX.Element; isBrandImg?: boolean } {
+function renderProductIcon(icon: ProductIconKey): { node: JSX.Element; isBrandImg?: boolean; isBrandLight?: boolean } {
   switch (icon) {
     case 'orbit':
+    case 'hub-docs':
       return {
         node: <img src="./icon.png" alt="" className={styles.brandImg} />,
         isBrandImg: true,
@@ -44,7 +37,11 @@ function renderProductIcon(icon: ProductIconKey): { node: JSX.Element; isBrandIm
         isBrandImg: true,
       };
     case 'website':
-      return { node: <Globe size={20} /> };
+      return {
+        node: <img src="./website-icon.png" alt="" className={styles.brandImgContain} />,
+        isBrandImg: true,
+        isBrandLight: true,
+      };
     case 'doc':
       return {
         node: <img src="./doc-icon.png" alt="" className={styles.brandImg} />,
@@ -53,16 +50,18 @@ function renderProductIcon(icon: ProductIconKey): { node: JSX.Element; isBrandIm
     case 'oj':
       return { node: <Code2 size={20} /> };
     case 'drive':
-      return { node: <HardDrive size={20} /> };
-    case 'punch':
-      return { node: <Clock3 size={20} /> };
+      return {
+        node: <img src="./drive-icon.png" alt="" className={styles.brandImgContain} />,
+        isBrandImg: true,
+        isBrandLight: true,
+      };
     case 'devtron':
       return {
         node: <img src="./devtron-icon.png" alt="" className={styles.brandImg} />,
         isBrandImg: true,
       };
     case 'github':
-      return { node: <GitBranch size={20} /> };
+      return { node: <GitHubIcon size={20} className={styles.githubIcon} aria-hidden="true" /> };
     case 'liquidglass':
       return {
         node: <img src="./ui-icon.png" alt="" className={styles.brandImg} />,
@@ -73,17 +72,12 @@ function renderProductIcon(icon: ProductIconKey): { node: JSX.Element; isBrandIm
         node: <img src="./icons-icon.png" alt="" className={styles.brandImg} />,
         isBrandImg: true,
       };
-    case 'hub-docs':
-      return { node: <Gamepad2 size={20} /> };
     case 'logto':
+    case 'logto-admin':
       return {
         node: <img src="./sso-icon.png" alt="" className={styles.brandImg} />,
         isBrandImg: true,
       };
-    case 'logto-admin':
-      return { node: <ShieldCheck size={20} /> };
-    case 'punch-admin':
-      return { node: <SlidersHorizontal size={20} /> };
   }
 }
 
@@ -221,7 +215,7 @@ export function ProductNavPage(): JSX.Element {
                     >
                       <div className={styles.cardTop}>
                         <span
-                          className={`${styles.iconTile} ${rendered.isBrandImg ? styles.iconTileBrand : ''}`}
+                          className={`${styles.iconTile} ${rendered.isBrandImg ? styles.iconTileBrand : ''} ${rendered.isBrandLight ? styles.iconTileBrandLight : ''}`}
                         >
                           {rendered.node}
                         </span>

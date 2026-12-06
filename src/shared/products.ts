@@ -13,15 +13,13 @@ export type ProductIconKey =
   | 'doc'
   | 'oj'
   | 'drive'
-  | 'punch'
   | 'devtron'
   | 'github'
   | 'liquidglass'
   | 'icons'
   | 'hub-docs'
   | 'logto'
-  | 'logto-admin'
-  | 'punch-admin';
+  | 'logto-admin';
 
 export interface StudioProductGroup {
   id: ProductGroupId;
@@ -46,7 +44,7 @@ export interface StudioProductItem {
     tone: ProductBadgeTone;
   };
   /** 是否允许在 Orbit 内直接切到对应内置标签页 */
-  inAppTab?: 'doc' | 'punch-today';
+  inAppTab?: 'doc';
   /** 搜索关键词（支持中英文、简称、别名） */
   keywords: readonly string[];
 }
@@ -65,7 +63,7 @@ export const STUDIO_PRODUCT_GROUPS: readonly StudioProductGroup[] = [
   {
     id: 'admin',
     label: '管理后台',
-    caption: '统一身份认证、权限控制台与考勤运维入口',
+    caption: '统一身份认证与权限控制台入口',
   },
 ];
 
@@ -120,19 +118,6 @@ export const STUDIO_PRODUCTS: readonly StudioProductItem[] = [
     icon: 'drive',
     accent: '#10b981',
     keywords: ['云盘', '图床', '图片', '素材', '文件', '直链', 'drive', 'lecdrive', '存储'],
-  },
-  {
-    id: 'lec-punch',
-    name: 'LecPunch 考勤打卡',
-    subtitle: '网页版考勤与榜单',
-    description: '团队日常专注打卡、周时长统计、卡牌工坊与工作室活动网页版入口。',
-    url: 'https://punch.lecspace.top',
-    hostLabel: 'punch.lecspace.top',
-    group: 'daily',
-    icon: 'punch',
-    accent: '#f59e0b',
-    inAppTab: 'punch-today',
-    keywords: ['打卡', '考勤', '专注', '时长', 'punch', 'lecpunch', '卡牌', '周榜'],
   },
   {
     id: 'orbit',
@@ -248,18 +233,5 @@ export const STUDIO_PRODUCTS: readonly StudioProductItem[] = [
     accent: '#d97706',
     badge: { label: '管理员', tone: 'warning' },
     keywords: ['logto-admin', 'logto', 'admin', 'sso-admin', '控制台', '身份后台', '权限', '角色', '成员'],
-  },
-  {
-    id: 'punch-admin',
-    name: 'LecPunch 管理后台',
-    subtitle: '考勤与卡牌运维',
-    description: '管理考勤考核周期、打卡网络策略、成员补录及卡牌工坊配置。',
-    url: 'https://punch.lecspace.top/admin-dashboard',
-    hostLabel: 'punch.lecspace.top/admin-dashboard',
-    group: 'admin',
-    icon: 'punch-admin',
-    accent: '#ea580c',
-    badge: { label: '管理员', tone: 'warning' },
-    keywords: ['punch', 'admin', '考勤后台', '管理后台', '打卡管理', '考核'],
   },
 ];

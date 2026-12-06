@@ -134,6 +134,19 @@
   flex-wrap: wrap;
 }
 
+.panelTitleGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.gradeSelect {
+  min-width: 104px;
+  height: 28px;
+}
+
 .panelTitle {
   display: inline-flex;
   align-items: center;

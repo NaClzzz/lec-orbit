@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { ScrollArea } from '@lec-space/ui/scroll-area';
 import { PopoverContent, PopoverTrigger } from '@lec-space/ui/plain-popover';
 import { SegmentedControl } from '@lec-space/ui/segmented-control';
@@ -92,6 +92,7 @@ function moveSlot(event: KeyboardEvent<HTMLDivElement>, month: boolean) {
 }
 
 export function OrbitScheduleCalendar({ events, date, today, view, weekStartsOn = 0, maxEventsPerDay = 5, onDateChange, onViewChange, onSlotClick, renderEventPopover, externalToolbar, nowMinutes }: CalendarProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
   const dates = useMemo(() => calendarDates(date, view, weekStartsOn), [date, view, weekStartsOn]);
   const days = useMemo(() => dates.map(day => calendarDay(day, events)), [dates, events]);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -101,11 +102,21 @@ export function OrbitScheduleCalendar({ events, date, today, view, weekStartsOn 
   const [focused, setFocused] = useState<{ date: string; hour: number } | null>(null);
   const focusDate = focused && dates.includes(focused.date) ? focused.date : date;
   const focusHour = month ? -1 : (focused?.hour ?? 9);
+  const hasTodayInTimeView = !month && dates.includes(today);
   // 视图切换或翻页后旧的源按钮已经卸载，不能再次打开它的详情。
   useEffect(() => {
     setAnchor(null);
     setExpanded(null);
   }, [view, dates]);
+
+  // 切换到周/日时间轴视图时自动滚动到 07:00，避免首屏停留在凌晨大片空白。
+  useEffect(() => {
+    if (month) return;
+    const viewport = rootRef.current?.querySelector<HTMLElement>(`.${styles.timeViewport}`);
+    if (viewport) {
+      viewport.scrollTop = 7 * 52;
+    }
+  }, [month, view]);
 
   /** 月末导航截断到目标月份的最后一天。 */
   function step(direction: number) {
@@ -116,54 +127,143 @@ export function OrbitScheduleCalendar({ events, date, today, view, weekStartsOn 
     onDateChange(formatLocalDate(end));
   }
   /** 同一格的标签、键盘焦点和创建回调共享日期与小时索引。 */
-  function slot(day: number, hour: number, label: string, content?: ReactNode) {
+  function slot(day: number, hour: number, label: string, content?: ReactNode, className?: string) {
     const dayDate = dates[day];
-    return <button key={hour} type="button" className={styles.calSlot} data-schedule-slot={day + '/' + hour}
+    return <button key={hour} type="button" className={className ? `${styles.calSlot} ${className}` : styles.calSlot} data-schedule-slot={day + '/' + hour}
       tabIndex={dayDate === focusDate && hour === focusHour ? 0 : -1}
       onFocus={() => setFocused({ date: dayDate, hour })}
       aria-label={dayDate + ' ' + label} onClick={activateCalendarSlot(dayDate, hour, onSlotClick)}>{content}</button>;
   }
   /** 用日期区分跨日事件的不同触发器，定位样式只应用到源按钮。 */
-  function eventButton(event: ScheduleEvent, dayDate: string, time?: string, positioning?: CSSProperties) {
+  function eventButton(
+    event: ScheduleEvent,
+    dayDate: string,
+    mode: 'month-dot' | 'allday' | 'timed',
+    time?: string,
+    positioning?: CSSProperties,
+  ) {
     const id = dayDate + '/' + event.id;
     const style = { '--event-color': event.color ?? 'var(--lg-brand)', ...positioning } as CSSProperties;
     const close = () => setAnchor(current => current === id ? null : current);
+    const metaText = mode === 'timed'
+      ? [time, event.location].filter(Boolean).join(' · ')
+      : undefined;
     return <OrbitPopover key={id} avoidNativeView open={anchor === id} onOpenChange={open => open ? setAnchor(id) : close()}>
-      <PopoverTrigger render={<button type="button" />} className={styles.calEvent} style={style} data-status={event.status}>
-        {time && <small>{time} </small>}{event.title}
+      <PopoverTrigger render={<button type="button" />} className={styles.calEvent} style={style} data-kind={mode} data-status={event.status}>
+        {mode === 'month-dot' ? (
+          <>
+            <span className={styles.calEventDot} aria-hidden="true" />
+            {time && <small className={styles.calEventTime}>{time}</small>}
+            <span className={styles.calEventTitle}>{event.title}</span>
+          </>
+        ) : mode === 'timed' ? (
+          <>
+            <span className={styles.calEventTitle}>{event.title}</span>
+            {metaText && <span className={styles.calEventMeta}>{metaText}</span>}
+          </>
+        ) : (
+          <span className={styles.calEventTitle}>{event.title}</span>
+        )}
       </PopoverTrigger>
       <PopoverContent aria-label={event.title}>{anchor === id && renderEventPopover(event, { close })}</PopoverContent>
     </OrbitPopover>;
   }
-  return <div className={styles.calRoot} onKeyDown={e => moveSlot(e, month)}>
+  return <div ref={rootRef} className={styles.calRoot} onKeyDown={e => moveSlot(e, month)}>
     {!externalToolbar && <div className={styles.calTools}>
       <Button aria-label="上一期" onClick={() => step(-1)}>上一期</Button>
       <Button onClick={() => onDateChange(today)}>今天</Button>
       <Button aria-label="下一期" onClick={() => step(1)}>下一期</Button>
       <SegmentedControl aria-label="日历视图" value={view} options={views} onValueChange={onViewChange} />
     </div>}
-    <ScrollArea className={styles.calScroll} viewportClassName={month ? styles.monthViewport : undefined} orientation="both">
+    <ScrollArea className={styles.calScroll} viewportClassName={month ? styles.monthViewport : styles.timeViewport} orientation="both">
       <div className={month ? styles.calMonth : styles.calTime} style={{ '--days': dates.length, '--weeks': dates.length / 7 } as CSSProperties}>
-        {!month && <div className={styles.calGutter}><div>时间</div><div>全天</div></div>}
-        {dates.slice(0, month ? 7 : dates.length).map(day => <div key={day} className={styles.calHeader} data-today={day === today}>
-          {getWeekdayName(parseLocalDate(day).getDay() || 7)} {!month && <button type="button" aria-current={day === today ? 'date' : undefined} onClick={() => { onDateChange(day); onViewChange('day'); }}>{Number(day.slice(-2))}</button>}
-        </div>)}
+        {!month && (
+          <div className={styles.calGutter}>
+            <span className={styles.calGutterTz}>GMT+8</span>
+            <span className={styles.calGutterAllDay}>全天</span>
+          </div>
+        )}
+        {dates.slice(0, month ? 7 : dates.length).map(day => {
+          const parsed = parseLocalDate(day);
+          const weekdayLabel = getWeekdayName(parsed.getDay() || 7);
+          const dayNum = Number(day.slice(-2));
+          const isToday = day === today;
+          return (
+            <div key={day} className={month ? `${styles.calHeader} ${styles.calMonthHeader}` : styles.calHeader} data-today={isToday}>
+              <span className={styles.calHeaderWeekday}>{weekdayLabel}</span>
+              {!month && (
+                <button
+                  type="button"
+                  className={styles.calHeaderDayBtn}
+                  data-today={isToday}
+                  aria-current={isToday ? 'date' : undefined}
+                  onClick={() => { onDateChange(day); onViewChange('day'); }}
+                >
+                  {dayNum}
+                </button>
+              )}
+            </div>
+          );
+        })}
         {month ? dates.map((day, i) => {
           const entries = days[i].entries;
           const limit = Math.max(0, maxEventsPerDay);
-          return <div key={day} className={styles.calCell} data-outside={day.slice(0, 7) !== date.slice(0, 7)} data-today={day === today} aria-current={day === today ? 'date' : undefined}>
-            {slot(i, -1, '全天', Number(day.slice(-2)))}
-            {(day === expanded ? entries : entries.slice(0, limit)).map(({ event, allDay, startTime }) => eventButton(event, day, allDay ? undefined : startTime))}
-            {entries.length > limit && <Button size="sm" variant="ghost" aria-expanded={day === expanded} onClick={() => setExpanded(day === expanded ? null : day)}>{day === expanded ? '收起' : '还有 ' + (entries.length - limit) + ' 项'}</Button>}
+          const dayNum = Number(day.slice(-2));
+          const monthNum = Number(day.slice(5, 7));
+          const isToday = day === today;
+          const dayLabel = dayNum === 1 ? `${monthNum}月1日` : String(dayNum);
+          return <div key={day} className={styles.calCell} data-outside={day.slice(0, 7) !== date.slice(0, 7)} data-today={isToday} aria-current={isToday ? 'date' : undefined}>
+            {slot(
+              i,
+              -1,
+              '全天',
+              <span className={styles.calDayNumber} data-today={isToday} data-first-of-month={dayNum === 1 || undefined}>{dayLabel}</span>,
+              styles.calMonthSlot,
+            )}
+            <div className={styles.calCellEvents}>
+              {(day === expanded ? entries : entries.slice(0, limit)).map(({ event, allDay, startTime }) =>
+                eventButton(event, day, allDay ? 'allday' : 'month-dot', allDay ? undefined : startTime),
+              )}
+              {entries.length > limit && (
+                <Button size="sm" variant="ghost" className={styles.calMoreBtn} aria-expanded={day === expanded} onClick={() => setExpanded(day === expanded ? null : day)}>
+                  {day === expanded ? '收起' : '还有 ' + (entries.length - limit) + ' 项'}
+                </Button>
+              )}
+            </div>
           </div>;
         }) : <>
-          {dates.map((day, i) => <div key={day} className={styles.calAllDay}>{slot(i, -1, '全天', '＋')}{days[i].entries.filter(e => e.allDay).map(({ event }) => eventButton(event, day))}</div>)}
-          <div className={styles.calHours}>{hours.map(hour => <div key={hour}>{formatMinutesToHm(hour * 60)}</div>)}</div>
-          {dates.map((day, i) => <div key={day} className={styles.calColumn}>
+          {dates.map((day, i) => (
+            <div key={day} className={styles.calAllDay}>
+              {slot(i, -1, '全天', <span className={styles.calAllDayPlus} aria-hidden="true">＋</span>, styles.calAllDaySlot)}
+              <div className={styles.calAllDayList}>
+                {days[i].entries.filter(e => e.allDay).map(({ event }) => eventButton(event, day, 'allday'))}
+              </div>
+            </div>
+          ))}
+          <div className={styles.calHours}>
+            {hours.map(hour => (
+              <div key={hour} className={styles.calHourRow}>
+                {hour > 0 && <span className={styles.calHourLabel}>{formatMinutesToHm(hour * 60)}</span>}
+              </div>
+            ))}
+            {hasTodayInTimeView && nowMinutes != null && (
+              <span className={styles.calNowTimeBadge} style={{ top: (nowMinutes / 1440 * 100) + '%' }}>
+                {formatMinutesToHm(nowMinutes)}
+              </span>
+            )}
+          </div>
+          {dates.map((day, i) => <div key={day} className={styles.calColumn} data-today={day === today}>
             {hours.map(hour => slot(i, hour, formatMinutesToHm(hour * 60)))}
             {days[i].timed.map(({ event, startTime, endTime }) => {
               const box = days[i].layout.get(event.id)!;
-              return eventButton(event, day, startTime + '–' + endTime, { position: 'absolute', left: box.leftPercent + '%', width: box.widthPercent + '%', top: box.topPercent + '%', height: box.heightPercent + '%', zIndex: box.zIndex });
+              return eventButton(event, day, 'timed', `${startTime} - ${endTime}`, {
+                position: 'absolute',
+                left: `calc(${box.leftPercent}% + 2px)`,
+                width: `calc(${box.widthPercent}% - 4px)`,
+                top: `calc(${box.topPercent}% + 1px)`,
+                height: `calc(${box.heightPercent}% - 2px)`,
+                zIndex: box.zIndex,
+              });
             })}
             {day === today && nowMinutes != null && <div className={styles.calNow} style={{ top: (nowMinutes / 1440 * 100) + '%' }} />}
           </div>)}
