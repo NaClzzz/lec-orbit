@@ -786,7 +786,6 @@ export function PunchCardsPage(): JSX.Element {
                     starved={starved}
                     busy={Boolean(busyAction)}
                     error={conversion.error}
-                    onClose={closeCardModal}
                     onSubmit={conversion.submit}
                   />
                 )}
@@ -850,9 +849,6 @@ export function PunchCardsPage(): JSX.Element {
                   confirmLabel="确认赠送" confirmVariant="primary" onConfirm={async () => { await handleExecuteCardAction(); setConfirmGift(false); }} />
                 {!conversionMode && (
                   <div className={styles.detailFooter}>
-                    <Button variant="default" size="sm" disabled={Boolean(busyAction)} onClick={closeCardModal}>
-                      关闭
-                    </Button>
                     <Button
                       variant="primary"
                       size="sm"
@@ -889,7 +885,6 @@ export function PunchCardsPage(): JSX.Element {
                 starved={starved}
                 busy={Boolean(busyAction || conversion.pending)}
                 error={conversion.error}
-                onClose={closeBatchFuse}
                 onSubmit={conversion.submit}
               />
             </div>
