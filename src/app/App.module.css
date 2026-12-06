@@ -110,7 +110,7 @@
   justify-content: center;
 }
 
-/* 账号卡与窄栏共用同一个焦点和菜单触发点；与 GlassDropdownMenuTrigger 保持全胶囊同心圆角，避免玻璃四角露白边。 */
+/* 账号卡与窄栏共用同一个焦点和菜单触发点；保持 overflow: visible，严禁裁切 GlassDropdownMenuTrigger 外扩的 WebGL2 画布。 */
 .avatarTrigger {
   display: flex;
   align-items: center;
@@ -123,7 +123,6 @@
   min-height: 46px;
   padding: 6px 12px 6px 7px;
   box-sizing: border-box;
-  overflow: hidden;
   border: 1px solid var(--lg-border);
   border-radius: var(--lg-radius-pill, 9999px);
   background: var(--lg-surface);
@@ -134,7 +133,7 @@
   transition: background 140ms ease, border-color 140ms ease;
 }
 
-/* GlassDropdownMenuTrigger 内部包裹 span 默认 inline-flex 且无宽限制，需约束宽度防止长账号名把下拉箭头挤出液态胶囊。 */
+/* GlassDropdownMenuTrigger 内部包裹 span 默认 inline-flex 且无宽限制，展开态需约束宽度防止长账号名把下拉箭头挤出液态胶囊。 */
 .avatarTrigger > span {
   width: 100%;
   min-width: 0;
@@ -154,6 +153,12 @@
   justify-content: center;
   border-color: transparent;
   background: transparent;
+}
+
+/* 收起为 Dock 时仅展示居中圆形头像与在线点，解除文字截断容器的 overflow 裁切。 */
+.sidebarCollapsed .avatarTrigger > span {
+  width: auto;
+  overflow: visible;
 }
 
 .profileIdentity { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; }

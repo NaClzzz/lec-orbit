@@ -1130,9 +1130,10 @@ export function App(): JSX.Element {
                 {profileTrigger}
 
                 {auth.authenticated && (
+                  /* GlassDropdownMenu 的 stretch 液态拉伸按纵向计算分离点；采用正下方左对齐展开，避免 side="right" 顶对齐触发方向翻转抖动与 seam 正方形裁切残影。 */
                   <GlassDropdownMenuContent
                     className={`${styles.profilePopover} orbit-no-drag`}
-                    side="right" align="start"
+                    side="bottom" align="start"
                     aria-label="个人信息卡"
                   >
                     {/* 所有自定义内容块均标记 data-glass-item，跟随液态玻璃展开完成后统一逐项淡入，避免提前悬空显字。 */}
