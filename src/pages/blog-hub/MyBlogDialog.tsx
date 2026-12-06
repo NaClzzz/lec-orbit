@@ -1,3 +1,4 @@
+import { BlogVisibility } from '../../shared/business-enums';
 import { useEffect, useId, useState, type FormEvent, type JSX } from 'react';
 import { Button } from '@lec-space/ui/plain-button';
 import { OrbitModalDialog } from '@/components/ui';
@@ -132,7 +133,7 @@ export function MyBlogDialog({ open, onOpenChange }: {
   async function save(event: FormEvent<HTMLFormElement>): Promise<void> {
     const startEpoch = useOrbitStore.getState().authEpoch;
     event.preventDefault();
-    if (myBlog?.status === 'HIDDEN') return;
+    if (myBlog?.status === BlogVisibility.HIDDEN) return;
     if (!addTag()) return;
     const tagToSave = tag.trim();
     const tags = tagToSave && !form.tags.includes(tagToSave) ? [...form.tags, tagToSave] : form.tags;
@@ -252,11 +253,120 @@ export function MyBlogDialog({ open, onOpenChange }: {
     }
   }
 
-  const hidden = myBlog?.status === 'HIDDEN';
+  const hidden = myBlog?.status === BlogVisibility.HIDDEN;
   const fieldsDisabled = Boolean(busy) || hidden;
   const hostedBase = parseBlogUrl(blogPublicConfig?.publicUrl)?.href.replace(/\/+$/, '') ?? 'https://blog.lecspace.top';
   const submitLabel = mode === 'HOSTED' && myBlog?.blogMode !== 'HOSTED' ? '开通博客' : '保存';
 
+  const resolveMyBlogDialog = () => {
+    if (loading) {
+      return <div className={styles.postSkeleton} aria-label="正在读取博客配置" aria-busy="true">
+        <Skeleton width="100%" height={40} variant="rect" />
+        <Skeleton width="100%" height={40} variant="rect" />
+      </div>;
+    }
+    if (loadError) {
+      return <div className={styles.inlineStatus}>
+        <Callout tone="danger">{loadError}</Callout>
+        <Button variant="secondary" size="sm" onClick={() => setRetry((count) => count + 1)}>重试</Button>
+      </div>;
+    }
+    return <form id={formId} className={styles.form} onSubmit={(event) => void save(event)}>
+      {hidden && <Callout tone="warning">博客已被队长下架，当前无法修改、同步或解绑，请联系队长恢复。</Callout>}
+      <Select disabled={fieldsDisabled}
+        className={styles.modeSwitch}
+        aria-label="博客模式"
+        options={MODE_OPTIONS}
+        value={mode}
+        onValueChange={(value) => {
+          if (!value) return;
+          setMode(value === 'HOSTED' ? 'HOSTED' : 'EXTERNAL');
+          setError(null);
+        }}
+      />
+      {mode === 'HOSTED' ? (
+        <>
+          {myBlog?.blogMode === 'EXTERNAL' && (
+            <Callout>切换为工作室托管后将停止外部 RSS 同步，你可以直接在工作室 Markdown 写作台发文。</Callout>
+          )}
+          <Field disabled={fieldsDisabled}>
+            <FieldLabel>博客短链</FieldLabel>
+            <Input maxLength={32} value={form.hostedSlug}
+              onValueChange={(hostedSlug) => setForm({ ...form, hostedSlug })} placeholder="例如 alice" />
+            <FieldDescription>{hostedBase}/u/ · 留空自动按用户名生成</FieldDescription>
+          </Field>
+        </>
+      ) : (
+        <>
+          {myBlog?.blogMode === 'HOSTED' && (
+            <Callout tone="warning">切换为外部博客后托管主页会暂下线，已有原生文章与草稿会保留，随时可切回恢复。</Callout>
+          )}
+          <Field disabled={fieldsDisabled}>
+            <FieldLabel required>博客主页 URL</FieldLabel>
+            <Input required type="url" maxLength={512} value={form.blogUrl}
+              onValueChange={(blogUrl) => setForm({ ...form, blogUrl })} placeholder="https://example.com" />
+          </Field>
+        </>
+      )}
+      <Field disabled={fieldsDisabled}>
+        <FieldLabel>博客名称</FieldLabel>
+        <Input maxLength={128} value={form.blogTitle}
+          onValueChange={(blogTitle) => setForm({ ...form, blogTitle })} />
+      </Field>
+      <Field disabled={fieldsDisabled}>
+        <FieldLabel>一句话简介</FieldLabel>
+        <Textarea rows={3} maxLength={300} value={form.bio}
+          onValueChange={(bio) => setForm({ ...form, bio })} />
+      </Field>
+      <Field disabled={fieldsDisabled} invalid={Boolean(tagError)}>
+        <FieldLabel>技术标签</FieldLabel>
+        <div className={styles.tagField}>
+          {form.tags.map((value) => (
+            <Tag key={value} tone="brand" removeLabel={`移除 ${value}`}
+              onRemove={fieldsDisabled ? undefined : () => setForm({ ...form, tags: form.tags.filter((item) => item !== value) })}>
+              {value}
+            </Tag>
+          ))}
+          <Input maxLength={24} value={tag}
+            disabled={fieldsDisabled || form.tags.length >= 8}
+            onValueChange={(value) => { setTag(value); setTagError(null); }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                addTag();
+              }
+            }}
+          />
+        </div>
+        <FieldDescription>按回车添加，最多 8 个</FieldDescription>
+        <FieldError>{tagError}</FieldError>
+      </Field>
+      {mode === 'EXTERNAL' && (
+        <>
+          <Field disabled={fieldsDisabled}>
+            <FieldLabel>RSS / Atom 地址</FieldLabel>
+            <Input type="url" maxLength={512} value={form.rssUrl}
+              onValueChange={(rssUrl) => setForm({ ...form, rssUrl })} />
+          </Field>
+          <Switch label="未填订阅地址时自动探测首页" disabled={fieldsDisabled || Boolean(form.rssUrl.trim())} checked={form.autoDiscoverRss}
+            onCheckedChange={(autoDiscoverRss) => setForm({ ...form, autoDiscoverRss })} />
+          {myBlog?.blogMode !== 'HOSTED' && myBlog?.rssUrl && (
+            <div className={styles.syncBox}>
+              <span>上次同步 {myBlog.lastSyncedAt ? new Date(myBlog.lastSyncedAt).toLocaleString('zh-CN') : '尚未同步'}</span>
+              <Button variant="secondary" size="sm" icon={<RefreshCw size={14} />} disabled={hidden || Boolean(busy)}
+                aria-busy={busy === 'sync'} onClick={() => void syncNow()}>
+                立即同步文章
+              </Button>
+              {myBlog.syncError && <Callout tone="warning">{myBlog.syncError}</Callout>}
+            </div>
+          )}
+        </>
+      )}
+
+      {warning && <Callout tone="warning">{warning}</Callout>}
+      {error && <Callout tone="danger">{error}</Callout>}
+    </form>;
+  };
   return (
     <OrbitModalDialog
       open={open}
@@ -297,113 +407,7 @@ export function MyBlogDialog({ open, onOpenChange }: {
       <OrbitAlertDialog open={confirmDelete} onOpenChange={setConfirmDelete} title="解绑博客"
         description={myBlog?.blogMode === 'HOSTED' ? '托管主页将从目录下线，已创作的文章会保留。' : '解绑会清理已同步的文章。'}
         confirmLabel="确认解绑" onConfirm={unbind} />
-      {loading ? (
-        <div className={styles.postSkeleton} aria-label="正在读取博客配置" aria-busy="true">
-          <Skeleton width="100%" height={40} variant="rect" />
-          <Skeleton width="100%" height={40} variant="rect" />
-        </div>
-      ) : loadError ? (
-        <div className={styles.inlineStatus}>
-          <Callout tone="danger">{loadError}</Callout>
-          <Button variant="secondary" size="sm" onClick={() => setRetry((count) => count + 1)}>重试</Button>
-        </div>
-      ) : (
-        <form id={formId} className={styles.form} onSubmit={(event) => void save(event)}>
-          {hidden && <Callout tone="warning">博客已被队长下架，当前无法修改、同步或解绑，请联系队长恢复。</Callout>}
-          <Select disabled={fieldsDisabled}
-            className={styles.modeSwitch}
-            aria-label="博客模式"
-            options={MODE_OPTIONS}
-            value={mode}
-            onValueChange={(value) => {
-              if (!value) return;
-              setMode(value === 'HOSTED' ? 'HOSTED' : 'EXTERNAL');
-              setError(null);
-            }}
-          />
-          {mode === 'HOSTED' ? (
-            <>
-              {myBlog?.blogMode === 'EXTERNAL' && (
-                <Callout>切换为工作室托管后将停止外部 RSS 同步，你可以直接在工作室 Markdown 写作台发文。</Callout>
-              )}
-              <Field disabled={fieldsDisabled}>
-                <FieldLabel>博客短链</FieldLabel>
-                <Input maxLength={32} value={form.hostedSlug}
-                  onValueChange={(hostedSlug) => setForm({ ...form, hostedSlug })} placeholder="例如 alice" />
-                <FieldDescription>{hostedBase}/u/ · 留空自动按用户名生成</FieldDescription>
-              </Field>
-            </>
-          ) : (
-            <>
-              {myBlog?.blogMode === 'HOSTED' && (
-                <Callout tone="warning">切换为外部博客后托管主页会暂下线，已有原生文章与草稿会保留，随时可切回恢复。</Callout>
-              )}
-              <Field disabled={fieldsDisabled}>
-                <FieldLabel required>博客主页 URL</FieldLabel>
-                <Input required type="url" maxLength={512} value={form.blogUrl}
-                  onValueChange={(blogUrl) => setForm({ ...form, blogUrl })} placeholder="https://example.com" />
-              </Field>
-            </>
-          )}
-          <Field disabled={fieldsDisabled}>
-            <FieldLabel>博客名称</FieldLabel>
-            <Input maxLength={128} value={form.blogTitle}
-              onValueChange={(blogTitle) => setForm({ ...form, blogTitle })} />
-          </Field>
-          <Field disabled={fieldsDisabled}>
-            <FieldLabel>一句话简介</FieldLabel>
-            <Textarea rows={3} maxLength={300} value={form.bio}
-              onValueChange={(bio) => setForm({ ...form, bio })} />
-          </Field>
-          <Field disabled={fieldsDisabled} invalid={Boolean(tagError)}>
-            <FieldLabel>技术标签</FieldLabel>
-            <div className={styles.tagField}>
-              {form.tags.map((value) => (
-                <Tag key={value} tone="brand" removeLabel={`移除 ${value}`}
-                  onRemove={fieldsDisabled ? undefined : () => setForm({ ...form, tags: form.tags.filter((item) => item !== value) })}>
-                  {value}
-                </Tag>
-              ))}
-              <Input maxLength={24} value={tag}
-                disabled={fieldsDisabled || form.tags.length >= 8}
-                onValueChange={(value) => { setTag(value); setTagError(null); }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    addTag();
-                  }
-                }}
-              />
-            </div>
-            <FieldDescription>按回车添加，最多 8 个</FieldDescription>
-            <FieldError>{tagError}</FieldError>
-          </Field>
-          {mode === 'EXTERNAL' && (
-            <>
-              <Field disabled={fieldsDisabled}>
-                <FieldLabel>RSS / Atom 地址</FieldLabel>
-                <Input type="url" maxLength={512} value={form.rssUrl}
-                  onValueChange={(rssUrl) => setForm({ ...form, rssUrl })} />
-              </Field>
-              <Switch label="未填订阅地址时自动探测首页" disabled={fieldsDisabled || Boolean(form.rssUrl.trim())} checked={form.autoDiscoverRss}
-                  onCheckedChange={(autoDiscoverRss) => setForm({ ...form, autoDiscoverRss })} />
-              {myBlog?.blogMode !== 'HOSTED' && myBlog?.rssUrl && (
-                <div className={styles.syncBox}>
-                  <span>上次同步 {myBlog.lastSyncedAt ? new Date(myBlog.lastSyncedAt).toLocaleString('zh-CN') : '尚未同步'}</span>
-                  <Button variant="secondary" size="sm" icon={<RefreshCw size={14} />} disabled={hidden || Boolean(busy)}
-                    aria-busy={busy === 'sync'} onClick={() => void syncNow()}>
-                    立即同步文章
-                  </Button>
-                  {myBlog.syncError && <Callout tone="warning">{myBlog.syncError}</Callout>}
-                </div>
-              )}
-            </>
-          )}
-
-          {warning && <Callout tone="warning">{warning}</Callout>}
-          {error && <Callout tone="danger">{error}</Callout>}
-        </form>
-      )}
+      {resolveMyBlogDialog()}
     </OrbitModalDialog>
   );
 }

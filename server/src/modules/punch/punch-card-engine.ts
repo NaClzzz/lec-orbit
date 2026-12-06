@@ -1,3 +1,4 @@
+import { CardActionKind } from '../../common/business-enums.js';
 /**
  * 卡牌工坊纯规则计算引擎（零 luxon 依赖）：
  * - 完整覆盖全部 27 张卡牌目录、权重概率（N=9000 / R=770 / SR=200 / SSR=30）、大小保底（SR=30 / SSR=70，SSR 40 抽后软保底爬坡）及十连辉光升级；
@@ -268,7 +269,7 @@ export interface GameEffect {
   sourceId?: string;
   sourceCardId?: string;
   randomTarget?: boolean;
-  kind: 'time' | 'cards' | 'status' | 'judgement';
+  kind: `${CardActionKind}`;
   outcome: 'applied' | 'blocked' | 'reflected' | 'no-effect';
   deltaSeconds?: number;
   detail?: string;
@@ -586,8 +587,23 @@ function settleConversion(
 ) {
   const fuse = materials.length === 2;
   const success = bernoulliInt(context, successRate, 100);
-  const rewards = success ? Array.from({ length: fuse ? 1 : 2 }, () => pick(pool, context)) : [];
-  const retained = success ? undefined : fuse ? pick(materials, context) : materials[0];
+  const resolveRewards = () => {
+    if (success) {
+      return Array.from({ length: fuse ? 1 : 2 }, () => pick(pool, context));
+    }
+    return [];
+  };
+  const rewards = resolveRewards();
+  const resolveRetained = () => {
+    if (success) {
+      return undefined;
+    }
+    if (fuse) {
+      return pick(materials, context);
+    }
+    return materials[0];
+  };
+  const retained = resolveRetained();
   const consumedCardIds = materials.map((material) => material.id);
   if (retained) {
     state.members[actorId].inventory[retained.id] += 1;
@@ -790,7 +806,7 @@ function change(
     context.effects?.push({
       ...selection,
       targetId: target,
-      kind: 'time',
+      kind: CardActionKind.Time,
       outcome: 'no-effect',
       deltaSeconds: 0,
     });
@@ -803,7 +819,7 @@ function change(
     context.effects?.push({
       ...selection,
       targetId: target,
-      kind: 'time',
+      kind: CardActionKind.Time,
       outcome: 'blocked',
       deltaSeconds: 0,
     });
@@ -819,7 +835,7 @@ function change(
     ...selection,
     targetId: target,
     actualTargetId: resolved,
-    kind: 'time',
+    kind: CardActionKind.Time,
     outcome: resolved === target ? 'applied' : 'reflected',
     deltaSeconds: delta,
   });
@@ -1062,26 +1078,36 @@ export function applyGameAction(
       const ssrPity = member.pitySSR >= CARD_PITY_LIMITS.ssr - 1;
       const radiance = count === 10 && ssrPity && bernoulliInt(context, 30, 100);
       const ssrPool = CARD_CATALOG.filter((card) => card.rarity === 'SSR');
-      const card = ssrPity
-        ? pick(ssrPool, context)
-        : drawCard(
-            context,
-            member.pitySR >= CARD_PITY_LIMITS.sr - 1 ? 'SR' : 'N',
-            false,
-            member.pitySSR,
-          );
+      const resolveCard = () => {
+        if (ssrPity) {
+          return pick(ssrPool, context);
+        }
+        return drawCard(
+          context,
+          member.pitySR >= CARD_PITY_LIMITS.sr - 1 ? 'SR' : 'N',
+          false,
+          member.pitySSR,
+        );
+      };
+      const card = resolveCard();
       member.pitySSR = card.rarity === 'SSR' ? 0 : member.pitySSR + 1;
       member.pitySR = rarityValue[card.rarity] >= rarityValue.SR ? 0 : member.pitySR + 1;
       rewards.push(card);
       hitPity ||= ssrPity;
       if (radiance) radianceCount += 1;
-      const selectedAnimation = radiance
-        ? 'radiance'
-        : card.rarity === 'SSR'
-          ? 'gold'
-          : card.rarity === 'SR'
-            ? 'purple'
-            : 'blue';
+      const resolveSelectedAnimation = () => {
+        if (radiance) {
+          return 'radiance';
+        }
+        if (card.rarity === 'SSR') {
+          return 'gold';
+        }
+        if (card.rarity === 'SR') {
+          return 'purple';
+        }
+        return 'blue';
+      };
+      const selectedAnimation = resolveSelectedAnimation();
       if (animationRank[selectedAnimation] > animationRank[animation]) animation = selectedAnimation;
     }
 
@@ -1126,7 +1152,7 @@ export function applyGameAction(
     touched.add(target);
     effects.push({
       targetId: target,
-      kind: 'cards',
+      kind: CardActionKind.Cards,
       outcome: 'applied',
       detail: '收到一张卡片，已加入库存并解锁图鉴',
     });
@@ -1214,7 +1240,7 @@ export function applyGameAction(
           if (half) week.accelerationHalf = true;
           effects.push({
             targetId: actorId,
-            kind: 'status',
+            kind: CardActionKind.Status,
             outcome: 'applied',
             detail: half
               ? '复制加速已就绪，下次有效签退 +7.5%（上限 15 分钟）'
@@ -1235,7 +1261,7 @@ export function applyGameAction(
             effects.push({
               targetId: actorId,
               randomTarget: true,
-              kind: 'judgement',
+              kind: CardActionKind.Judgement,
               outcome: 'applied',
               detail: capReached
                 ? `今日该卡净增已满 2 小时上限，本次判定为不利结果（必定扣时，先结算适用防御，再决定是否扣除 ${amt / 60} 分钟）`
@@ -1251,7 +1277,7 @@ export function applyGameAction(
             effects.push({
               targetId: actorId,
               randomTarget: true,
-              kind: 'judgement',
+              kind: CardActionKind.Judgement,
               outcome: 'applied',
               detail:
                 gain < amt
@@ -1277,7 +1303,7 @@ export function applyGameAction(
             touched.add(targetId);
             effects.push({
               targetId,
-              kind: 'status',
+              kind: CardActionKind.Status,
               outcome: 'applied',
               detail: `目标本周真实打卡已达标，本周付费抽卡上限 +${bonusLimit} 次（仅当周有效）`,
             });
@@ -1312,7 +1338,7 @@ export function applyGameAction(
           receive(next, actorId, replacement.id);
           effects.push({
             targetId: actorId,
-            kind: 'cards',
+            kind: CardActionKind.Cards,
             outcome: 'applied',
             detail: '随机换卡已加入库存',
           });
@@ -1335,23 +1361,40 @@ export function applyGameAction(
         case 'sr-famine': {
           const target = chooseForActive(action.targetId);
           const resolved = resolveTarget(next, context, actorId, target, activeCard, true, true);
-          const durationMs =
-            activeCard.id === 'r-skip'
-              ? half
-                ? 900_000
-                : 1_800_000
-              : half
-                ? 5_400_000
-                : 3 * 3_600_000;
+          const resolveDurationMs = () => {
+            if (activeCard.id === 'r-skip') {
+              if (half) {
+                return 900_000;
+              }
+              return 1_800_000;
+            }
+            if (half) {
+              return 5_400_000;
+            }
+            return 3 * 3_600_000;
+          };
+          const durationMs = resolveDurationMs();
+          const resolveDetail = () => {
+            if (activeCard.id === 'r-skip') {
+              return `暂停主动用卡 ${half ? '15 分钟' : '30 分钟'}`;
+            }
+            return `暂停获得新卡 ${half ? '1.5 小时' : '3 小时'}`;
+          };
+          const resolveOutcome = () => {
+            if (!resolved) {
+              return 'blocked';
+            }
+            if (resolved === target) {
+              return 'applied';
+            }
+            return 'reflected';
+          };
           effects.push({
             targetId: target,
             ...(resolved ? { actualTargetId: resolved } : {}),
-            kind: 'status',
-            outcome: !resolved ? 'blocked' : resolved === target ? 'applied' : 'reflected',
-            detail:
-              activeCard.id === 'r-skip'
-                ? `暂停主动用卡 ${half ? '15 分钟' : '30 分钟'}`
-                : `暂停获得新卡 ${half ? '1.5 小时' : '3 小时'}`,
+            kind: CardActionKind.Status,
+            outcome: resolveOutcome(),
+            detail: resolveDetail(),
           });
           if (resolved) {
             const targetWeek = getPlayerWeek(next, resolved, context.week);
@@ -1375,7 +1418,7 @@ export function applyGameAction(
           else {
             effects.push({
               targetId: receiver,
-              kind: 'time',
+              kind: CardActionKind.Time,
               outcome: 'no-effect',
               deltaSeconds: 0,
               detail: '扣时被防御或免疫，本次没有可转赠的实际时长',
@@ -1400,17 +1443,35 @@ export function applyGameAction(
           const resolvedA = resolveTarget(next, context, actorId, a, activeCard, false, true);
           const resolvedB = resolvedA ? resolveTarget(next, context, actorId, b, activeCard, false, true) : null;
           const linked = Boolean(resolvedA && resolvedB);
+          const getSecondTargetOutcome = () => {
+            if (linked) {
+              return 'applied';
+            }
+            if (!resolvedA) {
+              return 'no-effect';
+            }
+            return 'blocked';
+          };
+          const getFirstTargetOutcome = () => {
+            if (linked) {
+              return 'applied';
+            }
+            if (resolvedA) {
+              return 'no-effect';
+            }
+            return 'blocked';
+          };
           effects.push(
             {
               targetId: a,
-              kind: 'status',
-              outcome: linked ? 'applied' : resolvedA ? 'no-effect' : 'blocked',
+              kind: CardActionKind.Status,
+              outcome: getFirstTargetOutcome(),
               detail: linked ? '连环已建立' : '连环未建立',
             },
             {
               targetId: b,
-              kind: 'status',
-              outcome: linked ? 'applied' : !resolvedA ? 'no-effect' : 'blocked',
+              kind: CardActionKind.Status,
+              outcome: getSecondTargetOutcome(),
               detail: linked ? '连环已建立' : '连环未建立',
             },
           );
@@ -1423,14 +1484,22 @@ export function applyGameAction(
         }
         case 'sr-lightning': {
           const orderedOthers = [...others].sort((a, b) =>
-            a.username < b.username ? -1 : a.username > b.username ? 1 : a.id.localeCompare(b.id),
+            {
+              if (a.username < b.username) {
+                return -1;
+              }
+              if (a.username > b.username) {
+                return 1;
+              }
+              return a.id.localeCompare(b.id);
+            },
           );
           for (const other of shuffleWithContext(orderedOthers, context)) {
             if (bernoulliInt(context, 1, 2)) {
               effects.push({
                 targetId: other.id,
                 randomTarget: true,
-                kind: 'judgement',
+                kind: CardActionKind.Judgement,
                 outcome: 'applied',
                 detail: '雷电判定命中（随机顺序逐人独立 50% 判定）',
               });
@@ -1440,7 +1509,7 @@ export function applyGameAction(
             effects.push({
               targetId: other.id,
               randomTarget: true,
-              kind: 'judgement',
+              kind: CardActionKind.Judgement,
               outcome: 'no-effect',
               detail: '雷电判定未命中（随机顺序逐人独立 50% 判定），未扣除时长',
             });
@@ -1455,14 +1524,14 @@ export function applyGameAction(
             );
             const resolved = resolveTarget(next, context, actorId, other.id, activeCard, true, false);
             if (!resolved) {
-              effects.push({ targetId: other.id, kind: 'cards', outcome: 'blocked' });
+              effects.push({ targetId: other.id, kind: CardActionKind.Cards, outcome: 'blocked' });
               continue;
             }
             if (nCards.length > 0) {
               take(next, other.id, pick(nCards, context));
               effects.push({
                 targetId: other.id,
-                kind: 'cards',
+                kind: CardActionKind.Cards,
                 outcome: 'applied',
                 detail: '随机弃置 1 张 N 级卡片',
               });
@@ -1481,7 +1550,7 @@ export function applyGameAction(
             const resolved = resolveTarget(next, context, actorId, peer.id, activeCard, false, false);
             effects.push({
               targetId: peer.id,
-              kind: 'status',
+              kind: CardActionKind.Status,
               outcome: resolved ? 'applied' : 'blocked',
               detail: `获得 ${bonus} 次当周抽卡机会`,
             });
@@ -1500,7 +1569,7 @@ export function applyGameAction(
           member.wardUntil = week.immuneUntil = context.now + hours * 3_600_000;
           effects.push({
             targetId: actorId,
-            kind: 'status',
+            kind: CardActionKind.Status,
             outcome: 'applied',
             detail: `无懈可击已生效，最长持续 ${hours} 小时`,
           });
@@ -1534,7 +1603,7 @@ export function applyGameAction(
           };
           effects.push({
             targetId: actorId,
-            kind: 'status',
+            kind: CardActionKind.Status,
             outcome: 'applied',
             detail: `已封存 1 小时娱乐时长，下周（${nextWeekKey}）将自动返还 1.5 小时`,
           });
@@ -1559,7 +1628,7 @@ export function applyGameAction(
           if (!settleRes.settledNow) {
             effects.push({
               targetId: actorId,
-              kind: 'status',
+              kind: CardActionKind.Status,
               outcome: 'applied',
               detail: `团队光环已激活（当前本年级真实打卡 ${(settleRes.realTotal / 3600).toFixed(1)}h / 目标 ${(settleRes.targetTotal / 3600).toFixed(1)}h），达标后自动全员 +30 分钟`,
             });
@@ -1575,7 +1644,7 @@ export function applyGameAction(
           week.bonusDraws += finalDraws;
           effects.push({
             targetId: actorId,
-            kind: 'cards',
+            kind: CardActionKind.Cards,
             outcome: 'applied',
             detail: half
               ? `复制「再来亿次」减半结算，获得 ${finalDraws} 次本周免费抽卡机会`
@@ -1656,15 +1725,20 @@ export function applyGameAction(
   }
 
   Object.assign(state, next);
+  const resolveMessage = () => {
+    if (action.action === 'draw') {
+      if (action.count === 10) {
+        return `十连抽成功，共获得 ${drawResult!.gainedCardIds!.length} 张卡片`;
+      }
+      return '抽卡成功';
+    }
+    if (action.action === 'gift') {
+      return '卡片已赠送';
+    }
+    return '卡片已结算';
+  };
   return {
-    message:
-      action.action === 'draw'
-        ? action.count === 10
-          ? `十连抽成功，共获得 ${drawResult!.gainedCardIds!.length} 张卡片`
-          : '抽卡成功'
-        : action.action === 'gift'
-          ? '卡片已赠送'
-          : '卡片已结算',
+    message: resolveMessage(),
     ...(gainedCardId ? { gainedCardId } : {}),
     ...drawResult,
     affectedUserIds: [...touched],

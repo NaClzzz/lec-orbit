@@ -304,6 +304,14 @@ const isEditorOpen = !readOnly && (creatingNew || Boolean(activeEditingTemplate)
             {templates.map((tpl) => {
               const paint = resolveMailBannerPaint(tpl.bannerTheme);
               const isSelected = selectedListTemplate?.code === tpl.code;
+              const resolveMailTemplatesView = () => {
+                if (tpl.isSystem) {
+                  return <Tag tone={tpl.isCustomized ? 'warning' : 'brand'}>
+                    {tpl.isCustomized ? '已定制' : '官方预设'}
+                  </Tag>;
+                }
+                return <Tag tone="success">自定义</Tag>;
+              };
               return (
                 <div
                   key={tpl.code}
@@ -327,13 +335,7 @@ const isEditorOpen = !readOnly && (creatingNew || Boolean(activeEditingTemplate)
                   <div className={styles.templateListBody}>
                     <div className={styles.templateCardTitleRow}>
                       <h3 className={styles.templateCardTitle}>{tpl.name}</h3>
-                      {tpl.isSystem ? (
-                        <Tag tone={tpl.isCustomized ? 'warning' : 'brand'}>
-                          {tpl.isCustomized ? '已定制' : '官方预设'}
-                        </Tag>
-                      ) : (
-                        <Tag tone="success">自定义</Tag>
-                      )}
+                      {resolveMailTemplatesView()}
                     </div>
                     <p className={styles.templateCardDesc}>
                       {tpl.description || `模板编码：${tpl.code}`}

@@ -1,3 +1,4 @@
+import { MailVariableKind } from '../../shared/business-enums';
 import { Select } from '@lec-space/ui/plain-select';
 import { Switch } from '@lec-space/ui/plain-switch';
 import { Input } from '@lec-space/ui/input';
@@ -109,7 +110,7 @@ const handleLabelChange = (label: string) => {
         sample: form.sample,
         placeholder: form.placeholder?.trim() || undefined,
         options:
-          form.kind === 'select'
+          form.kind === MailVariableKind.Select
             ? optionsRawText
                 .split(/[,，]/)
                 .map((s) => s.trim())
@@ -192,21 +193,21 @@ const handleLabelChange = (label: string) => {
               </label>
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>发信页控件类型</span>
-                <Select fullWidth aria-label="发信页控件类型" value={form.kind ?? 'text'}
+                <Select fullWidth aria-label="发信页控件类型" value={form.kind ?? MailVariableKind.Text}
                   options={[
-                    { value: 'text', label: '单行文本' }, { value: 'textarea', label: '多行段落' },
-                    { value: 'select', label: '下拉选项' }, { value: 'url', label: '链接 URL' },
-                    { value: 'boolean', label: '布尔开关' },
+                    { value: MailVariableKind.Text, label: '单行文本' }, { value: MailVariableKind.Textarea, label: '多行段落' },
+                    { value: MailVariableKind.Select, label: '下拉选项' }, { value: MailVariableKind.Url, label: '链接 URL' },
+                    { value: MailVariableKind.Boolean, label: '布尔开关' },
                   ] as const}
                   onValueChange={(kind) => {
                     if (!kind) return;
                     setForm(p => ({ ...p, kind }));
-                    if (kind === 'select' && !optionsRawText.trim()) setOptionsRawText((form.sample || '选项一') + ', 选项二');
+                    if (kind === MailVariableKind.Select && !optionsRawText.trim()) setOptionsRawText((form.sample || '选项一') + ', 选项二');
                   }} />
               </label>
             </div>
 
-            {form.kind === 'select' && (
+            {form.kind === MailVariableKind.Select && (
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>下拉候选项（逗号分隔）</span>
                 <Input

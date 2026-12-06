@@ -1,3 +1,9 @@
+import { CalendarItemKind } from '../../shared/business-enums';
+import { AttendeeReply } from '../../shared/calendar-enums';
+import { CalendarEventSource, CalendarViewKey } from '../../shared/business-enums';
+import { hasStudioRole } from '@shared/studioRole';
+import { getOrbitEndpoints } from '@shared/env';
+import { MeetingOccurrenceCard } from './MeetingOccurrenceCard';
 import { Card } from '@lec-space/ui/plain-card';
 import { useScheduleConfirmation } from './useScheduleConfirmation';
 import { GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from '@lec-space/ui/dropdown-menu';
@@ -101,6 +107,8 @@ interface RenderMeetingCard {
 export function SchedulePage(): JSX.Element {
   const { confirm, dialog } = useScheduleConfirmation();
   const auth = useOrbitStore((s) => s.auth);
+  const meetingCaptain = Boolean(auth.authenticated && auth.isStudioMember && auth.profile &&
+    hasStudioRole(auth.profile.organizationRoles, getOrbitEndpoints().ssoOrganizationId, ['captain', 'lec-captain']));
   const config = useOrbitStore((s) => s.config);
   const studioMembers = useOrbitStore((s) => s.studioMembers);
   const refreshStudioMembers = useOrbitStore((s) => s.refreshStudioMembers);
@@ -174,10 +182,10 @@ export function SchedulePage(): JSX.Element {
 
   // 记住排程器的子视图（week / month / day），默认周视图以便课表与日程直接同框
   const [calSubView, setCalSubView] = useState<ScheduleCalendarView>(() =>
-    viewMode === 'month' || viewMode === 'day' ? viewMode : 'week',
+    viewMode === CalendarViewKey.Month || viewMode === 'day' ? viewMode : 'week',
   );
   const workspaceMode: 'calendar' | 'schedule' =
-    viewMode === 'schedule' ? 'schedule' : 'calendar';
+    viewMode === CalendarViewKey.Schedule ? 'schedule' : 'calendar';
 
   // 弹窗态
   const [quickPanelOpen, setQuickPanelOpen] = useState(false);
@@ -212,7 +220,7 @@ export function SchedulePage(): JSX.Element {
     if (!draft) return;
     setSelectedDate(draft.date);
     setItemDraft({
-      kind: 'event',
+      kind: CalendarItemKind.Event,
       defaultDate: draft.date,
       defaultStartTime: draft.startTime ?? '14:00',
       defaultEndTime: draft.endTime ?? '15:00',
@@ -383,7 +391,7 @@ export function SchedulePage(): JSX.Element {
 
     const base = parseLocalDate(selectedDate);
     if (Number.isNaN(base.getTime())) return;
-    if (viewMode === 'day') {
+    if (viewMode === CalendarViewKey.Day) {
       base.setDate(base.getDate() + dir);
       handleSelectDateSynced(formatLocalDate(base));
     } else if (viewMode === 'week') {
@@ -454,11 +462,14 @@ export function SchedulePage(): JSX.Element {
     for (const ev of calEvents) {
       if (!visibleCatSet.has(ev.calendarId)) continue;
       if (!matchQuery(ev.title, ev.location, ev.description)) continue;
-      const myStatus =
-        ev.source === 'studio' && mySubject
-          ? ev.attendeeResponses?.[mySubject] ??
-            (ev.creatorId === mySubject ? 'accepted' : 'tentative')
-          : 'accepted';
+      const resolveMyStatus = () => {
+        if (ev.source === CalendarEventSource.Studio && mySubject) {
+          return ev.attendeeResponses?.[mySubject] ??
+            (ev.creatorId === mySubject ? AttendeeReply.Accepted : AttendeeReply.Tentative);
+        }
+        return AttendeeReply.Accepted;
+      };
+      const myStatus = resolveMyStatus();
       list.push({
         id: `evt:${ev.id}`,
         title: ev.title,
@@ -479,6 +490,15 @@ export function SchedulePage(): JSX.Element {
         if (!matchQuery(task.title, task.description)) continue;
         const hasTime = Boolean(task.dueTime);
         const endTime = hasTime ? addMinutesToTime(task.dueTime!, 30) : undefined;
+        const resolveStatus = () => {
+          if (task.completed) {
+            return AttendeeReply.Declined;
+          }
+          if (task.priority === 'high') {
+            return AttendeeReply.Tentative;
+          }
+          return AttendeeReply.Accepted;
+        };
         list.push({
           id: `tsk:${task.id}`,
           title: `${task.completed ? '✓' : '☐'} ${task.title}`,
@@ -487,7 +507,7 @@ export function SchedulePage(): JSX.Element {
           start: hasTime ? `${task.dueDate}T${task.dueTime}` : task.dueDate,
           end: hasTime && endTime ? `${task.dueDate}T${endTime}` : task.dueDate,
           description: task.description || undefined,
-          status: task.completed ? 'declined' : task.priority === 'high' ? 'tentative' : 'accepted',
+          status: resolveStatus(),
         });
       }
     }
@@ -512,7 +532,7 @@ export function SchedulePage(): JSX.Element {
             location: occ.meeting.location || undefined,
             attendees: occ.meeting.teacher ? [occ.meeting.teacher] : undefined,
             description: `第 ${occ.week} 周 · 第 ${occ.meeting.startSection}-${occ.meeting.endSection} 节（${occ.meeting.weeksText}）`,
-            status: 'accepted',
+            status: AttendeeReply.Accepted,
           });
         }
       }
@@ -535,7 +555,7 @@ export function SchedulePage(): JSX.Element {
         end: item.allDay ? item.endDate : `${item.endDate}T${item.endTime}`,
         location: item.location || undefined,
         description: item.description || sub.name,
-        status: 'accepted',
+        status: AttendeeReply.Accepted,
       });
     }
 
@@ -551,7 +571,7 @@ export function SchedulePage(): JSX.Element {
           allDay: true,
           start: holidayDate,
           end: holidayDate,
-          status: 'accepted',
+          status: AttendeeReply.Accepted,
         });
       }
     }
@@ -649,7 +669,7 @@ export function SchedulePage(): JSX.Element {
   };
 
   const openCreateItem = (
-    kind: 'event' | 'task',
+    kind: `${CalendarItemKind}`,
     dateStr = selectedDate,
     startTime?: string,
     endTime?: string,
@@ -706,7 +726,7 @@ export function SchedulePage(): JSX.Element {
   };
 
   const canManageEvent = (ev: CalendarEvent): boolean => {
-    if (ev.source !== 'studio') return true;
+    if (ev.source !== CalendarEventSource.Studio) return true;
     if (auth.isAdmin) return true;
     return Boolean(auth.profile?.subject && ev.creatorId === auth.profile.subject);
   };
@@ -720,7 +740,7 @@ export function SchedulePage(): JSX.Element {
       });
       return;
     }
-    setItemDraft({ kind: 'event', editingEvent: ev, defaultDate: ev.startDate });
+    setItemDraft({ kind: CalendarItemKind.Event, editingEvent: ev, defaultDate: ev.startDate });
     setItemDialogOpen(true);
   };
 
@@ -741,7 +761,7 @@ export function SchedulePage(): JSX.Element {
   };
 
   const openEditTask = (task: CalendarTask) => {
-    setItemDraft({ kind: 'task', editingTask: task, defaultDate: task.dueDate ?? selectedDate });
+    setItemDraft({ kind: CalendarItemKind.Task, editingTask: task, defaultDate: task.dueDate ?? selectedDate });
     setItemDialogOpen(true);
   };
 
@@ -749,7 +769,7 @@ export function SchedulePage(): JSX.Element {
     handleSelectDateSynced(slot.date);
     const startTime = slot.time;
     const endTime = startTime ? addMinutesToTime(startTime, 60) : undefined;
-    openCreateItem('event', slot.date, startTime, endTime, undefined, slot.allDay);
+    openCreateItem(CalendarItemKind.Event, slot.date, startTime, endTime, undefined, slot.allDay);
   };
 
   const handleQuickAddTask = async (title: string, dueDate: string | null) => {
@@ -793,12 +813,12 @@ export function SchedulePage(): JSX.Element {
       {
         label: '新建日程',
         icon: <CalendarPlus size={14} />,
-        onSelect: () => openCreateItem('event', selectedDate),
+        onSelect: () => openCreateItem(CalendarItemKind.Event, selectedDate),
       },
       {
         label: '新建待办任务',
         icon: <CheckSquare size={14} />,
-        onSelect: () => openCreateItem('task', selectedDate),
+        onSelect: () => openCreateItem(CalendarItemKind.Task, selectedDate),
       },
       {
         label: '添加课程',
@@ -829,6 +849,62 @@ export function SchedulePage(): JSX.Element {
       const real = eventById.get(ev.id.slice(4));
       const color = real ? (categoryColorMap.get(real.calendarId) ?? '#2563EB') : '#2563EB';
       const editable = real ? canManageEvent(real) : false;
+      const renderManagementActions = () => {
+        if (!real) return null;
+        if (editable) {
+          return <>
+            <Button
+              variant="default"
+              size="sm"
+              icon={<Pencil size={12} />}
+              onClick={() => {
+                close();
+                openEditEvent(real);
+              }}
+            >
+              {real.occurrenceId ? '编辑整个日程' : '编辑日程'}
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              icon={<Trash2 size={12} />}
+              onClick={() => {
+                close();
+                const label = real.occurrenceId ? '删除整个日程' : '删除日程';
+                const detail = real.occurrenceId ? `将永久删除「${real.title}」及其所有场次。` : `将永久删除「${real.title}」。`;
+                confirm(label, detail, () => deleteEvent(real.id));
+              }}
+            >
+              删除
+            </Button>
+          </>;
+        }
+        return <span className={styles.hintText}>仅发起人或工作室队长可修改</span>;
+      };
+      const renderInvitationScope = () => {
+        if (!real) return null;
+        if (real.attendeeGrades?.length || real.attendeeUserIds?.length) {
+          return <>
+            {' · 参与范围：'}
+            {[
+              ...(real.attendeeGrades ?? []).map((g) => `${g}级`),
+              ...(real.attendeeUserIds?.length
+                ? [`${real.attendeeUserIds.length} 名指定成员`]
+                : []),
+            ].join('、')}
+          </>;
+        }
+        return ' · 全员';
+      };
+      const resolveRenderEventPopover = () => {
+        if (real?.allDay) {
+          return ' · 全天';
+        }
+        if (real) {
+          return ` · ${real.startTime}–${real.endTime}`;
+        }
+        return '';
+      };
       return (
         <div className={styles.popoverCard}>
           <div className={styles.popoverCardHead}>
@@ -840,41 +916,30 @@ export function SchedulePage(): JSX.Element {
             <div>
               {real?.startDate}
               {real && real.endDate !== real.startDate ? ` 至 ${real.endDate}` : ''}
-              {real?.allDay ? ' · 全天' : real ? ` · ${real.startTime}–${real.endTime}` : ''}
+              {resolveRenderEventPopover()}
             </div>
-            {real?.source === 'studio' && (
+            {real?.source === CalendarEventSource.Studio && (
               <div>
                 工作室共享日程 · 发起人：{real.creatorName || '团队成员'}
-                {real.attendeeGrades?.length || real.attendeeUserIds?.length ? (
-                  <>
-                    {' · 参与范围：'}
-                    {[
-                      ...(real.attendeeGrades ?? []).map((g) => `${g}级`),
-                      ...(real.attendeeUserIds?.length
-                        ? [`${real.attendeeUserIds.length} 名指定成员`]
-                        : []),
-                    ].join('、')}
-                  </>
-                ) : (
-                  ' · 全员'
-                )}
+                {renderInvitationScope()}
               </div>
             )}
             {real?.location && <div>地点：{real.location}</div>}
             {real?.description && <div className={styles.popoverCardDesc}>{real.description}</div>}
           </div>
-          {real?.source === 'studio' && auth.profile?.subject && (
+          {real?.occurrenceId && <MeetingOccurrenceCard key={real.occurrenceId} event={real} editable={meetingCaptain || real.creatorId === auth.profile?.subject} captain={meetingCaptain} close={close} confirm={confirm} />}
+          {real?.source === CalendarEventSource.Studio && auth.profile?.subject && (
             <div className={styles.popoverCardActions}>
               {(
                 [
-                  { value: 'accepted', label: '接受' },
-                  { value: 'tentative', label: '待定' },
-                  { value: 'declined', label: '谢绝' },
+                  { value: AttendeeReply.Accepted, label: '接受' },
+                  { value: AttendeeReply.Tentative, label: '待定' },
+                  { value: AttendeeReply.Declined, label: '谢绝' },
                 ] as const
               ).map((opt) => {
                 const curStatus =
                   real.attendeeResponses?.[auth.profile!.subject] ??
-                  (real.creatorId === auth.profile!.subject ? 'accepted' : 'tentative');
+                  (real.creatorId === auth.profile!.subject ? AttendeeReply.Accepted : AttendeeReply.Tentative);
                 return (
                   <Button
                     key={opt.value}
@@ -901,34 +966,7 @@ export function SchedulePage(): JSX.Element {
           )}
           {real && (
             <div className={styles.popoverCardActions}>
-              {editable ? (
-                <>
-                  <Button
-                    variant="default"
-                    size="sm"
-                    icon={<Pencil size={12} />}
-                    onClick={() => {
-                      close();
-                      openEditEvent(real);
-                    }}
-                  >
-                    编辑日程
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    icon={<Trash2 size={12} />}
-                    onClick={() => {
-                      close();
-                      confirm('删除日程', `将永久删除「${real.title}」。`, () => deleteEvent(real.id));
-                    }}
-                  >
-                    删除
-                  </Button>
-                </>
-              ) : (
-                <span className={styles.hintText}>仅发起人或工作室队长可修改</span>
-              )}
+              {renderManagementActions()}
             </div>
           )}
         </div>
@@ -1024,7 +1062,7 @@ export function SchedulePage(): JSX.Element {
                 size="sm"
                 onClick={() => {
                   close();
-                  setViewMode('schedule');
+                  setViewMode(CalendarViewKey.Schedule);
                 }}
               >
                 切至节次表
@@ -1038,6 +1076,15 @@ export function SchedulePage(): JSX.Element {
     if (ev.id.startsWith('sub:')) {
       const item = subscriptionItemById.get(ev.id.slice(4));
       const sub = item ? subscriptionById.get(item.subscriptionId) : undefined;
+      const getSubscriptionTimeLabel = () => {
+        if (item?.allDay) {
+          return ' · 全天';
+        }
+        if (item) {
+          return ` · ${item.startTime}–${item.endTime}`;
+        }
+        return '';
+      };
       return (
         <div className={styles.popoverCard}>
           <div className={styles.popoverCardHead}>
@@ -1049,7 +1096,7 @@ export function SchedulePage(): JSX.Element {
             <div>
               {item?.startDate ?? ev.start}
               {item && item.endDate !== item.startDate ? ` 至 ${item.endDate}` : ''}
-              {item?.allDay ? ' · 全天' : item ? ` · ${item.startTime}–${item.endTime}` : ''}
+              {getSubscriptionTimeLabel()}
             </div>
             {sub && <div>来源订阅：{sub.name}</div>}
             {item?.location && <div>地点：{item.location}</div>}
@@ -1116,7 +1163,7 @@ export function SchedulePage(): JSX.Element {
     }
     const parsed = parseLocalDate(selectedDate);
     if (Number.isNaN(parsed.getTime())) return selectedDate;
-    if (viewMode === 'week') {
+    if (viewMode === CalendarViewKey.Week) {
       const dates = calendarDates(selectedDate, 'week', calendarWeekStartsOn);
       return new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' })
         .formatRange(parseLocalDate(dates[0]!), parseLocalDate(dates[6]!));
@@ -1131,8 +1178,16 @@ export function SchedulePage(): JSX.Element {
     return `${y} 年 ${m} 月`;
   }, [workspaceMode, weekColumns, selectedDate, viewMode, calendarWeekStartsOn]);
 
-  const activeTeachWeekBadge =
-    workspaceMode === 'schedule' ? (activeDetail ? viewingWeek : null) : focusTeachWeek;
+  const resolveActiveTeachWeekBadge = () => {
+    if (workspaceMode === 'schedule') {
+      if (activeDetail) {
+        return viewingWeek;
+      }
+      return null;
+    }
+    return focusTeachWeek;
+  };
+  const activeTeachWeekBadge = resolveActiveTeachWeekBadge();
 
   // 课表视图表头每日融合胶囊（订阅日历节假日/调休 + 本地日程 + 待办任务，与周视图表头风格保持一致）
   const weekHeaderExtrasMap = useMemo(() => {
@@ -1223,6 +1278,287 @@ export function SchedulePage(): JSX.Element {
   const canStepNext =
     workspaceMode !== 'schedule' || !activeDetail || viewingWeek < activeDetail.schedule.totalWeeks;
 
+  const resolveSchedulePage = () => {
+    if (workspaceMode === 'calendar') {
+      return <div className={styles.scheduleCalendarHost}>
+        <OrbitScheduleCalendar
+          externalToolbar
+          nowMinutes={nowMinutes}
+          events={unifiedEvents}
+          view={calSubView}
+          onViewChange={(next) => {
+            setCalSubView(next);
+            setViewMode(next);
+          }}
+          date={selectedDate}
+          onDateChange={handleSelectDateSynced}
+          today={todayStr}
+          weekStartsOn={calendarWeekStartsOn}
+          maxEventsPerDay={Number.POSITIVE_INFINITY}
+          onSlotClick={handleSlotClick}
+          renderEventPopover={renderEventPopover}
+        />
+      </div>;
+    }
+    if (!activeDetail) {
+      return <div className={styles.emptyState}>
+        <Empty
+          title="导入西南石油大学课表"
+          description="登录西南石油大学统一身份认证即可一键导入本学期课程、成都校区作息与开学日期，并与日程、待办任务统一呈现。"
+        >
+          <div className={styles.emptyActions}>
+            <Button
+              variant="primary"
+              icon={<Download size={15} />}
+              onClick={() => setImportDialogOpen(true)}
+            >
+              一键导入西柚课表
+            </Button>
+            <Button
+              variant="default"
+              icon={<Plus size={15} />}
+              onClick={() => openNewCourse()}
+            >
+              手动新建课表
+            </Button>
+          </div>
+        </Empty>
+      </div>;
+    }
+    return <>
+      <div className={styles.dayHeaderRow}>
+        <div className={styles.monthCell}>
+          <span>{monthNumber}</span>
+          <span>月</span>
+        </div>
+        {weekColumns.map((col) => {
+          const isOffDay = holidayOffDateSet.has(col.dateStr);
+          const isWorkDay = holidayWorkDateSet.has(col.dateStr);
+          const isSelected = col.dateStr === selectedDate;
+          const extras = weekHeaderExtrasMap.get(col.dateStr);
+          return (
+            <div
+              key={col.dateStr}
+              role="button"
+              tabIndex={0}
+              className={`${styles.dayHeaderCell} ${styles.dayHeaderClickable} ${
+                            col.isToday ? styles.dayHeaderToday : ''
+                } ${isSelected && !col.isToday ? styles.dayHeaderSelected : ''}`}
+              onClick={() => setSelectedDate(col.dateStr)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setSelectedDate(col.dateStr);
+                }
+              }}
+            >
+              <span className={styles.dayHeaderLabel}>
+                {col.label}
+                {isOffDay && <span className={styles.holidayDot}> 休</span>}
+                {!isOffDay && isWorkDay && (
+                  <span className={styles.workdayDot}> 班</span>
+                )}
+              </span>
+              <span className={styles.dayHeaderDate}>{col.dayOfMonth}</span>
+
+              {extras && (
+                <div className={styles.scheduleHeaderPills}>
+                  {extras.subs.map((entry) => (
+                    <Button variant="ghost" size="sm"
+                      key={entry.id}
+                      type="button"
+                      className={styles.scheduleHeaderPill}
+                      style={
+                        { '--pill-color': entry.color } as React.CSSProperties
+                      }
+                      title={entry.title}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedDate(col.dateStr);
+                        if (entry.sub) {
+                          openCategoryDialog({ editingSubscription: entry.sub });
+                        }
+                      }}
+                    >
+                      <span>{entry.title}</span>
+                    </Button>
+                  ))}
+
+                  {extras.evs.map((ev) => {
+                    const color = categoryColorMap.get(ev.calendarId) ?? '#2563EB';
+                    return (
+                      <Button variant="ghost" size="sm"
+                        key={ev.id}
+                        type="button"
+                        className={styles.scheduleHeaderPill}
+                        style={{ '--pill-color': color } as React.CSSProperties}
+                        title={`${ev.allDay ? '全天' : ev.startTime} ${ev.title}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedDate(col.dateStr);
+                          openEditEvent(ev);
+                        }}
+                      >
+                        <span>
+                          {ev.allDay ? '' : `${ev.startTime} `}
+                          {ev.title}
+                        </span>
+                      </Button>
+                    );
+                  })}
+
+                  {extras.tsks.map((t) => (
+                    <div
+                      key={t.id}
+                      className={`${styles.monthLineItem} ${
+                                    t.completed ? styles.monthItemDone : ''
+                        }`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedDate(col.dateStr);
+                        openEditTask(t);
+                      }}
+                    >
+                      <Button variant="ghost" size="sm"
+                        type="button"
+                        className={`${styles.miniTaskCheck} ${
+                                      t.completed ? styles.miniTaskCheckDone : ''
+                          }`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void toggleTask(t.id, !t.completed);
+                        }}
+                      >
+                        {t.completed && <Check size={9} strokeWidth={3} />}
+                      </Button>
+                      <span className={styles.monthItemText}>{t.title}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className={styles.gridScroll}>
+        <div
+          className={`${styles.gridBody} ${
+                        activeDetail.schedule.compactMode ? styles.compactGrid : ''
+            }`}
+          style={{ minHeight: totalHeight }}
+        >
+          <div className={styles.timeAxisCol}>
+            {slots.map((slot) => (
+              <div
+                key={slot.section}
+                className={styles.timeSlotCell}
+                style={{ height: SLOT_ROW_HEIGHT }}
+              >
+                <span className={styles.sectionNumber}>{slot.section}</span>
+                {!activeDetail.schedule.compactMode && (
+                  <>
+                    <span className={styles.sectionClock}>{slot.startTime}</span>
+                    <span className={styles.sectionClock}>{slot.endTime}</span>
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {weekColumns.map((col) => {
+            const dayItems = meetingsByDay.get(col.dayOfWeek) ?? [];
+            const courseOverlapMap = layoutOverlappingIntervals(
+              dayItems.map(({ meeting }) => ({
+                id: meeting.id,
+                start: meeting.startSection,
+                end: Math.max(meeting.startSection + 1, meeting.endSection + 1),
+              })),
+            );
+            return (
+              <div
+                key={col.dateStr}
+                className={`${styles.dayCol} ${col.isToday ? styles.dayColToday : ''}`}
+                style={{ height: totalHeight }}
+              >
+                {slots.map((slot) => (
+                  <div
+                    key={slot.section}
+                    className={styles.gridRowCell}
+                    style={{ height: SLOT_ROW_HEIGHT }}
+                    onClick={() => setSelectedDate(col.dateStr)}
+                    onDoubleClick={() =>
+                      openNewCourse({
+                        dayOfWeek: col.dayOfWeek,
+                        section: slot.section,
+                      })
+                    }
+                    title="单击选中当日议程，双击此格添加课程"
+                  />
+                ))}
+
+                {dayItems.map(({ course, meeting }) => {
+                  const startIdx = Math.max(0, meeting.startSection - 1);
+                  const span = Math.max(
+                    1,
+                    Math.min(slots.length, meeting.endSection) -
+                    meeting.startSection +
+                    1,
+                  );
+                  const top = startIdx * SLOT_ROW_HEIGHT + 3;
+                  const height = span * SLOT_ROW_HEIGHT - 6;
+                  const box = courseOverlapMap.get(meeting.id);
+                  const leftPct = box?.leftPercent ?? 0;
+                  const widthPct = box?.widthPercent ?? 100;
+                  return (
+                    <Button variant="ghost" size="sm"
+                      key={meeting.id}
+                      type="button"
+                      className={styles.courseCard}
+                      style={{
+                        top,
+                        height,
+                        left: `calc(${leftPct}% + 3px)`,
+                        width: `calc(${widthPct}% - 6px)`,
+                        zIndex: box?.zIndex ?? 2,
+                        background: `linear-gradient(160deg, ${course.color}ee, ${course.color}cc)`,
+                      }}
+                      onClick={() => {
+                        setSelectedDate(col.dateStr);
+                        openEditCourse(course);
+                      }}
+                    >
+                      <span className={styles.courseCardName}>{course.name}</span>
+                      {meeting.location && (
+                        <span className={styles.courseCardMeta}>
+                          @{meeting.location}
+                        </span>
+                      )}
+                      {!activeDetail.schedule.compactMode &&
+                        meeting.teacher &&
+                        span >= 2 && (
+                          <span className={styles.courseCardTeacher}>
+                            {meeting.teacher}
+                          </span>
+                        )}
+                    </Button>
+                  );
+                })}
+
+                {col.isToday && scheduleNowLineTop !== null && (
+                  <div
+                    className={styles.scheduleNowLine}
+                    style={{ top: scheduleNowLineTop }}
+                    aria-hidden="true"
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </>;
+  };
   return (
     <div className={styles.page}>
       {dialog}
@@ -1257,18 +1593,18 @@ export function SchedulePage(): JSX.Element {
             aria-label="日程课表视图"
             value={viewMode}
             onValueChange={(next) => {
-              if (next === 'schedule') {
-                setViewMode('schedule');
+              if (next === CalendarViewKey.Schedule) {
+                setViewMode(CalendarViewKey.Schedule);
               } else if (next === 'day' || next === 'week' || next === 'month') {
                 setCalSubView(next);
                 setViewMode(next);
               }
             }}
             options={[
-              { value: 'day', label: '日' },
-              { value: 'week', label: '周' },
-              { value: 'month', label: '月' },
-              { value: 'schedule', label: '节次' },
+              { value: CalendarViewKey.Day, label: '日' },
+              { value: CalendarViewKey.Week, label: '周' },
+              { value: CalendarViewKey.Month, label: '月' },
+              { value: CalendarViewKey.Schedule, label: '节次' },
             ]}
           />
           <OrbitGlassDropdownMenu avoidNativeView>
@@ -1314,7 +1650,7 @@ export function SchedulePage(): JSX.Element {
                           value={viewingWeek}
                           onValueChange={(w) => {
                             setViewingWeek(w);
-                            if (workspaceMode !== 'schedule') setViewMode('schedule');
+                            if (workspaceMode !== 'schedule') setViewMode(CalendarViewKey.Schedule);
                           }}
                         />
                       </div>
@@ -1439,285 +1775,7 @@ export function SchedulePage(): JSX.Element {
         >
           <Card padding="none" className={styles.mainBoardCard}>
             <div className={styles.mainBoardBody}>
-              {workspaceMode === 'calendar' ? (
-                <div className={styles.scheduleCalendarHost}>
-                  <OrbitScheduleCalendar
-                    externalToolbar
-                    nowMinutes={nowMinutes}
-                    events={unifiedEvents}
-                    view={calSubView}
-                    onViewChange={(next) => {
-                      setCalSubView(next);
-                      setViewMode(next);
-                    }}
-                    date={selectedDate}
-                    onDateChange={handleSelectDateSynced}
-                    today={todayStr}
-                    weekStartsOn={calendarWeekStartsOn}
-                    maxEventsPerDay={Number.POSITIVE_INFINITY}
-                    onSlotClick={handleSlotClick}
-                    renderEventPopover={renderEventPopover}
-                  />
-                </div>
-              ) : !activeDetail ? (
-                <div className={styles.emptyState}>
-                  <Empty
-                    title="导入西南石油大学课表"
-                    description="登录西南石油大学统一身份认证即可一键导入本学期课程、成都校区作息与开学日期，并与日程、待办任务统一呈现。"
-                  >
-                    <div className={styles.emptyActions}>
-                      <Button
-                        variant="primary"
-                        icon={<Download size={15} />}
-                        onClick={() => setImportDialogOpen(true)}
-                      >
-                        一键导入西柚课表
-                      </Button>
-                      <Button
-                        variant="default"
-                        icon={<Plus size={15} />}
-                        onClick={() => openNewCourse()}
-                      >
-                        手动新建课表
-                      </Button>
-                    </div>
-                  </Empty>
-                </div>
-              ) : (
-                <>
-                  <div className={styles.dayHeaderRow}>
-                    <div className={styles.monthCell}>
-                      <span>{monthNumber}</span>
-                      <span>月</span>
-                    </div>
-                    {weekColumns.map((col) => {
-                      const isOffDay = holidayOffDateSet.has(col.dateStr);
-                      const isWorkDay = holidayWorkDateSet.has(col.dateStr);
-                      const isSelected = col.dateStr === selectedDate;
-                      const extras = weekHeaderExtrasMap.get(col.dateStr);
-                      return (
-                        <div
-                          key={col.dateStr}
-                          role="button"
-                          tabIndex={0}
-                          className={`${styles.dayHeaderCell} ${styles.dayHeaderClickable} ${
-                            col.isToday ? styles.dayHeaderToday : ''
-                          } ${isSelected && !col.isToday ? styles.dayHeaderSelected : ''}`}
-                          onClick={() => setSelectedDate(col.dateStr)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              setSelectedDate(col.dateStr);
-                            }
-                          }}
-                        >
-                          <span className={styles.dayHeaderLabel}>
-                            {col.label}
-                            {isOffDay && <span className={styles.holidayDot}> 休</span>}
-                            {!isOffDay && isWorkDay && (
-                              <span className={styles.workdayDot}> 班</span>
-                            )}
-                          </span>
-                          <span className={styles.dayHeaderDate}>{col.dayOfMonth}</span>
-
-                          {extras && (
-                            <div className={styles.scheduleHeaderPills}>
-                              {extras.subs.map((entry) => (
-                                <Button variant="ghost" size="sm"
-                                  key={entry.id}
-                                  type="button"
-                                  className={styles.scheduleHeaderPill}
-                                  style={
-                                    { '--pill-color': entry.color } as React.CSSProperties
-                                  }
-                                  title={entry.title}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setSelectedDate(col.dateStr);
-                                    if (entry.sub) {
-                                      openCategoryDialog({ editingSubscription: entry.sub });
-                                    }
-                                  }}
-                                >
-                                  <span>{entry.title}</span>
-                                </Button>
-                              ))}
-
-                              {extras.evs.map((ev) => {
-                                const color = categoryColorMap.get(ev.calendarId) ?? '#2563EB';
-                                return (
-                                  <Button variant="ghost" size="sm"
-                                    key={ev.id}
-                                    type="button"
-                                    className={styles.scheduleHeaderPill}
-                                    style={{ '--pill-color': color } as React.CSSProperties}
-                                    title={`${ev.allDay ? '全天' : ev.startTime} ${ev.title}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setSelectedDate(col.dateStr);
-                                      openEditEvent(ev);
-                                    }}
-                                  >
-                                    <span>
-                                      {ev.allDay ? '' : `${ev.startTime} `}
-                                      {ev.title}
-                                    </span>
-                                  </Button>
-                                );
-                              })}
-
-                              {extras.tsks.map((t) => (
-                                <div
-                                  key={t.id}
-                                  className={`${styles.monthLineItem} ${
-                                    t.completed ? styles.monthItemDone : ''
-                                  }`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setSelectedDate(col.dateStr);
-                                    openEditTask(t);
-                                  }}
-                                >
-                                  <Button variant="ghost" size="sm"
-                                    type="button"
-                                    className={`${styles.miniTaskCheck} ${
-                                      t.completed ? styles.miniTaskCheckDone : ''
-                                    }`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      void toggleTask(t.id, !t.completed);
-                                    }}
-                                  >
-                                    {t.completed && <Check size={9} strokeWidth={3} />}
-                                  </Button>
-                                  <span className={styles.monthItemText}>{t.title}</span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div className={styles.gridScroll}>
-                    <div
-                      className={`${styles.gridBody} ${
-                        activeDetail.schedule.compactMode ? styles.compactGrid : ''
-                      }`}
-                      style={{ minHeight: totalHeight }}
-                    >
-                      <div className={styles.timeAxisCol}>
-                        {slots.map((slot) => (
-                          <div
-                            key={slot.section}
-                            className={styles.timeSlotCell}
-                            style={{ height: SLOT_ROW_HEIGHT }}
-                          >
-                            <span className={styles.sectionNumber}>{slot.section}</span>
-                            {!activeDetail.schedule.compactMode && (
-                              <>
-                                <span className={styles.sectionClock}>{slot.startTime}</span>
-                                <span className={styles.sectionClock}>{slot.endTime}</span>
-                              </>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-
-                      {weekColumns.map((col) => {
-                        const dayItems = meetingsByDay.get(col.dayOfWeek) ?? [];
-                        const courseOverlapMap = layoutOverlappingIntervals(
-                          dayItems.map(({ meeting }) => ({
-                            id: meeting.id,
-                            start: meeting.startSection,
-                            end: Math.max(meeting.startSection + 1, meeting.endSection + 1),
-                          })),
-                        );
-                        return (
-                          <div
-                            key={col.dateStr}
-                            className={`${styles.dayCol} ${col.isToday ? styles.dayColToday : ''}`}
-                            style={{ height: totalHeight }}
-                          >
-                            {slots.map((slot) => (
-                              <div
-                                key={slot.section}
-                                className={styles.gridRowCell}
-                                style={{ height: SLOT_ROW_HEIGHT }}
-                                onClick={() => setSelectedDate(col.dateStr)}
-                                onDoubleClick={() =>
-                                  openNewCourse({
-                                    dayOfWeek: col.dayOfWeek,
-                                    section: slot.section,
-                                  })
-                                }
-                                title="单击选中当日议程，双击此格添加课程"
-                              />
-                            ))}
-
-                            {dayItems.map(({ course, meeting }) => {
-                              const startIdx = Math.max(0, meeting.startSection - 1);
-                              const span = Math.max(
-                                1,
-                                Math.min(slots.length, meeting.endSection) -
-                                  meeting.startSection +
-                                  1,
-                              );
-                              const top = startIdx * SLOT_ROW_HEIGHT + 3;
-                              const height = span * SLOT_ROW_HEIGHT - 6;
-                              const box = courseOverlapMap.get(meeting.id);
-                              const leftPct = box?.leftPercent ?? 0;
-                              const widthPct = box?.widthPercent ?? 100;
-                              return (
-                                <Button variant="ghost" size="sm"
-                                  key={meeting.id}
-                                  type="button"
-                                  className={styles.courseCard}
-                                  style={{
-                                    top,
-                                    height,
-                                    left: `calc(${leftPct}% + 3px)`,
-                                    width: `calc(${widthPct}% - 6px)`,
-                                    zIndex: box?.zIndex ?? 2,
-                                    background: `linear-gradient(160deg, ${course.color}ee, ${course.color}cc)`,
-                                  }}
-                                  onClick={() => {
-                                    setSelectedDate(col.dateStr);
-                                    openEditCourse(course);
-                                  }}
-                                >
-                                  <span className={styles.courseCardName}>{course.name}</span>
-                                  {meeting.location && (
-                                    <span className={styles.courseCardMeta}>
-                                      @{meeting.location}
-                                    </span>
-                                  )}
-                                  {!activeDetail.schedule.compactMode &&
-                                    meeting.teacher &&
-                                    span >= 2 && (
-                                      <span className={styles.courseCardTeacher}>
-                                        {meeting.teacher}
-                                      </span>
-                                    )}
-                                </Button>
-                              );
-                            })}
-
-                            {col.isToday && scheduleNowLineTop !== null && (
-                              <div
-                                className={styles.scheduleNowLine}
-                                style={{ top: scheduleNowLineTop }}
-                                aria-hidden="true"
-                              />
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </>
-              )}
+              {resolveSchedulePage()}
             </div>
           </Card>
         </main>
@@ -1751,7 +1809,7 @@ export function SchedulePage(): JSX.Element {
             onEditCategory={(cat) => openCategoryDialog({ editingCategory: cat })}
             onDeleteCategory={cat => confirm('删除日历', `「${cat.name}」将被删除，其中的日程将移入个人日程。`, () => handleDeleteCategoryQuick(cat))}
             onCreateEventInCategory={(categoryId) =>
-              openCreateItem('event', selectedDate, undefined, undefined, categoryId)
+              openCreateItem(CalendarItemKind.Event, selectedDate, undefined, undefined, categoryId)
             }
             onRefreshStudioEvents={() => void handleRefreshStudioQuick()}
             onToggleSubscription={(id, visible) => void setSubscriptionVisible(id, visible)}
@@ -1766,7 +1824,7 @@ export function SchedulePage(): JSX.Element {
             onEditTask={openEditTask}
             onEditEvent={openEditEvent}
             onEditCourse={openEditCourse}
-            onCreateEventForDate={(dateStr) => openCreateItem('event', dateStr)}
+            onCreateEventForDate={(dateStr) => openCreateItem(CalendarItemKind.Event, dateStr)}
             onOpenAddCategory={() => openCategoryDialog({ initialTab: 'local' })}
             onOpenManageSchedules={() => setScheduleListOpen(true)}
           />
@@ -1777,6 +1835,7 @@ export function SchedulePage(): JSX.Element {
       <SwpuImportDialog open={importDialogOpen} onOpenChange={setImportDialogOpen} />
 
       <EventTaskEditorDialog
+        captain={meetingCaptain}
         open={itemDialogOpen}
         onOpenChange={setItemDialogOpen}
         draft={itemDraft}

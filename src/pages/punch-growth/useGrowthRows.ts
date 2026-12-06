@@ -15,6 +15,15 @@ export function useGrowthRows<T>(key: string | null, fetchRows: (active: () => b
     });
     return () => { active = false; };
   }, [key, attempt, fetchRows]);
-  const result: GrowthResult<T> = key === null ? { state: 'signed-out' } : settled?.key === key && settled.attempt === attempt ? settled.result : { state: 'loading' };
+  const resolveUseGrowthRows = (): GrowthResult<T> => {
+    if (key === null) {
+      return { state: 'signed-out' };
+    }
+    if (settled?.key === key && settled.attempt === attempt) {
+      return settled.result;
+    }
+    return { state: 'loading' };
+  };
+  const result: GrowthResult<T> = resolveUseGrowthRows();
   return { result, retry: () => setAttempt(count => count + 1) };
 }

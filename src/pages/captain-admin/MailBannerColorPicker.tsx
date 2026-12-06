@@ -146,6 +146,114 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
     }
   };
 
+  const resolveCustomColorControls = () => {
+    if (customMode === 'solid') {
+      return <div className={styles.colorInputRow}>
+        <span className={styles.colorInputLabel}>主题色</span>
+        <ColorWell aria-label="选择头封主题色" format="hex"
+          value={normalizeHexDraft(solidHex, true) ?? paint.fallbackColor}
+          onValueChange={(hex) => {
+            const picked = hex.toLowerCase();
+            setSolidHex(picked.toUpperCase());
+            emitChange(picked);
+          }}
+        />
+        <Input
+          type="text"
+          className={styles.hexTextInput}
+          aria-label="头封主题色 HEX" placeholder="#1677FF"
+          maxLength={7}
+          value={solidHex}
+          onChange={(e) => {
+            setSolidHex(e.target.value);
+            const parsed = normalizeHexDraft(e.target.value, false);
+            if (parsed) emitChange(parsed);
+          }}
+          onBlur={() => {
+            const parsed = normalizeHexDraft(solidHex, true);
+            const finalHex = parsed ?? paint.fallbackColor;
+            setSolidHex(finalHex.toUpperCase());
+            if (parsed) emitChange(parsed);
+          }}
+        />
+      </div>;
+    }
+    return <div className={styles.colorInputStack}>
+      {/* 直接填写或粘贴完整 CSS 渐变值，自动解析 */}
+      <label className={styles.colorExprField}>
+        <span className={styles.colorExprLabel}>直接输入 / 粘贴 CSS 渐变值（自动解析）</span>
+        <Textarea
+          className={styles.colorExprTextarea}
+          rows={2}
+          placeholder="linear-gradient(135deg, #18c8c5 0%, #1677ff 56%, #3556d4 100%) 或 #18c8c5, #1677ff, #7c3aed"
+          value={exprText}
+          onChange={(e) => handleExprChange(e.target.value)}
+        />
+        {exprError && <span className={styles.colorExprError}>{exprError}</span>}
+      </label>
+
+      {/* 角度快捷选择 */}
+      <div className={styles.colorAngleRow}>
+        <span className={styles.colorInputLabel}>角度</span>
+        <div className={styles.colorAngleGroup}>
+          {ANGLE_PRESETS.map((deg) => (
+            <Button
+              key={deg}
+              type="button"
+              className={`${styles.colorAngleBtn} ${angle === deg ? styles.colorAngleBtnActive : ''}`}
+              onClick={() => commitStops(deg, stops)}
+            >
+              {deg}°
+            </Button>
+          ))}
+        </div>
+      </div>
+
+      {/* 多色标自由增删取色 */}
+      {stops.map((stopHex, idx) => {
+        const validHex = normalizeHexDraft(stopHex) ?? '#1677ff';
+        return (
+          <div key={idx} className={styles.colorInputRow}>
+            <span className={styles.colorInputLabel}>色标 {idx + 1}</span>
+            <ColorWell aria-label={`选择渐变色标 ${idx + 1}`} format="hex"
+              value={validHex}
+              onValueChange={(hex) => handleUpdateStop(idx, hex.toUpperCase())}
+            />
+            <Input
+              type="text"
+              className={styles.hexTextInput}
+              maxLength={7}
+              aria-label={`色标 ${idx + 1} HEX`} value={stopHex.toUpperCase()}
+              onChange={(e) => handleUpdateStop(idx, e.target.value)}
+              onBlur={() => {
+                const normalized = normalizeHexDraft(stopHex, true) ?? validHex.toUpperCase();
+                const next = [...stops];
+                next[idx] = normalized;
+                commitStops(angle, next);
+              }}
+            />
+            {stops.length > 2 && (
+              <Button
+                type="button"
+                className={styles.ttPopoverCloseBtn}
+                onClick={() => handleRemoveStop(idx)}
+                title="移除该色标" aria-label="移除该色标"
+              >
+                <Trash2 size={12} />
+              </Button>
+            )}
+          </div>
+        );
+      })}
+
+      {stops.length < 6 && (
+        <Button type="button" className={styles.colorAddStopBtn} onClick={handleAddStop}>
+          <Plus size={12} />
+          <span>添加色标（最多 6 色）</span>
+        </Button>
+      )}
+    </div>;
+  };
   return (
     <div className={styles.colorPickerPanel}>
       <div className={styles.colorPickerHead}>
@@ -180,113 +288,7 @@ function CustomColorControls({ value, onChange, onClose }: ColorControlsProps): 
         )}
       </div>
 
-      {customMode === 'solid' ? (
-        <div className={styles.colorInputRow}>
-          <span className={styles.colorInputLabel}>主题色</span>
-          <ColorWell aria-label="选择头封主题色" format="hex"
-            value={normalizeHexDraft(solidHex, true) ?? paint.fallbackColor}
-            onValueChange={(hex) => {
-              const picked = hex.toLowerCase();
-              setSolidHex(picked.toUpperCase());
-              emitChange(picked);
-            }}
-          />
-          <Input
-            type="text"
-            className={styles.hexTextInput}
-            aria-label="头封主题色 HEX" placeholder="#1677FF"
-            maxLength={7}
-            value={solidHex}
-            onChange={(e) => {
-              setSolidHex(e.target.value);
-              const parsed = normalizeHexDraft(e.target.value, false);
-              if (parsed) emitChange(parsed);
-            }}
-            onBlur={() => {
-              const parsed = normalizeHexDraft(solidHex, true);
-              const finalHex = parsed ?? paint.fallbackColor;
-              setSolidHex(finalHex.toUpperCase());
-              if (parsed) emitChange(parsed);
-            }}
-          />
-        </div>
-      ) : (
-        <div className={styles.colorInputStack}>
-          {/* 直接填写或粘贴完整 CSS 渐变值，自动解析 */}
-          <label className={styles.colorExprField}>
-            <span className={styles.colorExprLabel}>直接输入 / 粘贴 CSS 渐变值（自动解析）</span>
-            <Textarea
-              className={styles.colorExprTextarea}
-              rows={2}
-              placeholder="linear-gradient(135deg, #18c8c5 0%, #1677ff 56%, #3556d4 100%) 或 #18c8c5, #1677ff, #7c3aed"
-              value={exprText}
-              onChange={(e) => handleExprChange(e.target.value)}
-            />
-            {exprError && <span className={styles.colorExprError}>{exprError}</span>}
-          </label>
-
-          {/* 角度快捷选择 */}
-          <div className={styles.colorAngleRow}>
-            <span className={styles.colorInputLabel}>角度</span>
-            <div className={styles.colorAngleGroup}>
-              {ANGLE_PRESETS.map((deg) => (
-                <Button
-                  key={deg}
-                  type="button"
-                  className={`${styles.colorAngleBtn} ${angle === deg ? styles.colorAngleBtnActive : ''}`}
-                  onClick={() => commitStops(deg, stops)}
-                >
-                  {deg}°
-                </Button>
-              ))}
-            </div>
-          </div>
-
-          {/* 多色标自由增删取色 */}
-          {stops.map((stopHex, idx) => {
-            const validHex = normalizeHexDraft(stopHex) ?? '#1677ff';
-            return (
-              <div key={idx} className={styles.colorInputRow}>
-                <span className={styles.colorInputLabel}>色标 {idx + 1}</span>
-                <ColorWell aria-label={`选择渐变色标 ${idx + 1}`} format="hex"
-                  value={validHex}
-                  onValueChange={(hex) => handleUpdateStop(idx, hex.toUpperCase())}
-                />
-                <Input
-                  type="text"
-                  className={styles.hexTextInput}
-                  maxLength={7}
-                  aria-label={`色标 ${idx + 1} HEX`} value={stopHex.toUpperCase()}
-                  onChange={(e) => handleUpdateStop(idx, e.target.value)}
-                  onBlur={() => {
-                    const normalized = normalizeHexDraft(stopHex, true) ?? validHex.toUpperCase();
-                    const next = [...stops];
-                    next[idx] = normalized;
-                    commitStops(angle, next);
-                  }}
-                />
-                {stops.length > 2 && (
-                  <Button
-                    type="button"
-                    className={styles.ttPopoverCloseBtn}
-                    onClick={() => handleRemoveStop(idx)}
-                    title="移除该色标" aria-label="移除该色标"
-                  >
-                    <Trash2 size={12} />
-                  </Button>
-                )}
-              </div>
-            );
-          })}
-
-          {stops.length < 6 && (
-            <Button type="button" className={styles.colorAddStopBtn} onClick={handleAddStop}>
-              <Plus size={12} />
-              <span>添加色标（最多 6 色）</span>
-            </Button>
-          )}
-        </div>
-      )}
+      {resolveCustomColorControls()}
 
       {/* 官方预设快捷切换 */}
       <div className={styles.colorPresetRow}>

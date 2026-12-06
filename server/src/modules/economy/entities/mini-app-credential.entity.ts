@@ -1,7 +1,8 @@
+import { EconomyCredentialState } from '../../../common/business-enums.js';
 import { Column, Entity, PrimaryColumn } from 'typeorm';
 import type { EconomyAsset } from './economy-hold.entity.js';
 
-export type CredentialStatus = 'active' | 'revoked';
+export type CredentialStatus = `${EconomyCredentialState}`;
 
 /**
  * 工坊应用专属 S2S 交易凭证与独立风控限额（一应用一密钥）：

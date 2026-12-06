@@ -1,3 +1,5 @@
+import { CardActionKind, LedgerDirection, ManagedMemberState, PunchReceiptState } from './business-enums';
+import { AttendanceState, LedgerEntryState, NetworkEligibility, PunchMemberState, PunchRole, TeamEventState, WeeklyReportState } from './business-enums';
 /** LecPunch 业务领域契约（独立维护强类型，与旧 LecPunch 仓库锁文件解耦）。 */
 
 export interface PunchUser {
@@ -306,7 +308,7 @@ export interface PunchNotificationItem {
   title: string;
   body: string;
   type?: string;
-  status?: 'unread' | 'read' | 'acknowledged';
+  status?: `${PunchReceiptState}`;
   createdAt: string;
 }
 
@@ -324,7 +326,7 @@ export interface WeeklyReportItem {
   week: string;
   weekKey?: string;
   content: string;
-  status?: 'generated' | 'missing' | 'pending';
+  status?: `${WeeklyReportState}`;
   githubPath?: string | null;
   rawUrl?: string | null;
   updatedAt?: string;
@@ -343,8 +345,8 @@ export interface AdminMemberItem {
   avatarBase64?: string;
   avatarEmoji?: string;
   enrollYear: number;
-  role: 'member' | 'admin';
-  status: 'active' | 'disabled';
+  role: `${PunchRole}`;
+  status: `${ManagedMemberState}`;
   memberKey: string;
   createdAt?: string;
   updatedAt?: string;
@@ -363,7 +365,7 @@ export interface MemberEligibilityEntry {
   id: string;
   studentId: string;
   realName: string;
-  status: 'allowed' | 'blocked';
+  status: `${NetworkEligibility}`;
   note: string | null;
   createdAt: string;
   updatedAt: string;
@@ -468,7 +470,7 @@ export interface AdminAttendanceRecord {
   checkInAt: string;
   checkOutAt: string | null;
   durationSeconds: number | null;
-  status: 'active' | 'completed' | 'invalidated';
+  status: `${AttendanceState}`;
   isMarked: boolean;
 }
 
@@ -487,7 +489,7 @@ interface AdminWeeklyReportRef {
   rawUrl: string | null;
   commitSha: string | null;
   dailyLogCount: number;
-  status: 'generated' | 'missing' | 'pending';
+  status: `${WeeklyReportState}`;
   generatedAt: string | null;
   updatedAt: string;
 }
@@ -534,7 +536,7 @@ export interface AttendanceNetworkAllowlistItem {
   id: string;
   displayName: string;
   username: string;
-  status: 'active' | 'test' | 'disabled';
+  status: `${PunchMemberState}`;
   enabled: boolean;
 }
 
@@ -555,7 +557,7 @@ export interface AdminTeamEventItem {
   title: string;
   description: string | null;
   eventAt: string;
-  status: 'planned' | 'done' | 'cancelled';
+  status: `${TeamEventState}`;
   createdAt: string;
   updatedAt: string;
 }
@@ -571,8 +573,8 @@ export type UpdateTeamEventInput = Partial<Omit<CreateTeamEventInput, 'descripti
   description?: string | null;
 };
 
-export type LedgerType = 'income' | 'expense';
-export type LedgerStatus = 'active' | 'voided';
+export type LedgerType = `${LedgerDirection}`;
+export type LedgerStatus = `${LedgerEntryState}`;
 export interface LedgerDates { from?: string; to?: string }
 export interface AdminLedgerFilters extends LedgerDates { type?: LedgerType; status?: LedgerStatus; category?: string; limit?: number }
 export interface CreateAdminLedgerInput {
@@ -672,7 +674,7 @@ export interface CardActionEffect {
   randomTarget?: boolean;
   source?: { user: CardEffectPlayer; card: { id: string; name: string; rarity: CardRarity } };
   outcome: 'applied' | 'blocked' | 'reflected' | 'no-effect';
-  kind: 'time' | 'cards' | 'status' | 'judgement';
+  kind: `${CardActionKind}`;
   deltaSeconds?: number;
   detail?: string;
 }
@@ -1012,7 +1014,15 @@ export function buildAdminWeeklyDurationsCsv(data: AdminWeeklyDurationsResponse)
     escapeCsvField(item.totalDurationSeconds < 0 ? formatAdminAdjustment(item.totalDurationSeconds) : formatReadableDuration(item.totalDurationSeconds)),
     item.assessmentComplete,
     item.isAssessmentRequired,
-    !item.isAssessmentRequired ? '免考' : item.assessmentComplete ? '达标' : '未达标',
+    (function resolveRows() {
+      if (!item.isAssessmentRequired) {
+        return '免考';
+      }
+      if (item.assessmentComplete) {
+        return '达标';
+      }
+      return '未达标';
+    })(),
   ].join(','));
   return [header, ...rows].join('\r\n');
 }

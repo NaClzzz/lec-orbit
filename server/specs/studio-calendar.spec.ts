@@ -1,3 +1,4 @@
+import type { CalendarOccurrenceService } from '../src/modules/calendar/calendar-occurrence.service.js';
 import { describe, expect, it } from 'bun:test';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
@@ -250,6 +251,7 @@ describe('StudioCalendarService 工作室共享日历与多人忙闲', () => {
   ];
 
   const rosterService = {
+    hasCurrentCaptainRole: (roles: string[]) => roles.includes('captain'),
     listActive: async () => mockMembers,
   } as unknown as RosterService;
 
@@ -267,7 +269,7 @@ describe('StudioCalendarService 工作室共享日历与多人忙闲', () => {
 
     const eventMock = createMockEventRepo();
     const busyMock = createMockBusyRepo();
-    const service = new StudioCalendarService(eventMock.repo, busyMock.repo, rosterService, hub);
+    const service = new StudioCalendarService(eventMock.repo, busyMock.repo, rosterService, hub, {} as CalendarOccurrenceService);
 
     // 同一天结束早于开始应拒绝
     await expect(
@@ -355,7 +357,7 @@ describe('StudioCalendarService 工作室共享日历与多人忙闲', () => {
     } as unknown as RealtimeHub;
     const eventMock = createMockEventRepo();
     const busyMock = createMockBusyRepo();
-    const service = new StudioCalendarService(eventMock.repo, busyMock.repo, rosterService, hub);
+    const service = new StudioCalendarService(eventMock.repo, busyMock.repo, rosterService, hub, {} as CalendarOccurrenceService);
 
     // queryFreeBusy 未传任何筛选条件必须拒绝
     await expect(service.queryFreeBusy({ date: '2026-09-14' })).rejects.toThrow(BadRequestException);

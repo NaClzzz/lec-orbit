@@ -1,3 +1,5 @@
+import { LedgerDirection } from '../../shared/business-enums';
+import { LedgerEntryState } from '../../shared/business-enums';
 import { invalidateAdminCache, orbitQueries, queryKey } from '@/services/queryCache';
 import { selectAccountScope, useOrbitStore } from '@/stores/useOrbitStore';
 import { DatePicker } from '@lec-space/ui/date-picker';
@@ -99,13 +101,67 @@ export function LedgerAdminPanel() {
   const refresh = () => { invalidateAdminCache('ledger'); };
   const rows = trend.data ?? [];
   const reversedIds = new Set((entries.data ?? [])
-    .filter((entry) => entry.status === 'active' && entry.reversalOfEntryId)
+    .filter((entry) => entry.status === LedgerEntryState.Active && entry.reversalOfEntryId)
     .map((entry) => entry.reversalOfEntryId));
   // 接口以分记账，转换一次后图轴、键盘读数和数据表共用人民币元。
   const chartRows = rows.map(row => ({
     period: row.bucketKey, income: row.incomeCents / 100, expense: row.expenseCents / 100, net: row.netCents / 100,
   }));
 
+  const resolveLedgerAdminPanel = () => {
+    if (section === 'entries') {
+      const renderLedgerEntries = () => {
+        if (entries.data?.length) {
+          return <Table className={styles.adminTable} aria-label="明细台账">
+            <thead><tr><th>发生时间</th><th>类型</th><th>金额</th><th>分类</th><th>往来对象</th><th>备注</th><th>状态</th><th className={styles.adminActionsCol}>操作</th></tr></thead>
+            <tbody>{entries.data.map((entry) => <tr key={entry.id}>
+              <td data-label="发生时间">{formatAdminTime(entry.occurredAt)}</td>
+              <td data-label="类型"><Tag tone={entry.type === LedgerDirection.Income ? 'success' : 'danger'}>{entry.type === LedgerDirection.Income ? '收入' : '支出'}</Tag></td>
+              <td data-label="金额" className={entry.type === LedgerDirection.Income ? styles.phase2Income : styles.phase2Expense}>
+                {entry.type === LedgerDirection.Income ? '+¥' : '-¥'}{formatLedgerYuan(entry.amountCents)}
+              </td>
+              <td data-label="分类">{entry.category}</td><td data-label="往来对象">{entry.counterparty || '—'}</td>
+              <td data-label="备注">{entry.note || '—'}</td>
+              <td data-label="状态">{entry.status === LedgerEntryState.Active ? '有效' : '已作废'}
+                {entry.voidReason && <p className={surfaceStyles.adminHint}>{entry.voidReason}</p>}
+                {entry.reversalOfEntryId && <p className={surfaceStyles.adminHint}>冲正原流水 {entry.reversalOfEntryId}</p>}
+              </td>
+              <td data-label="操作"><div className={surfaceStyles.adminToolbar}>
+                {entry.proofFileBase64 && <Button className={styles.rowAction} size="sm" onClick={() => setProof(entry)}>凭证</Button>}
+                {entry.status === LedgerEntryState.Active && <>
+                  {!entry.reversalOfEntryId && !reversedIds.has(entry.id) &&
+                    <Button className={styles.rowAction} size="sm" onClick={() => { setReason(''); setMutation({ entry, kind: 'reversal' }); }}>冲正</Button>}
+                  <Button className={styles.rowDanger} size="sm" variant="destructive" disabled={reversedIds.has(entry.id)} onClick={() => { setReason(''); setMutation({ entry, kind: 'void' }); }}>作废</Button>
+                </>}
+              </div></td>
+            </tr>)}</tbody>
+          </Table>;
+        }
+        return <AdminEmpty title="没有符合条件的流水" />;
+      };
+      return <AdminQueryState {...entries}>
+        {renderLedgerEntries()}
+        {entries.data?.length === 500 && <Callout tone="info">这里显示最近 500 笔匹配流水，可缩小日期范围查看历史记录。</Callout>}
+      </AdminQueryState>;
+    }
+    const renderLedgerSummary = () => {
+      if (rows.length) {
+        return <ComposedChart title="收支趋势" data={chartRows} xKey="period" series={trendSeries}
+          renderer="svg" curve="linear" yAxisSide="right" zeroBaseline referenceLines={[{ value: 0, dashed: false }]}
+          xAxisLabel={granularity === 'month' ? '月份' : '日期'} yAxisLabel="金额（元）" unit="元"
+          valueFormatter={currency.format} tickFormatter={currency.format} dataTableColumns={amountColumns}
+          showDataTableToggle tableMaxRows={rows.length} />;
+      }
+      return <AdminEmpty title="该范围没有收支数据" />;
+    };
+    return <div className={surfaceStyles.adminStack}>
+      <SegmentedControl aria-label="趋势汇总周期" value={granularity} onValueChange={(value) => setGranularity(value === 'day' ? 'day' : 'month')}
+        options={[{ value: 'month', label: '按月' }, { value: 'day', label: '按日' }]} />
+      <AdminQueryState {...trend}>
+        {renderLedgerSummary()}
+      </AdminQueryState>
+    </div>;
+  };
   return <div className={surfaceStyles.adminStack}>
     <div className={surfaceStyles.adminToolbar}>
       <div className={styles.dateFilter}><span>开始日期</span><DatePicker aria-label="开始日期" placeholder="选择开始日期"
@@ -132,43 +188,7 @@ export function LedgerAdminPanel() {
     </dl>}</AdminQueryState>}
     <GlassTabs aria-label="账本视图" value={section} onValueChange={setSection}
       options={[{ value: 'entries', label: '明细台账' }, { value: 'trend', label: '收支趋势' }]} />
-    {validRange && (section === 'entries' ? <AdminQueryState {...entries}>
-      {entries.data?.length ? <Table className={styles.adminTable} aria-label="明细台账">
-        <thead><tr><th>发生时间</th><th>类型</th><th>金额</th><th>分类</th><th>往来对象</th><th>备注</th><th>状态</th><th className={styles.adminActionsCol}>操作</th></tr></thead>
-        <tbody>{entries.data.map((entry) => <tr key={entry.id}>
-          <td data-label="发生时间">{formatAdminTime(entry.occurredAt)}</td>
-          <td data-label="类型"><Tag tone={entry.type === 'income' ? 'success' : 'danger'}>{entry.type === 'income' ? '收入' : '支出'}</Tag></td>
-          <td data-label="金额" className={entry.type === 'income' ? styles.phase2Income : styles.phase2Expense}>
-            {entry.type === 'income' ? '+¥' : '-¥'}{formatLedgerYuan(entry.amountCents)}
-          </td>
-          <td data-label="分类">{entry.category}</td><td data-label="往来对象">{entry.counterparty || '—'}</td>
-          <td data-label="备注">{entry.note || '—'}</td>
-          <td data-label="状态">{entry.status === 'active' ? '有效' : '已作废'}
-            {entry.voidReason && <p className={surfaceStyles.adminHint}>{entry.voidReason}</p>}
-            {entry.reversalOfEntryId && <p className={surfaceStyles.adminHint}>冲正原流水 {entry.reversalOfEntryId}</p>}
-          </td>
-          <td data-label="操作"><div className={surfaceStyles.adminToolbar}>
-            {entry.proofFileBase64 && <Button className={styles.rowAction} size="sm" onClick={() => setProof(entry)}>凭证</Button>}
-            {entry.status === 'active' && <>
-              {!entry.reversalOfEntryId && !reversedIds.has(entry.id) &&
-                <Button className={styles.rowAction} size="sm" onClick={() => { setReason(''); setMutation({ entry, kind: 'reversal' }); }}>冲正</Button>}
-              <Button className={styles.rowDanger} size="sm" variant="destructive" disabled={reversedIds.has(entry.id)} onClick={() => { setReason(''); setMutation({ entry, kind: 'void' }); }}>作废</Button>
-            </>}
-          </div></td>
-        </tr>)}</tbody>
-      </Table> : <AdminEmpty title="没有符合条件的流水" />}
-      {entries.data?.length === 500 && <Callout tone="info">这里显示最近 500 笔匹配流水，可缩小日期范围查看历史记录。</Callout>}
-    </AdminQueryState> : <div className={surfaceStyles.adminStack}>
-      <SegmentedControl aria-label="趋势汇总周期" value={granularity} onValueChange={(value) => setGranularity(value === 'day' ? 'day' : 'month')}
-        options={[{ value: 'month', label: '按月' }, { value: 'day', label: '按日' }]} />
-      <AdminQueryState {...trend}>
-        {rows.length ? <ComposedChart title="收支趋势" data={chartRows} xKey="period" series={trendSeries}
-          renderer="svg" curve="linear" yAxisSide="right" zeroBaseline referenceLines={[{ value: 0, dashed: false }]}
-          xAxisLabel={granularity === 'month' ? '月份' : '日期'} yAxisLabel="金额（元）" unit="元"
-          valueFormatter={currency.format} tickFormatter={currency.format} dataTableColumns={amountColumns}
-          showDataTableToggle tableMaxRows={rows.length} /> : <AdminEmpty title="该范围没有收支数据" />}
-      </AdminQueryState>
-    </div>)}
+    {validRange && resolveLedgerAdminPanel()}
     {editor && <LedgerEditor busy={action.busy} onClose={() => setEditor(false)} onSave={(input) => action.run(async () => {
       await punchApi.createAdminLedgerEntry(input);
       setEditor(false);
@@ -200,7 +220,7 @@ export function LedgerAdminPanel() {
 }
 
 function LedgerEditor({ busy, onClose, onSave }: { busy: boolean; onClose: () => void; onSave: (input: CreateAdminLedgerInput) => Promise<void> }) {
-  const [type, setType] = useState<LedgerType>('expense');
+  const [type, setType] = useState<LedgerType>(LedgerDirection.Expense);
   const [amount, setAmount] = useState('');
   const [time, setTime] = useState(() => {
     const now = new Date();
@@ -224,7 +244,7 @@ function LedgerEditor({ busy, onClose, onSave }: { busy: boolean; onClose: () =>
         } }}>确认记账</Button></>}>
     <div className={surfaceStyles.adminStack}>
       <div className={surfaceStyles.adminFields}>
-        <label>收支类型<Select options={types} value={type} onValueChange={(value) => { requestKey.current = undefined; setType(value === 'income' ? 'income' : 'expense'); }} /></label>
+        <label>收支类型<Select options={types} value={type} onValueChange={(value) => { requestKey.current = undefined; setType(value === 'income' ? LedgerDirection.Income : LedgerDirection.Expense); }} /></label>
         <label>金额（元）<Input inputMode="decimal" value={amount} onValueChange={(value) => { requestKey.current = undefined; setAmount(value); }} placeholder="例如 12.50" /></label>
         <label>发生时间<Input type="datetime-local" value={time} onValueChange={(value) => { requestKey.current = undefined; setTime(value); }} /></label>
         <label>分类<Input list="ledger-categories" value={category} maxLength={64} onValueChange={(value) => { requestKey.current = undefined; setCategory(value); }} />

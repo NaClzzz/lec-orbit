@@ -1,3 +1,5 @@
+import { DesktopUpdateStage } from '../../shared/business-enums';
+import { OrbitNavKey } from '../../shared/business-enums';
 import { GlassButton } from '@lec-space/ui/button';
 import { GlassSlider } from '@lec-space/ui/slider';
 import { PasswordInput } from '@lec-space/ui/password-input';
@@ -287,7 +289,7 @@ export function SettingsPage({ theme }: { theme: BackdropTheme }): JSX.Element {
     try {
       const res = await getOrbitClient().system.checkUpdate();
       setUpdateInfo(res);
-      if (res.stage === 'error') {
+      if (res.stage === DesktopUpdateStage.Error) {
         notifyToast({
           tone: 'error',
           title: '检查更新失败',
@@ -320,6 +322,54 @@ export function SettingsPage({ theme }: { theme: BackdropTheme }): JSX.Element {
   const endpoints = getOrbitEndpoints();
   const displayName = auth.profile?.name || auth.profile?.username || '未登录';
 
+  const renderUpdateControls = () => {
+    if (updateInfo?.stage === DesktopUpdateStage.Downloaded) {
+      return <Button
+        variant="primary"
+        size="sm"
+        onClick={() => void handleInstallUpdate()}
+      >
+        {updateInfo.canAutoInstall ? '重启以更新' : '打开安装包更新'}
+      </Button>;
+    }
+    if (updateInfo?.available) {
+      const renderUpdateProgress = () => {
+        if (updateInfo.stage === DesktopUpdateStage.Downloading) {
+          if ((updateInfo.progressPercent ?? 0) >= 95 && updateInfo.canAutoInstall) {
+            return '准备更新包…';
+          }
+          return `下载中 ${updateInfo.progressPercent ?? 0}%`;
+        }
+        return `下载 v${updateInfo.latestVersion}`;
+      };
+      return <Button
+        variant="primary"
+        size="sm"
+        icon={<Download size={14} />}
+        aria-busy={updateInfo.stage === 'downloading'} disabled={updateInfo.stage === 'downloading'}
+        onClick={() => void handleDownloadUpdate()}
+      >
+        {renderUpdateProgress()}
+      </Button>;
+    }
+    return <Button
+      variant="default"
+      size="sm"
+      icon={<RefreshCw size={14} />}
+      aria-busy={checkingUpdate} disabled={checkingUpdate}
+      onClick={() => void handleCheckUpdate()}
+    >
+      检查更新
+    </Button>;
+  };
+  const resolveSettingsPage = () => {
+    if (auth.authenticated) {
+      return `${auth.profile?.username ?? auth.profile?.subject ?? ''} · ${
+                        auth.isStudioMember ? 'lec-studio 正式成员' : '外部账号 / Applicant'
+        }`;
+    }
+    return `身份中心：${endpoints.ssoEndpoint}`;
+  };
   return (
     <div className={styles.page}>
       <header className={styles.header}>
@@ -333,7 +383,7 @@ export function SettingsPage({ theme }: { theme: BackdropTheme }): JSX.Element {
             material="tinted"
             size="sm"
             iconPosition="start" icon={<ShieldCheck size={14} />}
-            onClick={() => setActiveTab('captain-admin')}
+            onClick={() => setActiveTab(OrbitNavKey.CaptainAdmin)}
           >
             前往队长管理
           </GlassButton>
@@ -367,11 +417,7 @@ export function SettingsPage({ theme }: { theme: BackdropTheme }): JSX.Element {
                   <Tag tone={auth.authenticated ? 'brand' : 'neutral'}>LecSSO</Tag>
                 </div>
                 <div className={styles.accountMeta}>
-                  {auth.authenticated
-                    ? `${auth.profile?.username ?? auth.profile?.subject ?? ''} · ${
-                        auth.isStudioMember ? 'lec-studio 正式成员' : '外部账号 / Applicant'
-                      }`
-                    : `身份中心：${endpoints.ssoEndpoint}`}
+                  {resolveSettingsPage()}
                 </div>
               </div>
             </div>
@@ -584,39 +630,7 @@ export function SettingsPage({ theme }: { theme: BackdropTheme }): JSX.Element {
               >
                 清理缓存
               </Button>
-              {updateInfo?.stage === 'downloaded' ? (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => void handleInstallUpdate()}
-                >
-                  {updateInfo.canAutoInstall ? '重启以更新' : '打开安装包更新'}
-                </Button>
-              ) : updateInfo?.available ? (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  icon={<Download size={14} />}
-                  aria-busy={updateInfo.stage === 'downloading'} disabled={updateInfo.stage === 'downloading'}
-                  onClick={() => void handleDownloadUpdate()}
-                >
-                  {updateInfo.stage === 'downloading'
-                    ? (updateInfo.progressPercent ?? 0) >= 95 && updateInfo.canAutoInstall
-                      ? '准备更新包…'
-                      : `下载中 ${updateInfo.progressPercent ?? 0}%`
-                    : `下载 v${updateInfo.latestVersion}`}
-                </Button>
-              ) : (
-                <Button
-                  variant="default"
-                  size="sm"
-                  icon={<RefreshCw size={14} />}
-                  aria-busy={checkingUpdate} disabled={checkingUpdate}
-                  onClick={() => void handleCheckUpdate()}
-                >
-                  检查更新
-                </Button>
-              )}
+              {renderUpdateControls()}
             </div>
           </div>
         </Card>

@@ -6,13 +6,17 @@ import { StudioCalendarEventEntity } from './entities/studio-calendar-event.enti
 import { StudioCalendarController } from './studio-calendar.controller.js';
 import { StudioCalendarService } from './studio-calendar.service.js';
 
+import { CalendarOccurrenceEntity } from './entities/calendar-occurrence.entity.js';
+import { CalendarOccurrenceService } from './calendar-occurrence.service.js';
+import { NotificationEntity } from '../notifications/entities/notification.entity.js';
+
 @Module({
   imports: [
-    TypeOrmModule.forFeature([StudioCalendarEventEntity, MemberBusySnapshotEntity]),
+    TypeOrmModule.forFeature([StudioCalendarEventEntity, MemberBusySnapshotEntity, CalendarOccurrenceEntity, NotificationEntity]),
     RosterModule,
   ],
   controllers: [StudioCalendarController],
-  providers: [StudioCalendarService],
+  providers: [StudioCalendarService, CalendarOccurrenceService],
   exports: [StudioCalendarService],
 })
 export class StudioCalendarModule {}

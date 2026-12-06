@@ -123,6 +123,112 @@ export function MemberCombobox({
     }
   };
 
+  const renderMemberOptions = () => {
+    if (filtered.length === 0) {
+      return <div className={styles.empty}>{draft && query.trim() ? '按回车添加输入的姓名' : '未找到匹配的队友'}</div>;
+    }
+    return filtered.map((opt, idx) => {
+      const isSelected = opt.id === value;
+      const isHighlighted = idx === activeIndex;
+      return (
+        <button
+          key={opt.id}
+          type="button"
+          role="option"
+          aria-selected={isSelected}
+          className={`${styles.option} ${isHighlighted ? styles.optionActive : ''} ${
+                    isSelected ? styles.optionSelected : ''
+            }`}
+          onMouseEnter={() => setActiveIndex(idx)}
+          onMouseDown={(e) => {
+            e.preventDefault();
+          }}
+          onClick={() => handleSelect(opt)}
+          id={listId + '-' + idx}
+          tabIndex={-1}
+        >
+          <span className={styles.miniAvatar} aria-hidden="true">
+            {opt.avatar ? (
+              <img src={opt.avatar} alt="" className={styles.miniAvatarImg} />
+            ) : (
+              Array.from(opt.name)[0]?.toLocaleUpperCase() || '?'
+            )}
+          </span>
+          <span className={styles.optionMain}>
+            <span className={styles.optionName}>{opt.name}</span>
+            {opt.username && <span className={styles.optionHandle}>@{opt.username}</span>}
+          </span>
+          {opt.enrollYear ? (
+            <span className={styles.gradeTag}>{opt.enrollYear}级</span>
+          ) : null}
+          {isSelected && <Check size={13} className={styles.checkIcon} />}
+        </button>
+      );
+    });
+  };
+  const renderClearSelection = () => {
+    if (value && !disabled) {
+      return <button
+        type="button"
+        className={styles.clearBtn}
+        aria-label="清除已选成员"
+        onClick={(e) => {
+          e.stopPropagation();
+          onChange('');
+          setSearch('');
+          setOpen(true);
+          inputRef.current?.focus();
+        }}
+      >
+        <X size={13} />
+      </button>;
+    }
+    return <ChevronDown size={14} className={`${styles.chevron} ${open ? styles.chevronOpen : ''}`} />;
+  };
+  const resolveMemberCombobox = () => {
+    if (!open && selected) {
+      return <div className={styles.selectedDisplay}>
+        <span className={styles.miniAvatar} aria-hidden="true">
+          {selected.avatar ? (
+            <img src={selected.avatar} alt="" className={styles.miniAvatarImg} />
+          ) : (
+            Array.from(selected.name)[0]?.toLocaleUpperCase() || '?'
+          )}
+        </span>
+        <span className={styles.selectedName}>{selected.name}</span>
+        {selected.enrollYear ? (
+          <span className={styles.gradeTag}>{selected.enrollYear}级</span>
+        ) : null}
+        {selected.username ? (
+          <span className={styles.handleText}>@{selected.username}</span>
+        ) : null}
+      </div>;
+    }
+    return <input
+      ref={inputRef}
+      type="text"
+      role="combobox"
+      aria-label={label}
+      aria-expanded={open}
+      aria-autocomplete="list"
+      aria-controls={open ? listId : undefined}
+      aria-activedescendant={open && filtered[activeIndex] ? listId + '-' + activeIndex : undefined}
+      className={styles.input}
+      value={query}
+      disabled={disabled}
+      placeholder={selected ? `已选：${selected.name}（输入重新搜索）` : placeholder}
+      onFocus={() => {
+        if (!disabled) setOpen(true);
+      }}
+      onChange={(e) => {
+        if (disabled) return;
+        if (draft) draft.onEdit(e.target.value);
+        else setSearch(e.target.value);
+        if (!open) setOpen(true);
+      }}
+      onKeyDown={handleKeyDown}
+    />;
+  };
   return (
     <div ref={wrapRef} className={styles.field} onBlur={(event) => {
       if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
@@ -138,113 +244,13 @@ export function MemberCombobox({
         }}
       >
         <Search size={13} className={styles.searchIcon} aria-hidden="true" />
-        {!open && selected ? (
-          <div className={styles.selectedDisplay}>
-            <span className={styles.miniAvatar} aria-hidden="true">
-              {selected.avatar ? (
-                <img src={selected.avatar} alt="" className={styles.miniAvatarImg} />
-              ) : (
-                Array.from(selected.name)[0]?.toLocaleUpperCase() || '?'
-              )}
-            </span>
-            <span className={styles.selectedName}>{selected.name}</span>
-            {selected.enrollYear ? (
-              <span className={styles.gradeTag}>{selected.enrollYear}级</span>
-            ) : null}
-            {selected.username ? (
-              <span className={styles.handleText}>@{selected.username}</span>
-            ) : null}
-          </div>
-        ) : (
-          <input
-            ref={inputRef}
-            type="text"
-            role="combobox"
-            aria-label={label}
-            aria-expanded={open}
-            aria-autocomplete="list"
-            aria-controls={open ? listId : undefined}
-            aria-activedescendant={open && filtered[activeIndex] ? listId + '-' + activeIndex : undefined}
-            className={styles.input}
-            value={query}
-            disabled={disabled}
-            placeholder={selected ? `已选：${selected.name}（输入重新搜索）` : placeholder}
-            onFocus={() => {
-              if (!disabled) setOpen(true);
-            }}
-            onChange={(e) => {
-              if (disabled) return;
-              if (draft) draft.onEdit(e.target.value);
-              else setSearch(e.target.value);
-              if (!open) setOpen(true);
-            }}
-            onKeyDown={handleKeyDown}
-          />
-        )}
-        {value && !disabled ? (
-          <button
-            type="button"
-            className={styles.clearBtn}
-            aria-label="清除已选成员"
-            onClick={(e) => {
-              e.stopPropagation();
-              onChange('');
-              setSearch('');
-              setOpen(true);
-              inputRef.current?.focus();
-            }}
-          >
-            <X size={13} />
-          </button>
-        ) : (
-          <ChevronDown size={14} className={`${styles.chevron} ${open ? styles.chevronOpen : ''}`} />
-        )}
+        {resolveMemberCombobox()}
+        {renderClearSelection()}
       </div>
 
       {open && !disabled && (
         <div id={listId} className={styles.dropdown} role="listbox" aria-label={label}>
-          {filtered.length === 0 ? (
-            <div className={styles.empty}>{draft && query.trim() ? '按回车添加输入的姓名' : '未找到匹配的队友'}</div>
-          ) : (
-            filtered.map((opt, idx) => {
-              const isSelected = opt.id === value;
-              const isHighlighted = idx === activeIndex;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  className={`${styles.option} ${isHighlighted ? styles.optionActive : ''} ${
-                    isSelected ? styles.optionSelected : ''
-                  }`}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                  }}
-                  onClick={() => handleSelect(opt)}
-                  id={listId + '-' + idx}
-                  tabIndex={-1}
-                >
-                  <span className={styles.miniAvatar} aria-hidden="true">
-                    {opt.avatar ? (
-                      <img src={opt.avatar} alt="" className={styles.miniAvatarImg} />
-                    ) : (
-                      Array.from(opt.name)[0]?.toLocaleUpperCase() || '?'
-                    )}
-                  </span>
-                  <span className={styles.optionMain}>
-                    <span className={styles.optionName}>{opt.name}</span>
-                    {opt.username && <span className={styles.optionHandle}>@{opt.username}</span>}
-                  </span>
-                  {opt.enrollYear ? (
-                    <span className={styles.gradeTag}>{opt.enrollYear}级</span>
-                  ) : null}
-                  {isSelected && <Check size={13} className={styles.checkIcon} />}
-                </button>
-              );
-            })
-          )}
+          {renderMemberOptions()}
         </div>
       )}
     </div>

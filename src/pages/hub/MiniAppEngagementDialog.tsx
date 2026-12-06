@@ -65,20 +65,30 @@ function EngagementCharts({ name, points }: { name: string; points: MiniAppEngag
   const { heat, trend, weeks } = useMemo(() => engagementDays(points ?? []), [points]);
   const trendTitle = name + ' · 近 14 天游玩趋势';
   const heatTitle = name + ' · 近 35 天活跃热度';
+  const renderPlayHeatmap = () => {
+    if (heat.some((d) => d.plays !== null)) {
+      return <HeatMap title={heatTitle} data={heat} xKey="weekday" yKey="week"
+        xCategories={weekdays} yCategories={weeks} valueKey="plays" valueDomain={[0, heatLabels.length - 1]} renderer="svg"
+        valueLabel="游玩局数" valueFormatter={(value) => value + ' 局'} showCellValues showLegend={false}
+        xAxisLabel="星期" yAxisLabel="周起始日" dataTableColumns={[...columns, {
+          key: 'level', label: '热度区间（局）', format: (value) => typeof value === 'number' ? heatLabels[value]! : '缺测',
+        }]} showDataTableToggle
+        summary={`${heat.every((d) => !d.plays) ? '已上报日期均为零局。' : ''}由浅至深：${heatLabels.join('、')} 局。空白表示缺测或在统计窗口之外。`} />;
+    }
+    return <Empty title={heatTitle} description="这段时间没有上报每日活跃数据。" />;
+  };
+  const resolveEngagementCharts = () => {
+    if (trend.some((d) => d.plays !== null)) {
+      return <LineChart title={trendTitle} data={trend} xKey="day" series={series}
+        unit="局 / 人" yAxisSide="right" zeroBaseline curve="linear" showSymbols enableDashChannel renderer="svg"
+        summary={trend.some((d) => d.plays || d.uniquePlayers) ? undefined : '已上报日期的局数和人数均为零'}
+        xAxisLabel="日期" yAxisLabel="局数 / 人数" dataTableColumns={columns} showDataTableToggle />;
+    }
+    return <Empty title={trendTitle} description="这段时间没有上报每日游玩数据。" />;
+  };
   return <div className={styles.chartsGrid}>
-    {trend.some((d) => d.plays !== null) ? <LineChart title={trendTitle} data={trend} xKey="day" series={series}
-      unit="局 / 人" yAxisSide="right" zeroBaseline curve="linear" showSymbols enableDashChannel renderer="svg"
-      summary={trend.some((d) => d.plays || d.uniquePlayers) ? undefined : '已上报日期的局数和人数均为零'}
-      xAxisLabel="日期" yAxisLabel="局数 / 人数" dataTableColumns={columns} showDataTableToggle />
-      : <Empty title={trendTitle} description="这段时间没有上报每日游玩数据。" />}
-    {heat.some((d) => d.plays !== null) ? <HeatMap title={heatTitle} data={heat} xKey="weekday" yKey="week"
-      xCategories={weekdays} yCategories={weeks} valueKey="plays" valueDomain={[0, heatLabels.length - 1]} renderer="svg"
-      valueLabel="游玩局数" valueFormatter={(value) => value + ' 局'} showCellValues showLegend={false}
-      xAxisLabel="星期" yAxisLabel="周起始日" dataTableColumns={[...columns, {
-        key: 'level', label: '热度区间（局）', format: (value) => typeof value === 'number' ? heatLabels[value]! : '缺测',
-      }]} showDataTableToggle
-      summary={`${heat.every((d) => !d.plays) ? '已上报日期均为零局。' : ''}由浅至深：${heatLabels.join('、')} 局。空白表示缺测或在统计窗口之外。`} />
-      : <Empty title={heatTitle} description="这段时间没有上报每日活跃数据。" />}
+    {resolveEngagementCharts()}
+    {renderPlayHeatmap()}
   </div>;
 }
 
@@ -177,163 +187,186 @@ function EngagementDetail({ target, onRated }: {
       stats.dailyAppRatingsRemaining > 0,
   );
 
+  const resolveEngagementDetail = () => {
+    if (loading && !stats) {
+      return <SkeletonGroup label="正在加载游玩统计与评价"><Skeleton variant="text" lines={4} /><Skeleton height={180} /></SkeletonGroup>;
+    }
+    if (stats) {
+      const renderEngagementTab = () => {
+        if (tab === 'players') {
+          if (stats.players.length === 0) {
+            return <Empty title="还没有同学玩过这部作品" description="有同学启动并结束游玩后，这里会展示详细游玩记录" />;
+          }
+          return <ul className={styles.list}>
+            {stats.players.map((p) => (
+              <li key={p.userId} className={styles.row}>
+                <MiniAvatar src={p.avatar} name={p.displayName} />
+                <div className={styles.rowMain}>
+                  <div className={styles.rowTop}>
+                    <strong className={styles.rowName}>{p.displayName}</strong>
+                    {p.enrollYear && <span className={styles.gradeTag}>{p.enrollYear}级</span>}
+                    {p.score !== null && (
+                      <span className={styles.starPill}>★ {p.score}</span>
+                    )}
+                  </div>
+                  <div className={styles.rowSub}>
+                    <span>玩了 {p.playCount} 局</span>
+                    {p.totalDurationSeconds > 0 && (
+                      <span>
+                        <Clock size={10} /> {formatReadableDuration(p.totalDurationSeconds)}
+                      </span>
+                    )}
+                    <span>最近：{new Date(p.lastPlayedAt).toLocaleString('zh-CN')}</span>
+                  </div>
+                  {p.comment && <p className={styles.rowComment}>“{p.comment}”</p>}
+                </div>
+              </li>
+            ))}
+          </ul>;
+        }
+        if (stats.reviews.length === 0) {
+          return <Empty
+            icon={<MessageSquare size={22} />}
+            title="暂无评分与评价"
+            description="体验完一局后可以成为第一个评分的同学"
+          />;
+        }
+        return <ul className={styles.list}>
+          {stats.reviews.map((r) => (
+            <li key={r.userId} className={styles.row}>
+              <MiniAvatar src={r.avatar} name={r.displayName} />
+              <div className={styles.rowMain}>
+                <div className={styles.rowTop}>
+                  <strong className={styles.rowName}>{r.displayName}</strong>
+                  {r.enrollYear && <span className={styles.gradeTag}>{r.enrollYear}级</span>}
+                  <span className={styles.starPill}>{'★'.repeat(r.score)}</span>
+                  <span className={styles.timeText}>
+                    {new Date(r.ratedAt).toLocaleDateString('zh-CN')}
+                  </span>
+                </div>
+                {r.comment ? (
+                  <p className={styles.rowComment}>{r.comment}</p>
+                ) : (
+                  <p className={styles.rowCommentMuted}>给出了 {r.score} 星好评</p>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>;
+      };
+      const renderRatingControls = () => {
+        if (canRateNow) {
+          return <>
+            <Rating value={score} deselectable={false} onValueChange={(value) => { if (value !== null) setScore(value); }}
+              aria-label="选择星级" getValueLabel={(value) => value + ' 星'} showValue />
+            <Textarea aria-label="评价内容" maxLength={200}
+              rows={2}
+              placeholder="写一句体验感受或给作者的建议（选填，最多 200 字）…"
+              value={comment}
+              onValueChange={setComment}
+            />
+            <div className={styles.rateFoot}>
+              <span className={styles.rateTip}>
+                提交后消耗本次评分机会；每局游玩封顶 1 次，同一作品每天最多评 {stats.dailyMaxRatingsPerApp} 次
+              </span>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={submitting}
+                onClick={() => void handleSubmitRating()}
+              >
+                {stats.myRating ? '更新评分' : '提交评分'}
+              </Button>
+            </div>
+          </>;
+        }
+        const getRatingHint = () => {
+          if (stats.myRatingChances < 1) {
+            return '先打开并玩完一局（关闭应用即结算一局），即可获得 1 次评分机会。';
+          }
+          if (stats.dailyRatingsRemaining <= 0) {
+            return `你今天的评分次数已达上限（每天最多 ${stats.dailyMaxRatingsGlobal} 次），明天再来评价吧。`;
+          }
+          return `今天对该作品的评分次数已达上限（同一作品每天最多 ${stats.dailyMaxRatingsPerApp} 次）。`;
+        };
+        return <p className={styles.rateHint}>
+          {getRatingHint()}
+        </p>;
+      };
+      const resolveDescription = () => {
+        if (stats.isOwner) {
+          return '作品作者';
+        }
+        if (stats.myRatingChances > 0) {
+          return '可评分 ×1';
+        }
+        return '暂无评分机会';
+      };
+      return <div className={styles.body}>
+        <div className={styles.statGrid}>
+          <Statistic label="综合评分" value={stats.avgRating?.toFixed(1) ?? '暂无'} />
+          <Statistic label="评分人数" value={stats.ratingCount} suffix="人" />
+          <Statistic label="游玩人数" value={stats.uniquePlayers} suffix="人" />
+          <Statistic label="累计局数" value={stats.totalPlays} suffix="局" />
+          <Statistic label="当前在玩" value={stats.activePlayers.length} suffix="人" />
+          <Statistic label="我的记录" value={stats.myPlayCount} suffix="局"
+            description={resolveDescription()} />
+        </div>
+        <EngagementCharts name={target.name} points={stats.dailyTrend} />
+
+        {/* 评分面板（非作者展示） */}
+        {!stats.isOwner && (
+          <div className={styles.rateBox}>
+            <div className={styles.rateHead}>
+              <span className={styles.rateTitle}>
+                {stats.myRating ? `我的评分（当前 ${stats.myRating.score} ★）` : '给这部作品打个分'}
+              </span>
+              <span className={styles.rateQuota}>
+                评分机会：{stats.myRatingChances}/1 · 今日剩余 {stats.dailyRatingsRemaining}/
+                {stats.dailyMaxRatingsGlobal}
+              </span>
+            </div>
+
+            {renderRatingControls()}
+          </div>
+        )}
+
+        {/* 全员可见：谁玩过明细 & 评价切换（紧凑左对齐胶囊，不拉满整行） */}
+        <div className={styles.sectionTabBar} role="tablist" aria-label="游玩明细与评价切换">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'players'}
+            className={`${styles.sectionTabBtn} ${tab === 'players' ? styles.sectionTabBtnActive : ''}`}
+            onClick={() => setTab('players')}
+          >
+            <Users size={13} />
+            <span>谁玩过</span>
+            <span className={styles.sectionTabCount}>{stats.players.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'reviews'}
+            className={`${styles.sectionTabBtn} ${tab === 'reviews' ? styles.sectionTabBtnActive : ''}`}
+            onClick={() => setTab('reviews')}
+          >
+            <MessageSquare size={13} />
+            <span>全部评价</span>
+            <span className={styles.sectionTabCount}>{stats.reviews.length}</span>
+          </button>
+        </div>
+
+        {renderEngagementTab()}
+      </div>;
+    }
+    return null;
+  };
   return (
     <>
       {error && <Callout tone="danger" action={<Button onClick={() => loadStats(target.appId)}>重试</Button>}>{error}</Callout>}
 
-      {loading && !stats ? (
-        <SkeletonGroup label="正在加载游玩统计与评价"><Skeleton variant="text" lines={4} /><Skeleton height={180} /></SkeletonGroup>
-      ) : stats ? (
-        <div className={styles.body}>
-          <div className={styles.statGrid}>
-            <Statistic label="综合评分" value={stats.avgRating?.toFixed(1) ?? '暂无'} />
-            <Statistic label="评分人数" value={stats.ratingCount} suffix="人" />
-            <Statistic label="游玩人数" value={stats.uniquePlayers} suffix="人" />
-            <Statistic label="累计局数" value={stats.totalPlays} suffix="局" />
-            <Statistic label="当前在玩" value={stats.activePlayers.length} suffix="人" />
-            <Statistic label="我的记录" value={stats.myPlayCount} suffix="局"
-              description={stats.isOwner ? '作品作者' : stats.myRatingChances > 0 ? '可评分 ×1' : '暂无评分机会'} />
-          </div>
-          <EngagementCharts name={target.name} points={stats.dailyTrend} />
-
-          {/* 评分面板（非作者展示） */}
-          {!stats.isOwner && (
-            <div className={styles.rateBox}>
-              <div className={styles.rateHead}>
-                <span className={styles.rateTitle}>
-                  {stats.myRating ? `我的评分（当前 ${stats.myRating.score} ★）` : '给这部作品打个分'}
-                </span>
-                <span className={styles.rateQuota}>
-                  评分机会：{stats.myRatingChances}/1 · 今日剩余 {stats.dailyRatingsRemaining}/
-                  {stats.dailyMaxRatingsGlobal}
-                </span>
-              </div>
-
-              {canRateNow ? (
-                <>
-                  <Rating value={score} deselectable={false} onValueChange={(value) => { if (value !== null) setScore(value); }}
-                    aria-label="选择星级" getValueLabel={(value) => value + ' 星'} showValue />
-                  <Textarea aria-label="评价内容" maxLength={200}
-                    rows={2}
-                    placeholder="写一句体验感受或给作者的建议（选填，最多 200 字）…"
-                    value={comment}
-                    onValueChange={setComment}
-                  />
-                  <div className={styles.rateFoot}>
-                    <span className={styles.rateTip}>
-                      提交后消耗本次评分机会；每局游玩封顶 1 次，同一作品每天最多评 {stats.dailyMaxRatingsPerApp} 次
-                    </span>
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      disabled={submitting}
-                      onClick={() => void handleSubmitRating()}
-                    >
-                      {stats.myRating ? '更新评分' : '提交评分'}
-                    </Button>
-                  </div>
-                </>
-              ) : (
-                <p className={styles.rateHint}>
-                  {stats.myRatingChances < 1
-                    ? '先打开并玩完一局（关闭应用即结算一局），即可获得 1 次评分机会。'
-                    : stats.dailyRatingsRemaining <= 0
-                      ? `你今天的评分次数已达上限（每天最多 ${stats.dailyMaxRatingsGlobal} 次），明天再来评价吧。`
-                      : `今天对该作品的评分次数已达上限（同一作品每天最多 ${stats.dailyMaxRatingsPerApp} 次）。`}
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* 全员可见：谁玩过明细 & 评价切换（紧凑左对齐胶囊，不拉满整行） */}
-          <div className={styles.sectionTabBar} role="tablist" aria-label="游玩明细与评价切换">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'players'}
-              className={`${styles.sectionTabBtn} ${tab === 'players' ? styles.sectionTabBtnActive : ''}`}
-              onClick={() => setTab('players')}
-            >
-              <Users size={13} />
-              <span>谁玩过</span>
-              <span className={styles.sectionTabCount}>{stats.players.length}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'reviews'}
-              className={`${styles.sectionTabBtn} ${tab === 'reviews' ? styles.sectionTabBtnActive : ''}`}
-              onClick={() => setTab('reviews')}
-            >
-              <MessageSquare size={13} />
-              <span>全部评价</span>
-              <span className={styles.sectionTabCount}>{stats.reviews.length}</span>
-            </button>
-          </div>
-
-          {tab === 'players' ? (
-            stats.players.length === 0 ? (
-              <Empty title="还没有同学玩过这部作品" description="有同学启动并结束游玩后，这里会展示详细游玩记录" />
-            ) : (
-              <ul className={styles.list}>
-                {stats.players.map((p) => (
-                  <li key={p.userId} className={styles.row}>
-                    <MiniAvatar src={p.avatar} name={p.displayName} />
-                    <div className={styles.rowMain}>
-                      <div className={styles.rowTop}>
-                        <strong className={styles.rowName}>{p.displayName}</strong>
-                        {p.enrollYear && <span className={styles.gradeTag}>{p.enrollYear}级</span>}
-                        {p.score !== null && (
-                          <span className={styles.starPill}>★ {p.score}</span>
-                        )}
-                      </div>
-                      <div className={styles.rowSub}>
-                        <span>玩了 {p.playCount} 局</span>
-                        {p.totalDurationSeconds > 0 && (
-                          <span>
-                            <Clock size={10} /> {formatReadableDuration(p.totalDurationSeconds)}
-                          </span>
-                        )}
-                        <span>最近：{new Date(p.lastPlayedAt).toLocaleString('zh-CN')}</span>
-                      </div>
-                      {p.comment && <p className={styles.rowComment}>“{p.comment}”</p>}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )
-          ) : stats.reviews.length === 0 ? (
-            <Empty
-              icon={<MessageSquare size={22} />}
-              title="暂无评分与评价"
-              description="体验完一局后可以成为第一个评分的同学"
-            />
-          ) : (
-            <ul className={styles.list}>
-              {stats.reviews.map((r) => (
-                <li key={r.userId} className={styles.row}>
-                  <MiniAvatar src={r.avatar} name={r.displayName} />
-                  <div className={styles.rowMain}>
-                    <div className={styles.rowTop}>
-                      <strong className={styles.rowName}>{r.displayName}</strong>
-                      {r.enrollYear && <span className={styles.gradeTag}>{r.enrollYear}级</span>}
-                      <span className={styles.starPill}>{'★'.repeat(r.score)}</span>
-                      <span className={styles.timeText}>
-                        {new Date(r.ratedAt).toLocaleDateString('zh-CN')}
-                      </span>
-                    </div>
-                    {r.comment ? (
-                      <p className={styles.rowComment}>{r.comment}</p>
-                    ) : (
-                      <p className={styles.rowCommentMuted}>给出了 {r.score} 星好评</p>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      ) : null}
+      {resolveEngagementDetail()}
     </>
   );
 }

@@ -1,3 +1,4 @@
+import { WorkspaceDisplayMode } from '../../shared/business-enums';
 /**
  * 独立窗口模式下的 38px 液态玻璃顶栏壳（hash 路由 #miniapp-window/<appId>）：
  * - 下方区域由 Electron 主进程直接挂载同一 WebContentsView
@@ -35,8 +36,8 @@ export function MiniAppStandaloneShell({ appId }: Props): JSX.Element {
     return orbit.hub.onRuntimeChanged((snap) => syncFromSnapshot(snap.apps));
   }, [appId]);
 
-  const canSidepanel = appState?.supportedModes.includes('sidepanel') ?? true;
-  const canWorkspace = appState?.supportedModes.includes('workspace') ?? true;
+  const canSidepanel = appState?.supportedModes.includes(WorkspaceDisplayMode.Sidepanel) ?? true;
+  const canWorkspace = appState?.supportedModes.includes(WorkspaceDisplayMode.Workspace) ?? true;
 
   return (
     <div className={styles.root}>
@@ -68,7 +69,7 @@ export function MiniAppStandaloneShell({ appId }: Props): JSX.Element {
               type="button"
               className={`${styles.pillBtn} orbit-no-drag`}
               aria-label="贴回 Orbit 主窗右侧伴随栏（不刷新、保留进度）" title="贴回 Orbit 主窗右侧伴随栏（不刷新、保留进度）"
-              onClick={() => void getOrbitClient().hub.switchMode(appId, 'sidepanel')}
+              onClick={() => void getOrbitClient().hub.switchMode(appId, WorkspaceDisplayMode.Sidepanel)}
             >
               <PanelRight size={13} />
               <span>贴回右侧</span>
@@ -79,7 +80,7 @@ export function MiniAppStandaloneShell({ appId }: Props): JSX.Element {
               type="button"
               className={`${styles.iconBtn} orbit-no-drag`}
               aria-label="切换至主窗全幅内嵌（不刷新）" title="切换至主窗全幅内嵌（不刷新）"
-              onClick={() => void getOrbitClient().hub.switchMode(appId, 'workspace')}
+              onClick={() => void getOrbitClient().hub.switchMode(appId, WorkspaceDisplayMode.Workspace)}
             >
               <Square size={13} />
             </IconButton>

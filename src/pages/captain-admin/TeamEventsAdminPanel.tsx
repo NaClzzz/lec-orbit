@@ -1,3 +1,4 @@
+import { TeamEventState } from '../../shared/business-enums';
 import { invalidateAdminCache } from '@/services/queryCache';
 import { GlassButton } from '@lec-space/ui/button';
 import { Tag } from '@lec-space/ui/tag';
@@ -81,7 +82,7 @@ function TeamEventEditor({ event, busy, onClose, onSave }: {
 }) {
   const [title, setTitle] = useState(event?.title ?? '');
   const [description, setDescription] = useState(event?.description ?? '');
-  const [status, setStatus] = useState(event?.status ?? 'planned');
+  const [status, setStatus] = useState(event?.status ?? TeamEventState.Planned);
   const [eventAt, setEventAt] = useState(() => {
     if (!event) return '';
     const date = new Date(event.eventAt);

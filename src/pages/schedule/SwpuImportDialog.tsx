@@ -120,6 +120,158 @@ export function SwpuImportDialog({ open, onOpenChange }: SwpuImportDialogProps):
 
   const preview = importState.preview;
 
+  const resolveSwpuImportDialog = () => {
+    if (sourceTab === 'swpu') {
+      return <>
+        <div className={styles.settingRow}>
+          <div className={styles.settingMeta}>
+            <span className={styles.settingTitle}>教务网络模式</span>
+            <span className={styles.settingDesc}>
+              默认与浏览器一致（跟随系统）；若本机抓包代理拦截导致打不开可切直连或 WebVPN
+            </span>
+          </div>
+          <SegmentedControl
+            value={networkMode}
+            onValueChange={(v) => setNetworkMode(v as SwpuNetworkMode)}
+            options={[
+              { value: 'system', label: '跟随系统' },
+              { value: 'direct', label: '直连' },
+              { value: 'webvpn', label: 'WebVPN' },
+            ]}
+          />
+        </div>
+
+        <div className={styles.inlineRow}>
+          <Button
+            variant="primary"
+            icon={<ExternalLink size={14} />}
+            onClick={() => void handleOpenLogin(false)}
+          >
+            {importState.open ? '聚焦教务登录窗' : '打开西柚教务登录'}
+          </Button>
+          <Button
+            variant="default"
+            icon={<RefreshCw size={14} />}
+            disabled={!importState.open || importState.stage === 'fetching'}
+            aria-busy={importState.stage === 'fetching'}
+            onClick={() => void fetchSwpuSchedule(selectedTerm || undefined)}
+          >
+            重新抓取
+          </Button>
+          <Button
+            variant="default"
+            icon={<RotateCcw size={14} />}
+            onClick={() => void handleOpenLogin(true)}
+          >
+            切换学号重登
+          </Button>
+        </div>
+
+        <div className={styles.hintText}>
+          入口地址：<code>{SWPU_SSO_LOGIN_URL.slice(0, 68)}…</code>
+          <br />
+          当前状态：{importState.message}
+        </div>
+
+        {importState.stage === 'fetching' && <Skeleton height={48} aria-label="正在抓取教务课表" />}
+        {importState.error && <Callout tone="danger">{importState.error}</Callout>}
+
+        {preview && (
+          <>
+            <div className={styles.fieldRow}>
+              <div className={styles.field}>
+                <span className={styles.fieldLabel}>选择学期（切换即自动重拉）</span>
+                <Select
+                  options={preview.terms.map((t) => ({
+                    value: t.code,
+                    label: `${t.name}${t.selected ? '（当前）' : ''}`,
+                  }))}
+                  value={selectedTerm}
+                  disabled={!importState.open || importState.stage === 'fetching'}
+                  onValueChange={(v) => { if (v === null) return; void handleTermChange(v); }}
+                />
+              </div>
+
+              <Field className={styles.field}>
+                <FieldLabel className={styles.fieldLabel}>课表名称</FieldLabel>
+                <Input aria-label="课表名称"
+
+                  value={scheduleName}
+                  onValueChange={setScheduleName}
+                  placeholder="例如：西南石油大学 · 2026秋"
+                />
+              </Field>
+            </div>
+
+            {activeDetail && (
+              <div className={styles.settingRow}>
+                <div className={styles.settingMeta}>
+                  <span className={styles.settingTitle}>导入方式</span>
+                  <span className={styles.settingDesc}>
+                    可新建为独立课表，或直接覆盖当前「{activeDetail.schedule.name}」
+                  </span>
+                </div>
+                <SegmentedControl
+                  value={importMode}
+                  onValueChange={(v) => setImportMode(v as 'create' | 'replace')}
+                  options={[
+                    { value: 'create', label: '新建课表' },
+                    { value: 'replace', label: '覆盖当前' },
+                  ]}
+                />
+              </div>
+            )}
+
+            <div className={styles.inlineRow}>
+              <Tag tone="brand">{preview.campus}</Tag>
+              <Tag tone="success">
+                {preview.courseCount} 门课程 · {preview.meetingCount} 条排课
+              </Tag>
+              <Tag tone="neutral">推算开学日：{preview.inferredStartDate}</Tag>
+            </div>
+
+            <div className={styles.previewList}>
+              {preview.courses.map((c) => (
+                <div key={`${c.courseCode}-${c.name}`} className={styles.previewItem}>
+                  <div className={styles.previewItemLeft}>
+                    <span className={styles.colorDot} style={{ backgroundColor: c.color }} />
+                    <div style={{ minWidth: 0 }}>
+                      <div className={styles.previewItemTitle}>{c.name}</div>
+                      <div className={styles.previewItemSub}>
+                        {c.meetings
+                          .map(
+                            (m) =>
+                              `${getWeekdayName(m.dayOfWeek)} ${m.startSection}-${m.endSection}节 ${m.location || ''} (${m.weeksText})`,
+                          )
+                          .join(' / ')}
+                      </div>
+                    </div>
+                  </div>
+                  {c.credit != null && <Tag tone="neutral">{c.credit} 学分</Tag>}
+                </div>
+              ))}
+              {preview.courses.length === 0 && (
+                <Empty size="sm" title="该学期暂无排课" description="可切换学期后重新查询。" />
+              )}
+            </div>
+          </>
+        )}
+      </>;
+    }
+    return <>
+      <Field className={styles.field}>
+        <FieldLabel className={styles.fieldLabel}>粘贴好友分享的 Orbit 课表 JSON 文本</FieldLabel>
+        <Textarea aria-label="粘贴好友分享的 Orbit 课表 JSON 文本"
+
+          rows={5}
+          value={shareText}
+          onValueChange={setShareText}
+          placeholder='{"format":"orbit-schedule-v1", ...}'
+        />
+      </Field>
+      {shareError && <Callout tone="danger">{shareError}</Callout>}
+    </>;
+  };
   return (
     <OrbitModalDialog
       open={open}
@@ -139,157 +291,7 @@ export function SwpuImportDialog({ open, onOpenChange }: SwpuImportDialogProps):
           ]}
         />
 
-        {sourceTab === 'swpu' ? (
-          <>
-            <div className={styles.settingRow}>
-              <div className={styles.settingMeta}>
-                <span className={styles.settingTitle}>教务网络模式</span>
-                <span className={styles.settingDesc}>
-                  默认与浏览器一致（跟随系统）；若本机抓包代理拦截导致打不开可切直连或 WebVPN
-                </span>
-              </div>
-              <SegmentedControl
-                value={networkMode}
-                onValueChange={(v) => setNetworkMode(v as SwpuNetworkMode)}
-                options={[
-                  { value: 'system', label: '跟随系统' },
-                  { value: 'direct', label: '直连' },
-                  { value: 'webvpn', label: 'WebVPN' },
-                ]}
-              />
-            </div>
-
-            <div className={styles.inlineRow}>
-              <Button
-                variant="primary"
-                icon={<ExternalLink size={14} />}
-                onClick={() => void handleOpenLogin(false)}
-              >
-                {importState.open ? '聚焦教务登录窗' : '打开西柚教务登录'}
-              </Button>
-              <Button
-                variant="default"
-                icon={<RefreshCw size={14} />}
-                disabled={!importState.open || importState.stage === 'fetching'}
-                aria-busy={importState.stage === 'fetching'}
-                onClick={() => void fetchSwpuSchedule(selectedTerm || undefined)}
-              >
-                重新抓取
-              </Button>
-              <Button
-                variant="default"
-                icon={<RotateCcw size={14} />}
-                onClick={() => void handleOpenLogin(true)}
-              >
-                切换学号重登
-              </Button>
-            </div>
-
-            <div className={styles.hintText}>
-              入口地址：<code>{SWPU_SSO_LOGIN_URL.slice(0, 68)}…</code>
-              <br />
-              当前状态：{importState.message}
-            </div>
-
-            {importState.stage === 'fetching' && <Skeleton height={48} aria-label="正在抓取教务课表" />}
-            {importState.error && <Callout tone="danger">{importState.error}</Callout>}
-
-            {preview && (
-              <>
-                <div className={styles.fieldRow}>
-                  <div className={styles.field}>
-                    <span className={styles.fieldLabel}>选择学期（切换即自动重拉）</span>
-                    <Select
-                      options={preview.terms.map((t) => ({
-                        value: t.code,
-                        label: `${t.name}${t.selected ? '（当前）' : ''}`,
-                      }))}
-                      value={selectedTerm}
-                      disabled={!importState.open || importState.stage === 'fetching'}
-                      onValueChange={(v) => { if (v === null) return; void handleTermChange(v); }}
-                    />
-                  </div>
-
-                  <Field className={styles.field}>
-                    <FieldLabel className={styles.fieldLabel}>课表名称</FieldLabel>
-                    <Input aria-label="课表名称"
-
-                      value={scheduleName}
-                      onValueChange={setScheduleName}
-                      placeholder="例如：西南石油大学 · 2026秋"
-                    />
-                  </Field>
-                </div>
-
-                {activeDetail && (
-                  <div className={styles.settingRow}>
-                    <div className={styles.settingMeta}>
-                      <span className={styles.settingTitle}>导入方式</span>
-                      <span className={styles.settingDesc}>
-                        可新建为独立课表，或直接覆盖当前「{activeDetail.schedule.name}」
-                      </span>
-                    </div>
-                    <SegmentedControl
-                      value={importMode}
-                      onValueChange={(v) => setImportMode(v as 'create' | 'replace')}
-                      options={[
-                        { value: 'create', label: '新建课表' },
-                        { value: 'replace', label: '覆盖当前' },
-                      ]}
-                    />
-                  </div>
-                )}
-
-                <div className={styles.inlineRow}>
-                  <Tag tone="brand">{preview.campus}</Tag>
-                  <Tag tone="success">
-                    {preview.courseCount} 门课程 · {preview.meetingCount} 条排课
-                  </Tag>
-                  <Tag tone="neutral">推算开学日：{preview.inferredStartDate}</Tag>
-                </div>
-
-                <div className={styles.previewList}>
-                  {preview.courses.map((c) => (
-                    <div key={`${c.courseCode}-${c.name}`} className={styles.previewItem}>
-                      <div className={styles.previewItemLeft}>
-                        <span className={styles.colorDot} style={{ backgroundColor: c.color }} />
-                        <div style={{ minWidth: 0 }}>
-                          <div className={styles.previewItemTitle}>{c.name}</div>
-                          <div className={styles.previewItemSub}>
-                            {c.meetings
-                              .map(
-                                (m) =>
-                                  `${getWeekdayName(m.dayOfWeek)} ${m.startSection}-${m.endSection}节 ${m.location || ''} (${m.weeksText})`,
-                              )
-                              .join(' / ')}
-                          </div>
-                        </div>
-                      </div>
-                      {c.credit != null && <Tag tone="neutral">{c.credit} 学分</Tag>}
-                    </div>
-                  ))}
-                  {preview.courses.length === 0 && (
-                    <Empty size="sm" title="该学期暂无排课" description="可切换学期后重新查询。" />
-                  )}
-                </div>
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            <Field className={styles.field}>
-              <FieldLabel className={styles.fieldLabel}>粘贴好友分享的 Orbit 课表 JSON 文本</FieldLabel>
-              <Textarea aria-label="粘贴好友分享的 Orbit 课表 JSON 文本"
-
-                rows={5}
-                value={shareText}
-                onValueChange={setShareText}
-                placeholder='{"format":"orbit-schedule-v1", ...}'
-              />
-            </Field>
-            {shareError && <Callout tone="danger">{shareError}</Callout>}
-          </>
-        )}
+        {resolveSwpuImportDialog()}
         </div>
         {sourceTab === 'swpu' ? (
           <div className={styles.dialogFooter}>

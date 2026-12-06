@@ -1,3 +1,5 @@
+import { LedgerDirection, PunchNotificationKind } from '../../../common/business-enums.js';
+import { LedgerEntryState, TeamEventState, WeeklyReportState } from '../../../common/business-enums.js';
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 
 /** LecPunch 站内通知表（对应原 MongoDB notifications 集合，避免与 Orbit notifications 表冲突）。 */
@@ -30,7 +32,7 @@ export class PunchNotificationEntity {
   requestHash: string | null;
 
   @Column({ name: 'type', type: 'text' })
-  type: 'attendance.record_marked' | 'report.submitted' | 'admin.notice';
+  type: `${PunchNotificationKind}`;
 
   @Column({ name: 'title', type: 'text' })
   title: string;
@@ -217,7 +219,7 @@ export class PunchWeeklyReportRefEntity {
   dailyLogCount: number;
 
   @Column({ name: 'status', type: 'text', default: 'pending' })
-  status: 'generated' | 'missing' | 'pending';
+  status: `${WeeklyReportState}`;
 
   @Column({ name: 'generated_at', type: 'timestamptz', nullable: true })
   generatedAt: Date | null;
@@ -250,7 +252,7 @@ export class PunchTeamEventEntity {
   eventAt: Date;
 
   @Column({ name: 'status', type: 'text', default: 'planned' })
-  status: 'planned' | 'done' | 'cancelled';
+  status: `${TeamEventState}`;
 
   @Column({ name: 'created_by', type: 'text' })
   createdBy: string;
@@ -280,10 +282,10 @@ export class PunchTeamLedgerEntryEntity {
   occurredAt: Date;
 
   @Column({ name: 'type', type: 'text' })
-  type: 'income' | 'expense';
+  type: `${LedgerDirection}`;
 
   @Column({ name: 'status', type: 'text', default: 'active' })
-  status: 'active' | 'voided';
+  status: `${LedgerEntryState}`;
 
   @Column({ name: 'amount_cents', type: 'int' })
   amountCents: number;

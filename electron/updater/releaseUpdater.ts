@@ -1,3 +1,4 @@
+import { DesktopUpdateStage } from '../../src/shared/business-enums';
 /**
  * Orbit 客户端 GitHub Releases 自动更新与应用内一键「重启以更新」：
  * - 优先读取零限流 GitHub Releases CDN 托管的 latest-mac.yml / latest.yml（含 sha512 校验值），
@@ -170,7 +171,7 @@ export class OrbitUpdater {
     currentVersion: app.getVersion(),
     available: false,
     checked: false,
-    stage: 'idle',
+    stage: DesktopUpdateStage.Idle,
   };
   private readonly listeners = new Set<(state: UpdateCheckResult) => void>();
 
@@ -192,7 +193,7 @@ export class OrbitUpdater {
       void this.check({ silent: true });
     }, AUTO_CHECK_INITIAL_DELAY_MS);
     this.pollTimer = setInterval(() => {
-      if (this.state.stage !== 'downloading' && this.state.stage !== 'downloaded') {
+      if (this.state.stage !== DesktopUpdateStage.Downloading && this.state.stage !== 'downloaded') {
         void this.check({ silent: true });
       }
     }, AUTO_CHECK_INTERVAL_MS);
@@ -231,7 +232,7 @@ export class OrbitUpdater {
 
   /** 节流静默检查（供窗口重新聚焦、系统休眠唤醒等时机调用）。 */
   async checkIfStale(minIntervalMs = 15 * 60 * 1000): Promise<UpdateCheckResult> {
-    if (this.state.stage === 'downloading' || this.state.stage === 'downloaded') {
+    if (this.state.stage === DesktopUpdateStage.Downloading || this.state.stage === 'downloaded') {
       return this.state;
     }
     if (Date.now() - this.lastCheckStartedAt < minIntervalMs) {
@@ -290,7 +291,7 @@ export class OrbitUpdater {
 
     autoUpdater.on('download-progress', (progress: ProgressInfo) => {
       this.updateState({
-        stage: 'downloading',
+        stage: DesktopUpdateStage.Downloading,
         progressPercent: Math.max(0, Math.min(100, Math.round(progress.percent))),
       });
     });
@@ -304,7 +305,7 @@ export class OrbitUpdater {
         checked: true,
         latestVersion: info.version,
         canAutoInstall: true,
-        stage: 'downloaded',
+        stage: DesktopUpdateStage.Downloaded,
         progressPercent: 100,
       });
     });
@@ -316,26 +317,30 @@ export class OrbitUpdater {
       if (wasSilent && this.state.available) {
         // 后台静默预下载失败时温和回退为 available，不弹出报错，保留左下角手动下载入口
         this.updateState({
-          stage: 'available',
+          stage: DesktopUpdateStage.Available,
           progressPercent: undefined,
           errorMessage: undefined,
         });
         return;
       }
       this.updateState({
-        stage: 'error',
+        stage: DesktopUpdateStage.Error,
         errorMessage: err?.message || '自动更新下载失败，请改用浏览器下载。',
       });
     });
   }
 
   private async fetchManifestLatestRelease(): Promise<ParsedLatestManifest | null> {
-    const manifestName =
-      process.platform === 'darwin'
-        ? 'latest-mac.yml'
-        : process.platform === 'win32'
-          ? 'latest.yml'
-          : 'latest-linux.yml';
+    const resolveManifestName = () => {
+      if (process.platform === 'darwin') {
+        return 'latest-mac.yml';
+      }
+      if (process.platform === 'win32') {
+        return 'latest.yml';
+      }
+      return 'latest-linux.yml';
+    };
+    const manifestName = resolveManifestName();
     const res = await net.fetch(`${LATEST_DOWNLOAD_BASE}/${manifestName}`, {
       cache: 'no-store',
       headers: {
@@ -512,7 +517,16 @@ export class OrbitUpdater {
     const currentTag = `v${version}`;
     const idx = tags.indexOf(currentTag);
     const prevTag = idx >= 0 ? tags[idx + 1] : tags[0];
-    const range = idx >= 0 && prevTag ? `${prevTag}..${currentTag}` : prevTag ? `${prevTag}..HEAD` : '-n 8';
+    const resolveRange = () => {
+      if (idx >= 0 && prevTag) {
+        return `${prevTag}..${currentTag}`;
+      }
+      if (prevTag) {
+        return `${prevTag}..HEAD`;
+      }
+      return '-n 8';
+    };
+    const range = resolveRange();
     const logArgs =
       range === '-n 8'
         ? ['log', '-n', '8', '--pretty=format:%H%x1f%an%x1f%aI%x1f%B%x1e']
@@ -541,13 +555,17 @@ export class OrbitUpdater {
       })
       .filter((c): c is RawCommitInput => Boolean(c));
 
+    const resolveCompareUrl = () => {
+      if (prevTag) {
+        return `https://github.com/${GITHUB_REPO}/compare/${prevTag}...${idx >= 0 ? currentTag : 'HEAD'}`;
+      }
+      return undefined;
+    };
     return buildChangelogFromCommits({
       version,
       previousVersion: prevTag?.replace(/^v/i, ''),
       releaseUrl,
-      compareUrl: prevTag
-        ? `https://github.com/${GITHUB_REPO}/compare/${prevTag}...${idx >= 0 ? currentTag : 'HEAD'}`
-        : undefined,
+      compareUrl: resolveCompareUrl(),
       commits,
     });
   }
@@ -570,7 +588,7 @@ export class OrbitUpdater {
 
   async check(options?: { silent?: boolean }): Promise<UpdateCheckResult> {
     if (this.checkingPromise) return this.checkingPromise;
-    if (options?.silent && (this.state.stage === 'downloading' || this.state.stage === 'downloaded')) {
+    if (options?.silent && (this.state.stage === DesktopUpdateStage.Downloading || this.state.stage === 'downloaded')) {
       return this.state;
     }
     const task = this.runCheck(Boolean(options?.silent));
@@ -583,7 +601,7 @@ export class OrbitUpdater {
         result.available &&
         result.latestVersion &&
         result.canAutoInstall &&
-        result.stage === 'available' &&
+        result.stage === DesktopUpdateStage.Available &&
         !this.downloading &&
         this.autoDownloadedVersion !== result.latestVersion
       ) {
@@ -609,7 +627,7 @@ export class OrbitUpdater {
     if (!silent) {
       this.updateState({
         currentVersion,
-        stage: 'checking',
+        stage: DesktopUpdateStage.Checking,
         errorMessage: undefined,
       });
     }
@@ -642,7 +660,7 @@ export class OrbitUpdater {
           canAutoInstall,
           available,
           checked: true,
-          stage: available ? 'available' : 'up-to-date',
+          stage: available ? DesktopUpdateStage.Available : DesktopUpdateStage.UpToDate,
         });
       }
 
@@ -657,23 +675,27 @@ export class OrbitUpdater {
           this.supportsNativeAutoInstall() ||
           (preferMacZip && Boolean(asset?.name.toLowerCase().endsWith('.zip')));
         const rawNotes = (gh.body || '').trim() || undefined;
-        const changelog = available
-          ? (await this.getVersionChangelog(latestVersion, currentVersion)) ??
-            parseReleaseNotesToChangelog({
-              version: latestVersion,
-              previousVersion: currentVersion,
-              publishedAt: gh.published_at || undefined,
-              releaseUrl: gh.html_url || LATEST_RELEASE_PAGE,
-              rawNotes,
-              fallbackAuthor: gh.author?.login
-                ? {
+        const resolveChangelog = async () => {
+          if (available) {
+            return (await this.getVersionChangelog(latestVersion, currentVersion)) ??
+              parseReleaseNotesToChangelog({
+                version: latestVersion,
+                previousVersion: currentVersion,
+                publishedAt: gh.published_at || undefined,
+                releaseUrl: gh.html_url || LATEST_RELEASE_PAGE,
+                rawNotes,
+                fallbackAuthor: gh.author?.login
+                  ? {
                     githubLogin: gh.author.login,
                     name: gh.author.login,
                     avatar: gh.author.avatar_url,
                   }
-                : undefined,
-            })
-          : undefined;
+                  : undefined,
+              });
+          }
+          return undefined;
+        };
+        const changelog = await resolveChangelog();
         return this.updateState({
           currentVersion,
           latestVersion,
@@ -687,7 +709,7 @@ export class OrbitUpdater {
           canAutoInstall,
           available,
           checked: true,
-          stage: available ? 'available' : 'up-to-date',
+          stage: available ? DesktopUpdateStage.Available : DesktopUpdateStage.UpToDate,
         });
       }
 
@@ -707,7 +729,7 @@ export class OrbitUpdater {
           canAutoInstall: true,
           available,
           checked: true,
-          stage: available ? 'available' : 'up-to-date',
+          stage: available ? DesktopUpdateStage.Available : DesktopUpdateStage.UpToDate,
         });
       }
 
@@ -715,7 +737,7 @@ export class OrbitUpdater {
         currentVersion,
         available: false,
         checked: true,
-        stage: 'up-to-date',
+        stage: DesktopUpdateStage.UpToDate,
       });
     } catch (err) {
       if (silent) {
@@ -723,7 +745,7 @@ export class OrbitUpdater {
         if (!this.retryTimer) {
           this.retryTimer = setTimeout(() => {
             this.retryTimer = null;
-            if (this.state.stage !== 'downloading' && this.state.stage !== 'downloaded') {
+            if (this.state.stage !== DesktopUpdateStage.Downloading && this.state.stage !== 'downloaded') {
               void this.check({ silent: true });
             }
           }, AUTO_CHECK_RETRY_DELAY_MS);
@@ -734,7 +756,7 @@ export class OrbitUpdater {
         currentVersion,
         available: false,
         checked: false,
-        stage: 'error',
+        stage: DesktopUpdateStage.Error,
         errorMessage: err instanceof Error ? err.message : '检查 GitHub 版本失败，请检查网络连接。',
       });
     }
@@ -794,7 +816,7 @@ export class OrbitUpdater {
     if (this.supportsNativeAutoInstall()) {
       this.downloading = true;
       this.ensureAutoUpdaterInit();
-      this.updateState({ stage: 'downloading', progressPercent: 0, errorMessage: undefined });
+      this.updateState({ stage: DesktopUpdateStage.Downloading, progressPercent: 0, errorMessage: undefined });
       try {
         await autoUpdater.checkForUpdates();
         await autoUpdater.downloadUpdate();
@@ -806,13 +828,13 @@ export class OrbitUpdater {
           this.silentDownloading = false;
           if (silent && this.state.available) {
             return this.updateState({
-              stage: 'available',
+              stage: DesktopUpdateStage.Available,
               progressPercent: undefined,
               errorMessage: undefined,
             });
           }
           return this.updateState({
-            stage: 'error',
+            stage: DesktopUpdateStage.Error,
             errorMessage: err instanceof Error ? err.message : '下载更新失败，请稍后重试。',
           });
         }
@@ -832,7 +854,7 @@ export class OrbitUpdater {
     this.downloading = true;
     this.downloadedViaAutoUpdater = false;
     this.stagedMacUpdate = null;
-    this.updateState({ stage: 'downloading', progressPercent: 0, errorMessage: undefined });
+    this.updateState({ stage: DesktopUpdateStage.Downloading, progressPercent: 0, errorMessage: undefined });
 
     const replaceableMacAppPath = this.getReplaceableMacAppPath();
     const safeFileName = (this.state.assetName || `Orbit-${this.state.latestVersion || 'latest'}.dmg`).replace(
@@ -887,7 +909,7 @@ export class OrbitUpdater {
             );
             if (pct !== lastPercent) {
               lastPercent = pct;
-              this.updateState({ stage: 'downloading', progressPercent: pct });
+              this.updateState({ stage: DesktopUpdateStage.Downloading, progressPercent: pct });
             }
           }
         }
@@ -912,13 +934,13 @@ export class OrbitUpdater {
 
       // macOS 可原位替换：静默解压 .zip 并校验 .app 后直接进入「重启以更新」就绪态
       if (willStageMacZip && replaceableMacAppPath) {
-        this.updateState({ stage: 'downloading', progressPercent: 97 });
+        this.updateState({ stage: DesktopUpdateStage.Downloading, progressPercent: 97 });
         const staged = await this.stageMacZipBundle(finalPath, replaceableMacAppPath, workDir);
         this.stagedMacUpdate = staged;
         this.downloading = false;
         this.silentDownloading = false;
         return this.updateState({
-          stage: 'downloaded',
+          stage: DesktopUpdateStage.Downloaded,
           progressPercent: 100,
           downloadedFilePath: staged.stagedAppPath,
           canAutoInstall: true,
@@ -928,7 +950,7 @@ export class OrbitUpdater {
       this.downloading = false;
       this.silentDownloading = false;
       return this.updateState({
-        stage: 'downloaded',
+        stage: DesktopUpdateStage.Downloaded,
         progressPercent: 100,
         downloadedFilePath: finalPath,
         canAutoInstall: willDirectWinExe,
@@ -939,13 +961,13 @@ export class OrbitUpdater {
       this.silentDownloading = false;
       if (silent && this.state.available) {
         return this.updateState({
-          stage: 'available',
+          stage: DesktopUpdateStage.Available,
           progressPercent: undefined,
           errorMessage: undefined,
         });
       }
       return this.updateState({
-        stage: 'error',
+        stage: DesktopUpdateStage.Error,
         errorMessage: err instanceof Error ? err.message : '安装包下载中断，请重试。',
       });
     }

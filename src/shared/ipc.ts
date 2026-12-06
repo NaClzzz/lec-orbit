@@ -1,3 +1,5 @@
+import { DesktopUpdateStage, InviteCodeState } from './business-enums';
+import { ChallengeState, DocHostMode } from './business-enums';
 import { z } from 'zod';
 import type {
   InstalledMiniAppRecord,
@@ -230,7 +232,7 @@ export interface StudioInvite {
   usedCount: number;
   allowedStudentNumbers: string[];
   expiresAt: string | null;
-  status: 'active' | 'expired' | 'exhausted' | 'revoked';
+  status: `${InviteCodeState}`;
 }
 
 export interface SocialConnectionsResult {
@@ -303,7 +305,7 @@ export interface DocViewState {
   canGoBack: boolean;
   canGoForward: boolean;
   loading: boolean;
-  hostMode?: 'dev' | 'bundled' | 'remote';
+  hostMode?: `${DocHostMode}`;
   pageContext?: DocPageContext | null;
 }
 
@@ -357,7 +359,7 @@ export interface OrbitChallengeDetail {
   confirmCode: string;
   requesterIp: string;
   riskLevel: 'normal' | 'high';
-  status: 'pending' | 'approved' | 'denied' | 'consumed' | 'expired';
+  status: `${ChallengeState}`;
   expiresAt: number;
 }
 
@@ -376,7 +378,7 @@ export interface UpdateCheckResult {
   errorMessage?: string;
   available: boolean;
   checked: boolean;
-  stage?: 'idle' | 'checking' | 'available' | 'up-to-date' | 'downloading' | 'downloaded' | 'error';
+  stage?: `${DesktopUpdateStage}`;
   progressPercent?: number;
 }
 

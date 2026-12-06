@@ -1,3 +1,4 @@
+import { TimetableSource } from './business-enums';
 /**
  * Orbit 课程表共享领域层（零 Electron/React 耦合，可供主进程、渲染进程与单元测试共用）：
  * - 定义时间表、多课表、聚合课程、排课时间段的 Zod Schema 与类型
@@ -139,7 +140,7 @@ export const ScheduleMeetingSchema = z.object({
   weeks: z.array(z.number().int().min(1).max(30)).min(1),
   weeksText: z.string().max(100).default(''),
   isAdjusted: z.boolean().default(false),
-  source: ScheduleSourceSchema.default('manual'),
+  source: ScheduleSourceSchema.default(TimetableSource.Manual),
 });
 export type ScheduleMeeting = z.infer<typeof ScheduleMeetingSchema>;
 
@@ -180,7 +181,7 @@ export const UpsertMeetingDraftSchema = z
     weeks: z.array(z.number().int().min(1).max(30)).min(1, '请至少选择 1 个上课周次'),
     weeksText: z.string().max(100).optional(),
     isAdjusted: z.boolean().optional().default(false),
-    source: ScheduleSourceSchema.optional().default('manual'),
+    source: ScheduleSourceSchema.optional().default(TimetableSource.Manual),
   })
   .refine((v) => v.endSection >= v.startSection, '结束节次不能小于开始节次');
 export type UpsertMeetingDraft = z.infer<typeof UpsertMeetingDraftSchema>;
@@ -687,7 +688,7 @@ export function parseSwpuWiseduRows(rows: Array<Record<string, unknown>>): {
       weeks,
       weeksText: zcmc || formatWeeksCompact(weeks),
       isAdjusted: Number(row.ISTK ?? 0) !== 0,
-      source: 'swpu_wisedu',
+      source: TimetableSource.SwpuWisedu,
     });
   }
 
@@ -770,12 +771,16 @@ export function generateScheduleIcs(detail: ScheduleDetail): string {
     for (const meeting of course.meetings) {
       const { startTime, endTime } = resolveMeetingTimeRange(meeting, timetable);
       // 计算该星期相对于本周起始日的偏移天数
-      const dayOffset =
-        schedule.weekStartDay === 7
-          ? meeting.dayOfWeek === 7
-            ? 0
-            : meeting.dayOfWeek
-          : meeting.dayOfWeek - 1;
+      const resolveDayOffset = () => {
+        if (schedule.weekStartDay === 7) {
+          if (meeting.dayOfWeek === 7) {
+            return 0;
+          }
+          return meeting.dayOfWeek;
+        }
+        return meeting.dayOfWeek - 1;
+      };
+      const dayOffset = resolveDayOffset();
 
       for (const week of meeting.weeks) {
         if (week < 1 || week > schedule.totalWeeks) continue;

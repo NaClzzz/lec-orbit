@@ -38,9 +38,9 @@ export function ReportsAdminPanel() {
     return resolveStudioMemberByHint({ handle, name }, studioMembers)?.name || name || handle || '—';
   }
 
-  return <div className={surfaceStyles.adminStack}>
-    <AdminQueryState {...reports}>
-      {data?.items.length ? <Table className={styles.adminTable} aria-label="反馈与举报">
+  const resolveReportsAdminPanel = () => {
+    if (data?.items.length) {
+      return <Table className={styles.adminTable} aria-label="反馈与举报">
         <thead><tr><th>提交人</th><th>正文</th><th>图片</th><th>状态</th><th>处理人</th><th className={styles.adminActionsCol}>操作</th></tr></thead>
         <tbody>{data.items.map((item) => <tr key={item.id}>
           <td data-label="提交人">{identity(item.reporterUsername, item.reporterDisplayName)}<small className={styles.reportTime}>{formatAdminTime(item.createdAt)}</small></td>
@@ -52,7 +52,13 @@ export function ReportsAdminPanel() {
           <td data-label="处理人">{identity(item.processedBy, item.processedByDisplayName)}{item.processedAt && <small className={styles.reportTime}>{formatAdminTime(item.processedAt)}</small>}</td>
           <td data-label="操作"><Button className={styles.rowAction} size="sm" onClick={() => setSelected(item)}>查看反馈</Button></td>
         </tr>)}</tbody>
-      </Table> : <AdminEmpty title="暂无反馈" />}
+      </Table>;
+    }
+    return <AdminEmpty title="暂无反馈" />;
+  };
+  return <div className={surfaceStyles.adminStack}>
+    <AdminQueryState {...reports}>
+      {resolveReportsAdminPanel()}
       {data && <div className={surfaceStyles.adminToolbar}>
         <Button size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>上一页</Button>
         <span>第 {page} / {pages} 页，共 {data.total} 条</span>
@@ -114,9 +120,17 @@ function ReportThumbnail({ reportId, image, onPreview }: {
       if (controller.signal.aborted) URL.revokeObjectURL(next);
       else { objectUrl = next; setUrl(next); }
     }, (reason: unknown) => {
+      const resolveReportThumbnail = () => {
+        if (reason instanceof PunchApiError && reason.status === 404) {
+          return '图片已过期清理';
+        }
+        if (reason instanceof Error) {
+          return reason.message;
+        }
+        return '图片加载失败';
+      };
       if (!controller.signal.aborted) setError(
-        reason instanceof PunchApiError && reason.status === 404 ? '图片已过期清理' :
-        reason instanceof Error ? reason.message : '图片加载失败',
+        resolveReportThumbnail(),
       );
     });
     return () => {

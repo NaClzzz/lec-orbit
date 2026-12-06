@@ -1,3 +1,5 @@
+import { ManagedMemberState } from '../../common/business-enums.js';
+import { PunchMemberState, PunchRole } from '../../common/business-enums.js';
 import { scryptSync, randomBytes } from 'node:crypto';
 import {
   BadRequestException,
@@ -20,7 +22,7 @@ import {
 
 export function toPunchUserResponse(
   user: PunchUserEntity,
-  effectiveRole?: 'member' | 'admin',
+  effectiveRole?: `${PunchRole}`,
   includeTimestamps = true,
 ) {
   return {
@@ -81,7 +83,7 @@ export class PunchUsersService {
     if (!id) throw new BadRequestException('无效的 memberKey');
     const member = await this.findById(id);
     if (!member || member.teamId !== viewer.teamId ||
-        (member.id !== viewer.userId && (member.status === 'test' || viewer.isTestAccount))) {
+        (member.id !== viewer.userId && (member.status === PunchMemberState.Test || viewer.isTestAccount))) {
       throw new ForbiddenException('无权查看该成员的详细数据');
     }
     return member;
@@ -149,18 +151,18 @@ export class PunchUsersService {
       realName?: string | null;
       studentId?: string | null;
       enrollYear?: number;
-      role?: 'member' | 'admin';
-      status?: 'active' | 'disabled';
+      role?: `${PunchRole}`;
+      status?: `${ManagedMemberState}`;
     },
   ) {
     return this.userRepo.manager.transaction(async (manager) => {
       const { repo, user } = await this.lockAdminMember(manager, teamId, targetUserId);
       if (!user) throw new NotFoundException('成员不存在');
       // 受控测试账号由系统隔离托管，禁止通过成员管理后台修改任何字段
-      if (user.status === 'test') {
+      if (user.status === PunchMemberState.Test) {
         throw new ForbiddenException('受控测试账号不可通过后台手动修改');
       }
-      if (input.role === 'member' || input.status === 'disabled') {
+      if (input.role === PunchRole.Member || input.status === ManagedMemberState.Disabled) {
         await this.assertOtherActiveAdmin(repo, user);
       }
 
@@ -205,7 +207,7 @@ export class PunchUsersService {
     return this.userRepo.manager.transaction(async (manager) => {
       const { repo, user } = await this.lockAdminMember(manager, teamId, targetUserId);
       if (!user) throw new NotFoundException('成员不存在');
-      if (user.status === 'test') throw new ForbiddenException('不能通过成员管理删除受控测试账号');
+      if (user.status === PunchMemberState.Test) throw new ForbiddenException('不能通过成员管理删除受控测试账号');
       await this.assertOtherActiveAdmin(repo, user);
       await repo.delete({ id: targetUserId });
       return { ok: true, id: targetUserId };
@@ -221,8 +223,8 @@ export class PunchUsersService {
   }
 
   private async assertOtherActiveAdmin(repo: Repository<PunchUserEntity>, member: PunchUserEntity) {
-    if (member.role === 'admin' && member.status === 'active' && !(await repo.exists({
-      where: { teamId: member.teamId, id: Not(member.id), role: 'admin', status: 'active' },
+    if (member.role === PunchRole.Admin && member.status === PunchMemberState.Active && !(await repo.exists({
+      where: { teamId: member.teamId, id: Not(member.id), role: PunchRole.Admin, status: PunchMemberState.Active },
     }))) {
       throw new ForbiddenException('团队必须至少保留一名启用的管理员');
     }

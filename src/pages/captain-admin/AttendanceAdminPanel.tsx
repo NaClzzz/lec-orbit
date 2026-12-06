@@ -1,3 +1,5 @@
+import { ManagedMemberState } from '../../shared/business-enums';
+import { AttendanceState } from '../../shared/business-enums';
 import { invalidateAdminCache, orbitQueries, queryKey } from '@/services/queryCache';
 import { GlassButton } from '@lec-space/ui/button';
 import { GlassTabs } from '@lec-space/ui/tabs';
@@ -70,7 +72,13 @@ function downloadAttendanceCsv(content: string, filename: string) {
 }
 
 function entertainmentClass(seconds: number) {
-  return seconds > 0 ? styles.phase2Income : seconds < 0 ? styles.phase2Expense : undefined;
+  if (seconds > 0) {
+    return styles.phase2Income;
+  }
+  if (seconds < 0) {
+    return styles.phase2Expense;
+  }
+  return undefined;
 }
 
 function formatTotalDuration(seconds: number) {
@@ -136,6 +144,24 @@ export function AttendanceAdminPanel() {
     setExportOpen(false);
   }, '导出打卡记录失败');
 
+  const resolveAttendanceAdminPanel = () => {
+    if (section === 'adjustments') {
+      return <Adjustments userId={adjustmentMemberId} members={members.data ?? []} onBusyChange={setAdjusting} />;
+    }
+    const renderMemberRecords = () => {
+      if (recordMember) {
+        if (recordMember.memberKey) {
+          return <MemberRecords key={recordMember.id} member={recordMember} />;
+        }
+        return <Callout tone="info">当前服务端尚未同步升级成员核查接口（缺少 memberKey），请先更新 Orbit 服务端后再核查成员打卡记录。</Callout>;
+      }
+      if (!members.loading && !members.error) {
+        return <AdminEmpty title="请选择要核查的成员" />;
+      }
+      return null;
+    };
+    return section === 'records' && renderMemberRecords();
+  };
   return (
     <div className={surfaceStyles.adminStack}>
       <div className={styles.attendanceHeader}>
@@ -151,21 +177,13 @@ export function AttendanceAdminPanel() {
       }} />
       {section !== 'durations' && <AdminQueryState {...members}>
         {section === 'adjustments' ? (
-          <MemberCombobox label="调时成员" options={options.filter((member) => member.status === 'active')}
+          <MemberCombobox label="调时成员" options={options.filter((member) => member.status === ManagedMemberState.Active)}
             value={adjustmentMemberId} disabled={adjusting} onChange={setAdjustmentMemberId} />
         ) : (
           <MemberCombobox label="核查成员" options={options} value={recordMemberId} onChange={setRecordMemberId} />
         )}
       </AdminQueryState>}
-      {section === 'adjustments' ? (
-        <Adjustments userId={adjustmentMemberId} members={members.data ?? []} onBusyChange={setAdjusting} />
-      ) : section === 'records' && (recordMember ? (
-        recordMember.memberKey ? (
-          <MemberRecords key={recordMember.id} member={recordMember} />
-        ) : (
-          <Callout tone="info">当前服务端尚未同步升级成员核查接口（缺少 memberKey），请先更新 Orbit 服务端后再核查成员打卡记录。</Callout>
-        )
-      ) : !members.loading && !members.error ? <AdminEmpty title="请选择要核查的成员" /> : null)}
+      {resolveAttendanceAdminPanel()}
       <OrbitModalDialog open={exportOpen} title="导出打卡记录" dismissible={!exporting.busy}
         onOpenChange={setExportOpen}
         footer={<>
@@ -228,6 +246,80 @@ function WeeklyDurations({ active, members, membersKey, onAdjust, onReview }: {
   const displayedWeek = data?.week ?? week;
   const isCurrentWeek = week === currentIsoWeek && displayedWeek === currentIsoWeek;
 
+  const resolveWeeklyDurations = () => {
+    if (visible.length) {
+      return <Table className={styles.adminTable} aria-label="成员时长明细">
+        <thead><tr>
+          <th>成员</th><th>实际时长</th><th>娱乐时长</th><th>手动调时</th><th>综合时长</th><th>考核状态</th>
+          <th className={styles.adminActionsCol}>操作</th>
+        </tr></thead>
+        <tbody>{visible.map((row) => {
+          const member = members.find((entry) => entry.id === row.userId);
+          const sso = resolveStudioMemberByHint({ handle: row.username || member?.username, name: row.realName || row.displayName }, studioMembers);
+          const name = sso?.name || formatMemberDisplayName(row);
+          const avatar = sso?.avatar || member?.avatarBase64 || member?.avatarUrl || undefined;
+          const getAssessmentLabel = () => {
+            if (!row.isAssessmentRequired) {
+              return <Tag tone="neutral">免考</Tag>;
+            }
+            if (row.assessmentComplete) {
+              return <Tag tone="success">达标</Tag>;
+            }
+            return <Tag tone="warning">未达标</Tag>;
+          };
+          return (
+            <tr key={row.userId}>
+              <td data-label="成员"><div className={styles.memberCellStack}>
+                <button type="button" className={styles.memberIdentity} onClick={() => setProfile({
+                  id: sso?.id, username: sso?.username || row.username, displayName: name, realName: sso?.name || row.realName || undefined,
+                  avatar, studioMember: sso,
+                })}>
+                  <Avatar size="sm" src={avatar} alt="" fallback={member?.avatarEmoji || name.slice(0, 1)} />
+                  {name}
+                </button>
+                <div className={surfaceStyles.adminToolbar}>
+                  <Tag tone="neutral">{row.enrollYear ? `${row.enrollYear} 级` : '未填写'}</Tag>
+                  <span className={surfaceStyles.adminHint}>打卡 {row.sessionsCount} 次</span>
+                </div>
+              </div></td>
+              <td data-label="实际时长">{formatReadableDuration(row.recordedDurationSeconds)}</td>
+              <td data-label="娱乐时长"><div>
+                <span className={entertainmentClass(row.entertainmentSeconds)}>{formatAdminAdjustment(row.entertainmentSeconds)}</span>
+                {row.tradeMinutes !== 0 && <div className={surfaceStyles.adminHint}>
+                  卡牌 {formatAdminAdjustment(row.cardEntertainmentSeconds)} · 交易 {formatAdminAdjustment(row.tradeMinutes * 60)}
+                  {!data?.affectsAssessmentByTrade && '（未计入）'}
+                </div>}
+              </div></td>
+              <td data-label="手动调时">{formatAdminAdjustment(row.manualAdjustmentSeconds)}</td>
+              <td data-label="综合时长">{formatTotalDuration(row.totalDurationSeconds)}</td>
+              <td data-label="考核状态">
+                {getAssessmentLabel()}
+              </td>
+              <td data-label="操作"><div className={surfaceStyles.adminToolbar}>
+                <Button className={styles.rowAction}
+                  size="sm"
+                  disabled={!isCurrentWeek}
+                  title={!isCurrentWeek ? '调时仅支持本周，历史周不可调时' : undefined}
+                  onClick={() => {
+                    const liveWeek = getCurrentPunchIsoWeek();
+                    if (week !== liveWeek || (data?.week ?? week) !== liveWeek) {
+                      notifyToast({ tone: 'info', title: '调时仅支持本周，请切换到本周后再操作' });
+                      return;
+                    }
+                    onAdjust(row.userId);
+                  }}
+                >
+                  调时
+                </Button>
+                <Button className={styles.rowAction} size="sm" onClick={() => onReview(row.userId)}>核查</Button>
+              </div></td>
+            </tr>
+          );
+        })}</tbody>
+      </Table>;
+    }
+    return <AdminEmpty title={rows.length ? '没有符合条件的成员' : '暂无成员时长统计'} />;
+  };
   return (
     <div className={surfaceStyles.adminStack}>
       <div className={styles.attendanceFilters}>
@@ -256,69 +348,7 @@ function WeeklyDurations({ active, members, membersKey, onAdjust, onReview }: {
             </Progress>}
           </Statistic>
         </div>}
-        {visible.length ? (
-          <Table className={styles.adminTable} aria-label="成员时长明细">
-            <thead><tr>
-              <th>成员</th><th>实际时长</th><th>娱乐时长</th><th>手动调时</th><th>综合时长</th><th>考核状态</th>
-              <th className={styles.adminActionsCol}>操作</th>
-            </tr></thead>
-            <tbody>{visible.map((row) => {
-              const member = members.find((entry) => entry.id === row.userId);
-              const sso = resolveStudioMemberByHint({ handle: row.username || member?.username, name: row.realName || row.displayName }, studioMembers);
-              const name = sso?.name || formatMemberDisplayName(row);
-              const avatar = sso?.avatar || member?.avatarBase64 || member?.avatarUrl || undefined;
-              return (
-              <tr key={row.userId}>
-                <td data-label="成员"><div className={styles.memberCellStack}>
-                  <button type="button" className={styles.memberIdentity} onClick={() => setProfile({
-                    id: sso?.id, username: sso?.username || row.username, displayName: name, realName: sso?.name || row.realName || undefined,
-                    avatar, studioMember: sso,
-                  })}>
-                    <Avatar size="sm" src={avatar} alt="" fallback={member?.avatarEmoji || name.slice(0, 1)} />
-                    {name}
-                  </button>
-                  <div className={surfaceStyles.adminToolbar}>
-                    <Tag tone="neutral">{row.enrollYear ? `${row.enrollYear} 级` : '未填写'}</Tag>
-                    <span className={surfaceStyles.adminHint}>打卡 {row.sessionsCount} 次</span>
-                  </div>
-                </div></td>
-                <td data-label="实际时长">{formatReadableDuration(row.recordedDurationSeconds)}</td>
-                <td data-label="娱乐时长"><div>
-                  <span className={entertainmentClass(row.entertainmentSeconds)}>{formatAdminAdjustment(row.entertainmentSeconds)}</span>
-                  {row.tradeMinutes !== 0 && <div className={surfaceStyles.adminHint}>
-                    卡牌 {formatAdminAdjustment(row.cardEntertainmentSeconds)} · 交易 {formatAdminAdjustment(row.tradeMinutes * 60)}
-                    {!data?.affectsAssessmentByTrade && '（未计入）'}
-                  </div>}
-                </div></td>
-                <td data-label="手动调时">{formatAdminAdjustment(row.manualAdjustmentSeconds)}</td>
-                <td data-label="综合时长">{formatTotalDuration(row.totalDurationSeconds)}</td>
-                <td data-label="考核状态">
-                  {!row.isAssessmentRequired ? <Tag tone="neutral">免考</Tag>
-                    : row.assessmentComplete ? <Tag tone="success">达标</Tag> : <Tag tone="warning">未达标</Tag>}
-                </td>
-                <td data-label="操作"><div className={surfaceStyles.adminToolbar}>
-                  <Button className={styles.rowAction}
-                    size="sm"
-                    disabled={!isCurrentWeek}
-                    title={!isCurrentWeek ? '调时仅支持本周，历史周不可调时' : undefined}
-                    onClick={() => {
-                      const liveWeek = getCurrentPunchIsoWeek();
-                      if (week !== liveWeek || (data?.week ?? week) !== liveWeek) {
-                        notifyToast({ tone: 'info', title: '调时仅支持本周，请切换到本周后再操作' });
-                        return;
-                      }
-                      onAdjust(row.userId);
-                    }}
-                  >
-                    调时
-                  </Button>
-                  <Button className={styles.rowAction} size="sm" onClick={() => onReview(row.userId)}>核查</Button>
-                </div></td>
-              </tr>
-              );
-            })}</tbody>
-          </Table>
-        ) : <AdminEmpty title={rows.length ? '没有符合条件的成员' : '暂无成员时长统计'} />}
+        {resolveWeeklyDurations()}
       </AdminQueryState>
       <MemberProfileDialog seed={profile} onClose={() => setProfile(null)} />
     </div>
@@ -370,6 +400,46 @@ function Adjustments({ userId, members, onBusyChange }: { userId: string; member
     }, '提交调时失败', '调时已保存');
   };
 
+  const resolveAdjustments = () => {
+    if (adjustments.data?.items.length) {
+      return <Table className={styles.adminTable} aria-label="全员调时流水">
+        <thead><tr><th>成员</th><th>调时</th><th>调整后</th><th>原因</th><th>时间</th></tr></thead>
+        <tbody>{adjustments.data.items.map((item) => {
+          const member = members.find((entry) => entry.id === item.userId);
+          const sso = resolveStudioMemberByHint({ handle: member?.username || item.username, name: member?.realName || member?.displayName }, studioMembers);
+          const name = sso?.name || (member ? formatMemberDisplayName(member) : item.username);
+          const avatar = sso?.avatar || member?.avatarBase64 || member?.avatarUrl || undefined;
+          return (
+            <tr key={item.id}>
+              <td data-label="成员">
+                <button type="button" className={styles.memberIdentity} onClick={() => setProfile({
+                  id: sso?.id, username: sso?.username || member?.username || item.username, displayName: name, realName: sso?.name || member?.realName || undefined,
+                  avatar, studioMember: sso,
+                })}>
+                  <Avatar size="sm" src={avatar} alt="" fallback={member?.avatarEmoji || name.slice(0, 1)} />
+                  {name}
+                </button>
+              </td>
+              <td data-label="调时">{formatAdminAdjustment(item.signedDurationSeconds)}</td>
+              <td data-label="调整后">{formatReadableDuration(item.resultingDurationSeconds)}</td>
+              <td data-label="原因">{item.reason || '—'}</td>
+              <td data-label="时间">{formatAdminTime(item.createdAt)}</td>
+            </tr>
+          );
+        })}</tbody>
+      </Table>;
+    }
+    return <AdminEmpty title="该周暂无调时记录" />;
+  };
+  const resolveTone = () => {
+    if ((current?.entertainmentSeconds ?? 0) > 0) {
+      return 'success';
+    }
+    if ((current?.entertainmentSeconds ?? 0) < 0) {
+      return 'warning';
+    }
+    return 'neutral';
+  };
   return (
     <div className={surfaceStyles.adminStack}>
       {userId && <AdminQueryState {...context}>
@@ -378,7 +448,7 @@ function Adjustments({ userId, members, onBusyChange }: { userId: string; member
             <div className={surfaceStyles.adminToolbar}>
               <Tag tone="neutral">基础 {formatReadableDuration(current.recordedDurationSeconds)}</Tag>
               <Tag tone="neutral">调时 {formatAdminAdjustment(current.manualAdjustmentSeconds)}</Tag>
-              {current.entertainmentSeconds !== undefined && <Tag tone={current.entertainmentSeconds > 0 ? 'success' : current.entertainmentSeconds < 0 ? 'warning' : 'neutral'}>
+              {current.entertainmentSeconds !== undefined && <Tag tone={resolveTone()}>
                 娱乐 {formatAdminAdjustment(current.entertainmentSeconds)}
               </Tag>}
               {current.comprehensiveDurationSeconds !== undefined
@@ -401,34 +471,7 @@ function Adjustments({ userId, members, onBusyChange }: { userId: string; member
         <AdminWeekPicker week={week} onChange={setWeek} label="调时流水周次" />
       </div>
       <AdminQueryState {...adjustments}>
-        {adjustments.data?.items.length ? (
-          <Table className={styles.adminTable} aria-label="全员调时流水">
-            <thead><tr><th>成员</th><th>调时</th><th>调整后</th><th>原因</th><th>时间</th></tr></thead>
-            <tbody>{adjustments.data.items.map((item) => {
-              const member = members.find((entry) => entry.id === item.userId);
-              const sso = resolveStudioMemberByHint({ handle: member?.username || item.username, name: member?.realName || member?.displayName }, studioMembers);
-              const name = sso?.name || (member ? formatMemberDisplayName(member) : item.username);
-              const avatar = sso?.avatar || member?.avatarBase64 || member?.avatarUrl || undefined;
-              return (
-                <tr key={item.id}>
-                  <td data-label="成员">
-                    <button type="button" className={styles.memberIdentity} onClick={() => setProfile({
-                      id: sso?.id, username: sso?.username || member?.username || item.username, displayName: name, realName: sso?.name || member?.realName || undefined,
-                      avatar, studioMember: sso,
-                    })}>
-                      <Avatar size="sm" src={avatar} alt="" fallback={member?.avatarEmoji || name.slice(0, 1)} />
-                      {name}
-                    </button>
-                  </td>
-                  <td data-label="调时">{formatAdminAdjustment(item.signedDurationSeconds)}</td>
-                  <td data-label="调整后">{formatReadableDuration(item.resultingDurationSeconds)}</td>
-                  <td data-label="原因">{item.reason || '—'}</td>
-                  <td data-label="时间">{formatAdminTime(item.createdAt)}</td>
-                </tr>
-              );
-            })}</tbody>
-          </Table>
-        ) : <AdminEmpty title="该周暂无调时记录" />}
+        {resolveAdjustments()}
       </AdminQueryState>
       <MemberProfileDialog seed={profile} onClose={() => setProfile(null)} />
     </div>
@@ -482,7 +525,7 @@ function MemberRecords({ member }: { member: AdminMemberItem }) {
       title: '状态',
       render: (record: AdminAttendanceRecord) => (
         <span className={styles.recordStatusGroup}>
-          <Tag tone={record.status === 'active' ? 'brand' : 'neutral'}>{recordStatuses[record.status]}</Tag>
+          <Tag tone={record.status === AttendanceState.Active ? 'brand' : 'neutral'}>{recordStatuses[record.status]}</Tag>
           {record.isMarked && <Tag tone="warning">异常</Tag>}
         </span>
       ),
@@ -496,7 +539,7 @@ function MemberRecords({ member }: { member: AdminMemberItem }) {
             if (record.isMarked) void mark(record, false);
             else setConfirm({ kind: 'mark', record });
           }}>{record.isMarked ? '取消标记' : '标记异常'}</Button>
-          <Button size="sm" variant="destructive" disabled={record.status === 'active' || action.busy}
+          <Button size="sm" variant="destructive" disabled={record.status === AttendanceState.Active || action.busy}
             onClick={() => setConfirm({ kind: 'delete', record })}>删除</Button>
         </span>
       ),

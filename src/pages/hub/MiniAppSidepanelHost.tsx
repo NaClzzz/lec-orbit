@@ -1,3 +1,4 @@
+import { OrbitNavKey, WorkspaceDisplayMode } from '../../shared/business-enums';
 import { useOrbitOverlay } from '@/components/ui';
 /**
  * Orbit 主窗口右侧伴随栏宿主（sidepanel）：
@@ -216,9 +217,18 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
     handleEl.addEventListener('lostpointercapture', onCancel);
   };
 
-  const canWorkspace = app.supportedModes.includes('workspace');
-  const canStandalone = app.supportedModes.includes('standalone');
+  const canWorkspace = app.supportedModes.includes(WorkspaceDisplayMode.Workspace);
+  const canStandalone = app.supportedModes.includes(WorkspaceDisplayMode.Standalone);
 
+  const resolveMiniAppSidepanelHost = () => {
+    if (app.error) {
+      return app.error;
+    }
+    if (app.overlayHidden) {
+      return '右侧小程序已临时避让当前弹窗';
+    }
+    return '工坊容器仅在 Electron 桌面运行时渲染';
+  };
   return (
     <aside
       className={`${styles.panel} ${dragging ? styles.panelDragging : ''}`}
@@ -259,8 +269,8 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
               className={styles.iconBtn}
               aria-label="在主区全幅展开（不刷新）" title="在主区全幅展开（不刷新）"
               onClick={() => {
-                setActiveTab('hub');
-                void getOrbitClient().hub.switchMode(app.appId, 'workspace');
+                setActiveTab(OrbitNavKey.Hub);
+                void getOrbitClient().hub.switchMode(app.appId, WorkspaceDisplayMode.Workspace);
               }}
             >
               <Maximize2 size={13} />
@@ -271,7 +281,7 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
               type="button"
               className={styles.iconBtn}
               aria-label="弹出为独立窗口（不刷新）" title="弹出为独立窗口（不刷新）"
-              onClick={() => void getOrbitClient().hub.switchMode(app.appId, 'standalone')}
+              onClick={() => void getOrbitClient().hub.switchMode(app.appId, WorkspaceDisplayMode.Standalone)}
             >
               <ExternalLink size={13} />
             </IconButton>
@@ -299,11 +309,7 @@ export function MiniAppSidepanelHost({ app }: Props): JSX.Element {
         {(!isDesktopRuntime() || app.overlayHidden || app.error) && (
           <div className={styles.placeholder}>
             <p className={styles.placeholderTitle}>
-              {app.error
-                ? app.error
-                : app.overlayHidden
-                  ? '右侧小程序已临时避让当前弹窗'
-                  : '工坊容器仅在 Electron 桌面运行时渲染'}
+              {resolveMiniAppSidepanelHost()}
             </p>
             <p className={styles.placeholderSub}>
               {app.overlayHidden ? '关闭弹窗后自动恢复原界面与状态' : `${app.name} · v${app.version}`}

@@ -247,6 +247,26 @@ function requestSingleHop(
       else resolve(result!);
     };
 
+    const resolveReqOptions = () => {
+      if (pinned) {
+        return {
+          lookup: ((
+            _hostname: string,
+            opts: unknown,
+            cb?: (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void,
+          ) => {
+            const callback = typeof opts === 'function' ? (opts as typeof cb) : cb;
+            const all = typeof opts === 'object' && opts !== null && (opts as { all?: boolean }).all;
+            if (all) {
+              callback?.(null, [{ address: pinned.address, family: pinned.family }]);
+            } else {
+              callback?.(null, pinned.address, pinned.family);
+            }
+          }) as unknown as http.RequestOptions['lookup'],
+        };
+      }
+      return {};
+    };
     const reqOptions: https.RequestOptions = {
       protocol: url.protocol,
       hostname: url.hostname,
@@ -260,23 +280,7 @@ function requestSingleHop(
         'Accept-Encoding': 'identity',
       },
       ...(isHttps ? { servername: url.hostname } : {}),
-      ...(pinned
-        ? {
-            lookup: ((
-              _hostname: string,
-              opts: unknown,
-              cb?: (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void,
-            ) => {
-              const callback = typeof opts === 'function' ? (opts as typeof cb) : cb;
-              const all = typeof opts === 'object' && opts !== null && (opts as { all?: boolean }).all;
-              if (all) {
-                callback?.(null, [{ address: pinned.address, family: pinned.family }]);
-              } else {
-                callback?.(null, pinned.address, pinned.family);
-              }
-            }) as unknown as http.RequestOptions['lookup'],
-          }
-        : {}),
+      ...resolveReqOptions(),
     };
 
     const req = mod.request(reqOptions, (res) => {

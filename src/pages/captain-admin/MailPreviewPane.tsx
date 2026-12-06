@@ -98,6 +98,24 @@ export function MailPreviewPane({
     [preview.htmlBody, colorScheme],
   );
 
+  const resolveMailPreviewPane = () => {
+    if (mode === 'text') {
+      return <pre className={styles.previewPlainText}>{preview.textBody}</pre>;
+    }
+    return <div
+      data-theme={colorScheme} className={`${styles.previewCanvasFrame} ${
+              mode === 'mobile' ? styles.previewCanvasMobile : ''
+        } ${colorScheme === 'light' ? styles.previewCanvasLight : styles.previewCanvasDark}`}
+    >
+      <iframe
+        title="邮件实时渲染预览"
+        className={styles.previewCanvasIframe}
+        sandbox=""
+        referrerPolicy="no-referrer"
+        srcDoc={srcDoc}
+      />
+    </div>;
+  };
   return (
     <div className={styles.previewShell}>
       {/* 顶栏：左侧标题/操作 + 右侧紧凑单行视图切换 */}
@@ -160,23 +178,7 @@ export function MailPreviewPane({
           mode === 'mobile' ? styles.previewBodyStageMobile : ''
         }`}
       >
-        {mode === 'text' ? (
-          <pre className={styles.previewPlainText}>{preview.textBody}</pre>
-        ) : (
-          <div
-            data-theme={colorScheme} className={`${styles.previewCanvasFrame} ${
-              mode === 'mobile' ? styles.previewCanvasMobile : ''
-            } ${colorScheme === 'light' ? styles.previewCanvasLight : styles.previewCanvasDark}`}
-          >
-            <iframe
-              title="邮件实时渲染预览"
-              className={styles.previewCanvasIframe}
-              sandbox=""
-              referrerPolicy="no-referrer"
-              srcDoc={srcDoc}
-            />
-          </div>
-        )}
+        {resolveMailPreviewPane()}
       </div>
     </div>
   );

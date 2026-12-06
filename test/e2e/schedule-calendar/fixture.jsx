@@ -1,3 +1,5 @@
+import { orbitServerApi } from '../../../src/services/orbitServerApi';
+import { CalendarRecurrenceType, MeetingDocStatus } from '../../../src/shared/calendar-enums';
 import { SchedulePage } from '../../../src/pages/schedule';
 import { useCalendarStore } from '../../../src/stores/useCalendarStore';
 import { useScheduleStore } from '../../../src/stores/useScheduleStore';
@@ -33,6 +35,25 @@ function Fixture() {
       deleteEvent: async id => { result.deleted = id; },
     });
     setWorkbench(true);
+  };
+  result.showMeeting = () => {
+    const id = '会议场次';
+    const calendarId = 'cal_studio';
+    const event = { id, occurrenceId: id, seriesId: '周期会议', calendarId, source: 'studio', creatorId: 'fixture',
+      title: '开发双周会', recurrenceType: CalendarRecurrenceType.BIWEEKLY, autoDocEnabled: true,
+      autoDocDueAt: '2026-12-02T09:00:00+08:00', docStatus: MeetingDocStatus.PENDING,
+      startDate: today, endDate: today, startTime: '14:00', endTime: '15:00', description: '', location: '' };
+    useOrbitStore.setState({ auth: { authenticated: true, isAdmin: true, isStudioMember: true, profile: { subject: 'fixture', organizationRoles: ['lec-studio:captain'] } } });
+    useCalendarStore.setState({
+      categories: [{ id: calendarId, name: '工作室', color: '#3469bc', visible: true, isBuiltin: true }],
+      studioEvents: [event], syncStudioEvents: async () => {},
+    });
+    orbitServerApi.generateMeetingDocument = async occurrenceId => {
+      result.generatedId = occurrenceId;
+      useCalendarStore.setState({ studioEvents: [{ ...event, docStatus: MeetingDocStatus.READY,
+        linkedDoc: { pageId: '共享页', slugId: 'slug', title: '乐程双周会-2026.12.2', pageUrl: '/team/p' } }] });
+    };
+    orbitServerApi.changeStudioOccurrence = async (occurrenceId, change) => { result.change = { occurrenceId, change }; };
   };
   result.modalCount = () => useOrbitStore.getState().uiProviderOverlayCount;
   const [view, setView] = useState('week');

@@ -1,3 +1,4 @@
+import { NotificationKind } from '../../common/business-enums.js';
 import { randomUUID } from 'node:crypto';
 import {
   BadGatewayException,
@@ -388,7 +389,7 @@ export class AnnouncementsService {
     for (const row of unreadRows) {
       await this.notifications.createAndPush({
         sourceApp: 'orbit',
-        eventType: 'announcement.remind',
+        eventType: NotificationKind.AnnouncementRemind,
         title: '队长提醒查阅公告',
         body: `${user.displayName} 提醒你阅读公告《${ann.title}》`,
         payload: { announcementId: id, title: ann.title },

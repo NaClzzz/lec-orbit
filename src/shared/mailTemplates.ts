@@ -1,3 +1,4 @@
+import { MailVariableKind } from './business-enums';
 import { escapeHtml, renderSafeRichBodyHtml, RICH_HTML_BODY_RE, trySafeHttpUrl } from '../../server/src/modules/mail/mail-rich-body.js';
 import { RECIPIENT_NAME_VAR_KEYS, type BatchMappingMode } from './mailBatchParser';
 export { RECIPIENT_NAME_VAR_KEYS };
@@ -55,7 +56,7 @@ export interface MailTemplateVariableDef {
   placeholder?: string;
   sample: string;
   required?: boolean;
-  kind?: 'text' | 'textarea' | 'url' | 'boolean' | 'select';
+  kind?: `${MailVariableKind}`;
   options?: string[];
   advanced?: boolean;
   batchColumn?: 'extra1' | 'extra2';
@@ -338,7 +339,7 @@ export function buildMailTemplateDefinition(
   const optionalFields = base.variables.filter((v) => !v.required).map((v) => v.key);
   const sampleVars: Record<string, unknown> = {};
   for (const item of base.variables) {
-    sampleVars[item.key] = item.kind === 'boolean' ? item.sample !== 'false' : item.sample;
+    sampleVars[item.key] = item.kind === MailVariableKind.Boolean ? item.sample !== 'false' : item.sample;
   }
   return {
     ...base,
@@ -432,7 +433,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDefinition[] = [
         label: '入队确认链接',
         placeholder: 'https://sso.lecspace.top',
         sample: 'https://sso.lecspace.top',
-        kind: 'url',
+        kind: MailVariableKind.Url,
         advanced: true,
       },
       {
@@ -440,7 +441,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDefinition[] = [
         label: '报到 / 破冰说明',
         placeholder: '可填写加群验证格式或首次见面会注意事项',
         sample: '',
-        kind: 'textarea',
+        kind: MailVariableKind.Textarea,
         advanced: true,
       },
       {
@@ -530,7 +531,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDefinition[] = [
         label: '线上会议链接',
         placeholder: 'https://meeting.tencent.com/...',
         sample: '',
-        kind: 'url',
+        kind: MailVariableKind.Url,
         advanced: true,
       },
       {
@@ -538,7 +539,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDefinition[] = [
         label: '准备事项',
         placeholder: '例如：请携带个人笔记本电脑',
         sample: '请携带个人笔记本电脑，提前熟悉你的大作业或算法思路。',
-        kind: 'textarea',
+        kind: MailVariableKind.Textarea,
         advanced: true,
       },
     ],
@@ -594,7 +595,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDefinition[] = [
         key: 'passed',
         label: '是否通过（关闭时自动切沉稳灰主题）',
         sample: 'true',
-        kind: 'boolean',
+        kind: MailVariableKind.Boolean,
       },
       {
         key: 'summary',
@@ -602,7 +603,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDefinition[] = [
         placeholder: '填写对候选人的评估与通知正文',
         sample: '恭喜你顺利通过本轮考核！你在算法基础与工程实践上的表现获得了评审组一致认可。',
         required: true,
-        kind: 'textarea',
+        kind: MailVariableKind.Textarea,
       },
       {
         key: 'nextStep',
@@ -655,7 +656,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDefinition[] = [
         sample:
           '本学期大作业中期答辩将于本周六下午 14:00 开始，请提前将代码推送至 GitHub 仓库并整理演示说明。\n\n具体答辩分组与顺序已同步至 Orbit 团队日程，请按时到场签到。',
         required: true,
-        kind: 'textarea',
+        kind: MailVariableKind.Textarea,
       },
       {
         key: 'actionLabel',
@@ -669,7 +670,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDefinition[] = [
         label: '详情链接（选填）',
         placeholder: 'https://doc.lecspace.top',
         sample: 'https://doc.lecspace.top',
-        kind: 'url',
+        kind: MailVariableKind.Url,
         advanced: true,
       },
       {
@@ -1001,13 +1002,17 @@ export function renderTemplatePreview(
 
   for (const def of template.variables) {
     const raw = userValues[def.key];
-    if (def.kind === 'boolean') {
-      const boolVal =
-        typeof raw === 'boolean'
-          ? raw
-          : raw === null || raw === undefined
-            ? def.sample !== 'false'
-            : raw !== 'false';
+    if (def.kind === MailVariableKind.Boolean) {
+      const resolveBoolVal = () => {
+        if (typeof raw === 'boolean') {
+          return raw;
+        }
+        if (raw === null || raw === undefined) {
+          return def.sample !== 'false';
+        }
+        return raw !== 'false';
+      };
+      const boolVal = resolveBoolVal();
       resolved[def.key] = boolVal ? 'true' : 'false';
       continue;
     }
@@ -1156,7 +1161,7 @@ export function mergeTemplateVariableValues(
     !(batchOverrides?.mappingMode === undefined && hasExplicitMappedVars);
 
   for (const def of template.variables) {
-    if (def.kind === 'boolean') {
+    if (def.kind === MailVariableKind.Boolean) {
       const mappedRaw = batchOverrides?.mappedVars?.[def.key]?.trim().toLowerCase();
       if (mappedRaw === 'true' || mappedRaw === '是' || mappedRaw === '通过' || mappedRaw === '1') {
         vars[def.key] = true;
@@ -1167,8 +1172,17 @@ export function mergeTemplateVariableValues(
         continue;
       }
       const raw = userValues[def.key];
+      const resolveMergeTemplateVariableValues = () => {
+        if (typeof raw === 'boolean') {
+          return raw;
+        }
+        if (raw === undefined) {
+          return def.sample !== 'false';
+        }
+        return raw !== 'false';
+      };
       vars[def.key] =
-        typeof raw === 'boolean' ? raw : raw === undefined ? def.sample !== 'false' : raw !== 'false';
+        resolveMergeTemplateVariableValues();
       continue;
     }
 

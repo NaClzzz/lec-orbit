@@ -1,3 +1,5 @@
+import { CardActionKind } from '../../common/business-enums.js';
+import { AttendanceState, PunchMemberState } from '../../common/business-enums.js';
 /**
  * 卡牌工坊服务（PostgreSQL TypeORM 版 + 完整 27 张卡牌引擎 + 统一 coin 乐币原子账本）：
  * - 完整覆盖 27 张卡效果引擎、加速卡签退自动结算、跨周归档、防御/赠卡/互动回执与已读确认、三档融拆卡；
@@ -229,6 +231,15 @@ function cardActionHash(input: {
   pairs?: CardConversionPair[];
 }): string {
   const boostTier = resolveConversionBoostTier(input);
+  const resolveCardActionHash = () => {
+    if (boostTier === 1) {
+      return { boost: true };
+    }
+    if (boostTier > 1) {
+      return { boostTier };
+    }
+    return {};
+  };
   return sha256Hex(
     JSON.stringify({
       action: input.action,
@@ -238,7 +249,7 @@ function cardActionHash(input: {
       ...(input.copyCardId ? { copyCardId: input.copyCardId } : {}),
       ...(input.count !== undefined && input.count !== 1 ? { count: input.count } : {}),
       ...(input.secondCardId ? { secondCardId: input.secondCardId } : {}),
-      ...(boostTier === 1 ? { boost: true } : boostTier > 1 ? { boostTier } : {}),
+      ...resolveCardActionHash(),
       ...(input.rarity !== undefined ? { rarity: input.rarity } : {}),
       ...(input.pairs !== undefined ? { pairs: input.pairs } : {}),
     }),
@@ -356,7 +367,7 @@ export class PunchCardsService {
 
     const weekStartIso = new Date(shanghaiDayStartMs(week, 0)).toISOString();
     const [activeMembers, allMembers, baseSeconds, rawSessions, weekUseReceipts] = await Promise.all([
-      this.userRepo.find({ where: { teamId, status: 'active' } }),
+      this.userRepo.find({ where: { teamId, status: PunchMemberState.Active } }),
       // 排除测试账号，避免测试号年份污染卡牌必考届别集合
       this.userRepo.find({
         where: { teamId, status: Not('test') },
@@ -367,7 +378,7 @@ export class PunchCardsService {
         where: {
           teamId,
           weekKey: In([...sessionWeeks]),
-          status: 'completed',
+          status: AttendanceState.Completed,
         },
         select: {
           id: true,
@@ -633,11 +644,15 @@ export class PunchCardsService {
             ({ notice }) =>
               `${notice.sender.displayName}（${notice.sender.username}）对你使用「${notice.card.name}」；${notice.effects
                 .map((effect) =>
-                  effect.outcome === 'blocked'
-                    ? '防御或免疫抵消，未生效'
-                    : effect.kind === 'time' && effect.outcome !== 'no-effect'
-                      ? `${(effect.actualTarget ?? effect.target).displayName}${(effect.deltaSeconds ?? 0) < 0 ? '扣除' : '增加'} ${Math.abs(effect.deltaSeconds ?? 0) / 60} 分钟`
-                      : effect.detail ?? '未产生时长变化',
+                  {
+                    if (effect.outcome === 'blocked') {
+                      return '防御或免疫抵消，未生效';
+                    }
+                    if (effect.kind === 'time' && effect.outcome !== 'no-effect') {
+                      return `${(effect.actualTarget ?? effect.target).displayName}${(effect.deltaSeconds ?? 0) < 0 ? '扣除' : '增加'} ${Math.abs(effect.deltaSeconds ?? 0) / 60} 分钟`;
+                    }
+                    return effect.detail ?? '未产生时长变化';
+                  },
                 )
                 .join('；')}`,
           )
@@ -759,27 +774,31 @@ export class PunchCardsService {
 
     const collection = CARD_CATALOG.map((card) => {
       const unlocked = discoveredSet.has(card.id);
+      const resolveCollection = () => {
+        if (unlocked) {
+          return {
+            name: card.name,
+            type: card.type,
+            stat: card.stat,
+            summary: card.summary,
+            effect: card.effect,
+            detail: card.detail,
+            targetMode: getCardTargetMode(card.id),
+            targetScope: (ASSESSMENT_TARGET_CARDS as readonly string[]).includes(card.id)
+              ? ('assessment' as const)
+              : ('same-grade' as const),
+            usable: !['n-shield', 'r-blade', 'sr-reflect'].includes(card.id),
+            ...(card.id === 'sr-copy' ? { requiresCopyCard: true } : {}),
+          };
+        }
+        return {};
+      };
       return {
         id: toPublicCardId(card.id),
         rarity: card.rarity,
         unlocked,
         quantity: player.inventory?.[card.id] ?? 0,
-        ...(unlocked
-          ? {
-              name: card.name,
-              type: card.type,
-              stat: card.stat,
-              summary: card.summary,
-              effect: card.effect,
-              detail: card.detail,
-              targetMode: getCardTargetMode(card.id),
-              targetScope: (ASSESSMENT_TARGET_CARDS as readonly string[]).includes(card.id)
-                ? ('assessment' as const)
-                : ('same-grade' as const),
-              usable: !['n-shield', 'r-blade', 'sr-reflect'].includes(card.id),
-              ...(card.id === 'sr-copy' ? { requiresCopyCard: true } : {}),
-            }
-          : {}),
+        ...resolveCollection(),
       };
     });
 
@@ -991,9 +1010,27 @@ export class PunchCardsService {
       ? (this.usersService.resolveMemberKey(rawSecondTarget) ?? rawSecondTarget)
       : undefined;
 
-    const singleConversionLabel = input.action === 'fuse' ? '融卡' : input.action === 'split' ? '拆卡' : undefined;
+    const resolveSingleConversionLabel = () => {
+      if (input.action === 'fuse') {
+        return '融卡';
+      }
+      if (input.action === 'split') {
+        return '拆卡';
+      }
+      return undefined;
+    };
+    const singleConversionLabel = resolveSingleConversionLabel();
     const conversionLabel = input.action === 'fuse-batch' ? '批量融卡' : singleConversionLabel;
-    const ledgerAction = input.action === 'fuse-batch' ? 'fuse-batch' : singleConversionLabel ? 'conversion' : 'draw';
+    const resolveLedgerAction = () => {
+      if (input.action === 'fuse-batch') {
+        return 'fuse-batch';
+      }
+      if (singleConversionLabel) {
+        return 'conversion';
+      }
+      return 'draw';
+    };
+    const ledgerAction = resolveLedgerAction();
     const conversionBoostTier = resolveConversionBoostTier(input);
     const hashInput = {
       action: input.action,
@@ -1022,19 +1059,23 @@ export class PunchCardsService {
       copyCardId: internalCopyCardId,
     };
     // 以公开编号统一融拆材料的两种写法，同时保留已归档的公开编号摘要。
-    const reqHash = engineAction.action === 'fuse-batch'
-      ? cardActionHash({
+    const resolveReqHash = () => {
+      if (engineAction.action === 'fuse-batch') {
+        return cardActionHash({
           ...engineAction,
           pairs: engineAction.pairs.map(({ cardId, secondCardId }) => ({
             cardId: toPublicCardId(cardId),
             secondCardId: toPublicCardId(secondCardId),
           })),
-        })
-      : cardActionHash(singleConversionLabel ? {
-          ...hashInput,
-          cardId: internalCardId && toPublicCardId(internalCardId),
-          secondCardId: internalSecondCardId && toPublicCardId(internalSecondCardId),
-        } : hashInput);
+        });
+      }
+      return cardActionHash(singleConversionLabel ? {
+        ...hashInput,
+        cardId: internalCardId && toPublicCardId(internalCardId),
+        secondCardId: internalSecondCardId && toPublicCardId(internalSecondCardId),
+      } : hashInput);
+    };
+    const reqHash = resolveReqHash();
 
     const economyUserId = user.ssoSub || user.userId;
     const drawBalance = input.action === 'draw'
@@ -1101,15 +1142,19 @@ export class PunchCardsService {
 
         const spentCoins = engineRes.spentCoins ?? 0;
         if (spentCoins > 0) {
+          const resolveTitle = () => {
+            if (conversionLabel) {
+              return `卡牌工坊${conversionLabel}（${conversionBoostTier}档加成）`;
+            }
+            return `卡牌工坊${single?.count === 10 ? '十连抽' : '单抽'}（付费 ${engineRes.paidDraws} 抽）`;
+          };
           await this.economyLedger.spendCoinsTx(
             manager,
             {
               userId: economyUserId,
               amount: spentCoins,
               reason: conversionLabel ? 'card_conversion' : 'card_draw',
-              title: conversionLabel
-                ? `卡牌工坊${conversionLabel}（${conversionBoostTier}档加成）`
-                : `卡牌工坊${single?.count === 10 ? '十连抽' : '单抽'}（付费 ${engineRes.paidDraws} 抽）`,
+              title: resolveTitle(),
               idempotencyKey: `punch:card-${ledgerAction}:${user.teamId}:${receiptKey}`,
               appId: 'lec-punch-cards',
             },
@@ -1188,18 +1233,44 @@ export class PunchCardsService {
           const name = `${effect.target.displayName}（${effect.target.username}）`;
           if (effect.outcome === 'blocked') return `${name}：被防御或免疫抵消`;
           if (effect.outcome === 'no-effect') return `${name}：${effect.detail ?? '未产生时长变化'}`;
-          const outcome =
-            effect.kind === 'time'
-              ? `${(effect.deltaSeconds ?? 0) < 0 ? '扣除' : '增加'} ${Math.abs(effect.deltaSeconds ?? 0) / 60} 分钟`
-              : effect.detail;
+          const resolveOutcome = () => {
+            if (effect.kind === CardActionKind.Time) {
+              return `${(effect.deltaSeconds ?? 0) < 0 ? '扣除' : '增加'} ${Math.abs(effect.deltaSeconds ?? 0) / 60} 分钟`;
+            }
+            return effect.detail;
+          };
+          const outcome = resolveOutcome();
           return `${name}：${effect.outcome === 'reflected' ? `反弹至 ${effect.actualTarget!.displayName}（${effect.actualTarget!.username}），` : ''}${outcome}`;
         });
 
+        const resolveSettled = () => {
+          if (engineRes.batchConversion) {
+            return {
+              batchConversion: {
+                ...engineRes.batchConversion,
+                groups: engineRes.batchConversion.groups.map(({
+                  success, successRate, gainedCardId, consumedCardIds, retainedCardId,
+                }) => ({
+                  success,
+                  successRate,
+                  ...(gainedCardId ? { gainedCard: noticeCard(gainedCardId) } : {}),
+                  consumedCards: consumedCardIds.map(noticeCard),
+                  ...(retainedCardId ? { retainedCard: noticeCard(retainedCardId) } : {}),
+                })),
+              },
+            };
+          }
+          return {};
+        };
+        const resolveMessage = () => {
+          if (actionCard && !conversionLabel) {
+            return `${input.action === 'gift' ? '已赠送' : '已使用'}「${actionCard.name}」。${descriptions?.join('；') ?? ''}`;
+          }
+          return engineRes.message;
+        };
         const result = {
           action: input.action,
-          message: actionCard && !conversionLabel
-            ? `${input.action === 'gift' ? '已赠送' : '已使用'}「${actionCard.name}」。${descriptions?.join('；') ?? ''}`
-            : engineRes.message,
+          message: resolveMessage(),
           ...(actionCard ? { actionCard } : {}),
           ...(internalCopyCardId ? { copiedCard: noticeCard(internalCopyCardId) } : {}),
           ...(effects ? { effects } : {}),
@@ -1225,20 +1296,7 @@ export class PunchCardsService {
                 },
               }
             : {}),
-          ...(engineRes.batchConversion ? {
-            batchConversion: {
-              ...engineRes.batchConversion,
-              groups: engineRes.batchConversion.groups.map(({
-                success, successRate, gainedCardId, consumedCardIds, retainedCardId,
-              }) => ({
-                success,
-                successRate,
-                ...(gainedCardId ? { gainedCard: noticeCard(gainedCardId) } : {}),
-                consumedCards: consumedCardIds.map(noticeCard),
-                ...(retainedCardId ? { retainedCard: noticeCard(retainedCardId) } : {}),
-              })),
-            },
-          } : {}),
+          ...resolveSettled(),
         };
 
         const at = new Date(context.now).toISOString();

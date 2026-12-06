@@ -1,3 +1,4 @@
+import { MailVariableKind } from '../../common/business-enums.js';
 import { escapeHtml, renderSafeRichBodyHtml, RICH_HTML_BODY_RE, trySafeHttpUrl } from './mail-rich-body.js';
 import { BadRequestException } from '@nestjs/common';
 import type {
@@ -201,7 +202,7 @@ export function buildMailTemplateDescriptor(
   const optionalFields = base.variables.filter((v) => !v.required).map((v) => v.key);
   const sampleVars: Record<string, unknown> = {};
   for (const item of base.variables) {
-    if (item.kind === 'boolean') {
+    if (item.kind === MailVariableKind.Boolean) {
       sampleVars[item.key] = item.sample !== 'false';
     } else {
       sampleVars[item.key] = item.sample;
@@ -310,7 +311,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDescriptor[] = [
         label: '入队确认链接',
         placeholder: 'https://sso.lecspace.top',
         sample: 'https://sso.lecspace.top',
-        kind: 'url',
+        kind: MailVariableKind.Url,
         advanced: true,
       },
       {
@@ -318,7 +319,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDescriptor[] = [
         label: '报到 / 破冰说明',
         placeholder: '可填写加群验证格式或首次见面会注意事项',
         sample: '',
-        kind: 'textarea',
+        kind: MailVariableKind.Textarea,
         advanced: true,
       },
       {
@@ -408,7 +409,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDescriptor[] = [
         label: '线上会议链接',
         placeholder: 'https://meeting.tencent.com/...',
         sample: '',
-        kind: 'url',
+        kind: MailVariableKind.Url,
         advanced: true,
       },
       {
@@ -416,7 +417,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDescriptor[] = [
         label: '准备事项',
         placeholder: '例如：请携带个人笔记本电脑',
         sample: '请携带个人笔记本电脑，提前熟悉你的大作业或算法思路。',
-        kind: 'textarea',
+        kind: MailVariableKind.Textarea,
         advanced: true,
       },
     ],
@@ -472,7 +473,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDescriptor[] = [
         key: 'passed',
         label: '是否通过（关闭时自动切沉稳灰主题）',
         sample: 'true',
-        kind: 'boolean',
+        kind: MailVariableKind.Boolean,
       },
       {
         key: 'summary',
@@ -480,7 +481,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDescriptor[] = [
         placeholder: '填写对候选人的评估与通知正文',
         sample: '恭喜你顺利通过本轮考核！你在算法基础与工程实践上的表现获得了评审组一致认可。',
         required: true,
-        kind: 'textarea',
+        kind: MailVariableKind.Textarea,
       },
       {
         key: 'nextStep',
@@ -533,7 +534,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDescriptor[] = [
         sample:
           '本学期大作业中期答辩将于本周六下午 14:00 开始，请提前将代码推送至 GitHub 仓库并整理演示说明。\n\n具体答辩分组与顺序已同步至 Orbit 团队日程，请按时到场签到。',
         required: true,
-        kind: 'textarea',
+        kind: MailVariableKind.Textarea,
       },
       {
         key: 'actionLabel',
@@ -547,7 +548,7 @@ export const SYSTEM_MAIL_TEMPLATES: readonly MailTemplateDescriptor[] = [
         label: '详情链接（选填）',
         placeholder: 'https://doc.lecspace.top',
         sample: 'https://doc.lecspace.top',
-        kind: 'url',
+        kind: MailVariableKind.Url,
         advanced: true,
       },
       {
@@ -772,13 +773,17 @@ export function renderDynamicMailTemplate(
   for (const def of template.variables) {
     if (FORBIDDEN_VAR_KEYS.has(def.key)) continue;
     const raw = Object.prototype.hasOwnProperty.call(inputVars, def.key) ? inputVars[def.key] : undefined;
-    if (def.kind === 'boolean') {
-      const boolVal =
-        typeof raw === 'boolean'
-          ? raw
-          : raw === undefined || raw === null
-            ? def.sample !== 'false'
-            : String(raw).toLowerCase() !== 'false';
+    if (def.kind === MailVariableKind.Boolean) {
+      const resolveBoolVal = () => {
+        if (typeof raw === 'boolean') {
+          return raw;
+        }
+        if (raw === undefined || raw === null) {
+          return def.sample !== 'false';
+        }
+        return String(raw).toLowerCase() !== 'false';
+      };
+      const boolVal = resolveBoolVal();
       values[def.key] = boolVal ? 'true' : 'false';
       normalizedVars[def.key] = boolVal;
       continue;

@@ -1,3 +1,5 @@
+import { MiniAppInstallStage } from '../shared/business-enums';
+import { AppLaunchState } from '../shared/business-enums';
 import { create } from 'zustand';
 import {
   MINIAPP_INSTALL_CANCELLED_MESSAGE,
@@ -9,8 +11,7 @@ import {
 } from '@shared/miniapp';
 
 export type MiniAppLaunchStatus =
-  | 'preparing' | 'downloading' | 'verifying' | 'extracting'
-  | 'starting' | 'ready' | 'cancelled' | 'error';
+  `${AppLaunchState}`;
 
 export interface MiniAppLaunchTask extends Omit<MiniAppInstallProgress, 'stage'> {
   appName: string;
@@ -40,12 +41,12 @@ export const miniAppLaunchStatusLabels: Record<MiniAppLaunchStatus, string> = {
 };
 
 export function isPreparingLaunch(status: MiniAppLaunchStatus): boolean {
-  return status === 'preparing' || status === 'downloading' || status === 'verifying' ||
+  return status === AppLaunchState.Preparing || status === 'downloading' || status === 'verifying' ||
     status === 'extracting';
 }
 
 export function isActiveLaunch(status: MiniAppLaunchStatus): boolean {
-  return isPreparingLaunch(status) || status === 'starting';
+  return isPreparingLaunch(status) || status === AppLaunchState.Starting;
 }
 
 interface HubLaunchState {
@@ -106,7 +107,7 @@ export const useHubLaunchStore = create<HubLaunchState>((set, get) => {
     setInstallProgress: (progress) => {
       const { appId, version, stage } = progress;
       const { installProgressByAppId: current, tasksByAppId } = get();
-      const isTerminal = stage === 'done' || stage === 'cancelled' || stage === 'error';
+      const isTerminal = stage === MiniAppInstallStage.Done || stage === 'cancelled' || stage === 'error';
       const installProgressByAppId = new Map(current);
       if (isTerminal) {
         if (current.get(appId)?.version === version) installProgressByAppId.delete(appId);
@@ -139,10 +140,10 @@ export const useHubLaunchStore = create<HubLaunchState>((set, get) => {
       const task = get().tasksByAppId.get(appId);
       if (!task) return null;
       if (task.backgrounded) {
-        updateTask(appId, { status: 'ready', percent: 100, cancelling: false });
+        updateTask(appId, { status: AppLaunchState.Ready, percent: 100, cancelling: false });
         return 'ready';
       }
-      updateTask(appId, { status: 'starting', percent: null, message: undefined });
+      updateTask(appId, { status: AppLaunchState.Starting, percent: null, message: undefined });
       return 'starting';
     },
     cancelTask: (appId) => set((state) => {
@@ -150,7 +151,7 @@ export const useHubLaunchStore = create<HubLaunchState>((set, get) => {
       const task = tasksByAppId.get(appId);
       if (task) {
         tasksByAppId.set(appId, {
-          ...task, status: 'cancelled', percent: null, cancelling: false,
+          ...task, status: AppLaunchState.Cancelled, percent: null, cancelling: false,
           message: MINIAPP_INSTALL_CANCELLED_MESSAGE,
         });
       }

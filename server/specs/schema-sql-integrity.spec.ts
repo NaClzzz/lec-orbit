@@ -49,6 +49,15 @@ describe('TypeORM 真实实体 Schema 与 SQL 物理列名一致性门禁', () =
   it('核心业务表物理列元数据与迁移定义严格一致（拦截不存在列如 ended_at）', async () => {
     const tableColumns = await buildRealEntityColumnMap();
 
+    const occurrences = tableColumns.get('studio_calendar_occurrences');
+    for (const name of ['id', 'event_id', 'original_date', 'override_start_date', 'override_end_date', 'override_start_time', 'override_end_time', 'cancelled', 'doc_status', 'doc_page_id', 'doc_actor_id', 'doc_slug_id', 'doc_title', 'doc_url', 'doc_error', 'doc_created_at', 'doc_updated_at']) {
+      expect(occurrences?.has(name)).toBe(true);
+    }
+    const events = tableColumns.get('studio_calendar_events');
+    for (const name of ['recurrence_type', 'recurrence_interval', 'recurrence_weekday', 'recurrence_until_date', 'auto_doc_enabled', 'auto_doc_create_weekday', 'auto_doc_create_time', 'auto_doc_root_folder', 'auto_doc_title_prefix', 'auto_doc_section_prompts', 'auto_doc_actor_id']) {
+      expect(events?.has(name)).toBe(true);
+    }
+
     const sessionCols = tableColumns.get('punch_attendance_sessions');
     expect(sessionCols).toBeDefined();
     expect(sessionCols!.has('check_in_at')).toBe(true);

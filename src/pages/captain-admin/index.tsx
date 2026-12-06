@@ -1,3 +1,4 @@
+import { CaptainPanelKey, OrbitNavKey } from '../../shared/business-enums';
 import { Card } from '@lec-space/ui/plain-card';
 import { Button } from '@lec-space/ui/plain-button';
 import { Tag } from '@lec-space/ui/tag';
@@ -74,9 +75,9 @@ interface AdminShortcutItem {
 }
 
 const adminGroups = [
-  { title: '人员与考勤', ids: ['attendance', 'weekly-reports', 'members', 'duty', 'wifi'] },
-  { title: '团队运营', ids: ['events', 'reports', 'ledger', 'mail'] },
-  { title: '平台与经济', ids: ['economy'] },
+  { title: '人员与考勤', ids: [CaptainPanelKey.Attendance, CaptainPanelKey.WeeklyReports, CaptainPanelKey.Members, CaptainPanelKey.Duty, CaptainPanelKey.Wifi] },
+  { title: '团队运营', ids: [CaptainPanelKey.Events, CaptainPanelKey.Reports, CaptainPanelKey.Ledger, CaptainPanelKey.Mail] },
+  { title: '平台与经济', ids: [CaptainPanelKey.Economy] },
 ] satisfies { title: string; ids: CaptainAdminSection[] }[];
 
 export function CaptainAdminPage(): JSX.Element {
@@ -91,7 +92,7 @@ export function CaptainAdminPage(): JSX.Element {
 
   // 离开邮件工作区时自动退出沉浸态
   useEffect(() => {
-    if (section !== 'mail') {
+    if (section !== CaptainPanelKey.Mail) {
       setMailImmersive(false);
     }
   }, [section]);
@@ -124,8 +125,26 @@ export function CaptainAdminPage(): JSX.Element {
     );
   }
 
+  const resolveBadgeTone = () => {
+    if (mailStatus) {
+      if (mailStatus.provider === 'dry-run') {
+        return 'warning';
+      }
+      return 'success';
+    }
+    return 'brand';
+  };
+  const resolveBadgeText = () => {
+    if (mailStatus) {
+      if (mailStatus.provider === 'dry-run') {
+        return '预演模式';
+      }
+      return '已连通';
+    }
+    return '新上线';
+  };
   const mailModule: AdminModuleEntry = {
-    id: 'mail',
+    id: CaptainPanelKey.Mail,
     title: '招新发信与邮件中心',
     navLabel: '招新发信',
     subtitle: '阿里云 DirectMail · 模板预览 · 批量队列',
@@ -134,16 +153,8 @@ export function CaptainAdminPage(): JSX.Element {
     accent: 'var(--lg-brand)',
     icon: <Mail size={20} />,
     navIcon: <Mail size={16} />,
-    badgeText: mailStatus
-      ? mailStatus.provider === 'dry-run'
-        ? '预演模式'
-        : '已连通'
-      : '新上线',
-    badgeTone: mailStatus
-      ? mailStatus.provider === 'dry-run'
-        ? 'warning'
-        : 'success'
-      : 'brand',
+    badgeText: resolveBadgeText(),
+    badgeTone: resolveBadgeTone(),
     metaText: mailStatus
       ? `24h 已发 ${mailStatus.sentLast24Hours} 封 · 排队 ${mailStatus.counts.pending} · 死信 ${mailStatus.counts.dead}`
       : '支持 Offer / 面试 / 结果 / 通知 4 套官方模板',
@@ -151,7 +162,7 @@ export function CaptainAdminPage(): JSX.Element {
 
   const modules: AdminModuleEntry[] = [
     {
-      id: 'attendance',
+      id: CaptainPanelKey.Attendance,
       title: '考勤与调时',
       navLabel: '考勤与调时',
       subtitle: '调时流水 · 打卡记录 · CSV',
@@ -161,7 +172,7 @@ export function CaptainAdminPage(): JSX.Element {
       navIcon: <Clock3 size={16} />,
     },
     {
-      id: 'weekly-reports',
+      id: CaptainPanelKey.WeeklyReports,
       title: '周报审阅',
       navLabel: '周报审阅',
       subtitle: '周次 · 提交状态 · 调时明细',
@@ -171,7 +182,7 @@ export function CaptainAdminPage(): JSX.Element {
       navIcon: <ClipboardList size={16} />,
     },
     {
-      id: 'members',
+      id: CaptainPanelKey.Members,
       title: '成员与准入',
       navLabel: '成员与准入',
       subtitle: '正式成员 · 学号准入名单',
@@ -181,7 +192,7 @@ export function CaptainAdminPage(): JSX.Element {
       navIcon: <Users size={16} />,
     },
     {
-      id: 'events',
+      id: CaptainPanelKey.Events,
       title: '团队活动',
       navLabel: '团队活动',
       subtitle: '活动时间 · 状态管理',
@@ -191,7 +202,7 @@ export function CaptainAdminPage(): JSX.Element {
       navIcon: <CalendarDays size={16} />,
     },
     {
-      id: 'wifi',
+      id: CaptainPanelKey.Wifi,
       title: '考勤网络风控',
       navLabel: '考勤风控',
       subtitle: '打卡白名单 · IP 策略 · Wi-Fi 指纹',
@@ -204,7 +215,7 @@ export function CaptainAdminPage(): JSX.Element {
       metaText: '多点采样合并 · 自动过滤手机热点',
     },
     {
-      id: 'duty',
+      id: CaptainPanelKey.Duty,
       title: '值日排班管理',
       navLabel: '值日排班',
       subtitle: '每周轮换小组 · 乐观锁防冲突',
@@ -219,7 +230,7 @@ export function CaptainAdminPage(): JSX.Element {
     },
     mailModule,
     {
-      id: 'reports',
+      id: CaptainPanelKey.Reports,
       title: '反馈处理',
       navLabel: '反馈处理',
       subtitle: '反馈分页 · 图片附件 · 处理结果',
@@ -229,7 +240,7 @@ export function CaptainAdminPage(): JSX.Element {
       navIcon: <MessageSquare size={16} />,
     },
     {
-      id: 'ledger',
+      id: CaptainPanelKey.Ledger,
       title: '财务账本',
       navLabel: '财务账本',
       subtitle: '明细 · 收支趋势 · CSV',
@@ -239,7 +250,7 @@ export function CaptainAdminPage(): JSX.Element {
       navIcon: <Receipt size={16} />,
     },
     {
-      id: 'economy',
+      id: CaptainPanelKey.Economy,
       title: '乐币与经济中枢',
       navLabel: '乐币与经济中枢',
       subtitle: '应用凭证 · 争议订单 · 活动发奖',
@@ -256,14 +267,14 @@ export function CaptainAdminPage(): JSX.Element {
       title: '团队公告发布与回执',
       desc: '前往通知中心发布置顶公告、查看未读成员与一键提醒',
       icon: <Bell size={16} />,
-      inAppTab: 'inbox',
+      inAppTab: OrbitNavKey.Inbox,
     },
     {
       id: 'hub-review',
       title: '工坊应用审核队列',
       desc: '审核成员提交的小程序与小游戏构建包及云函数源码',
       icon: <Gamepad2 size={16} />,
-      inAppTab: 'hub',
+      inAppTab: OrbitNavKey.Hub,
     },
     {
       id: 'sso-admin',
@@ -284,7 +295,7 @@ export function CaptainAdminPage(): JSX.Element {
   // ── 二级导航工作区：左侧纵向二级侧栏 + 右侧主内容区（模板画板编辑态自动进入全宽沉浸模式） ──
   if (section !== null) {
     const activeMeta = modules.find((m) => m.id === section);
-    const hideChromeForImmersive = section === 'mail' && mailImmersive;
+    const hideChromeForImmersive = section === CaptainPanelKey.Mail && mailImmersive;
     return (
       <div
         className={`${styles.splitShell} ${hideChromeForImmersive ? styles.splitShellImmersive : ''}`}
@@ -348,7 +359,7 @@ export function CaptainAdminPage(): JSX.Element {
           className={`${styles.subContent} ${hideChromeForImmersive ? styles.subContentImmersive : ''}`}
         >
           {/* 邮件中心自管理单行紧凑顶栏，避免多层标题套娃浪费垂直空间 */}
-          {activeMeta && section !== 'mail' && (
+          {activeMeta && section !== CaptainPanelKey.Mail && (
             <header className={styles.subContentHeader}>
               <div>
                 <h1 className={styles.subContentTitle}>{activeMeta.title}</h1>
@@ -360,8 +371,8 @@ export function CaptainAdminPage(): JSX.Element {
             </header>
           )}
 
-          {section === 'mail' && <MailAdminPanel key={scope} onImmersiveChange={setMailImmersive} />}
-          {section !== 'mail' && section !== 'duty' && (
+          {section === CaptainPanelKey.Mail && <MailAdminPanel key={scope} onImmersiveChange={setMailImmersive} />}
+          {section !== CaptainPanelKey.Mail && section !== 'duty' && (
             <div className={styles.adminViewport} key={scope}>
               {section === 'attendance' && <AttendanceAdminPanel />}
               {section === 'weekly-reports' && <WeeklyReportsAdminPanel />}
@@ -373,7 +384,7 @@ export function CaptainAdminPage(): JSX.Element {
               {section === 'economy' && <EconomyAdminPanel />}
             </div>
           )}
-          {section === 'duty' &&
+          {section === CaptainPanelKey.Duty &&
             (canManageDuty && auth.profile ? (
               <DutyScheduleCard key={scope} />
             ) : (

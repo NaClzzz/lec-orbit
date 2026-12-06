@@ -1,3 +1,4 @@
+import { NotificationSignal, ApprovalState, NotificationKind } from '../../common/business-enums.js';
 import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
@@ -89,9 +90,9 @@ export class NotificationsService {
 
     if (push) {
       if (record.targetUserId) {
-        void this.hub.pushToUser(record.targetUserId, { type: 'notification.created', payload: dto });
+        void this.hub.pushToUser(record.targetUserId, { type: NotificationSignal.Created, payload: dto });
       } else {
-        void this.hub.broadcast({ type: 'notification.created', payload: dto });
+        void this.hub.broadcast({ type: NotificationSignal.Created, payload: dto });
       }
     }
     return dto;
@@ -189,7 +190,7 @@ export class NotificationsService {
     const reason = (rawReason ?? '').trim() || '申请协作编辑该文档';
     const notif = await this.createAndPush({
       sourceApp: 'lec-doc',
-      eventType: 'doc.edit_request',
+      eventType: NotificationKind.DocEditRequest,
       title: `文档编辑权限申请：《${meta.title}》`,
       body: `${user.displayName} 申请编辑你的云文档《${meta.title}》，理由：${reason}`,
       payload: {
@@ -203,7 +204,7 @@ export class NotificationsService {
         reason,
       },
       targetUserId: meta.creatorSsoSub,
-      actionStatus: 'pending',
+      actionStatus: ApprovalState.Pending,
     });
 
     return {
@@ -233,7 +234,7 @@ export class NotificationsService {
     const reason = (input.reason ?? '').trim() || '申请协作编辑该文档';
     const notif = await this.createAndPush({
       sourceApp: 'lec-doc',
-      eventType: 'doc.edit_request',
+      eventType: NotificationKind.DocEditRequest,
       title: `文档编辑权限申请：《${input.pageTitle}》`,
       body: `${input.requesterName} 申请编辑你的云文档《${input.pageTitle}》，理由：${reason}`,
       payload: {
@@ -247,7 +248,7 @@ export class NotificationsService {
         reason,
       },
       targetUserId: input.authorSsoSub.trim(),
-      actionStatus: 'pending',
+      actionStatus: ApprovalState.Pending,
     });
     const authorLabel = (input.authorName ?? '').trim() || '文档作者';
     return {
@@ -275,7 +276,7 @@ export class NotificationsService {
     if (record.targetUserId !== user.userId) {
       throw new ForbiddenException('仅被通知的审批人可处理该请求');
     }
-    if (record.actionStatus !== 'pending') {
+    if (record.actionStatus !== ApprovalState.Pending) {
       throw new ConflictException('该申请已处理，无需重复操作');
     }
 
@@ -285,25 +286,25 @@ export class NotificationsService {
     const pageUrl = String(payload.pageUrl ?? '');
     const requesterId = String(payload.requesterId ?? '');
 
-    if (record.eventType === 'doc.edit_request' && decision === 'approve') {
+    if (record.eventType === NotificationKind.DocEditRequest && decision === 'approve') {
       await this.docBridge.grantEditorAccess(pageId, requesterId, user.userId);
     }
 
     // 工坊组队邀请：接受前校验邀请有效期
-    if (record.eventType === 'hub.room_invite' && decision === 'approve') {
+    if (record.eventType === NotificationKind.HubRoomInvite && decision === 'approve') {
       const expiresAt = typeof payload.expiresAt === 'string' ? Date.parse(payload.expiresAt) : NaN;
       if (Number.isFinite(expiresAt) && Date.now() > expiresAt) {
         const expiredAt = new Date();
-        record.actionStatus = 'expired';
+        record.actionStatus = ApprovalState.Expired;
         record.actionBy = user.userId;
         record.actionAt = expiredAt;
         await this.notifRepo.save(record);
         await this.markRead(user.userId, notifId);
         void this.hub.pushToUser(user.userId, {
-          type: 'notification.updated',
+          type: NotificationSignal.Updated,
           payload: {
             id: notifId,
-            actionStatus: 'expired',
+            actionStatus: ApprovalState.Expired,
             actionBy: user.userId,
             actionAt: expiredAt.toISOString(),
             isRead: true,
@@ -313,7 +314,7 @@ export class NotificationsService {
       }
     }
 
-    const nextStatus = decision === 'approve' ? 'approved' : 'denied';
+    const nextStatus: string = decision === 'approve' ? ApprovalState.Approved : ApprovalState.Denied;
     const now = new Date();
     const note = (noteRaw ?? '').trim();
 
@@ -325,7 +326,7 @@ export class NotificationsService {
     await this.markRead(user.userId, notifId);
 
     void this.hub.pushToUser(user.userId, {
-      type: 'notification.updated',
+      type: NotificationSignal.Updated,
       payload: {
         id: notifId,
         actionStatus: nextStatus,
@@ -336,24 +337,27 @@ export class NotificationsService {
       },
     });
 
-    if (record.eventType === 'hub.room_invite') {
+    if (record.eventType === NotificationKind.HubRoomInvite) {
       const inviterId = String(payload.inviterId ?? '');
       const appId = String(payload.appId ?? '');
       const appName = String(payload.appName ?? appId);
       const roomId = String(payload.roomId ?? '');
       const roomName = String(payload.roomName ?? '');
       if (inviterId && inviterId !== user.userId) {
+        const resolveBody = () => {
+          if (decision === 'approve') {
+            return `对方正在进入房间 ${roomName || roomId}，准备开局吧！`;
+          }
+          return `${user.displayName} 暂时无法加入房间 ${roomName || roomId}${note ? `（${note}）` : ''}`;
+        };
         await this.createAndPush({
           sourceApp: 'orbit',
-          eventType: 'hub.room_invite_result',
+          eventType: NotificationKind.HubRoomInviteResult,
           title:
             decision === 'approve'
               ? `${user.displayName} 已接受《${appName}》组队邀请`
               : `${user.displayName} 婉拒了《${appName}》组队邀请`,
-          body:
-            decision === 'approve'
-              ? `对方正在进入房间 ${roomName || roomId}，准备开局吧！`
-              : `${user.displayName} 暂时无法加入房间 ${roomName || roomId}${note ? `（${note}）` : ''}`,
+          body: resolveBody(),
           payload: {
             inviteId: notifId,
             appId,
@@ -394,13 +398,16 @@ export class NotificationsService {
         decision === 'approve'
           ? `编辑权限申请已通过：《${pageTitle}》`
           : `编辑权限申请未通过：《${pageTitle}》`;
-      const resultBody =
-        decision === 'approve'
-          ? `作者 ${user.displayName} 已同意你的编辑申请，现在可以直接编辑该文档。`
-          : `作者 ${user.displayName} 拒绝了你的编辑申请${note ? `，说明：${note}` : '。'}`;
+      const resolveResultBody = () => {
+        if (decision === 'approve') {
+          return `作者 ${user.displayName} 已同意你的编辑申请，现在可以直接编辑该文档。`;
+        }
+        return `作者 ${user.displayName} 拒绝了你的编辑申请${note ? `，说明：${note}` : '。'}`;
+      };
+      const resultBody = resolveResultBody();
       await this.createAndPush({
         sourceApp: 'lec-doc',
-        eventType: 'doc.edit_request_result',
+        eventType: NotificationKind.DocEditRequestResult,
         title: resultTitle,
         body: resultBody,
         payload: { pageId, pageTitle, pageUrl, decision: nextStatus },
@@ -420,7 +427,7 @@ export class NotificationsService {
 
     return this.createAndPush({
       sourceApp: meta.appName,
-      eventType: 'app.updated',
+      eventType: NotificationKind.AppUpdated,
       title,
       body: summary,
       payload: enriched,

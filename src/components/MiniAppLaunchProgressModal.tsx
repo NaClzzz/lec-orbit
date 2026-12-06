@@ -1,3 +1,4 @@
+import { AppLaunchState } from '../shared/business-enums';
 import { Steps, Step } from '@lec-space/ui/steps';
 import { Progress, ProgressTrack, ProgressIndicator } from '@lec-space/ui/progress';
 import { Button } from '@lec-space/ui/plain-button';
@@ -31,21 +32,58 @@ export function MiniAppLaunchProgressModal() {
   const openTaskModal = useHubLaunchStore((state) => state.openTaskModal);
   const minimizeToBackground = useHubLaunchStore((state) => state.minimizeToBackground);
   const task = activeModalAppId === null ? undefined : tasksByAppId.get(activeModalAppId);
-  if (!task || task.status === 'cancelled') return null;
+  if (!task || task.status === AppLaunchState.Cancelled) return null;
 
-  const visibleTasks = [...tasksByAppId.values()].filter((item) => item.status !== 'cancelled');
+  const visibleTasks = [...tasksByAppId.values()].filter((item) => item.status !== AppLaunchState.Cancelled);
 
   const { appId, status, percent, receivedBytes, totalBytes, speedBytesPerSec, extractedFiles, totalFiles } = task;
   const active = isActiveLaunch(status);
   const ready = status === 'ready';
   const failed = status === 'error';
   const label = miniAppLaunchStatusLabels[status];
-  const stepIndex = status === 'preparing' ? 0 : ready ? 3 : steps.findIndex((step) => step.status === status);
+  const resolveStepIndex = () => {
+    if (status === 'preparing') {
+      return 0;
+    }
+    if (ready) {
+      return 3;
+    }
+    return steps.findIndex((step) => step.status === status);
+  };
+  const stepIndex = resolveStepIndex();
   const close = () => {
     if (failed) dismissHubLaunchTask(appId);
     else minimizeToBackground(appId);
   };
 
+  const resolveTone = () => {
+    if (failed) {
+      return 'danger';
+    }
+    if (ready) {
+      return 'success';
+    }
+    return 'brand';
+  };
+  const renderLaunchActions = () => {
+    if (active) {
+      return <Button variant="destructive" disabled={Boolean(task.cancelling)} onClick={() => void cancelHubLaunch(appId)}>
+        中止加载
+      </Button>;
+    }
+    return <Button variant="primary" onClick={() => void enterHubLaunchTask(appId)}>
+      {ready ? '立即进入' : '重试'}
+    </Button>;
+  };
+  const resolveFooter = () => {
+    if (active) {
+      return '后台加载';
+    }
+    if (ready) {
+      return '稍后进入';
+    }
+    return '关闭';
+  };
   return (
     <OrbitModalDialog
       open
@@ -66,17 +104,9 @@ export function MiniAppLaunchProgressModal() {
       footer={(
         <div className={styles.actions}>
           <Button variant="secondary" onClick={close}>
-            {active ? '后台加载' : ready ? '稍后进入' : '关闭'}
+            {resolveFooter()}
           </Button>
-          {active ? (
-            <Button variant="destructive" disabled={Boolean(task.cancelling)} onClick={() => void cancelHubLaunch(appId)}>
-              中止加载
-            </Button>
-          ) : (
-            <Button variant="primary" onClick={() => void enterHubLaunchTask(appId)}>
-              {ready ? '立即进入' : '重试'}
-            </Button>
-          )}
+          {renderLaunchActions()}
         </div>
       )}
     >
@@ -85,6 +115,18 @@ export function MiniAppLaunchProgressModal() {
           <div className={styles.taskTabs} role="tablist" aria-label="切换加载任务">
             {visibleTasks.map((item) => {
               const selected = item.appId === appId;
+              const resolveMiniAppLaunchProgressModal = () => {
+                if (item.status === AppLaunchState.Ready) {
+                  return '就绪';
+                }
+                if (item.status === 'error') {
+                  return '失败';
+                }
+                if (item.percent === null) {
+                  return miniAppLaunchStatusLabels[item.status];
+                }
+                return `${item.percent}%`;
+              };
               return (
                 <button
                   key={item.appId}
@@ -97,13 +139,7 @@ export function MiniAppLaunchProgressModal() {
                 >
                   <span>{item.appName}</span>
                   <span className={styles.taskTabMeta}>
-                    {item.status === 'ready'
-                      ? '就绪'
-                      : item.status === 'error'
-                        ? '失败'
-                        : item.percent === null
-                          ? miniAppLaunchStatusLabels[item.status]
-                          : `${item.percent}%`}
+                    {resolveMiniAppLaunchProgressModal()}
                   </span>
                 </button>
               );
@@ -114,7 +150,7 @@ export function MiniAppLaunchProgressModal() {
           <Tag tone="neutral">v{task.version.replace(/^v/i, '')}</Tag>
           {task.engine && <Tag tone="neutral">{engineDisplayLabel(task.engine)}</Tag>}
           <div className={styles.status} role="status">
-            <Tag tone={failed ? 'danger' : ready ? 'success' : 'brand'}>{task.cancelling ? '正在中止' : label}</Tag>
+            <Tag tone={resolveTone()}>{task.cancelling ? '正在中止' : label}</Tag>
           </div>
         </div>
 
@@ -122,7 +158,15 @@ export function MiniAppLaunchProgressModal() {
           <Steps value={Math.max(0, stepIndex)} size="sm" allowClickSelect={false} aria-label="启动阶段">
             {steps.map(({ status: stepStatus, label: stepLabel, Icon }) => (
               <Step key={stepStatus} title={stepLabel} icon={<Icon size={15} />}
-                status={ready ? 'completed' : failed ? 'upcoming' : undefined} />
+                status={(function resolveStatus() {
+                  if (ready) {
+                    return 'completed';
+                  }
+                  if (failed) {
+                    return 'upcoming';
+                  }
+                  return undefined;
+                })()} />
             ))}
           </Steps>
 

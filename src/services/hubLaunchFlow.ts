@@ -1,3 +1,4 @@
+import { AppLaunchState, WorkspaceDisplayMode } from '../shared/business-enums';
 import {
   MINIAPP_INSTALL_CANCELLED_MESSAGE,
   modeDisplayLabel,
@@ -111,13 +112,13 @@ export async function launchHubApp(input: MiniAppLaunchInput, details: LaunchDet
         description: '请先等待当前版本加载完成或中止后，再切换启动其他版本。',
       });
     }
-    if (task && task.status !== 'cancelled') {
+    if (task && task.status !== AppLaunchState.Cancelled) {
       state.openTaskModal(appId);
     }
     return;
   }
 
-  if (task && task.status !== 'cancelled') {
+  if (task && task.status !== AppLaunchState.Cancelled) {
     if (!launchRoom && isSameLaunchTarget(task, input, details)) {
       state.openTaskModal(appId);
       return;
@@ -133,7 +134,7 @@ export async function launchHubApp(input: MiniAppLaunchInput, details: LaunchDet
 export async function enterHubLaunchTask(appId: string) {
   const task = getLaunchState().tasksByAppId.get(appId);
   const request = requests.get(appId);
-  if (!task || !request || (task.status !== 'ready' && task.status !== 'error')) return;
+  if (!task || !request || (task.status !== AppLaunchState.Ready && task.status !== 'error')) return;
   await runLaunch(task.launchInput, task, request.getHubState);
 }
 
@@ -144,7 +145,7 @@ export function dismissHubLaunchTask(appId: string): void {
 
 function markCancelled(appId: string, appName: string): void {
   const state = getLaunchState();
-  if (state.tasksByAppId.get(appId)?.status === 'cancelled') return;
+  if (state.tasksByAppId.get(appId)?.status === AppLaunchState.Cancelled) return;
   state.cancelTask(appId);
   notifyToast({ tone: 'info', title: `《${appName}》${MINIAPP_INSTALL_CANCELLED_MESSAGE}` });
 }
@@ -155,7 +156,7 @@ export async function cancelHubLaunch(appId: string) {
   const request = requests.get(appId);
   if (!request || !task || task.cancelling) return;
   const preparing = isPreparingLaunch(task.status);
-  if (!preparing && task.status !== 'starting') return;
+  if (!preparing && task.status !== AppLaunchState.Starting) return;
 
   state.updateTask(appId, { cancelling: true });
   request.cancellation = (async () => {
@@ -208,9 +209,9 @@ async function runLaunch(input: MiniAppLaunchInput, details: LaunchDetails, getH
 
   const previous = store.tasksByAppId.get(appId);
   const request: LaunchRequest = { getHubState, target: getLaunchTarget(input, version) };
-  if (previous?.status === 'cancelled') dismissHubLaunchTask(appId);
+  if (previous?.status === AppLaunchState.Cancelled) dismissHubLaunchTask(appId);
   requests.set(appId, request);
-  const taskIsCancelled = () => getLaunchState().tasksByAppId.get(appId)?.status === 'cancelled';
+  const taskIsCancelled = () => getLaunchState().tasksByAppId.get(appId)?.status === AppLaunchState.Cancelled;
   const refreshLocal = () => {
     void getHubState().refreshHubLocal().catch((error) => console.warn('[orbit:hub] refresh local apps failed', error));
   };
@@ -237,7 +238,7 @@ async function runLaunch(input: MiniAppLaunchInput, details: LaunchDetails, getH
 
     if (needsPrepare) {
       requests.set(appId, request);
-      store.registerTask({ appId, appName, version, iconUrl, engine, type, launchInput, mode: launchInput.mode }, 'preparing');
+      store.registerTask({ appId, appName, version, iconUrl, engine, type, launchInput, mode: launchInput.mode }, AppLaunchState.Preparing);
       await hub.prepare(launchInput);
       if (request.cancellation) await request.cancellation;
       if (taskIsCancelled()) return;
@@ -260,19 +261,19 @@ async function runLaunch(input: MiniAppLaunchInput, details: LaunchDetails, getH
         });
         return;
       }
-    } else if (previous?.status === 'ready' && canFocusRunning) {
+    } else if (previous?.status === AppLaunchState.Ready && canFocusRunning) {
       // 后台已启动完成且用户主动点击「立即进入」：直接聚焦容器并切到对应页面，不再弹加载小窗
       store.updateTask(appId, { backgrounded: false, launchInput, mode: launchInput.mode });
     } else if (!canFocusRunning) {
       requests.set(appId, request);
-      if (previous?.status === 'ready' || previous?.status === 'error') {
+      if (previous?.status === AppLaunchState.Ready || previous?.status === 'error') {
         store.updateTask(appId, {
-          appName, version, iconUrl, engine, type, status: 'starting', percent: null,
+          appName, version, iconUrl, engine, type, status: AppLaunchState.Starting, percent: null,
           backgrounded: false, message: undefined, launchInput, mode: launchInput.mode,
         });
         store.openTaskModal(appId);
       } else {
-        store.registerTask({ appId, appName, version, iconUrl, engine, type, launchInput, mode: launchInput.mode }, 'starting');
+        store.registerTask({ appId, appName, version, iconUrl, engine, type, launchInput, mode: launchInput.mode }, AppLaunchState.Starting);
       }
     }
 
@@ -305,11 +306,11 @@ async function runLaunch(input: MiniAppLaunchInput, details: LaunchDetails, getH
     refreshLocal();
     void getHubState().refreshHubPresence();
 
-    if (backgrounded && app.mode === 'workspace') {
+    if (backgrounded && app.mode === WorkspaceDisplayMode.Workspace) {
       // 后台启动完成时不抢当前页面焦点，保留就绪态供侧栏或 Toast 随时进入
       requests.set(appId, request);
       store.updateTask(appId, {
-        status: 'ready',
+        status: AppLaunchState.Ready,
         percent: 100,
         cancelling: false,
         launchInput,
@@ -330,7 +331,7 @@ async function runLaunch(input: MiniAppLaunchInput, details: LaunchDetails, getH
     }
 
     dismissHubLaunchTask(appId);
-    if (app.mode === 'workspace' && !backgrounded) {
+    if (app.mode === WorkspaceDisplayMode.Workspace && !backgrounded) {
       getHubState().setActiveTab('hub');
     }
 
@@ -352,7 +353,7 @@ async function runLaunch(input: MiniAppLaunchInput, details: LaunchDetails, getH
       markCancelled(appId, appName);
     } else {
       const task = getLaunchState().tasksByAppId.get(appId);
-      if (requests.get(appId) === request) store.updateTask(appId, { status: 'error', percent: null, message });
+      if (requests.get(appId) === request) store.updateTask(appId, { status: AppLaunchState.Error, percent: null, message });
       if (!task || getLaunchState().activeModalAppId !== appId) {
         notifyToast({
           tone: 'error',
@@ -363,7 +364,7 @@ async function runLaunch(input: MiniAppLaunchInput, details: LaunchDetails, getH
     }
   } finally {
     const status = getLaunchState().tasksByAppId.get(appId)?.status;
-    if (status === 'cancelled') dismissHubLaunchTask(appId);
+    if (status === AppLaunchState.Cancelled) dismissHubLaunchTask(appId);
     else if (status !== 'ready' && status !== 'error') requests.delete(appId);
     store.finishLaunch(appId);
   }

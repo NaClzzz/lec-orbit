@@ -9,6 +9,14 @@ app.whenReady().then(async () => {
     done({ cancel: /^https?:/.test(target) && new URL(target).origin !== new URL(url).origin }));
   await win.loadURL(url);
   const js = script => win.webContents.executeJavaScript(script);
+  async function capture(name) {
+    const dir = process.env.ORBIT_UI_CAPTURE_DIR;
+    if (!dir) return;
+    await js("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+    await delay(350);
+    const image = await win.webContents.capturePage();
+    await require('node:fs/promises').writeFile(require('node:path').join(dir, name + '.png'), image.toPNG());
+  }
   async function wait(expression) {
     for (let attempt = 0; attempt < 120; attempt++) {
       if (await js(expression)) return;
@@ -35,10 +43,10 @@ app.whenReady().then(async () => {
   await key('Enter');
   await wait("calendarFixture.slot?.time === '09:00'");
   assert.deepEqual(await js('calendarFixture.slot'), { date: '2026-12-02', allDay: false, time: '09:00' });
-  const course = "[...document.querySelectorAll('button')].find(el => el.textContent.endsWith('课程'))";
-  const meeting = "[...document.querySelectorAll('button')].find(el => el.textContent.endsWith('组会'))";
-  assert.equal(await js(course + ".style.width"), '50%');
-  assert.equal(await js(meeting + ".style.left"), '50%');
+  const course = "[...document.querySelectorAll('button[data-kind=timed]')].find(el => el.textContent.includes('课程'))";
+  const meeting = "[...document.querySelectorAll('button[data-kind=timed]')].find(el => el.textContent.includes('组会'))";
+  assert.equal(await js(course + ".style.width"), 'calc(50% - 4px)');
+  assert.equal(await js(meeting + ".style.left"), 'calc(50% + 2px)');
   await js(course + '.click()');
   await wait("calendarFixture.overlays() === 1 && !!document.querySelector('[aria-label=课程]')");
   const gap = await js(`(() => {
@@ -98,6 +106,37 @@ app.whenReady().then(async () => {
   await wait("!!document.querySelector('[role=dialog][data-open] [role=switch][aria-checked=true]')");
   await click('创建任务');
   await wait("!!document.querySelector('[aria-label=任务截止日期]')");
+  await key('Escape');
+  await wait('calendarFixture.modalCount() === 0');
+  await js('calendarFixture.showMeeting()');
+  const occurrence = "[...document.querySelectorAll('button[data-status]')].find(el => el.textContent.includes('开发双周会'))";
+  await wait('Boolean(' + occurrence + ')');
+  await js(occurrence + ".scrollIntoView({block:'center'})");
+  await js(occurrence + '.click()');
+  await click('编辑整个日程');
+  await wait("!!document.querySelector('[aria-label=文档标题前缀]')");
+  assert.ok(await js("document.body.textContent.includes('乐程双周会-2026.12.2')"));
+  await js("document.querySelector('[aria-label=文档标题前缀]').scrollIntoView({block:'center'})");
+  await capture('会议配置');
+  await key('Escape');
+  await wait('calendarFixture.modalCount() === 0');
+  await js(occurrence + '.click()');
+  await click('调整本次时间');
+  await wait("!!document.querySelector('[aria-label=本次开始时间]')");
+  await click('保存本次时间');
+  await wait("calendarFixture.change?.occurrenceId === '会议场次' && calendarFixture.overlays() === 0");
+  assert.equal(await js('calendarFixture.change.change.startDate'), '2026-12-02');
+  await js(occurrence + '.click()');
+  await click('立即生成文档');
+  await wait("calendarFixture.generatedId === '会议场次' && calendarFixture.overlays() === 0");
+  await js(occurrence + '.click()');
+  await wait("document.body.textContent.includes('打开会议文档')");
+  await capture('会议场次');
+  await click('取消本次');
+  await wait("!!document.querySelector('[role=alertdialog]')");
+  await js("[...document.querySelectorAll('[role=alertdialog] button')].find(el => el.textContent.includes('取消本次')).click()");
+  await wait("calendarFixture.change.change.cancelled === true");
+  console.log('真实日程页的队长配置、日期预览、场次改期、建页与取消确认通过。');
   console.log('排程器三视图、重叠布局、键盘槽位、源锚点浮层遮挡与收起展开通过。');
   app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); });

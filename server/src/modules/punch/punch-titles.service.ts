@@ -1,3 +1,4 @@
+import { PunchMemberState } from '../../common/business-enums.js';
 /**
  * 工作室称号系统服务（PostgreSQL TypeORM 版，完整实现 29 项自动判定称号、
  * 课表快照与兜底接入、GitHub Release PR 贡献者统计、长期称号原子持久化、显隐开关、30 秒团队快照 single-flight 缓存与全员亮牌徽章映射）。
@@ -749,7 +750,7 @@ export class PunchTitlesService {
     weekKey: string,
     gen: number,
   ): Promise<CachedTeamTitles> {
-    const allActive = await this.userRepo.find({ where: { teamId, status: 'active' } });
+    const allActive = await this.userRepo.find({ where: { teamId, status: PunchMemberState.Active } });
     const ssoActive = allActive.filter((m) => Boolean(m.logtoUserId));
     // 称号体系仅针对大一至大三（最近 3 级），其他往届成员不纳入计算
     const eligibleGrades = new Set(assessmentEnrollYears(ssoActive.map((m) => m.enrollYear)));
@@ -852,11 +853,15 @@ export class PunchTitlesService {
     const sessions: TitleEngineSession[] = rawSessions.map((s) => ({
       userId: s.userId,
       checkInAt: s.checkInAt instanceof Date ? s.checkInAt : new Date(s.checkInAt),
-      checkOutAt: s.checkOutAt
-        ? s.checkOutAt instanceof Date
-          ? s.checkOutAt
-          : new Date(s.checkOutAt)
-        : undefined,
+      checkOutAt: (function resolveCheckOutAt() {
+        if (s.checkOutAt) {
+          if (s.checkOutAt instanceof Date) {
+            return s.checkOutAt;
+          }
+          return new Date(s.checkOutAt);
+        }
+        return undefined;
+      })(),
       durationSeconds: typeof s.durationSeconds === 'number' ? s.durationSeconds : undefined,
       status: s.status as TitleEngineSession['status'],
       weekKey: s.weekKey,
@@ -903,21 +908,29 @@ export class PunchTitlesService {
       })),
     );
     if (toPersist.length > 0 || newAchievements.length > 0) {
+      const getNewAchievementProgress = () => {
+        if (newAchievements.length > 0) {
+          return this.persistNewAchievementRecords(teamId, newAchievements, now).catch((err) => {
+            this.logger.warn(
+              `持久化称号成就累计记录失败: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          });
+        }
+        return Promise.resolve();
+      };
+      const resolveComputeTeamSnapshotCore = () => {
+        if (toPersist.length > 0) {
+          return this.persistNewlyUnlockedTitles(teamId, toPersist).catch((err) => {
+            this.logger.warn(
+              `持久化长期称号解锁记录失败: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          });
+        }
+        return Promise.resolve();
+      };
       await Promise.all([
-        toPersist.length > 0
-          ? this.persistNewlyUnlockedTitles(teamId, toPersist).catch((err) => {
-              this.logger.warn(
-                `持久化长期称号解锁记录失败: ${err instanceof Error ? err.message : String(err)}`,
-              );
-            })
-          : Promise.resolve(),
-        newAchievements.length > 0
-          ? this.persistNewAchievementRecords(teamId, newAchievements, now).catch((err) => {
-              this.logger.warn(
-                `持久化称号成就累计记录失败: ${err instanceof Error ? err.message : String(err)}`,
-              );
-            })
-          : Promise.resolve(),
+        resolveComputeTeamSnapshotCore(),
+        getNewAchievementProgress(),
       ]);
     }
 

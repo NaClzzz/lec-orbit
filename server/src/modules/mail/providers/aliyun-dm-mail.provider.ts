@@ -13,6 +13,7 @@ const CONNECTION_SETUP_ERROR_CODES = new Set([
   'ENOTFOUND',
   'EAI_AGAIN',
   'ECONNREFUSED',
+  'ConnectionRefused', // Bun 在 macOS 上对明确的建连拒绝使用此错误码。
   'ENETUNREACH',
   'EHOSTUNREACH',
   'UND_ERR_CONNECT_TIMEOUT',

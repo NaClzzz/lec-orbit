@@ -1,4 +1,7 @@
+import { AttendeeReply } from '../shared/calendar-enums';
+import { CalendarEventSource, CalendarSignal, CalendarViewKey } from '../shared/business-enums';
 /** 统一日历（个人本地日程 + 工作室云端共享日程 + 任务 + 订阅日历 + 视图）前端 Zustand 状态仓库。 */
+import { CalendarRecurrenceType } from '@shared/calendar-enums';
 import { create } from 'zustand';
 import {
   DEFAULT_CN_HOLIDAY_SUBSCRIPTION_ID,
@@ -40,12 +43,14 @@ function readInitialViewMode(): CalendarViewMode {
     // 忽略本地存储异常
   }
   // 默认进入周视图：课程卡片 + 个人日程 + 工作室日程 + 待办任务直接按时间轴同框共存
-  return 'week';
+  return CalendarViewKey.Week;
 }
 
 function dtoToStudioCalendarEvent(dto: StudioCalendarEventDTO): CalendarEvent {
   return {
-    id: dto.id,
+    ...dto,
+    id: dto.occurrenceId ?? dto.id,
+    seriesId: dto.id,
     calendarId: DEFAULT_STUDIO_CALENDAR_ID,
     title: dto.title,
     description: dto.description ?? '',
@@ -58,7 +63,7 @@ function dtoToStudioCalendarEvent(dto: StudioCalendarEventDTO): CalendarEvent {
     reminderMinutes: dto.reminderMinutes ?? null,
     createdAt: Date.parse(dto.createdAt) || Date.now(),
     updatedAt: Date.parse(dto.updatedAt) || Date.now(),
-    source: 'studio',
+    source: CalendarEventSource.Studio,
     creatorId: dto.creatorId,
     creatorName: dto.creatorName || '',
     creatorAvatar: dto.creatorAvatar || '',
@@ -151,7 +156,7 @@ interface CalendarStoreState {
   upsertEvent: (input: UpsertCalendarEventInput) => Promise<CalendarEvent>;
   rsvpStudioEvent: (
     eventId: string,
-    status: 'accepted' | 'tentative' | 'declined',
+    status: `${AttendeeReply}`,
   ) => Promise<CalendarEvent>;
   deleteEvent: (eventId: string) => Promise<void>;
   upsertTask: (input: UpsertCalendarTaskInput) => Promise<CalendarTask>;
@@ -187,6 +192,16 @@ function buildStudioSyncWindow(): { from: string; to: string } {
     from: formatLocalDate(fromDate),
     to: formatLocalDate(toDate),
   };
+}
+
+/** 远期翻月时补拉可见月及相邻周，保留近期提醒使用的常规时间窗。 */
+function extraCalendarWindow(date: string) {
+  const regular = buildStudioSyncWindow();
+  const focus = parseLocalDate(date);
+  const from = formatLocalDate(new Date(focus.getFullYear(), focus.getMonth(), -6));
+  const to = formatLocalDate(new Date(focus.getFullYear(), focus.getMonth() + 1, 7));
+  if (from >= regular.from && to <= regular.to) return null;
+  return { from, to };
 }
 
 export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
@@ -254,12 +269,16 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
     set({ loading: true, loadError: null });
     try {
       const client = getOrbitClient();
+      const resolveLoadSnapshot = () => {
+        if (options?.subject !== undefined) {
+          return Promise.resolve({ authenticated: Boolean(options.subject), profile: options.subject ? { subject: options.subject } : null });
+        }
+        return client.auth.getState().catch(() => null);
+      };
       const [snap, cachedStudio, authState] = await Promise.all([
         client.calendar.getSnapshot(),
         client.storage.getCache<CalendarEvent[]>(STUDIO_EVENTS_CACHE_KEY).catch(() => null),
-        options?.subject !== undefined
-          ? Promise.resolve({ authenticated: Boolean(options.subject), profile: options.subject ? { subject: options.subject } : null })
-          : client.auth.getState().catch(() => null),
+        resolveLoadSnapshot(),
       ]);
       if (reqSeq !== snapshotLoadSeq) return;
 
@@ -329,7 +348,12 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
         set({ studioEvents: [], studioSyncing: false, studioServerOnline: false });
         return;
       }
-      const dtos = await orbitServerApi.listStudioCalendarEvents(buildStudioSyncWindow());
+      const ranges = [buildStudioSyncWindow()];
+      const extra = extraCalendarWindow(get().selectedDate);
+      if (extra) ranges.push(extra);
+      const pages = await Promise.all(ranges.map(range => orbitServerApi.listStudioCalendarEvents(range)));
+      const unique = new Map(pages.flat().map(dto => [dto.occurrenceId ?? dto.id, dto]));
+      const dtos = Array.from(unique.values());
       // 若期间发起了更新的同步、登出切号，或本地已有新创建/WS 推送，丢弃旧快照避免回滚
       if (reqSeq !== studioSyncSeq || reqMutationVer !== studioMutationVersion) {
         if (reqSeq === studioSyncSeq) {
@@ -362,7 +386,21 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
   },
 
   applyStudioWsEvent: (event, currentUserId, onOpenSchedule) => {
-    if (event.type === 'studio_calendar.created') {
+    if (event.type === CalendarSignal.StudioCalendarOccurrenceChanged) {
+      studioMutationVersion++;
+      void get().syncStudioEvents({ silent: true });
+      return true;
+    }
+    if (event.type === CalendarSignal.StudioCalendarCreated || event.type === CalendarSignal.StudioCalendarUpdated) {
+      const dto = event.payload as unknown as StudioCalendarEventDTO;
+      if (dto?.autoDocEnabled || (dto?.recurrenceType && dto.recurrenceType !== CalendarRecurrenceType.NONE) ||
+          get().studioEvents.some(e => e.seriesId === dto?.id && e.occurrenceId)) {
+        studioMutationVersion++;
+        void get().syncStudioEvents({ silent: true });
+        return true;
+      }
+    }
+    if (event.type === CalendarSignal.StudioCalendarCreated) {
       const dto = event.payload as unknown as StudioCalendarEventDTO;
       if (!dto?.id) return true;
       studioMutationVersion += 1;
@@ -388,7 +426,7 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
       return true;
     }
 
-    if (event.type === 'studio_calendar.updated') {
+    if (event.type === CalendarSignal.StudioCalendarUpdated) {
       const dto = event.payload as unknown as StudioCalendarEventDTO;
       if (!dto?.id) return true;
       studioMutationVersion += 1;
@@ -402,11 +440,11 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
       return true;
     }
 
-    if (event.type === 'studio_calendar.deleted') {
+    if (event.type === CalendarSignal.StudioCalendarDeleted) {
       const id = String(event.payload?.id ?? '');
       if (!id) return true;
       studioMutationVersion += 1;
-      const next = get().studioEvents.filter((e) => e.id !== id);
+      const next = get().studioEvents.filter((e) => e.id !== id && e.seriesId !== id);
       set({ studioEvents: next });
       void getOrbitClient().storage.setCache(STUDIO_EVENTS_CACHE_KEY, next).catch(() => undefined);
       return true;
@@ -427,10 +465,13 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
   setSelectedDate: (dateStr) => {
     const parsed = parseLocalDate(dateStr);
     if (Number.isNaN(parsed.getTime())) return;
+    const previousWindow = extraCalendarWindow(get().selectedDate);
+    const nextWindow = extraCalendarWindow(dateStr);
     set({
       selectedDate: dateStr,
       miniMonth: { year: parsed.getFullYear(), month: parsed.getMonth() + 1 },
     });
+    if (nextWindow && nextWindow.from !== previousWindow?.from) void get().syncStudioEvents({ silent: true });
   },
 
   stepSelectedDate: (deltaDays) => {
@@ -491,6 +532,7 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
     // 工作室共享日程：走 Orbit 后端实时同步并广播全员
     if (targetIsStudio) {
       const payload = {
+        ...input,
         title: input.title,
         description: input.description ?? '',
         location: input.location ?? '',
@@ -504,7 +546,7 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
         attendeeGrades: input.attendeeGrades ?? [],
       };
       const dto = existingStudio
-        ? await orbitServerApi.updateStudioCalendarEvent(existingStudio.id, payload)
+        ? await orbitServerApi.updateStudioCalendarEvent(existingStudio.seriesId ?? existingStudio.id, payload)
         : await orbitServerApi.createStudioCalendarEvent(payload);
 
       studioMutationVersion += 1;
@@ -516,10 +558,11 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
       }
 
       const mapped = dtoToStudioCalendarEvent(dto);
-      const next = sortEvents([
-        mapped,
-        ...get().studioEvents.filter((e) => e.id !== mapped.id),
-      ]);
+      if (existingStudio?.occurrenceId || dto.autoDocEnabled || (dto.recurrenceType && dto.recurrenceType !== CalendarRecurrenceType.NONE)) {
+        await get().syncStudioEvents();
+        return mapped;
+      }
+      const next = sortEvents([mapped, ...get().studioEvents.filter(e => e.id !== mapped.id)]);
       set({ studioEvents: next, studioServerOnline: true, studioLastError: null });
       void getOrbitClient().storage.setCache(STUDIO_EVENTS_CACHE_KEY, next).catch(() => undefined);
       return mapped;
@@ -531,7 +574,7 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
       id: existingStudio ? undefined : input.id,
     });
     if (existingStudio) {
-      await orbitServerApi.deleteStudioCalendarEvent(existingStudio.id);
+      await orbitServerApi.deleteStudioCalendarEvent(existingStudio.seriesId ?? existingStudio.id);
       studioMutationVersion += 1;
       const nextStudio = get().studioEvents.filter((e) => e.id !== existingStudio.id);
       set({ studioEvents: nextStudio });
@@ -540,11 +583,17 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
         .catch(() => undefined);
     }
     await get().loadSnapshot({ syncStudio: false });
-    return { ...saved, source: 'local' };
+    return { ...saved, source: CalendarEventSource.Local };
   },
 
   rsvpStudioEvent: async (eventId, status) => {
-    const dto = await orbitServerApi.rsvpStudioCalendarEvent(eventId, status);
+    const event = get().studioEvents.find(e => e.id === eventId);
+    const dto = await orbitServerApi.rsvpStudioCalendarEvent(event?.seriesId ?? eventId, status);
+    if (event?.occurrenceId) {
+      studioMutationVersion++;
+      await get().syncStudioEvents();
+      return { ...event, attendeeResponses: dto.attendeeResponses };
+    }
     studioMutationVersion += 1;
     const mapped = dtoToStudioCalendarEvent(dto);
     const next = sortEvents([
@@ -557,11 +606,11 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
   },
 
   deleteEvent: async (eventId) => {
-    const isStudio = get().studioEvents.some((e) => e.id === eventId);
+    const isStudio = get().studioEvents.find((e) => e.id === eventId);
     if (isStudio) {
-      await orbitServerApi.deleteStudioCalendarEvent(eventId);
+      await orbitServerApi.deleteStudioCalendarEvent(isStudio.seriesId ?? eventId);
       studioMutationVersion += 1;
-      const next = get().studioEvents.filter((e) => e.id !== eventId);
+      const next = get().studioEvents.filter((e) => e.id !== eventId && (!isStudio.seriesId || e.seriesId !== isStudio.seriesId));
       set({ studioEvents: next });
       void getOrbitClient().storage.setCache(STUDIO_EVENTS_CACHE_KEY, next).catch(() => undefined);
       return;
@@ -579,7 +628,12 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
   toggleTask: async (taskId, completed) => {
     set((s) => ({
       tasks: s.tasks.map((t) =>
-        t.id === taskId ? { ...t, completed, completedAt: completed ? Date.now() : null } : t,
+        {
+          if (t.id === taskId) {
+            return { ...t, completed, completedAt: completed ? Date.now() : null };
+          }
+          return t;
+        },
       ),
     }));
     await getOrbitClient().calendar.toggleTask(taskId, completed);

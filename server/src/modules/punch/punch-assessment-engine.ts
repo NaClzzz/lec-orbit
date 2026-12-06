@@ -1,3 +1,4 @@
+import { AssessmentMemberState, AssessmentResultState } from '../../common/business-enums.js';
 /**
  * 周考核观测与自动结算纯计算引擎（完整等价迁移自 LecPunch assessment-engine.ts，零 luxon 依赖）：
  * - 严格基于 Asia/Shanghai 周一起止边界、5 分钟观测连续性阈值、周结束 + 5 小时结算延迟；
@@ -24,7 +25,7 @@ export interface AssessmentMemberSnapshot {
   goalSeconds: number | null;
   createdAt: number | null;
   joinedAt?: number | null;
-  status: 'active' | 'disabled' | 'unknown';
+  status: `${AssessmentMemberState}`;
 }
 
 export type AssessmentReason =
@@ -54,7 +55,7 @@ export interface AssessmentTotals {
 
 export interface AssessmentOutcome {
   userId: string;
-  status: 'complete' | 'failed' | 'exempt' | 'pending';
+  status: `${AssessmentResultState}`;
   reason: string;
   goalSeconds: number | null;
   rawSeconds: number | null;
@@ -151,7 +152,7 @@ function rosterEntry(
     !requiresWeeklyAssessment(member.enrollYear!, state.requiredEnrollYears ?? [])
   ) {
     reason = 'outside_cohort';
-  } else if (member.status === 'disabled') {
+  } else if (member.status === AssessmentMemberState.Disabled) {
     reason = 'disabled';
   } else if ((created !== null && created >= state.startsAt) || (joined !== null && joined >= state.startsAt)) {
     reason = 'new_member';
@@ -242,7 +243,7 @@ export function observeAssessmentWeek(
   );
   const observed = new Map(members.map((m) => [m.userId, m]));
   for (const [userId, entry] of Object.entries(next.roster)) {
-    if (next.outcomes[userId] && next.outcomes[userId].status !== 'pending') continue;
+    if (next.outcomes[userId] && next.outcomes[userId].status !== AssessmentResultState.Pending) continue;
     const member = observed.get(userId);
     if (entry.enrollYearSnapshot === undefined && member) {
       entry.enrollYearSnapshot =
@@ -262,7 +263,7 @@ export function observeAssessmentWeek(
       entry.reason = 'outside_cohort';
     }
     if (entry.reason === 'outside_cohort') continue;
-    if (member?.status === 'disabled') {
+    if (member?.status === AssessmentMemberState.Disabled) {
       entry.eligible = false;
       entry.reason = 'disabled';
     } else if (!member && entry.eligible) {
@@ -311,10 +312,10 @@ export function finalizeAssessmentWeek(
   if (!validTimestamp(now)) throw new Error('结算时间无效');
   const next = structuredClone(state);
   for (const [userId, entry] of Object.entries(next.roster)) {
-    if (next.outcomes[userId] && next.outcomes[userId].status !== 'pending') continue;
+    if (next.outcomes[userId] && next.outcomes[userId].status !== AssessmentResultState.Pending) continue;
     const result: AssessmentOutcome = {
       userId,
-      status: 'pending',
+      status: AssessmentResultState.Pending,
       reason: 'settlement_window',
       goalSeconds: entry.goalSeconds,
       rawSeconds: null,
@@ -328,7 +329,7 @@ export function finalizeAssessmentWeek(
       continue;
     }
     if (['new_member', 'disabled', 'before_enabled', 'outside_cohort'].includes(entry.reason)) {
-      result.status = 'exempt';
+      result.status = AssessmentResultState.Exempt;
       result.reason = entry.reason;
       result.settledAt = now;
     } else if (!entry.eligible) {
@@ -343,7 +344,7 @@ export function finalizeAssessmentWeek(
       if (total === null || !validSeconds(entry.goalSeconds) || entry.goalSeconds <= 0) {
         result.reason = 'invalid_totals';
       } else {
-        result.status = total >= entry.goalSeconds ? 'complete' : 'failed';
+        result.status = total >= entry.goalSeconds ? AssessmentResultState.Complete : AssessmentResultState.Failed;
         result.reason = 'settled';
         result.rawSeconds = data!.rawSeconds;
         result.manualSeconds = data!.manualSeconds;

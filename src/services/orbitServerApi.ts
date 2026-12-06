@@ -1,3 +1,6 @@
+import { NotificationSignal, MiniAppKind, MiniAppPublicationState } from '../shared/business-enums';
+import { AttendeeReply, BusyBlockKind } from '../shared/calendar-enums';
+import { CalendarSignal, ApprovalState, MailDeliveryState } from '../shared/business-enums';
 /** Orbit 后端接口与 WebSocket 实时推送客户端。 */
 import { overviewSection, overviewTransport } from './overview';
 import axios, { AxiosError } from 'axios';
@@ -56,7 +59,7 @@ export interface OrbitNotificationItem {
   body: string;
   payload: Record<string, unknown>;
   targetUserId?: string;
-  actionStatus?: 'pending' | 'approved' | 'denied' | 'expired';
+  actionStatus?: `${ApprovalState}`;
   actionNote?: string;
   actionBy?: string;
   actionAt?: string;
@@ -186,9 +189,11 @@ export interface MiniAppLeaderboardItem {
   myRatingScore: number | null;
 }
 
-export type StudioAttendeeResponse = 'accepted' | 'tentative' | 'declined';
+export type StudioAttendeeResponse = `${AttendeeReply}`;
 
-export interface StudioCalendarEventDTO {
+import type { CalendarEvent, CalendarMeetingSettings } from '@shared/calendar';
+
+export interface StudioCalendarEventDTO extends CalendarMeetingSettings, Pick<CalendarEvent, 'occurrenceId' | 'originalDate' | 'seriesStartDate' | 'seriesEndDate' | 'seriesStartTime' | 'seriesEndTime' | 'linkedDoc' | 'docStatus' | 'docError' | 'autoDocDueAt'> {
   id: string;
   title: string;
   description: string;
@@ -209,7 +214,7 @@ export interface StudioCalendarEventDTO {
   updatedAt: string;
 }
 
-export interface StudioCalendarEventPayload {
+export interface StudioCalendarEventPayload extends CalendarMeetingSettings {
   title: string;
   description?: string;
   location?: string;
@@ -225,7 +230,7 @@ export interface StudioCalendarEventPayload {
 
 export interface FreeBusyBlockDTO {
   id: string;
-  kind: 'course' | 'personal' | 'studio';
+  kind: `${BusyBlockKind}`;
   title: string;
   location: string;
   allDay: boolean;
@@ -295,25 +300,17 @@ export interface OrbitWsEvent {
     | 'announcement.updated'
     | 'announcement.deleted'
     | 'announcement.receipt'
-    | 'notification.created'
-    | 'notification.updated'
+    | `${NotificationSignal}`
     | 'miniapp.realtime'
     | 'hub.presence.updated'
-    | 'studio_calendar.created'
-    | 'studio_calendar.updated'
-    | 'studio_calendar.deleted';
+    | `${CalendarSignal}`;
   payload: Record<string, unknown>;
 }
 
 export type OrbitMailTemplateId = string;
 
 export type OrbitMailStatus =
-  | 'pending'
-  | 'sending'
-  | 'sent'
-  | 'failed'
-  | 'dead'
-  | 'cancelled';
+  `${MailDeliveryState}`;
 
 export interface OrbitMailStatusCounts {
   pending: number;
@@ -602,7 +599,7 @@ export const orbitServerApi = {
   },
 
   async listMiniApps(params?: {
-    type?: 'miniapp' | 'minigame';
+    type?: `${MiniAppKind}`;
     engine?: string;
     q?: string;
     mine?: boolean;
@@ -702,7 +699,7 @@ export const orbitServerApi = {
 
   async updateMiniAppStatus(
     appId: string,
-    payload: { status?: 'published' | 'suspended' | 'draft'; activeVersionId?: string },
+    payload: { status?: `${MiniAppPublicationState}`; activeVersionId?: string },
   ): Promise<void> {
     await client.post(`/api/v1/apps/${encodeURIComponent(appId)}/status`, payload);
   },
@@ -828,6 +825,14 @@ export const orbitServerApi = {
       input,
     );
     return data;
+  },
+
+  async changeStudioOccurrence(id: string, change: { startDate?: string; endDate?: string; startTime?: string; endTime?: string; cancelled?: true }) {
+    await client.patch(`/api/v1/studio-calendar/occurrences/${encodeURIComponent(id)}`, change);
+  },
+
+  async generateMeetingDocument(id: string) {
+    await client.post(`/api/v1/studio-calendar/occurrences/${encodeURIComponent(id)}/document`);
   },
 
   async deleteStudioCalendarEvent(id: string): Promise<void> {

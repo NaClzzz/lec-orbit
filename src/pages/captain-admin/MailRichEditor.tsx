@@ -1,3 +1,4 @@
+import { MailVariableKind } from '../../shared/business-enums';
 import { useOrbitOverlay } from '@/components/ui';
 import { Button, IconButton, type IconButtonProps } from '@lec-space/ui/plain-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@lec-space/ui/tooltip';
@@ -177,6 +178,30 @@ function VariableSlashPopover({
       v.sample.toLowerCase().includes(q),
   );
 
+  const resolveVariableSlashPopover = () => {
+    if (filtered.length === 0) {
+      return <div className={styles.ttSlashEmpty}>未匹配到变量</div>;
+    }
+    return filtered.map((v, idx) => (
+      <Button
+        key={v.key}
+        type="button"
+        className={`${styles.ttSlashItem} ${
+                idx === popup.activeIndex % Math.max(1, filtered.length)
+            ? styles.ttSlashItemActive
+            : ''
+          }`}
+        onClick={() => onPick(v.key)}
+      >
+        <span className={styles.ttSlashItemMain}>
+          <span className={styles.ttVarDot} />
+          <span>{v.label}</span>
+          {v.required && <span className={styles.requiredMark}>*</span>}
+        </span>
+        <span className={styles.ttSlashItemSample}>{v.sample || v.key}</span>
+      </Button>
+    ));
+  };
   return (
     <div
       ref={menuRef}
@@ -189,29 +214,7 @@ function VariableSlashPopover({
         <span className={styles.ttSlashKbd}>↑↓ 选 · Enter 插入</span>
       </div>
       <div className={styles.ttSlashList}>
-        {filtered.length === 0 ? (
-          <div className={styles.ttSlashEmpty}>未匹配到变量</div>
-        ) : (
-          filtered.map((v, idx) => (
-            <Button
-              key={v.key}
-              type="button"
-              className={`${styles.ttSlashItem} ${
-                idx === popup.activeIndex % Math.max(1, filtered.length)
-                  ? styles.ttSlashItemActive
-                  : ''
-              }`}
-              onClick={() => onPick(v.key)}
-            >
-              <span className={styles.ttSlashItemMain}>
-                <span className={styles.ttVarDot} />
-                <span>{v.label}</span>
-                {v.required && <span className={styles.requiredMark}>*</span>}
-              </span>
-              <span className={styles.ttSlashItemSample}>{v.sample || v.key}</span>
-            </Button>
-          ))
-        )}
+        {resolveVariableSlashPopover()}
       </div>
       {onCreateNew && (
         <Button type="button" className={styles.ttSlashCreateBtn} onClick={onCreateNew}>
@@ -842,7 +845,7 @@ export const MailBodyRichEditor = forwardRef<MailEditorHandle, MailBodyRichEdito
       setLinkPopover(CLOSED_LINK_POPOVER);
     };
 
-    const urlVars = variables.filter((v) => v.kind === 'url');
+    const urlVars = variables.filter((v) => v.kind === MailVariableKind.Url);
 
     return (
       <div ref={containerRef} className={styles.ttBodyWrap}>
@@ -1146,7 +1149,7 @@ export function MailFormattingToolbar({
           className={styles.ttInsertBlockBtn}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
-            const firstUrlVar = variables.find((v) => v.kind === 'url');
+            const firstUrlVar = variables.find((v) => v.kind === MailVariableKind.Url);
             editor
               ?.chain()
               .focus()

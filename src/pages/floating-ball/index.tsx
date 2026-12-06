@@ -166,6 +166,45 @@ export function FloatingBallPage(): JSX.Element {
     const circumference = 2 * Math.PI * r;
     const dashOffset = circumference * (1 - progress);
 
+    const renderCompactPunchIcon = () => {
+      if (confirmingSignOut) {
+        return <Check size={11} />;
+      }
+      if (state.checkedIn) {
+        return <Square size={9} fill="currentColor" />;
+      }
+      return <Play size={10} fill="currentColor" />;
+    };
+    const resolveButtonTitle = () => {
+      if (confirmingSignOut) {
+        return '再次点击确认签退';
+      }
+      if (state.checkedIn) {
+        return '点击进入签退确认（防误触）';
+      }
+      return '一键签到';
+    };
+    const resolveButtonClassName = () => {
+      if (confirmingSignOut) {
+        return styles.pillQuickConfirm;
+      }
+      if (state.checkedIn) {
+        return styles.pillQuickOut;
+      }
+      return styles.pillQuickIn;
+    };
+    const resolveFloatingBallPage = () => {
+      if (confirmingSignOut) {
+        return '再点签退';
+      }
+      if (state.checkedIn) {
+        return formatClockDuration(liveElapsed);
+      }
+      if (state.authenticated) {
+        return '开始专注';
+      }
+      return '未登录';
+    };
     return (
       <div className={styles.root}>
         <div
@@ -199,31 +238,17 @@ export function FloatingBallPage(): JSX.Element {
           </span>
 
           <span className={styles.pillText}>
-            {confirmingSignOut
-              ? '再点签退'
-              : state.checkedIn
-                ? formatClockDuration(liveElapsed)
-                : state.authenticated
-                  ? '开始专注'
-                  : '未登录'}
+            {resolveFloatingBallPage()}
           </span>
 
           <button
             type="button"
             disabled={punchCooling}
             className={`${styles.pillQuickBtn} ${
-              confirmingSignOut
-                ? styles.pillQuickConfirm
-                : state.checkedIn
-                  ? styles.pillQuickOut
-                  : styles.pillQuickIn
+              resolveButtonClassName()
             }`}
             title={
-              confirmingSignOut
-                ? '再次点击确认签退'
-                : state.checkedIn
-                  ? '点击进入签退确认（防误触）'
-                  : '一键签到'
+              resolveButtonTitle()
             }
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
@@ -231,13 +256,7 @@ export function FloatingBallPage(): JSX.Element {
               safeTriggerPunch();
             }}
           >
-            {confirmingSignOut ? (
-              <Check size={11} />
-            ) : state.checkedIn ? (
-              <Square size={9} fill="currentColor" />
-            ) : (
-              <Play size={10} fill="currentColor" />
-            )}
+            {renderCompactPunchIcon()}
           </button>
         </div>
       </div>
@@ -245,6 +264,42 @@ export function FloatingBallPage(): JSX.Element {
   }
 
   // 展开态：灵动岛展开控制卡
+  const getPunchActionLabel = () => {
+    if (confirmingSignOut) {
+      return '确认签退';
+    }
+    if (state.checkedIn) {
+      return '签退';
+    }
+    return '签到';
+  };
+  const renderPunchIcon = () => {
+    if (confirmingSignOut) {
+      return <Check size={12} />;
+    }
+    if (state.checkedIn) {
+      return <Square size={11} fill="currentColor" />;
+    }
+    return <Play size={11} fill="currentColor" />;
+  };
+  const getPunchButtonClass = () => {
+    if (confirmingSignOut) {
+      return styles.actionConfirm;
+    }
+    if (state.checkedIn) {
+      return styles.actionOut;
+    }
+    return styles.actionIn;
+  };
+  const getPunchStateLabel = () => {
+    if (state.checkedIn) {
+      return '专注计时中';
+    }
+    if (state.authenticated) {
+      return '准备就绪';
+    }
+    return '请先登录';
+  };
   return (
     <div className={styles.root}>
       <div
@@ -259,7 +314,7 @@ export function FloatingBallPage(): JSX.Element {
           <div className={styles.statusCluster}>
             <span className={`${styles.pulseDot} ${state.checkedIn ? styles.pulseDotOn : ''}`} />
             <span className={styles.statusText}>
-              {state.checkedIn ? '专注计时中' : state.authenticated ? '准备就绪' : '请先登录'}
+              {getPunchStateLabel()}
             </span>
             <span className={styles.pctBadge}>本周 {progressPct}%</span>
           </div>
@@ -302,23 +357,13 @@ export function FloatingBallPage(): JSX.Element {
             type="button"
             disabled={punchCooling}
             className={`${styles.actionBtn} ${
-              confirmingSignOut
-                ? styles.actionConfirm
-                : state.checkedIn
-                  ? styles.actionOut
-                  : styles.actionIn
+              getPunchButtonClass()
             }`}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={safeTriggerPunch}
           >
-            {confirmingSignOut ? (
-              <Check size={12} />
-            ) : state.checkedIn ? (
-              <Square size={11} fill="currentColor" />
-            ) : (
-              <Play size={11} fill="currentColor" />
-            )}
-            <span>{confirmingSignOut ? '确认签退' : state.checkedIn ? '签退' : '签到'}</span>
+            {renderPunchIcon()}
+            <span>{getPunchActionLabel()}</span>
           </button>
         </div>
 

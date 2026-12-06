@@ -1,3 +1,4 @@
+import { AttendanceState } from '../../../common/business-enums.js';
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 
 /**
@@ -48,7 +49,7 @@ export class PunchAttendanceSessionEntity {
   durationSeconds: number | null;
 
   @Column({ name: 'status', type: 'text', default: 'active' })
-  status: 'active' | 'completed' | 'invalidated';
+  status: `${AttendanceState}`;
 
   @Column({ name: 'invalid_reason', type: 'text', nullable: true })
   invalidReason: string | null;

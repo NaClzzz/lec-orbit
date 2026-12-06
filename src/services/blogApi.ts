@@ -1,3 +1,4 @@
+import { BlogVisibility } from '../shared/business-enums';
 import axios from 'axios';
 import { getOrbitEndpoints } from '@shared/env';
 import { getOrbitClient } from './orbitClient';
@@ -32,7 +33,7 @@ export interface MemberBlogItem {
 }
 
 export interface MyBlogDetail extends MemberBlogItem {
-  status: 'ACTIVE' | 'HIDDEN';
+  status: `${BlogVisibility}`;
   lastSyncedAt: string | null;
   syncError: string | null;
 }

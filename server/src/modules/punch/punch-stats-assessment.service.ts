@@ -1,3 +1,5 @@
+import { AssessmentMemberState, AssessmentResultState } from '../../common/business-enums.js';
+import { AttendanceState, PunchMemberState } from '../../common/business-enums.js';
 /**
  * 周统计、团队排行榜与周考核服务（PostgreSQL TypeORM 版）：
  * - 原生融合 Economy punch_minutes 交易时长与卡牌工坊娱乐时长（含历史周归档与待触发加速结算）；
@@ -201,7 +203,7 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
     const [members, sessions, adjRows, cardEnt, tradeSummary] = await Promise.all([
       this.userRepo.find({ where: { teamId, id: In(userIds) } }),
       this.sessionRepo.find({
-        where: { teamId, weekKey, status: 'completed', userId: In(userIds) },
+        where: { teamId, weekKey, status: AttendanceState.Completed, userId: In(userIds) },
         select: { userId: true, durationSeconds: true },
       }),
       this.adjRepo.query(
@@ -266,7 +268,7 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
     );
 
     const nowDate = new Date(now);
-    const activeIds = new Set(members.filter((member) => member.status === 'active').map((member) => member.id));
+    const activeIds = new Set(members.filter((member) => member.status === PunchMemberState.Active).map((member) => member.id));
     const rows = Array.from(activeIds, (userId) => ({
       id: newObjectIdHex(), teamId, userId, registeredAt: nowDate, createdAt: nowDate, updatedAt: nowDate,
     }));
@@ -285,7 +287,7 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
       goalSeconds: Number.isInteger(m.enrollYear) ? weeklyGoalSeconds(m.enrollYear) : null,
       createdAt: m.createdAt ? m.createdAt.getTime() : null,
       joinedAt: admittedAt.get(m.id) ?? null,
-      status: m.status === 'active' || m.status === 'disabled' ? m.status : 'unknown',
+      status: m.status === PunchMemberState.Active || m.status === 'disabled' ? m.status : AssessmentMemberState.Unknown,
     }));
 
     const initialWeek = createAssessmentWeek(currentWeek, now, snapshots, enabledAt, requiredYears);
@@ -324,7 +326,7 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
       const rosterIds = Object.keys(state.roster ?? {});
       if (
         rosterIds.every(
-          (id) => state.outcomes?.[id] && state.outcomes[id].status !== 'pending',
+          (id) => state.outcomes?.[id] && state.outcomes[id].status !== AssessmentResultState.Pending,
         )
       ) {
         continue;
@@ -332,7 +334,7 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
 
       const preliminary = finalizeAssessmentWeek(observeAssessmentWeek(state, now, []), now, {});
       const needsTotals = Object.values(preliminary.outcomes).some(
-        (o) => o.status === 'pending' && o.reason === 'invalid_totals',
+        (o) => o.status === AssessmentResultState.Pending && o.reason === 'invalid_totals',
       );
       const totals = needsTotals ? await this.computeWeekTotals(teamId, week.weekKey, rosterIds) : {};
       await this.updateWeekState(teamId, week.weekKey, (cur) =>
@@ -453,7 +455,7 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
 
     const [allActiveMembers, recRows, adjRows, entertainment, cardCounts, titlesByUserId] =
       await Promise.all([
-        this.userRepo.find({ where: { teamId, status: 'active' as const } }),
+        this.userRepo.find({ where: { teamId, status: PunchMemberState.Active as const } }),
         this.sessionRepo.query(
           `SELECT user_id AS "userId",
                   COALESCE(SUM(CASE WHEN status = 'completed' AND duration_seconds >= 0 AND duration_seconds < 18000 THEN duration_seconds ELSE 0 END), 0)::int AS "recordedSeconds",
@@ -594,7 +596,7 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
 
     const [activeMembers, records, adjustments, entertainment, assessmentWeek] = await Promise.all([
       this.userRepo.find({
-        where: { teamId, status: 'active', logtoUserId: Not(IsNull()) },
+        where: { teamId, status: PunchMemberState.Active, logtoUserId: Not(IsNull()) },
         select: { id: true, logtoUserId: true, displayName: true, realName: true, username: true, studentId: true, enrollYear: true },
       }),
       this.sessionRepo.createQueryBuilder('s')
@@ -648,23 +650,34 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
         let isAssessmentRequired: boolean;
         let goal: number;
         let assessmentComplete: boolean;
-        if (outcome && outcome.status !== 'pending') {
+        if (outcome && outcome.status !== AssessmentResultState.Pending) {
           isAssessmentRequired = outcome.status !== 'exempt';
-          goal = isAssessmentRequired
-            ? (typeof outcome.goalSeconds === 'number' && outcome.goalSeconds > 0
-                ? outcome.goalSeconds
-                : typeof roster?.goalSeconds === 'number' && roster.goalSeconds > 0
-                  ? roster.goalSeconds
-                  : weeklyGoalSeconds(member.enrollYear))
-            : 0;
+          const resolveItems = () => {
+            if (isAssessmentRequired) {
+              if (typeof outcome.goalSeconds === 'number' && outcome.goalSeconds > 0) {
+                return outcome.goalSeconds;
+              }
+              if (typeof roster?.goalSeconds === 'number' && roster.goalSeconds > 0) {
+                return roster.goalSeconds;
+              }
+              return weeklyGoalSeconds(member.enrollYear);
+            }
+            return 0;
+          };
+          goal = resolveItems();
           assessmentComplete = outcome.status === 'complete';
         } else if (roster) {
           isAssessmentRequired = Boolean(roster.eligible);
-          goal = isAssessmentRequired
-            ? (typeof roster.goalSeconds === 'number' && roster.goalSeconds > 0
-                ? roster.goalSeconds
-                : weeklyGoalSeconds(member.enrollYear))
-            : 0;
+          const getAssessmentMembership = () => {
+            if (isAssessmentRequired) {
+              if (typeof roster.goalSeconds === 'number' && roster.goalSeconds > 0) {
+                return roster.goalSeconds;
+              }
+              return weeklyGoalSeconds(member.enrollYear);
+            }
+            return 0;
+          };
+          goal = getAssessmentMembership();
           assessmentComplete = isAssessmentRequired && totalDurationSeconds >= goal;
         } else if (hasSavedRoster) {
           isAssessmentRequired = false;
@@ -736,7 +749,7 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
   async getAssessmentMemberSummaries(teamId: string) {
     const weekKey = getShanghaiWeekKey(new Date());
     const [members, failCount] = await Promise.all([
-      this.userRepo.find({ where: { teamId, status: 'active' } }),
+      this.userRepo.find({ where: { teamId, status: PunchMemberState.Active } }),
       this.getFailedCountsByUser(teamId),
     ]);
     const requiredEnrollYears = await this.observedRequiredYears(
@@ -762,7 +775,7 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
       this.getAssessmentMemberSummaries(user.teamId),
       this.getTeamCurrentWeekRanking(user.teamId, user.enrollYear),
       this.getFailedCountsByUser(user.teamId),
-      this.userRepo.find({ where: { teamId: user.teamId, status: 'active', enrollYear: user.enrollYear } }),
+      this.userRepo.find({ where: { teamId: user.teamId, status: PunchMemberState.Active, enrollYear: user.enrollYear } }),
     ]);
 
     const userIdByKey = new Map(members.map((m) => [this.usersService.getMemberKey(m.id), m.id]));
@@ -833,7 +846,7 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
     for (const w of allWeeks) {
       const state = w.state as unknown as AssessmentWeekState;
       const outcome = state?.outcomes?.[userId];
-      if (outcome && outcome.status === 'failed') {
+      if (outcome && outcome.status === AssessmentResultState.Failed) {
         const goal = Number(outcome.goalSeconds ?? 0);
         const comp = Number(outcome.comprehensiveSeconds ?? 0);
         matched.push({

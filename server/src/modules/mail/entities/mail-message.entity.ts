@@ -1,12 +1,8 @@
+import { MailDeliveryState } from '../../../common/business-enums.js';
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 
 export type MailMessageStatus =
-  | 'pending'
-  | 'sending'
-  | 'sent'
-  | 'failed'
-  | 'dead'
-  | 'cancelled';
+  `${MailDeliveryState}`;
 
 /**
  * 邮件发件箱（Transactional Outbox）实体：

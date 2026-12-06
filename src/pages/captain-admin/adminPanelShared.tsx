@@ -22,11 +22,19 @@ import styles from '@/components/AdminSurface.module.css';
 
 export function notifyAdminError(title: string, error: unknown): string {
   const status = error instanceof PunchApiError || error instanceof OrbitHttpError ? error.status : undefined;
-  const description = status === 401
-    ? '登录已失效，请重新登录后再试。'
-    : status === 403
-      ? (error instanceof Error && error.message) || '当前账号没有权限执行此操作。'
-      : error instanceof Error ? error.message : '请稍后重试。';
+  const resolveDescription = () => {
+    if (status === 401) {
+      return '登录已失效，请重新登录后再试。';
+    }
+    if (status === 403) {
+      return (error instanceof Error && error.message) || '当前账号没有权限执行此操作。';
+    }
+    if (error instanceof Error) {
+      return error.message;
+    }
+    return '请稍后重试。';
+  };
+  const description = resolveDescription();
   notifyToast({ tone: 'error', title, description });
   return description;
 }

@@ -1,3 +1,5 @@
+import { CalendarSubscriptionSource } from '../src/shared/business-enums';
+import { WorkspaceDisplayMode } from '../src/shared/business-enums';
 /** Orbit（伴程）Electron 主进程入口：单实例锁、协议注册、三层存储、窗口管理与 IPC 编排。 */
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, session, shell, systemPreferences } from 'electron';
 import fs from 'node:fs';
@@ -305,7 +307,7 @@ function registerScheduleIpcHandlers(): void {
     const target = subs.find((s) => s.id === subscriptionId);
     if (!target) throw new Error('订阅日历不存在');
 
-    if (target.kind === 'cn-holiday') {
+    if (target.kind === CalendarSubscriptionSource.CnHoliday) {
       try {
         const synced = await syncCnHolidaysData();
         localDb.replaceCalendarSubscriptionItems(scope, target.id, synced.entries, {
@@ -351,7 +353,7 @@ function registerScheduleIpcHandlers(): void {
       ? localDb.listCalendarSubscriptions(scope).find((s) => s.id === input.id)
       : undefined;
 
-    if (existing?.kind === 'cn-holiday') {
+    if (existing?.kind === CalendarSubscriptionSource.CnHoliday) {
       const saved = localDb.saveCalendarSubscription(scope, input);
       const count = localDb
         .listCalendarSubscriptionItems(scope)
@@ -611,12 +613,16 @@ function registerIpcHandlers(): void {
     if (process.platform === 'darwin') {
       requestMacLocationPermission();
     }
-    const targetUrl =
-      process.platform === 'win32'
-        ? 'ms-settings:privacy-location'
-        : process.platform === 'darwin'
-          ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices'
-          : '';
+    const resolveTargetUrl = () => {
+      if (process.platform === 'win32') {
+        return 'ms-settings:privacy-location';
+      }
+      if (process.platform === 'darwin') {
+        return 'x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices';
+      }
+      return '';
+    };
+    const targetUrl = resolveTargetUrl();
     if (!targetUrl) return false;
     await shell.openExternal(targetUrl);
     return true;
@@ -789,7 +795,7 @@ function registerIpcHandlers(): void {
         mode: MiniAppDisplayModeSchema,
       })
       .parse(raw);
-    if (payload.mode === 'workspace') {
+    if (payload.mode === WorkspaceDisplayMode.Workspace) {
       windowManager.blog.deactivate();
     }
     return miniAppContainerManager.switchMode(payload.appId, payload.mode);

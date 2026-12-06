@@ -247,6 +247,32 @@ export function CourseEditorDialog({
     }
   };
 
+  const resolveCourseEditorDialog = () => {
+    if (editingCourse && onDelete) {
+      return <Button
+        variant="destructive"
+        aria-busy={deleting}
+        disabled={saving || deleting}
+        icon={<Trash2 size={14} />}
+        onClick={() => confirm('删除课程', '将永久删除这门课程及其所有排课。', async () => {
+          if (deleting || saving) return;
+          setDeleting(true);
+          setError(null);
+          try {
+            await onDelete(editingCourse.id);
+            onOpenChange(false);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : '删除课程失败，请稍后重试');
+          } finally {
+            setDeleting(false);
+          }
+        })}
+      >
+        删除课程
+      </Button>;
+    }
+    return <span />;
+  };
   return (
     <OrbitModalDialog
       open={open}
@@ -416,31 +442,7 @@ export function CourseEditorDialog({
         </div>
 
         <div className={styles.dialogFooter}>
-          {editingCourse && onDelete ? (
-            <Button
-              variant="destructive"
-              aria-busy={deleting}
-              disabled={saving || deleting}
-              icon={<Trash2 size={14} />}
-              onClick={() => confirm('删除课程', '将永久删除这门课程及其所有排课。', async () => {
-                if (deleting || saving) return;
-                setDeleting(true);
-                setError(null);
-                try {
-                  await onDelete(editingCourse.id);
-                  onOpenChange(false);
-                } catch (err) {
-                  setError(err instanceof Error ? err.message : '删除课程失败，请稍后重试');
-                } finally {
-                  setDeleting(false);
-                }
-              })}
-            >
-              删除课程
-            </Button>
-          ) : (
-            <span />
-          )}
+          {resolveCourseEditorDialog()}
           <div className={styles.dialogFooterRight}>
             <Button variant="default" disabled={saving || deleting} onClick={() => onOpenChange(false)}>
               取消

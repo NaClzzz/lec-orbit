@@ -1,6 +1,8 @@
 import { Column, DeleteDateColumn, Entity, Index, PrimaryColumn } from 'typeorm';
 
-export type AttendeeResponseStatus = 'accepted' | 'tentative' | 'declined';
+import { AttendeeReply, CalendarRecurrenceType } from '../calendar.enums.js';
+
+export type AttendeeResponseStatus = `${AttendeeReply}`;
 
 /** 工作室全员/多人共享日程（支持软删除、全天/跨天、按年级或指定成员邀请与回复状态）。 */
 @Entity({ name: 'studio_calendar_events' })
@@ -8,6 +10,39 @@ export type AttendeeResponseStatus = 'accepted' | 'tentative' | 'declined';
 export class StudioCalendarEventEntity {
   @PrimaryColumn({ name: 'id', type: 'uuid' })
   id: string;
+
+  @Column({ name: 'recurrence_type', type: 'text', default: CalendarRecurrenceType.NONE })
+  recurrenceType: CalendarRecurrenceType;
+
+  @Column({ name: 'recurrence_interval', type: 'int', default: 1 })
+  recurrenceInterval: number;
+
+  @Column({ name: 'recurrence_weekday', type: 'int', nullable: true })
+  recurrenceWeekday: number | null;
+
+  @Column({ name: 'recurrence_until_date', type: 'text', nullable: true })
+  recurrenceUntilDate: string | null;
+
+  @Column({ name: 'auto_doc_enabled', type: 'boolean', default: false })
+  autoDocEnabled: boolean;
+
+  @Column({ name: 'auto_doc_create_weekday', type: 'int', default: 3 })
+  autoDocCreateWeekday: number;
+
+  @Column({ name: 'auto_doc_create_time', type: 'text', default: '09:00' })
+  autoDocCreateTime: string;
+
+  @Column({ name: 'auto_doc_root_folder', type: 'text', default: '双周会' })
+  autoDocRootFolder: string;
+
+  @Column({ name: 'auto_doc_title_prefix', type: 'text', default: '乐程双周会' })
+  autoDocTitlePrefix: string;
+
+  @Column({ name: 'auto_doc_section_prompts', type: 'jsonb', default: () => "'[]'::jsonb" })
+  autoDocSectionPrompts: string[];
+
+  @Column({ name: 'auto_doc_actor_id', type: 'text', nullable: true })
+  autoDocActorId: string | null;
 
   @Column({ name: 'title', type: 'text' })
   title: string;
