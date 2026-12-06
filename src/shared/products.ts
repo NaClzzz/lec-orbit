@@ -174,14 +174,14 @@ export const STUDIO_PRODUCTS: readonly StudioProductItem[] = [
   {
     id: 'liquidglass',
     name: 'Liquid Glass 组件库',
-    subtitle: '@lec-space/liquidglass',
+    subtitle: '@lec-space/ui',
     description: '工作室共享液态玻璃风格 React 组件库文档站，提供交互预览与接入规范。',
-    url: 'https://lec-org.github.io/liquidglass/',
-    hostLabel: 'lec-org.github.io/liquidglass',
+    url: 'https://lec-org.github.io/lec-ui/docs/introduction',
+    hostLabel: 'lec-org.github.io/lec-ui',
     group: 'dev',
     icon: 'liquidglass',
     accent: '#6366f1',
-    keywords: ['liquidglass', '组件库', 'ui', 'react', '设计', '液态玻璃', '前端'],
+    keywords: ['liquidglass', 'lec-ui', '组件库', 'ui', 'react', '设计', '液态玻璃', '前端'],
   },
   {
     id: 'lec-icons',
