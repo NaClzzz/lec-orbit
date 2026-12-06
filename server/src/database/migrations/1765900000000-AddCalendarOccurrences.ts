@@ -44,7 +44,7 @@ export class AddCalendarOccurrences1765900000000 implements MigrationInterface {
       ADD COLUMN IF NOT EXISTS doc_next_retry_at timestamptz`);
     await runner.query(`CREATE INDEX IF NOT EXISTS idx_calendar_occ_failed_doc
       ON studio_calendar_occurrences (event_id)
-      WHERE doc_status = 'failed' AND doc_page_id IS NOT NULL AND cancelled = false`);
+      WHERE doc_status IN ('failed', 'pending') AND doc_page_id IS NOT NULL AND cancelled = false`);
     await runner.query(`CREATE INDEX IF NOT EXISTS idx_calendar_occ_override_dates
       ON studio_calendar_occurrences (event_id, override_start_date, override_end_date)
       WHERE override_start_date IS NOT NULL`);

@@ -89,6 +89,9 @@ export enum PunchRole {
 }
 
 export enum StudioRole {
+  Admin = 'admin',
+  /** LecSSO 旧工作室保留的队长角色名。 */
+  LegacyCaptain = 'lec-captain',
   Captain = 'captain',
   Member = 'member',
 }

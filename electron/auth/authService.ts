@@ -396,7 +396,7 @@ export class AuthService {
     const roles = this.profile?.organizationRoles ?? [];
     const isStudioMember = orgs.includes(cfg.ssoOrganizationId);
     // Logto organization_roles 格式为 "<orgId>:<roleName>"，精确区分 captain 与 senior-captain
-    const isAdmin = hasStudioRole(roles, cfg.ssoOrganizationId, [StudioRole.Captain, 'admin', 'lec-captain']);
+    const isAdmin = hasStudioRole(roles, cfg.ssoOrganizationId, [StudioRole.Captain, StudioRole.Admin, StudioRole.LegacyCaptain]);
     return {
       authenticated: hasToken && (!this.deviceRecord || isProviderSubject(this.profile?.subject)),
       profile: this.profile,

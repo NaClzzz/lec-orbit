@@ -1267,7 +1267,7 @@ export class EconomyGatewayService {
     order: EconomyOrderEntity,
     participants: EconomyOrderParticipantEntity[],
   ): EconomyOrderDTO {
-    const opponent = participants.find((p) => p.role === OrderParticipantRole.Opponent || p.role === 'recipient');
+    const opponent = participants.find((p) => p.role === OrderParticipantRole.Opponent || p.role === OrderParticipantRole.Recipient);
     const winner = participants.find((p) => p.outcome === 'win');
     const loser = participants.find((p) => p.outcome === 'loss');
 

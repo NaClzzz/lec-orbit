@@ -1,7 +1,8 @@
 import 'reflect-metadata';
 import { describe, expect, it, mock, spyOn } from 'bun:test';
+import { gate, mockMeetingDelivery, occurrenceRaces } from './calendar-occurrence-races.js';
 import { randomUUID } from 'node:crypto';
-import { ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import type { DataSource, FindOperator, Repository } from 'typeorm';
 import type { AppConfig } from '../src/config/env.config.js';
 import type { AuthUser } from '../src/modules/auth/auth.types.js';
@@ -79,6 +80,7 @@ function setup() {
                 {
                   cancelled: false,
                   docStatus: MeetingDocStatus.PENDING,
+                  docError: null,
                   docRetryCount: 0,
                   docNextRetryAt: null,
                   docSyncingUntil: null,
@@ -95,7 +97,7 @@ function setup() {
   let activeTransactions = 0;
   const manager = {
     getRepository: () => repo,
-    findOne: async () => event,
+    findOne: async () => event.deletedAt ? null : event,
     create: (_type: unknown, record: NotificationEntity) => record,
     save: async (_type: unknown, records: NotificationEntity | NotificationEntity[] | StudioCalendarEventEntity) => {
       if (Array.isArray(records)) {
@@ -133,13 +135,7 @@ function setup() {
     { userId: '丙', username: 'c', enrollYear: null },
   ];
   const roster = { listActive: mock(async () => members), hasCurrentCaptainRole: (roles: string[]) => isCaptainRole(roles ?? [], 'studio', false) };
-  const page = { pageId: 'p', slugId: 's', spaceSlug: 'team', pageUrl: '/team/p', created: true, grantedCount: 2 };
-  const bridge = {
-    ensureMeetingDoc: mock(async (payload: EnsureMeetingDocInput) => ({ ...page, title: payload.title })),
-    updateMeetingDocTitle: mock(async (input: { pageId: string; title: string; actorSsoSub: string }) =>
-      ({ pageId: input.pageId, title: input.title, slugId: 's', updated: true })),
-  };
-  const hub = { pushToUser: mock(async () => {}), broadcast: mock(async () => {}) };
+  const { bridge, hub } = mockMeetingDelivery();
   const events = { findBy: async () => event.autoDocEnabled ? [event] : [] };
   const service = new CalendarOccurrenceService(repo as unknown as Repository<CalendarOccurrenceEntity>,
     events as unknown as Repository<StudioCalendarEventEntity>, db as unknown as DataSource,
@@ -149,6 +145,22 @@ function setup() {
 }
 
 describe('会议场次与文档', () => {
+  for (const race of occurrenceRaces) {
+    it(race.name, async () => {
+      const { service, event, first, rows, notices, members, bridge, hub } = setup();
+      event.attendeeGrades = [];
+      event.attendeeUserIds = [];
+      const { occurrenceId: id } = await first();
+      await race.run({
+        service, id, captain, bridge, hub, invitedCount: members.length,
+        deleteEvent: async () => { event.deletedAt = due; },
+        getRow: async () => rows.get(id)!,
+        patchRow: async (patch) => { Object.assign(rows.get(id)!, patch); },
+        countNotices: async () => notices.length,
+      });
+    });
+  }
+
   it('双周按首次日期锚定，截止日包含在内，每月跳过没有该日的月份', () => {
     const { event } = setup();
     event.recurrenceUntilDate = '2027-01-02';
@@ -201,7 +213,30 @@ describe('会议场次与文档', () => {
     await service.scanDue(new Date(due.getTime() - 1));
     expect(bridge.ensureMeetingDoc).not.toHaveBeenCalled();
     members.push({ userId: '新成员', username: 'new', enrollYear: null });
-    await Promise.all([service.scanDue(due), service.scanDue(due), service.synchronize(occurrenceId, captain)]);
+    const started = gate();
+    const finish = gate();
+    const create = bridge.ensureMeetingDoc.getMockImplementation()!;
+    bridge.ensureMeetingDoc.mockImplementationOnce(async (payload) => {
+      started.open();
+      await finish.wait;
+      return create(payload);
+    });
+    const scan = service.scanDue(due);
+    await started.wait;
+    try {
+      const [otherScan, manual] = await Promise.allSettled([
+        service.scanDue(due), service.synchronize(occurrenceId, captain, undefined, due),
+      ]);
+      expect(otherScan.status).toBe('fulfilled');
+      expect(manual.status).toBe('rejected');
+      if (manual.status === 'rejected') {
+        expect(manual.reason).toBeInstanceOf(ConflictException);
+        expect(manual.reason.message).toBe('会议文档正在同步中，请稍候刷新');
+      }
+    } finally {
+      finish.open();
+      await scan;
+    }
     expect(bridge.ensureMeetingDoc).toHaveBeenCalledTimes(1);
     expect(notices).toHaveLength(members.length);
     expect(notices.map(n => n.targetUserId)).toContain('新成员');
@@ -286,6 +321,49 @@ describe('会议场次与文档', () => {
       title: '乐程双周会-2026.12.10',
     });
     expect(rows.get(occurrenceId)?.docSyncingUntil).toBeNull();
+  });
+
+  it('周期收敛按锁内最新前缀计算标题，提交后改名，恢复原前缀时清除过期失败状态', async () => {
+    const { service, event, first, bridge, rows, getActiveTransactions } = setup();
+    const { occurrenceId: id } = await first();
+    await service.synchronize(id, captain, undefined, due);
+    const oldEvent = { ...event };
+    event.autoDocTitlePrefix = '新前缀';
+    const rename = bridge.updateMeetingDocTitle.getMockImplementation()!;
+    bridge.updateMeetingDocTitle.mockImplementationOnce(async input => {
+      expect(getActiveTransactions()).toBe(0);
+      return rename(input);
+    });
+    await service.reconcileSeriesUpdate(oldEvent, { prefixChanged: true });
+    expect(rows.get(id)?.docTitle).toBe('新前缀-2026.12.5');
+    Object.assign(rows.get(id)!, { docStatus: MeetingDocStatus.FAILED, docRetryCount: 2,
+      docError: '旧标题更名失败', docNextRetryAt: due });
+    await service.reconcileSeriesUpdate(oldEvent, { prefixChanged: true });
+    expect(rows.get(id)).toMatchObject({
+      docStatus: MeetingDocStatus.READY, docRetryCount: 0, docError: null, docNextRetryAt: null,
+    });
+    expect(bridge.updateMeetingDocTitle).toHaveBeenCalledTimes(1);
+  });
+
+  it('慢建页后的补偿改名仍获完整租期，退避从改名失败的时刻开始', async () => {
+    const { service, first, bridge, rows } = setup();
+    const { occurrenceId: id } = await first();
+    const clock = spyOn(Date, 'now').mockReturnValue(1000);
+    const create = bridge.ensureMeetingDoc.getMockImplementation()!;
+    bridge.ensureMeetingDoc.mockImplementationOnce(async (payload) => {
+      clock.mockReturnValue(31_000);
+      await service.synchronize(id, member, { startDate: '2026-12-06' }, due);
+      return create(payload);
+    });
+    bridge.updateMeetingDocTitle.mockImplementationOnce(async () => {
+      expect(rows.get(id)?.docSyncingUntil?.getTime()).toBe(due.getTime() + 75_000);
+      clock.mockReturnValue(41_000);
+      throw new Error('改名超时');
+    });
+    try {
+      await expect(service.synchronize(id, captain, undefined, due)).rejects.toThrow('改名超时');
+      expect(rows.get(id)?.docNextRetryAt?.getTime()).toBe(due.getTime() + 100_000);
+    } finally { clock.mockRestore(); }
   });
 
   it('失败退避跳过冷却期重试、不可自愈错误停止自动重试且杜绝重复广播，队长重存配置后恢复', async () => {

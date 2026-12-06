@@ -1,6 +1,6 @@
 import { NotificationSignal, CalendarSignal, NotificationKind } from '../../common/business-enums.js';
 import { randomUUID } from 'node:crypto';
-import { BadGatewayException, BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, DataSource, type EntityManager, In, IsNull, LessThanOrEqual, MoreThanOrEqual, Not, Repository } from 'typeorm';
@@ -64,10 +64,7 @@ interface ExternalDocSyncTask {
   sectionPrompts: string[];
   pageId: string | null;
   docTitle: string | null;
-  recipients: Set<string>;
-  allMembers: boolean;
-  beforeSnapshot: OccurrenceMaterialSnapshot;
-  localChanged: boolean;
+  leaseUntil: Date;
 }
 
 interface ExternalSyncOutcome {
@@ -394,56 +391,66 @@ export class CalendarOccurrenceService {
     if (!options.resetRetry && !options.convertedToRecurring && !options.prefixChanged) {
       return;
     }
-    const rows = await this.occurrences.find({
-      where: { eventId: event.id, cancelled: false },
-    });
-    if (rows.length === 0) return;
+    const renameIds = await this.db.transaction(async (manager) => {
+      const lockedEvent = await manager.findOne(StudioCalendarEventEntity, {
+        where: { id: event.id, deletedAt: IsNull() },
+        lock: { mode: 'pessimistic_read' },
+      });
+      if (!lockedEvent) return [];
+      const repo = manager.getRepository(CalendarOccurrenceEntity);
+      const rows = await repo.find({
+        where: { eventId: lockedEvent.id, cancelled: false },
+        order: { id: 'ASC' },
+        lock: { mode: 'pessimistic_write' },
+      });
 
-    const toSave: CalendarOccurrenceEntity[] = [];
-    const renameIds: string[] = [];
+      const toSave: CalendarOccurrenceEntity[] = [];
+      const pendingRenames: string[] = [];
 
-    for (const row of rows) {
-      let dirty = false;
-      if (options.convertedToRecurring && !row.docPageId && row.overrideStartDate) {
-        row.overrideStartDate = null;
-        row.overrideEndDate = null;
-        row.overrideStartTime = null;
-        row.overrideEndTime = null;
-        dirty = true;
-      }
-      if (options.resetRetry || options.prefixChanged) {
-        if (
-          row.docRetryCount !== 0 ||
-          row.docNextRetryAt !== null ||
-          row.docStatus === MeetingDocStatus.FAILED
-        ) {
-          row.docRetryCount = 0;
-          row.docNextRetryAt = null;
-          if (row.docStatus === MeetingDocStatus.FAILED) {
+      for (const row of rows) {
+        let dirty = false;
+        if (options.convertedToRecurring && !row.docPageId && row.overrideStartDate) {
+          row.overrideStartDate = null;
+          row.overrideEndDate = null;
+          row.overrideStartTime = null;
+          row.overrideEndTime = null;
+          dirty = true;
+        }
+        if (options.resetRetry || options.prefixChanged) {
+          if (
+            row.docRetryCount !== 0 ||
+            row.docNextRetryAt !== null ||
+            row.docStatus === MeetingDocStatus.FAILED
+          ) {
+            row.docRetryCount = 0;
+            row.docNextRetryAt = null;
+            if (row.docStatus === MeetingDocStatus.FAILED) {
+              row.docStatus = MeetingDocStatus.PENDING;
+              row.docError = null;
+            }
+            dirty = true;
+          }
+        }
+        if (options.prefixChanged && row.docPageId) {
+          const times = effectiveTimes(lockedEvent, row);
+          const expectedTitle = meetingDetails(lockedEvent, times.startDate, times.startTime).title;
+          if (row.docTitle !== expectedTitle) {
             row.docStatus = MeetingDocStatus.PENDING;
             row.docError = null;
+            dirty = true;
           }
-          dirty = true;
+          if (row.docStatus === MeetingDocStatus.PENDING) pendingRenames.push(row.id);
+        }
+        if (dirty) {
+          toSave.push(row);
         }
       }
-      if (options.prefixChanged && row.docPageId) {
-        const times = effectiveTimes(event, row);
-        const expectedTitle = meetingDetails(event, times.startDate, times.startTime).title;
-        if (row.docTitle !== expectedTitle) {
-          row.docStatus = MeetingDocStatus.PENDING;
-          row.docError = null;
-          dirty = true;
-          renameIds.push(row.id);
-        }
-      }
-      if (dirty) {
-        toSave.push(row);
-      }
-    }
 
-    if (toSave.length > 0) {
-      await this.occurrences.save(toSave);
-    }
+      if (toSave.length > 0) {
+        await repo.save(toSave);
+      }
+      return pendingRenames;
+    });
 
     for (const occurrenceId of renameIds) {
       try {
@@ -468,6 +475,7 @@ export class CalendarOccurrenceService {
     mutateEvent?: LockedEventMutator,
     options?: { resetDocRetry?: boolean },
   ): Promise<{ event: StudioCalendarEventEntity; occurrence: ReturnType<typeof occurrenceInfo> }> {
+    const startedAtWallMs = Date.now();
     const manual = Boolean(user && !change);
 
     // ── 短事务 1：仅本地 DB 读写（先锁 event 再锁 occurrence），抢占租约后立即释放连接与行锁 ──
@@ -520,6 +528,11 @@ export class CalendarOccurrenceService {
         event = await manager.save(StudioCalendarEventEntity, event);
       }
 
+      const leaseActive = Boolean(row.docSyncingUntil && row.docSyncingUntil.getTime() > now.getTime());
+      if (manual && leaseActive) {
+        throw new ConflictException('会议文档正在同步中，请稍候刷新');
+      }
+
       let retryStateReset = false;
       if (options?.resetDocRetry || manual) {
         if (row.docRetryCount !== 0 || row.docNextRetryAt !== null) {
@@ -541,6 +554,16 @@ export class CalendarOccurrenceService {
       const needRename = Boolean(row.docPageId && row.docTitle !== details.title);
       const needCreate = !row.docPageId && (manual || (event.autoDocEnabled && chinaNow(now) >= details.due));
       const wantsSync = !row.cancelled && (needCreate || needRename);
+      if (!wantsSync && !row.cancelled && row.docPageId && row.docTitle === details.title &&
+          (row.docStatus !== MeetingDocStatus.READY || row.docError !== null ||
+           row.docRetryCount !== 0 || row.docNextRetryAt !== null || retryStateReset)) {
+        row.docStatus = MeetingDocStatus.READY;
+        row.docError = null;
+        row.docRetryCount = 0;
+        row.docNextRetryAt = null;
+        row.docUpdatedAt = now;
+        retryStateReset = true;
+      }
       const localChanged = hasMaterialChange(beforeSnapshot, row);
 
       // 自动扫描命中失败记录时，在行锁内二次确认退避门禁，不重复打接口也不发广播
@@ -558,27 +581,7 @@ export class CalendarOccurrenceService {
         };
       }
 
-      const leaseActive = Boolean(row.docSyncingUntil && row.docSyncingUntil.getTime() > now.getTime());
-      if (wantsSync && leaseActive) {
-        // 另一并发请求/副本持有活跃租约：仅落库本次本地改期/取消（不覆写租约），待持有者在短事务 2 再校准标题
-        if (localChanged || retryStateReset) {
-          await repo.save(row);
-        }
-        const members = localChanged ? await this.roster.listActive(manager, true) : [];
-        const scope = localChanged
-          ? collectInvitedMembers(event, members)
-          : { inviteAll: false, invited: [], recipients: new Set<string>() };
-        return {
-          event,
-          info: occurrenceInfo(event, row),
-          changed: localChanged,
-          recipients: scope.recipients,
-          allMembers: scope.inviteAll,
-          syncTask: null as ExternalDocSyncTask | null,
-        };
-      }
-
-      if (!wantsSync) {
+      if (leaseActive || !wantsSync) {
         if (localChanged || retryStateReset) {
           await repo.save(row);
         }
@@ -639,10 +642,7 @@ export class CalendarOccurrenceService {
         sectionPrompts: [...event.autoDocSectionPrompts],
         pageId: row.docPageId,
         docTitle: row.docTitle,
-        recipients: scope.recipients,
-        allMembers: scope.inviteAll,
-        beforeSnapshot,
-        localChanged,
+        leaseUntil: row.docSyncingUntil,
       };
 
       return {
@@ -668,8 +668,7 @@ export class CalendarOccurrenceService {
     let finalEvent = phase1.event;
     let finalInfo = phase1.info;
     let anyMaterialChange = phase1.changed;
-    let finalAllMembers = phase1.allMembers;
-    let finalRecipients = phase1.recipients;
+    let canNotify = true;
     const allNotices: NotificationEntity[] = [];
 
     type Phase2Result = {
@@ -677,6 +676,7 @@ export class CalendarOccurrenceService {
       info: ReturnType<typeof occurrenceInfo>;
       notices: NotificationEntity[];
       changed: boolean;
+      canNotify: boolean;
       followUpTask: ExternalDocSyncTask | null;
     };
 
@@ -689,6 +689,7 @@ export class CalendarOccurrenceService {
         const ref = await repo.findOneBy({ id: task.occurrenceId });
         if (!ref) {
           return {
+            canNotify: false,
             event: finalEvent,
             info: finalInfo,
             notices: [] as NotificationEntity[],
@@ -705,20 +706,22 @@ export class CalendarOccurrenceService {
           lock: { mode: 'pessimistic_write' },
         });
 
-        row.docSyncingUntil = null;
+        const phase2Now = new Date(now.getTime() + Math.max(0, Date.now() - startedAtWallMs));
+        const ownsLease = row.docSyncingUntil?.getTime() === task.leaseUntil.getTime();
+        const beforeWrite = snapshotOccurrenceState(row);
         const roundNotices: NotificationEntity[] = [];
         let followUpTask: ExternalDocSyncTask | null = null;
 
         // 即使后续改名失败，只要 ensureMeetingDoc 已返回有效页面就先绑定，防止丢页与重复建页
-        if (outcome.createdPage) {
-          const isFirstBind = !row.docPageId;
+        const isFirstBind = !row.docPageId;
+        if (outcome.createdPage && isFirstBind) {
           row.docActorId = task.actor.userId;
           row.docPageId = outcome.createdPage.pageId;
           row.docSlugId = outcome.createdPage.slugId;
           row.docUrl = outcome.createdPage.pageUrl;
           row.docTitle = outcome.finalTitle ?? outcome.createdPage.title;
-          row.docCreatedAt = row.docCreatedAt ?? now;
-          if (isFirstBind) {
+          row.docCreatedAt = row.docCreatedAt ?? phase2Now;
+          if (isFirstBind && event && !row.cancelled) {
             for (const member of task.invited) {
               roundNotices.push(
                 manager.create(NotificationEntity, {
@@ -728,7 +731,7 @@ export class CalendarOccurrenceService {
                   eventType: NotificationKind.StudioCalendarDocumentReady,
                   title: '会议文档已生成',
                   body: row.docTitle,
-                  createdAt: now,
+                  createdAt: phase2Now,
                   payload: { occurrenceId: row.id, pageUrl: outcome.createdPage.pageUrl },
                 }),
               );
@@ -736,14 +739,16 @@ export class CalendarOccurrenceService {
           }
         }
 
-        if (!outcome.error) {
+        // 过期请求只补绑首次返回的页面，当前持有者独占同步状态和租约的写入权。
+        if (ownsLease) row.docSyncingUntil = null;
+        if (ownsLease && !outcome.error) {
           if (outcome.finalTitle !== null) {
             row.docTitle = outcome.finalTitle;
           }
           row.docError = null;
           row.docRetryCount = 0;
           row.docNextRetryAt = null;
-          row.docUpdatedAt = now;
+          row.docUpdatedAt = phase2Now;
 
           // 检查外部 HTTP 期间该场次是否被并发改期或修改了标题前缀
           if (event && !row.cancelled && row.docPageId) {
@@ -752,7 +757,7 @@ export class CalendarOccurrenceService {
             if (row.docTitle !== latestDetails.title) {
               row.docStatus = MeetingDocStatus.PENDING;
               if (round === 0) {
-                row.docSyncingUntil = new Date(now.getTime() + DOC_SYNC_LEASE_MS);
+                row.docSyncingUntil = new Date(Math.max(task.leaseUntil.getTime() + 1, phase2Now.getTime() + DOC_SYNC_LEASE_MS));
                 followUpTask = {
                   ...task,
                   title: latestDetails.title,
@@ -760,8 +765,7 @@ export class CalendarOccurrenceService {
                   times: latestTimes,
                   pageId: row.docPageId,
                   docTitle: row.docTitle,
-                  beforeSnapshot: snapshotOccurrenceState(row),
-                  localChanged: true,
+                  leaseUntil: row.docSyncingUntil,
                 };
               }
             } else {
@@ -770,12 +774,12 @@ export class CalendarOccurrenceService {
           } else {
             row.docStatus = MeetingDocStatus.READY;
           }
-        } else {
+        } else if (ownsLease) {
           row.docStatus = MeetingDocStatus.FAILED;
           row.docError = outcome.error instanceof Error ? outcome.error.message : '会议文档同步失败';
-          row.docUpdatedAt = now;
+          row.docUpdatedAt = phase2Now;
           const retryable = isRetryableSyncError(outcome.error);
-          const nextRetry = computeNextDocRetry(row.docRetryCount ?? 0, retryable, now);
+          const nextRetry = computeNextDocRetry(row.docRetryCount ?? 0, retryable, phase2Now);
           row.docRetryCount = nextRetry.docRetryCount;
           row.docNextRetryAt = nextRetry.docNextRetryAt;
         }
@@ -783,11 +787,12 @@ export class CalendarOccurrenceService {
         if (roundNotices.length > 0) {
           await manager.save(NotificationEntity, roundNotices);
         }
-        await repo.save(row);
+        if (ownsLease || (isFirstBind && outcome.createdPage)) await repo.save(row);
 
         const resolvedEvent = event ?? finalEvent;
-        const changed = hasMaterialChange(task.beforeSnapshot, row);
+        const changed = hasMaterialChange(beforeWrite, row);
         return {
+          canNotify: Boolean(event && !row.cancelled),
           event: resolvedEvent,
           info: occurrenceInfo(resolvedEvent, row),
           notices: roundNotices,
@@ -802,12 +807,11 @@ export class CalendarOccurrenceService {
       if (phase2.changed) {
         anyMaterialChange = true;
       }
-      finalAllMembers = task.allMembers;
-      finalRecipients = task.recipients;
+      canNotify = phase2.canNotify;
       currentTask = phase2.followUpTask;
     }
 
-    await this.dispatchRealtime(allNotices, anyMaterialChange, finalAllMembers, finalRecipients, id);
+    if (canNotify) await this.dispatchRealtime(allNotices, anyMaterialChange, phase1.allMembers, phase1.recipients, id);
 
     if (manual && finalInfo.docError) {
       throw new BadGatewayException(finalInfo.docError);

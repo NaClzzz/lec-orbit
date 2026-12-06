@@ -1,5 +1,5 @@
 import type { CalendarOccurrenceService } from '../src/modules/calendar/calendar-occurrence.service.js';
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { AuthUser } from '../src/modules/auth/auth.types.js';
@@ -142,7 +142,10 @@ function createMockEventRepo() {
   };
 
   return {
-    repo: repo as unknown as Repository<StudioCalendarEventEntity>,
+    repo: Object.assign(repo, {
+      manager: { transaction: async (action: (manager: { getRepository: () => typeof repo }) => Promise<unknown>) =>
+        action({ getRepository: () => repo }) },
+    }) as unknown as Repository<StudioCalendarEventEntity>,
     getLastAtomicSetSql: () => lastAtomicSetSql,
     getLastOrderByClauses: () => lastOrderByClauses,
   };
@@ -321,6 +324,13 @@ describe('StudioCalendarService 工作室共享日历与多人忙闲', () => {
       }),
     ).rejects.toThrow(BadRequestException);
 
+    // 普通编辑首次读取后，受邀成员提交新回复；事务加锁后必须基于新回复裁剪名单。
+    const findOne = eventMock.repo.findOne.bind(eventMock.repo);
+    spyOn(eventMock.repo, 'findOne').mockImplementationOnce(async (opts) => {
+      const stale = await findOne(opts);
+      await service.rsvp(alice, created.id, 'tentative');
+      return stale;
+    });
     // 队长修改受邀人（移出 captain）后，应自动清理 captain 残留的 attendeeResponses
     const updated = await service.update(captain, created.id, {
       location: '思学楼C201',
@@ -329,7 +339,7 @@ describe('StudioCalendarService 工作室共享日历与多人忙闲', () => {
     });
     expect(updated.location).toBe('思学楼C201');
     expect(updated.attendeeResponses.u_captain).toBeUndefined();
-    expect(updated.attendeeResponses.u_alice).toBe('accepted');
+    expect(updated.attendeeResponses.u_alice).toBe('tentative');
 
     // 全员日程（未指定受邀人与年级）走 broadcast 广播
     const allHands = await service.create(captain, {

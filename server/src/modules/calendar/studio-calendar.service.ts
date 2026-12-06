@@ -500,29 +500,17 @@ export class StudioCalendarService {
       throw new ForbiddenException('仅日程发起人或工作室队长可以修改该团队日程');
     }
 
-    const prevScope = {
-      creatorId: existing.creatorId,
-      attendeeUserIds: [...(existing.attendeeUserIds ?? [])],
-      attendeeGrades: [...(existing.attendeeGrades ?? [])],
-    };
+    const previousScope = (event: StudioCalendarEventEntity) => ({
+      creatorId: event.creatorId,
+      attendeeUserIds: [...(event.attendeeUserIds ?? [])],
+      attendeeGrades: [...(event.attendeeGrades ?? [])],
+    });
+    let prevScope = previousScope(existing);
 
     const singleMeeting = Boolean(existing.autoDocEnabled || existing.autoDocActorId) &&
       existing.recurrenceType === CalendarRecurrenceType.NONE &&
       (input.recurrenceType ?? CalendarRecurrenceType.NONE) === CalendarRecurrenceType.NONE;
     const adjustSingle = singleMeeting && [input.startDate, input.endDate, input.startTime, input.endTime].some(v => v !== undefined);
-    const nextAllDay = input.allDay ?? existing.allDay;
-    const nextStartDate = input.startDate ?? existing.startDate;
-    const nextEndDate = input.endDate ?? existing.endDate;
-    if (!adjustSingle && nextEndDate < nextStartDate) {
-      throw new BadRequestException('结束日期不能早于开始日期');
-    }
-    const nextStartTime = input.startTime ?? existing.startTime;
-    const nextEndTime = input.endTime ?? existing.endTime;
-
-    if (!adjustSingle && !nextAllDay && nextEndDate === nextStartDate && nextEndTime <= nextStartTime) {
-      throw new BadRequestException('同一天的结束时间必须晚于开始时间');
-    }
-
     const attendeesChanged =
       input.attendeeUserIds !== undefined || input.attendeeGrades !== undefined;
     const hasAutoDocPatch =
@@ -532,8 +520,6 @@ export class StudioCalendarService {
       input.autoDocRootFolder !== undefined ||
       input.autoDocTitlePrefix !== undefined ||
       input.autoDocSectionPrompts !== undefined;
-    const prevRecurrenceType = existing.recurrenceType;
-    const prevTitlePrefix = existing.autoDocTitlePrefix;
     const hasCaptainRole = this.rosterService.hasCurrentCaptainRole(user.roles);
 
     /** 将本次增量变更应用到目标实体上，保留并发 rsvp() 写入的未改动 attendeeResponses。 */
@@ -590,6 +576,7 @@ export class StudioCalendarService {
           endTime: input.endTime,
         },
         async (lockedEvent, manager) => {
+          prevScope = previousScope(lockedEvent);
           const members = attendeesChanged ? await this.rosterService.listActive(manager) : undefined;
           applyPatchToEntity(lockedEvent, members);
         },
@@ -598,22 +585,39 @@ export class StudioCalendarService {
       finalScope = savedEvent;
       dto = { ...toDto(savedEvent), ...occurrence };
     } else {
-      const members = attendeesChanged ? await this.rosterService.listActive() : undefined;
-      applyPatchToEntity(existing, members);
-      await this.repo.save(existing);
-      const convertedToRecurring =
-        prevRecurrenceType === CalendarRecurrenceType.NONE &&
-        existing.recurrenceType !== CalendarRecurrenceType.NONE;
-      const prefixChanged =
-        input.autoDocTitlePrefix !== undefined && existing.autoDocTitlePrefix !== prevTitlePrefix;
+      const { saved, convertedToRecurring, prefixChanged } = await this.repo.manager.transaction(async (manager) => {
+        const repo = manager.getRepository(StudioCalendarEventEntity);
+        const locked = await repo.findOne({ where: { id, deletedAt: IsNull() }, lock: { mode: 'pessimistic_write' } });
+        if (!locked) throw new NotFoundException('工作室日程不存在或已被删除');
+        const nextAllDay = input.allDay ?? locked.allDay;
+        const nextStartDate = input.startDate ?? locked.startDate;
+        const nextEndDate = input.endDate ?? locked.endDate;
+        if (nextEndDate < nextStartDate) {
+          throw new BadRequestException('结束日期不能早于开始日期');
+        }
+        const nextStartTime = input.startTime ?? locked.startTime;
+        const nextEndTime = input.endTime ?? locked.endTime;
+
+        if (!nextAllDay && nextEndDate === nextStartDate && nextEndTime <= nextStartTime) {
+          throw new BadRequestException('同一天的结束时间必须晚于开始时间');
+        }
+
+        prevScope = previousScope(locked);
+        const prevRecurrenceType = locked.recurrenceType;
+        const prevTitlePrefix = locked.autoDocTitlePrefix;
+        const members = attendeesChanged ? await this.rosterService.listActive(manager) : undefined;
+        applyPatchToEntity(locked, members);
+        return {
+          saved: await repo.save(locked),
+          convertedToRecurring: prevRecurrenceType === CalendarRecurrenceType.NONE && locked.recurrenceType !== CalendarRecurrenceType.NONE,
+          prefixChanged: input.autoDocTitlePrefix !== undefined && locked.autoDocTitlePrefix !== prevTitlePrefix,
+        };
+      });
       if (hasAutoDocPatch || convertedToRecurring || prefixChanged) {
-        await this.occurrences.reconcileSeriesUpdate(existing, {
-          resetRetry: hasAutoDocPatch,
-          convertedToRecurring,
-          prefixChanged,
-        });
+        await this.occurrences.reconcileSeriesUpdate(saved, { resetRetry: hasAutoDocPatch, convertedToRecurring, prefixChanged });
       }
-      dto = toDto(existing);
+      finalScope = saved;
+      dto = toDto(saved);
     }
     if (user.isTestAccount) {
       await this.hub.pushToUser(user.userId, { type: CalendarSignal.StudioCalendarUpdated, payload: dto });
