@@ -199,6 +199,13 @@ function mapRawRowToEntity(row: RawMailRow): MailMessageEntity {
   return entity;
 }
 
+/** 邮件列表只读取摘要字段，正文与模板变量由详情接口加载。 */
+const SUMMARY_FIELDS = [
+  'id', 'idempotencyKey', 'batchId', 'source', 'templateId', 'tagName', 'fromAddress', 'fromName',
+  'replyTo', 'toEmail', 'toName', 'subject', 'status', 'provider', 'providerMessageId', 'attempts',
+  'maxAttempts', 'lastError', 'nextRetryAt', 'sentAt', 'createdBy', 'createdByName', 'createdAt', 'updatedAt',
+] satisfies (keyof MailMessageEntity)[];
+
 function toSummaryDto(entity: MailMessageEntity): MailMessageSummaryDto {
   return {
     id: entity.id,
@@ -857,7 +864,7 @@ export class MailService {
     const limit = Math.min(Math.max(query.limit ?? 50, 1), 200);
     const offset = Math.max(query.offset ?? 0, 0);
 
-    const qb = this.mailRepo.createQueryBuilder('m');
+    const qb = this.mailRepo.createQueryBuilder('m').select(SUMMARY_FIELDS.map(field => 'm.' + field));
     if (query.status) {
       qb.andWhere('m.status = :status', { status: query.status });
     }
@@ -872,7 +879,7 @@ export class MailService {
       qb.andWhere('m.to_email ILIKE :toEmail', { toEmail: `%${literal}%` });
     }
 
-    qb.orderBy('m.created_at', 'DESC').take(limit).skip(offset);
+    qb.orderBy('m.created_at', 'DESC').addOrderBy('m.id', 'DESC').take(limit).skip(offset);
 
     const [entities, counts] = await Promise.all([
       qb.getMany(),
@@ -900,11 +907,9 @@ export class MailService {
   }> {
     const [counts, entities] = await Promise.all([
       this.countByStatus(batchId),
-      this.mailRepo.find({
-        where: { batchId },
-        order: { createdAt: 'ASC' },
-        take: 1000,
-      }),
+      this.mailRepo.createQueryBuilder('m').select(SUMMARY_FIELDS.map(field => 'm.' + field))
+        .where('m.batch_id = :batchId', { batchId })
+        .orderBy('m.created_at', 'ASC').addOrderBy('m.id', 'ASC').take(1000).getMany(),
     ]);
 
     if (counts.total === 0) {

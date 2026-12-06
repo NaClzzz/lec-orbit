@@ -266,22 +266,14 @@ export class PunchStatsAssessmentService implements OnModuleInit, OnModuleDestro
     );
 
     const nowDate = new Date(now);
-    for (const member of members) {
-      if (member.status !== 'active') continue;
-      await this.assessMemberRepo
-        .createQueryBuilder()
-        .insert()
-        .into(PunchAssessmentMembershipEntity)
-        .values({
-          id: newObjectIdHex(),
-          teamId,
-          userId: member.id,
-          registeredAt: nowDate,
-          createdAt: nowDate,
-          updatedAt: nowDate,
-        })
-        .orIgnore()
-        .execute();
+    const activeIds = new Set(members.filter((member) => member.status === 'active').map((member) => member.id));
+    const rows = Array.from(activeIds, (userId) => ({
+      id: newObjectIdHex(), teamId, userId, registeredAt: nowDate, createdAt: nowDate, updatedAt: nowDate,
+    }));
+    // 幂等准入保留首次注册时间，同一块内和跨块都只处理一次同一成员。
+    for (let offset = 0; offset < rows.length; offset += 100) {
+      await this.assessMemberRepo.createQueryBuilder().insert().into(PunchAssessmentMembershipEntity)
+        .values(rows.slice(offset, offset + 100)).orIgnore().execute();
     }
 
     const admissions = await this.assessMemberRepo.find({ where: { teamId } });

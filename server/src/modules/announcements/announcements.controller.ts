@@ -15,11 +15,13 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-node';
 import { z } from 'zod';
+import { collectOverview } from '../../common/overview.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { RequireCaptain } from '../../common/decorators/require-captain.decorator.js';
 import { CaptainGuard } from '../../common/guards/captain.guard.js';
 import { SsoAuthGuard } from '../../common/guards/sso-auth.guard.js';
 import type { AuthUser } from '../auth/auth.types.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import { AnnouncementsService } from './announcements.service.js';
 
 const UuidSchema = z.string().uuid('无效的公告 ID');
@@ -44,7 +46,15 @@ interface UploadedBinaryFile {
 @Controller('api/v1')
 @UseGuards(SsoAuthGuard, CaptainGuard)
 export class AnnouncementsController {
-  constructor(private readonly service: AnnouncementsService) {}
+  constructor(private readonly service: AnnouncementsService, private readonly notifications: NotificationsService) {}
+
+  @Get('inbox/overview')
+  async inboxOverview(@CurrentUser() user: AuthUser) {
+    return collectOverview({
+      announcements: () => this.service.list(user),
+      notifications: () => this.notifications.listForUser(user.userId),
+    });
+  }
 
   @Get('announcements')
   async list(@CurrentUser() user: AuthUser) {

@@ -38,6 +38,7 @@ import {
   PunchTeamLedgerEntryEntity,
   PunchWeeklyReportRefEntity,
 } from './entities/punch-collab.entities.js';
+import { PunchOverviewController } from './punch-overview.controller.js';
 import { PunchAuthGuard } from './punch-auth.guard.js';
 import { PunchUsersService } from './punch-users.service.js';
 import { PunchUsersController } from './punch-users.controller.js';
@@ -91,6 +92,7 @@ import { PunchShopController } from './punch-shop.controller.js';
     ]),
   ],
   controllers: [
+    PunchOverviewController,
     PunchUsersController,
     PunchNetworkPolicyController,
     PunchEligibilityController,

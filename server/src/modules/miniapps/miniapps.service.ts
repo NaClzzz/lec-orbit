@@ -254,6 +254,7 @@ export class MiniAppsService {
   async list(
     user: AuthUser,
     query: { type?: string; engine?: string; q?: string; mine?: boolean; pending?: boolean },
+    sharedCounts?: Promise<Map<string, number>>,
   ): Promise<MiniAppCatalogDTO[]> {
     const qb = this.appRepo.createQueryBuilder('a').where('a.status <> :deleted', { deleted: 'deleted' });
     // 单向可见：正式成员（含正式队长）在工坊目录与待审核队列中均不看到测试账号名下作品
@@ -304,10 +305,27 @@ export class MiniAppsService {
       .getMany();
 
     if (apps.length === 0) return [];
+    const activeIds = [...new Set(apps.map(a => a.activeVersionId).filter((id): id is string => Boolean(id)))];
+    const activeClause = activeIds.length ? ' OR (v.app_id IN (:...ids) AND v.id IN (:...activeIds))' : '';
 
     const versions = await this.versionRepo
       .createQueryBuilder('v')
-      .where('v.app_id IN (:...ids)', { ids: apps.map((a) => a.id) })
+      // 窗口内仅排序标识和状态，数据库最多为每项返回四条完整版本。
+      .where(`v.id IN (
+        SELECT id FROM (
+          SELECT id, channel, status,
+            ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY created_at DESC, id DESC) AS latest_rank,
+            ROW_NUMBER() OVER (PARTITION BY app_id, channel, status ORDER BY created_at DESC, id DESC) AS status_rank,
+            MAX(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) OVER (
+              PARTITION BY app_id ORDER BY created_at DESC, id DESC ROWS UNBOUNDED PRECEDING
+            ) AS seen_approved
+          FROM mini_app_versions WHERE app_id IN (:...ids)
+        ) ranked
+        WHERE latest_rank = 1 OR (channel = 'release' AND status_rank = 1
+          AND (status = 'withdrawn' OR (status = 'pending' AND seen_approved = 0)))
+      )${activeClause}`, {
+        ids: apps.map(a => a.id), ...(activeIds.length ? { activeIds } : {}),
+      })
       .orderBy('v.created_at', 'DESC')
       .addOrderBy('v.id', 'DESC')
       .getMany();
@@ -356,6 +374,7 @@ export class MiniAppsService {
         .getCatalogSummaries(
           user.userId,
           items.map((item) => item.id),
+          sharedCounts,
         )
         .catch(() => null);
       if (summaries) {

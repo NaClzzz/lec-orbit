@@ -13,11 +13,16 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { APP_CONFIG, type AppConfig } from '../../config/env.config.js';
 import { AuthService } from '../auth/auth.service.js';
 
+const domains = ['orbit/center', 'hub/presence'] as const;
+type Domain = typeof domains[number];
+
 const REDIS_CHANNEL = 'lec:orbit:ws:events';
 
 export interface RealtimeEvent {
   type: string;
   payload: unknown;
+  domain?: Domain;
+  seq?: number;
 }
 
 interface RealtimeEnvelope {
@@ -29,6 +34,7 @@ interface RealtimeEnvelope {
 export class RealtimeHub implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RealtimeHub.name);
   private readonly clients = new Map<string, Set<WebSocket>>();
+  private readonly sequences = new WeakMap<WebSocket, Record<Domain, number>>();
   private wss: WebSocketServer | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private redisPub: Redis | null = null;
@@ -53,6 +59,10 @@ export class RealtimeHub implements OnModuleInit, OnModuleDestroy {
       await this.redisPub.connect();
       await this.redisSub.connect();
       await this.redisSub.subscribe(REDIS_CHANNEL);
+      // 订阅中断可能错过跨副本事件；重连握手后由客户端重新补齐。
+      this.redisSub.on('close', () => {
+        for (const group of this.clients.values()) for (const ws of group) ws.terminate();
+      });
       this.redisSub.on('message', (_channel, raw) => {
         try {
           const env = JSON.parse(raw) as RealtimeEnvelope;
@@ -151,6 +161,9 @@ export class RealtimeHub implements OnModuleInit, OnModuleDestroy {
       this.clients.set(userId, set);
     }
     set.add(ws);
+    this.sequences.set(ws, { 'orbit/center': 0, 'hub/presence': 0 });
+    const covered = !this.cfg.redisUrl || this.redisSub?.status === 'ready' ? domains : [];
+    ws.send(JSON.stringify({ type: 'orbit.ready', payload: { domains: covered } }));
 
     const cleanup = () => {
       const group = this.clients.get(userId);
@@ -188,23 +201,17 @@ export class RealtimeHub implements OnModuleInit, OnModuleDestroy {
   }
 
   private deliverLocal(env: RealtimeEnvelope): void {
-    const raw = JSON.stringify(env.event);
-    if (env.targetUserId) {
-      const set = this.clients.get(env.targetUserId);
-      if (!set) return;
-      for (const ws of set) {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(raw);
-        }
-      }
-      return;
-    }
-
-    for (const set of this.clients.values()) {
-      for (const ws of set) {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(raw);
-        }
+    const { event } = env;
+    const domain: Domain | undefined = event.type === 'hub.presence.updated' ? 'hub/presence'
+      : event.type.startsWith('announcement.') || event.type.startsWith('notification.') ? 'orbit/center' : undefined;
+    const groups = env.targetUserId ? [this.clients.get(env.targetUserId)] : this.clients.values();
+    const raw = JSON.stringify(event);
+    for (const group of groups) {
+      if (!group) continue;
+      for (const ws of group) {
+        if (ws.readyState !== WebSocket.OPEN) continue;
+        const seq = this.sequences.get(ws);
+        ws.send(domain && seq ? JSON.stringify({ ...event, domain, seq: ++seq[domain] }) : raw);
       }
     }
   }

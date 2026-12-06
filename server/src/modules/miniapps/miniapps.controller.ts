@@ -16,6 +16,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-node';
 import { z } from 'zod';
+import { collectOverview } from '../../common/overview.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { RequireCaptain } from '../../common/decorators/require-captain.decorator.js';
 import { CaptainGuard } from '../../common/guards/captain.guard.js';
@@ -78,7 +79,7 @@ interface UploadedBinaryFile {
   buffer?: Buffer;
 }
 
-@Controller('api/v1/apps')
+@Controller('api/v1')
 @UseGuards(SsoAuthGuard, CaptainGuard)
 export class MiniAppsController {
   constructor(
@@ -86,7 +87,30 @@ export class MiniAppsController {
     private readonly engagement: MiniAppsEngagementService,
   ) {}
 
-  @Get()
+  @Get('hub/overview')
+  overview(@CurrentUser() user: AuthUser, @Query() query: {
+    sort?: string; type?: string; q?: string; engine?: string; mine?: string; pending?: string;
+  }) {
+    const counts = new Map<string, number>();
+    const presence = this.engagement.listActivePresence(user, counts);
+    // 在线段保留原始错误；目录和排行仍可展示数据库中的游玩、评分统计。
+    const sharedCounts = presence.then(() => counts, () => new Map<string, number>());
+    const type = query.type?.trim() || 'all';
+    const sort = query.sort?.trim() || 'hot';
+    return collectOverview({
+      presence: () => presence,
+      catalog: () => this.service.list(user, {
+        type,
+        q: query.q,
+        engine: query.engine?.trim(),
+        mine: query.mine === '1' || query.mine === 'true',
+        pending: query.pending === '1' || query.pending === 'true',
+      }, sharedCounts),
+      leaderboard: () => this.engagement.getLeaderboard(user, { sort: sort === 'hot' ? 'plays' : sort, type }, sharedCounts),
+    });
+  }
+
+  @Get('apps')
   async list(
     @CurrentUser() user: AuthUser,
     @Query('type') type?: string,
@@ -106,14 +130,14 @@ export class MiniAppsController {
   }
 
   /** 当前正在游玩工坊作品的在线成员动态列表（必须定义在 :id 路由之前）。 */
-  @Get('presence')
+  @Get('apps/presence')
   async listPresence(@CurrentUser() user: AuthUser) {
     const items = await this.engagement.listActivePresence(user);
     return { items };
   }
 
   /** 工坊游戏/应用排行榜（支持 composite 综合 / rating 高分 / plays 热门）。 */
-  @Get('leaderboard')
+  @Get('apps/leaderboard')
   getLeaderboard(
     @CurrentUser() user: AuthUser,
     @Query('sort') sort?: string,
@@ -125,17 +149,17 @@ export class MiniAppsController {
     });
   }
 
-  @Get(':id')
+  @Get('apps/:id')
   getDetail(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.getDetail(user, id.trim());
   }
 
-  @Get(':id/stats')
+  @Get('apps/:id/stats')
   getStats(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.engagement.getAppStats(user, id.trim());
   }
 
-  @Post(':id/presence')
+  @Post('apps/:id/presence')
   @HttpCode(HttpStatus.OK)
   reportPresence(
     @CurrentUser() user: AuthUser,
@@ -146,13 +170,13 @@ export class MiniAppsController {
     return this.engagement.reportPresence(user, appId.trim(), body);
   }
 
-  @Delete(':id/presence')
+  @Delete('apps/:id/presence')
   @HttpCode(HttpStatus.OK)
   clearPresence(@CurrentUser() user: AuthUser, @Param('id') appId: string) {
     return this.engagement.clearPresence(user, appId.trim());
   }
 
-  @Post(':id/play-session/end')
+  @Post('apps/:id/play-session/end')
   @HttpCode(HttpStatus.OK)
   endPlaySession(
     @CurrentUser() user: AuthUser,
@@ -163,7 +187,7 @@ export class MiniAppsController {
     return this.engagement.endPlaySession(user, appId.trim(), body.durationSeconds);
   }
 
-  @Post(':id/rate')
+  @Post('apps/:id/rate')
   @HttpCode(HttpStatus.OK)
   submitRating(
     @CurrentUser() user: AuthUser,
@@ -175,7 +199,7 @@ export class MiniAppsController {
   }
 
   /** 向指定工作室成员发送游戏组队房间邀请，对方点「接受并进房」后直接打开对应作品并进入房间。 */
-  @Post(':id/invites')
+  @Post('apps/:id/invites')
   @HttpCode(HttpStatus.CREATED)
   sendRoomInvites(
     @CurrentUser() user: AuthUser,
@@ -186,7 +210,7 @@ export class MiniAppsController {
     return this.engagement.sendRoomInvites(user, appId.trim(), body);
   }
 
-  @Post('upload')
+  @Post('apps/upload')
   @HttpCode(HttpStatus.CREATED)
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: MINIAPP_MAX_BUNDLE_BYTES } }),
@@ -202,7 +226,7 @@ export class MiniAppsController {
     return this.service.uploadBundle(user, file.buffer, formBody ?? {});
   }
 
-  @Post('import-github')
+  @Post('apps/import-github')
   @HttpCode(HttpStatus.CREATED)
   importGitHub(@CurrentUser() user: AuthUser, @Body() rawBody: unknown) {
     const req = ImportGitHubSchema.parse(rawBody);
@@ -212,7 +236,7 @@ export class MiniAppsController {
     });
   }
 
-  @Post(':id/versions/:versionId/review')
+  @Post('apps/:id/versions/:versionId/review')
   @RequireCaptain()
   @HttpCode(HttpStatus.OK)
   reviewVersion(
@@ -231,7 +255,7 @@ export class MiniAppsController {
     );
   }
 
-  @Post(':id/versions/:versionId/withdraw')
+  @Post('apps/:id/versions/:versionId/withdraw')
   @HttpCode(HttpStatus.OK)
   withdrawVersion(
     @CurrentUser() user: AuthUser,
@@ -241,7 +265,7 @@ export class MiniAppsController {
     return this.service.withdrawVersion(user, appId.trim(), UuidSchema.parse(versionId.trim()));
   }
 
-  @Post(':id/versions/:versionId/resubmit')
+  @Post('apps/:id/versions/:versionId/resubmit')
   @HttpCode(HttpStatus.CREATED)
   resubmitVersion(
     @CurrentUser() user: AuthUser,
@@ -251,13 +275,13 @@ export class MiniAppsController {
     return this.service.resubmitVersion(user, appId.trim(), UuidSchema.parse(versionId.trim()));
   }
 
-  @Delete(':id')
+  @Delete('apps/:id')
   @HttpCode(HttpStatus.OK)
   deleteGame(@CurrentUser() user: AuthUser, @Param('id') appId: string) {
     return this.service.deleteGame(user, appId.trim());
   }
 
-  @Post(':id/status')
+  @Post('apps/:id/status')
   @HttpCode(HttpStatus.OK)
   updateStatus(
     @CurrentUser() user: AuthUser,
@@ -268,7 +292,7 @@ export class MiniAppsController {
     return this.service.updateStatus(user, appId.trim(), body);
   }
 
-  @Post(':id/play')
+  @Post('apps/:id/play')
   @HttpCode(HttpStatus.OK)
   recordPlay(@CurrentUser() user: AuthUser, @Param('id') appId: string) {
     return this.service.recordPlay(appId.trim(), user);
@@ -276,17 +300,17 @@ export class MiniAppsController {
 
   // ── 云存档 KV ──
 
-  @Get(':id/kv')
+  @Get('apps/:id/kv')
   listKvKeys(@CurrentUser() user: AuthUser, @Param('id') appId: string) {
     return this.service.listKvKeys(user.userId, appId.trim());
   }
 
-  @Get(':id/kv/:key')
+  @Get('apps/:id/kv/:key')
   getKv(@CurrentUser() user: AuthUser, @Param('id') appId: string, @Param('key') key: string) {
     return this.service.getKv(user.userId, appId.trim(), key.trim());
   }
 
-  @Put(':id/kv/:key')
+  @Put('apps/:id/kv/:key')
   setKv(
     @CurrentUser() user: AuthUser,
     @Param('id') appId: string,
@@ -299,7 +323,7 @@ export class MiniAppsController {
     return this.service.setKv(user.userId, appId.trim(), key.trim(), rawBody.value);
   }
 
-  @Delete(':id/kv/:key')
+  @Delete('apps/:id/kv/:key')
   deleteKv(@CurrentUser() user: AuthUser, @Param('id') appId: string, @Param('key') key: string) {
     return this.service.deleteKv(user.userId, appId.trim(), key.trim());
   }

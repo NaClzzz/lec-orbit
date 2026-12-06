@@ -31,8 +31,9 @@ import {
 } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-node';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, Raw, Repository } from 'typeorm';
 import { z } from 'zod';
+import { collectOverview } from '../../common/overview.js';
 import { APP_CONFIG, type AppConfig } from '../../config/env.config.js';
 import { S3StorageService } from '../storage/s3-storage.service.js';
 import {
@@ -224,6 +225,11 @@ function matchesImageMagic(buf: Buffer, mime: string): boolean {
   return false;
 }
 
+/** 明细、汇总、趋势和导出共用经办人可见范围。列名只来自本仓查询或 TypeORM。 */
+function excludeTestLedgerAuthor(createdByColumn: string) {
+  return `NOT EXISTS (SELECT 1 FROM punch_users actor WHERE actor.id = ${createdByColumn} AND actor.status = 'test')`;
+}
+
 /** 按东八区提取账本聚合桶键（YYYY-MM-DD 或 YYYY-MM）。 */
 function formatShanghaiBucket(date: Date, granularity: 'day' | 'month'): string {
   const shifted = new Date(date.getTime() + 8 * 3600 * 1000);
@@ -385,6 +391,19 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
 
   // ── 团队财务账本 (/team-ledger/*) ──
 
+  @Get('team-ledger/admin/overview')
+  @PunchAdminOnly()
+  async ledgerOverview(@PunchCurrentUser() user: PunchAuthUser,
+    @Query() query: { view?: string; from?: string; to?: string; type?: string; status?: string;
+      category?: string; granularity?: string; limit?: string }) {
+    const { view = 'entries', from, to, type, category, granularity, status, limit = '500' } = query;
+    if (view !== 'entries' && view !== 'trend') throw new BadRequestException('无效的账本视图');
+    const summary = () => this.ledgerSummary(user, from, to, 'active');
+    return view === 'trend'
+      ? collectOverview({ summary, trend: () => this.ledgerTrend(user, granularity, from, to, type, category) })
+      : collectOverview({ summary, entries: () => this.listLedger(user, from, to, type, status, category, limit) });
+  }
+
   @Get('team-ledger/admin/entries')
   @PunchAdminOnly()
   async listLedger(
@@ -400,6 +419,9 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
     const qb = this.ledgerRepo
       .createQueryBuilder('e')
       .where('e.team_id = :teamId', { teamId: user.teamId });
+    if (!user.isTestAccount) {
+      qb.andWhere(excludeTestLedgerAuthor('e.created_by'));
+    }
 
     if (rawType === 'income' || rawType === 'expense') {
       qb.andWhere('e.type = :type', { type: rawType });
@@ -597,6 +619,9 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
     const qb = this.ledgerRepo
       .createQueryBuilder('e')
       .where('e.team_id = :teamId', { teamId: user.teamId });
+    if (!user.isTestAccount) {
+      qb.andWhere(excludeTestLedgerAuthor('e.created_by'));
+    }
 
     if (rawStatus === 'voided') {
       qb.andWhere('e.status = :status', { status: 'voided' });
@@ -654,6 +679,9 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
       .select(['e.id', 'e.occurredAt', 'e.type', 'e.amountCents'])
       .where('e.team_id = :teamId', { teamId: user.teamId })
       .andWhere('e.status = :status', { status: 'active' });
+    if (!user.isTestAccount) {
+      qb.andWhere(excludeTestLedgerAuthor('e.created_by'));
+    }
 
     if (rawType === 'income' || rawType === 'expense') {
       qb.andWhere('e.type = :type', { type: rawType });
@@ -713,7 +741,10 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
         counterparty: true,
         note: true,
       },
-      where: { teamId: user.teamId },
+      where: {
+        teamId: user.teamId,
+        ...(!user.isTestAccount && { createdBy: Raw(excludeTestLedgerAuthor) }),
+      },
       order: { occurredAt: 'DESC' },
     });
     const lines = ['id,occurredAt,type,status,amountCents,category,counterparty,note'];
