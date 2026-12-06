@@ -112,7 +112,13 @@ function useResolvedTheme(preference: 'system' | 'light' | 'dark'): 'light' | 'd
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  return preference === 'system' ? (systemDark ? 'dark' : 'light') : preference;
+  if (preference === 'system') {
+    if (systemDark) {
+      return 'dark';
+    }
+    return 'light';
+  }
+  return preference;
 }
 
 function readStoredLayout(storageKey: string): HomeLayoutDocument {
@@ -519,9 +525,18 @@ export function PunchTodayPage(): JSX.Element {
     setBusy(true);
     try {
       const res = await toggleCheckInOut();
+      const resolveTitle = () => {
+        if (res.ok) {
+          if (attendance?.isCheckedIn) {
+            return '已结束本次专注';
+          }
+          return '签到成功';
+        }
+        return '考勤操作失败';
+      };
       notifyToast({
         tone: res.ok ? 'success' : 'error',
-        title: res.ok ? (attendance?.isCheckedIn ? '已结束本次专注' : '签到成功') : '考勤操作失败',
+        title: resolveTitle(),
         description: res.message,
         action:
           res.status === 401
@@ -933,6 +948,93 @@ export function PunchTodayPage(): JSX.Element {
   const EditToolbar = showEmber ? 'div' : GlassToolbar;
   const totalSlotCount = gridMetrics.cols * renderRows;
 
+  const resolvePunchTodayPage = () => {
+    if (editMode) {
+      return <EditToolbar role="toolbar" aria-label="自定义布局工具" className={styles.editToolbar} data-ember={showEmber}>
+        <span className={styles.gridSpecBadge} title="列数随窗口宽度调整，布局可向下延展">
+          <LayoutGrid size={13} /> {gridMetrics.cols} 列 · 自由延展
+        </span>
+        <div role="group" aria-label="调整布局" className={styles.editGroup}>
+          <Button variant="ghost" size="sm" shape="pill" icon={<Plus size={13} />} onClick={() => setDrawerOpen(true)}>
+            小组件库
+          </Button>
+          <Button variant="ghost" size="sm" shape="pill" icon={<RotateCcw size={13} />} onClick={handleResetLayout}>
+            重置
+          </Button>
+        </div>
+        <div role="group" aria-label="结束编辑" className={styles.editGroup}>
+          <Button variant="ghost" size="sm" shape="pill" onClick={handleCancelEditMode}>取消</Button>
+          <Button variant="primary" size="sm" shape="pill" icon={<Check size={13} />} onClick={handleFinishEditMode}>
+            完成布局
+          </Button>
+        </div>
+      </EditToolbar>;
+    }
+    const renderNetworkStatus = () => {
+      if (networkStatus) {
+        const renderNetworkCheck = () => {
+          if (recheckingEnv) {
+            if (networkStatus.isAllowlisted) {
+              return '正在刷新网络状态…';
+            }
+            return '正在检测环境…';
+          }
+          if (networkStatus.isAllowlisted) {
+            return '打卡白名单已生效';
+          }
+          if (networkStatus.wifiFingerprintEnabled) {
+            if (networkStatus.allowed) {
+              return `工作室环境（${networkStatus.matchedCount ?? 0} 信号）`;
+            }
+            return '未在工作室环境内（点此重扫）';
+          }
+          if (networkStatus.allowed) {
+            return '允许签到网络';
+          }
+          return '当前网络禁止签到';
+        };
+        const resolveIcon = () => {
+          if (recheckingEnv) {
+            return <RefreshCw size={13} className={styles.spinIcon} />;
+          }
+          if (!networkStatus.isAllowlisted && networkStatus.wifiFingerprintEnabled) {
+            return <Wifi size={13} />;
+          }
+          return <ShieldCheck size={13} />;
+        };
+        return <Button variant="ghost" size="sm"
+          type="button"
+          className={styles.statusTrigger}
+          onClick={() => void handleRecheckEnvironment()}
+          disabled={recheckingEnv}
+          title={networkStatus.isAllowlisted
+            ? '签到、签退无需通过 IP 和 Wi-Fi 检查，打卡时长照常记录。点击刷新网络状态。'
+            : networkStatus.scanError || networkStatus.reason || '点击重新检测当前工作室环境'}
+        >
+          <Tag
+            tone={networkStatus.allowed ? 'success' : 'warning'}
+            icon={
+              resolveIcon()
+            }
+          >
+            {renderNetworkCheck()}
+          </Tag>
+        </Button>;
+      }
+      return <Tag tone="neutral">同步网络策略中</Tag>;
+    };
+    return <>
+      {renderNetworkStatus()}
+      <Button
+        variant="secondary"
+        size="sm"
+        icon={<SlidersHorizontal size={13} />}
+        onClick={handleEnterEditMode}
+      >
+        自定义看板
+      </Button>
+    </>;
+  };
   return (
     <div className={styles.page}>
       <header className={styles.header}>
@@ -967,76 +1069,7 @@ export function PunchTodayPage(): JSX.Element {
         </div>
 
         <div className={styles.headerActions}>
-          {editMode ? (
-            <EditToolbar role="toolbar" aria-label="自定义布局工具" className={styles.editToolbar} data-ember={showEmber}>
-              <span className={styles.gridSpecBadge} title="列数随窗口宽度调整，布局可向下延展">
-                <LayoutGrid size={13} /> {gridMetrics.cols} 列 · 自由延展
-              </span>
-              <div role="group" aria-label="调整布局" className={styles.editGroup}>
-                <Button variant="ghost" size="sm" shape="pill" icon={<Plus size={13} />} onClick={() => setDrawerOpen(true)}>
-                  小组件库
-                </Button>
-                <Button variant="ghost" size="sm" shape="pill" icon={<RotateCcw size={13} />} onClick={handleResetLayout}>
-                  重置
-                </Button>
-              </div>
-              <div role="group" aria-label="结束编辑" className={styles.editGroup}>
-                <Button variant="ghost" size="sm" shape="pill" onClick={handleCancelEditMode}>取消</Button>
-                <Button variant="primary" size="sm" shape="pill" icon={<Check size={13} />} onClick={handleFinishEditMode}>
-                  完成布局
-                </Button>
-              </div>
-            </EditToolbar>
-          ) : (
-            <>
-              {networkStatus ? (
-                <Button variant="ghost" size="sm"
-                  type="button"
-                  className={styles.statusTrigger}
-                  onClick={() => void handleRecheckEnvironment()}
-                  disabled={recheckingEnv}
-                  title={networkStatus.isAllowlisted
-                    ? '签到、签退无需通过 IP 和 Wi-Fi 检查，打卡时长照常记录。点击刷新网络状态。'
-                    : networkStatus.scanError || networkStatus.reason || '点击重新检测当前工作室环境'}
-                >
-                  <Tag
-                    tone={networkStatus.allowed ? 'success' : 'warning'}
-                    icon={
-                      recheckingEnv ? (
-                        <RefreshCw size={13} className={styles.spinIcon} />
-                      ) : !networkStatus.isAllowlisted && networkStatus.wifiFingerprintEnabled ? (
-                        <Wifi size={13} />
-                      ) : (
-                        <ShieldCheck size={13} />
-                      )
-                    }
-                  >
-                    {recheckingEnv
-                      ? (networkStatus.isAllowlisted ? '正在刷新网络状态…' : '正在检测环境…')
-                      : networkStatus.isAllowlisted
-                        ? '打卡白名单已生效'
-                        : networkStatus.wifiFingerprintEnabled
-                          ? networkStatus.allowed
-                            ? `工作室环境（${networkStatus.matchedCount ?? 0} 信号）`
-                            : '未在工作室环境内（点此重扫）'
-                          : networkStatus.allowed
-                            ? '允许签到网络'
-                            : '当前网络禁止签到'}
-                  </Tag>
-                </Button>
-              ) : (
-                <Tag tone="neutral">同步网络策略中</Tag>
-              )}
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={<SlidersHorizontal size={13} />}
-                onClick={handleEnterEditMode}
-              >
-                自定义看板
-              </Button>
-            </>
-          )}
+          {resolvePunchTodayPage()}
         </div>
       </header>
 

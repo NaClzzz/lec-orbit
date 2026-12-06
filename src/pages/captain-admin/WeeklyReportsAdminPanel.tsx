@@ -1,3 +1,4 @@
+import { WeeklyReportState } from '../../shared/business-enums';
 import { Avatar } from '@lec-space/ui/avatar';
 import { Table } from '@lec-space/ui/table';
 import { Tag } from '@lec-space/ui/tag';
@@ -44,16 +45,42 @@ export function WeeklyReportsAdminPanel() {
     return { sso, name, avatar };
   };
   const grades = [...new Set(rows.map((row) => row.enrollYear))].sort((a, b) => b - a);
-  const submitted = rows.filter((row) => row.status === 'generated').length;
+  const submitted = rows.filter((row) => row.status === WeeklyReportState.Generated).length;
   const term = search.trim().toLowerCase();
   const visible = rows.filter((row) => {
-    const isSubmitted = row.status === 'generated';
+    const isSubmitted = row.status === WeeklyReportState.Generated;
     const { name } = resolveRowMember(row);
     return (grade === 'all' || String(row.enrollYear) === grade)
       && (status === 'all' || isSubmitted === (status === 'submitted'))
       && [name, row.displayName, row.username, String(row.enrollYear)].some((value) => (value ?? '').toLowerCase().includes(term));
   });
 
+  const resolveWeeklyReportsAdminPanel = () => {
+    if (visible.length) {
+      return <Table className={styles.adminTable} aria-label="成员周报">
+        <thead><tr><th>成员</th><th>年级</th><th>状态</th><th>日报</th><th>调时</th><th>更新时间</th></tr></thead>
+        <tbody>{visible.map((row) => {
+          const { name, avatar } = resolveRowMember(row);
+          return (
+            <tr className={styles.adminClickableRow} key={row.userId} onClick={() => setSelected(row)}>
+              <td data-label="成员">
+                <button type="button" className={styles.memberIdentity} onClick={(event) => { event.stopPropagation(); setSelected(row); }}>
+                  <Avatar size="sm" src={avatar} alt="" fallback={name.slice(0, 1)} />
+                  {name}
+                </button>
+              </td>
+              <td data-label="年级">{row.enrollYear || '—'}</td>
+              <td data-label="状态"><Tag tone={row.status === WeeklyReportState.Generated ? 'success' : 'neutral'}>{reportStatus[row.status]}</Tag></td>
+              <td data-label="日报">{row.dailyLogCount} 篇</td>
+              <td data-label="调时">{formatAdminAdjustment(row.attendanceAdjustment.manualAdjustmentSeconds)}</td>
+              <td data-label="更新时间">{formatAdminTime(row.report?.updatedAt)}</td>
+            </tr>
+          );
+        })}</tbody>
+      </Table>;
+    }
+    return <AdminEmpty title="没有符合条件的周报成员" />;
+  };
   return (
     <div className={surfaceStyles.adminStack}>
       <AdminWeekPicker week={week} onChange={(value) => { setWeek(value); setGrade('all'); }} />
@@ -69,29 +96,7 @@ export function WeeklyReportsAdminPanel() {
           <Tag tone="neutral">共 {rows.length} 人</Tag>
           <Tag tone="brand">提交率 {rows.length ? Math.round(submitted / rows.length * 100) : 0}%</Tag>
         </div>
-        {visible.length ? (
-          <Table className={styles.adminTable} aria-label="成员周报">
-            <thead><tr><th>成员</th><th>年级</th><th>状态</th><th>日报</th><th>调时</th><th>更新时间</th></tr></thead>
-            <tbody>{visible.map((row) => {
-              const { name, avatar } = resolveRowMember(row);
-              return (
-              <tr className={styles.adminClickableRow} key={row.userId} onClick={() => setSelected(row)}>
-                <td data-label="成员">
-                  <button type="button" className={styles.memberIdentity} onClick={(event) => { event.stopPropagation(); setSelected(row); }}>
-                    <Avatar size="sm" src={avatar} alt="" fallback={name.slice(0, 1)} />
-                    {name}
-                  </button>
-                </td>
-                <td data-label="年级">{row.enrollYear || '—'}</td>
-                <td data-label="状态"><Tag tone={row.status === 'generated' ? 'success' : 'neutral'}>{reportStatus[row.status]}</Tag></td>
-                <td data-label="日报">{row.dailyLogCount} 篇</td>
-                <td data-label="调时">{formatAdminAdjustment(row.attendanceAdjustment.manualAdjustmentSeconds)}</td>
-                <td data-label="更新时间">{formatAdminTime(row.report?.updatedAt)}</td>
-              </tr>
-              );
-            })}</tbody>
-          </Table>
-        ) : <AdminEmpty title="没有符合条件的周报成员" />}
+        {resolveWeeklyReportsAdminPanel()}
       </AdminQueryState>
       {selected && (() => {
         const reportContent = (selected.content ?? selected.report?.content ?? '').trim();

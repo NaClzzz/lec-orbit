@@ -1,3 +1,5 @@
+import { PunchTeamState } from '../../../common/business-enums.js';
+import { NetworkEligibility, PunchMemberState, PunchRole } from '../../../common/business-enums.js';
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 
 /** LecPunch 团队主表（对应原 MongoDB teams 集合）。 */
@@ -10,7 +12,7 @@ export class PunchTeamEntity {
   name: string;
 
   @Column({ name: 'status', type: 'text', default: 'active' })
-  status: 'active' | 'inactive';
+  status: `${PunchTeamState}`;
 
   @Column({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
@@ -45,11 +47,11 @@ export class PunchUserEntity {
   teamId: string;
 
   @Column({ name: 'role', type: 'text', default: 'member' })
-  role: 'member' | 'admin';
+  role: `${PunchRole}`;
 
   /** active=正式在岗成员；disabled=已禁用；test=受控测试账号（可调管理接口但不入榜不入考核）。 */
   @Column({ name: 'status', type: 'text', default: 'active' })
-  status: 'active' | 'disabled' | 'test';
+  status: `${PunchMemberState}`;
 
   // 仅由考勤白名单修改，避免普通成员资料保存时带回旧值。
   @Column({ name: 'attendance_network_exempt', type: 'boolean', default: false, select: false })
@@ -166,7 +168,7 @@ export class PunchMemberEligibilityEntity {
   realName: string;
 
   @Column({ name: 'status', type: 'text', default: 'allowed' })
-  status: 'allowed' | 'blocked';
+  status: `${NetworkEligibility}`;
 
   @Column({ name: 'note', type: 'text', nullable: true })
   note: string | null;

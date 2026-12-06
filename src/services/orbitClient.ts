@@ -1,3 +1,4 @@
+import { DesktopUpdateStage } from '../shared/business-enums';
 /** 渲染层统一访问 window.orbit 的类型安全封装；在纯浏览器调试时提供无副作用降级。 */
 import {
   INITIAL_BLOG_VIEW_STATE,
@@ -137,9 +138,9 @@ const browserFallback: OrbitBridge = {
       error: '仅 Electron 桌面端支持读取周边 Wi-Fi 环境指纹。',
     }),
     openLocationSettings: async () => false,
-    getUpdateState: async () => ({ currentVersion: '0.1.0', available: false, checked: false, stage: 'idle' }),
-    checkUpdate: async () => ({ currentVersion: '0.1.0', available: false, checked: false, stage: 'idle' }),
-    downloadUpdate: async () => ({ currentVersion: '0.1.0', available: false, checked: false, stage: 'idle' }),
+    getUpdateState: async () => ({ currentVersion: '0.1.0', available: false, checked: false, stage: DesktopUpdateStage.Idle }),
+    checkUpdate: async () => ({ currentVersion: '0.1.0', available: false, checked: false, stage: DesktopUpdateStage.Idle }),
+    downloadUpdate: async () => ({ currentVersion: '0.1.0', available: false, checked: false, stage: DesktopUpdateStage.Idle }),
     installUpdate: async () => undefined,
     getVersionChangelog: async () => null,
     onUpdateStateChanged: () => () => undefined,

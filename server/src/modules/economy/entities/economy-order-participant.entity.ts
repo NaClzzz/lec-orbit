@@ -1,6 +1,7 @@
+import { OrderParticipantRole } from '../../../common/business-enums.js';
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 
-export type ParticipantRole = 'creator' | 'opponent' | 'recipient';
+export type ParticipantRole = `${OrderParticipantRole}`;
 export type ParticipantOutcome = '' | 'win' | 'loss' | 'draw' | 'refund';
 
 /** 交易订单参与者子表（兼容双人对局及未来多人奖池）。 */

@@ -1,3 +1,4 @@
+import { InviteCodeState, StudioRole } from '../../src/shared/business-enums';
 /**
  * LecSSO 桌面原生认证服务：
  * 1. 默认在主进程走 OIDC PKCE + Logto RFC 0004 Experience API v2，支持 Orbit 100% 原生 Liquid Glass 登录弹窗；
@@ -95,7 +96,12 @@ const REFRESH_SECRET_KEY = 'refresh:campus';
 
 const studioInviteSchema = z.object({
   id: z.string().min(1), code: z.string().trim().min(1), label: z.string(),
-  status: z.enum(['active', 'expired', 'exhausted', 'revoked']),
+  status: z.enum([
+    InviteCodeState.Active,
+    InviteCodeState.Expired,
+    InviteCodeState.Exhausted,
+    InviteCodeState.Revoked,
+  ]),
   usedCount: z.number().int(), maxUses: z.number().int().nullable(),
   expiresAt: z.string().nullable(), allowedStudentNumbers: z.array(z.string()),
 }) satisfies z.ZodType<StudioInvite>;
@@ -118,12 +124,16 @@ function isProviderSubject(subject: unknown): subject is string {
 
 function parseSetCookieHeaders(headers: Headers): ParsedSetCookie[] {
   const anyHeaders = headers as Headers & { getSetCookie?: () => string[] };
-  const rawList =
-    typeof anyHeaders.getSetCookie === 'function'
-      ? anyHeaders.getSetCookie()
-      : headers.get('set-cookie')
-        ? [headers.get('set-cookie')!]
-        : [];
+  const resolveRawList = () => {
+    if (typeof anyHeaders.getSetCookie === 'function') {
+      return anyHeaders.getSetCookie();
+    }
+    if (headers.get('set-cookie')) {
+      return [headers.get('set-cookie')!];
+    }
+    return [];
+  };
+  const rawList = resolveRawList();
   const parsed: ParsedSetCookie[] = [];
   for (const raw of rawList) {
     const parts = raw
@@ -386,7 +396,7 @@ export class AuthService {
     const roles = this.profile?.organizationRoles ?? [];
     const isStudioMember = orgs.includes(cfg.ssoOrganizationId);
     // Logto organization_roles 格式为 "<orgId>:<roleName>"，精确区分 captain 与 senior-captain
-    const isAdmin = hasStudioRole(roles, cfg.ssoOrganizationId, ['captain', 'admin', 'lec-captain']);
+    const isAdmin = hasStudioRole(roles, cfg.ssoOrganizationId, [StudioRole.Captain, StudioRole.Admin, StudioRole.LegacyCaptain]);
     return {
       authenticated: hasToken && (!this.deviceRecord || isProviderSubject(this.profile?.subject)),
       profile: this.profile,
@@ -737,11 +747,18 @@ export class AuthService {
       return await this.submitExperienceFlow(flow);
     } catch (err) {
       if (this.signInAttempt === attempt) this.cleanupPendingFlow();
+      const resolveMessage = () => {
+        if (this.signInAttempt !== attempt) {
+          return EXPERIENCE_CANCELLED;
+        }
+        if (err instanceof Error) {
+          return err.message;
+        }
+        return '登录请求失败，请检查网络连接。';
+      };
       return {
         status: 'error',
-        message: this.signInAttempt !== attempt
-          ? EXPERIENCE_CANCELLED
-          : err instanceof Error ? err.message : '登录请求失败，请检查网络连接。',
+        message: resolveMessage(),
         canFallbackWeb: true,
       };
     }
@@ -773,11 +790,18 @@ export class AuthService {
       }
       return await this.submitExperienceFlow(flow);
     } catch (err) {
+      const getMfaErrorMessage = () => {
+        if (this.signInAttempt !== attempt) {
+          return EXPERIENCE_CANCELLED;
+        }
+        if (err instanceof Error) {
+          return err.message;
+        }
+        return 'MFA 校验失败，请重试。';
+      };
       return {
         status: 'error',
-        message: this.signInAttempt !== attempt
-          ? EXPERIENCE_CANCELLED
-          : err instanceof Error ? err.message : 'MFA 校验失败，请重试。',
+        message: getMfaErrorMessage(),
         canFallbackWeb: true,
       };
     }
@@ -1684,23 +1708,26 @@ export class AuthService {
             item.identity && typeof item.identity === 'object'
               ? (item.identity as Record<string, unknown>)
               : null;
+          const resolveIdentity = () => {
+            if (rawIdentity && typeof rawIdentity.userId === 'string') {
+              return {
+                userId: rawIdentity.userId,
+                username: typeof rawIdentity.username === 'string' ? rawIdentity.username : null,
+                name: typeof rawIdentity.name === 'string' ? rawIdentity.name : null,
+                email: typeof rawIdentity.email === 'string' ? rawIdentity.email : null,
+                avatar: typeof rawIdentity.avatar === 'string' ? rawIdentity.avatar : null,
+                profileUrl:
+                  typeof rawIdentity.profileUrl === 'string' ? rawIdentity.profileUrl : null,
+              };
+            }
+            return null;
+          };
           return {
             connectorId: String(item.connectorId),
             target: String(item.target),
             name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : String(item.target),
             linked: Boolean(item.linked),
-            identity:
-              rawIdentity && typeof rawIdentity.userId === 'string'
-                ? {
-                    userId: rawIdentity.userId,
-                    username: typeof rawIdentity.username === 'string' ? rawIdentity.username : null,
-                    name: typeof rawIdentity.name === 'string' ? rawIdentity.name : null,
-                    email: typeof rawIdentity.email === 'string' ? rawIdentity.email : null,
-                    avatar: typeof rawIdentity.avatar === 'string' ? rawIdentity.avatar : null,
-                    profileUrl:
-                      typeof rawIdentity.profileUrl === 'string' ? rawIdentity.profileUrl : null,
-                  }
-                : null,
+            identity: resolveIdentity(),
           };
         });
 
@@ -1768,11 +1795,15 @@ export class AuthService {
           avatar: m.avatar?.trim() || null,
           enrollYear: typeof m.enrollYear === 'number' ? m.enrollYear : null,
           roles:
-            Array.isArray(m.roles) && m.roles.length > 0
-              ? m.roles
-              : m.isCaptain
-                ? ['captain']
-                : ['member'],
+            (function resolveRoles() {
+              if (Array.isArray(m.roles) && m.roles.length > 0) {
+                return m.roles;
+              }
+              if (m.isCaptain) {
+                return [StudioRole.Captain];
+              }
+              return [StudioRole.Member];
+            })(),
           social: {
             github: m.social?.github
               ? {
@@ -1852,6 +1883,28 @@ export class AuthService {
               ? (social.feishu as Record<string, unknown>)
               : null;
 
+          const resolveFeishu = () => {
+            if (rawFs) {
+              return {
+                name: typeof rawFs.name === 'string' ? rawFs.name : null,
+                enName: typeof rawFs.enName === 'string' ? rawFs.enName : null,
+                avatar: typeof rawFs.avatar === 'string' ? rawFs.avatar : null,
+                linked: Boolean(rawFs.linked),
+              };
+            }
+            return null;
+          };
+          const resolveGithub = () => {
+            if (rawGh) {
+              return {
+                username: typeof rawGh.username === 'string' ? rawGh.username : null,
+                name: typeof rawGh.name === 'string' ? rawGh.name : null,
+                avatar: typeof rawGh.avatar === 'string' ? rawGh.avatar : null,
+                profileUrl: typeof rawGh.profileUrl === 'string' ? rawGh.profileUrl : null,
+              };
+            }
+            return null;
+          };
           return {
             id: String(item.id),
             username: typeof item.username === 'string' ? item.username : null,
@@ -1862,22 +1915,8 @@ export class AuthService {
               ? item.roles.filter((r): r is string => typeof r === 'string')
               : [],
             social: {
-              github: rawGh
-                ? {
-                    username: typeof rawGh.username === 'string' ? rawGh.username : null,
-                    name: typeof rawGh.name === 'string' ? rawGh.name : null,
-                    avatar: typeof rawGh.avatar === 'string' ? rawGh.avatar : null,
-                    profileUrl: typeof rawGh.profileUrl === 'string' ? rawGh.profileUrl : null,
-                  }
-                : null,
-              feishu: rawFs
-                ? {
-                    name: typeof rawFs.name === 'string' ? rawFs.name : null,
-                    enName: typeof rawFs.enName === 'string' ? rawFs.enName : null,
-                    avatar: typeof rawFs.avatar === 'string' ? rawFs.avatar : null,
-                    linked: Boolean(rawFs.linked),
-                  }
-                : null,
+              github: resolveGithub(),
+              feishu: resolveFeishu(),
             },
           };
         });

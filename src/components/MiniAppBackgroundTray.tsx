@@ -1,3 +1,4 @@
+import { AppLaunchState } from '../shared/business-enums';
 import { Badge } from '@lec-space/ui/plain-badge';
 import { Tag } from '@lec-space/ui/tag';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@lec-space/ui/tooltip';
@@ -16,7 +17,7 @@ import styles from './MiniAppBackgroundTray.module.css';
 
 function taskPriority(task: MiniAppLaunchTask): number {
   if (isActiveLaunch(task.status)) return 0;
-  if (task.status === 'ready') return 1;
+  if (task.status === AppLaunchState.Ready) return 1;
   return 2;
 }
 
@@ -24,7 +25,7 @@ export function getOrderedTrayTasks(
   tasksByAppId: ReadonlyMap<string, MiniAppLaunchTask>,
 ): MiniAppLaunchTask[] {
   return [...tasksByAppId.values()]
-    .filter((task) => task.status !== 'cancelled')
+    .filter((task) => task.status !== AppLaunchState.Cancelled)
     .sort((a, b) => taskPriority(a) - taskPriority(b));
 }
 
@@ -41,8 +42,8 @@ export function MiniAppBackgroundTray({ sidebarCollapsed }: { sidebarCollapsed: 
   const task = tasks[activeIndex]!;
 
   const { appId, appName, status, percent } = task;
-  const ready = status === 'ready';
-  const failed = status === 'error';
+  const ready = status === AppLaunchState.Ready;
+  const failed = status === AppLaunchState.Error;
   const stage = task.cancelling ? '正在中止' : miniAppLaunchStatusLabels[status];
   const summary = `${appName} · ${stage}${percent === null || ready ? '' : ` ${percent}%`}`;
   const label = tasks.length > 1 ? `${summary} · ${activeIndex + 1}/${tasks.length} 项加载任务` : summary;
@@ -62,12 +63,45 @@ export function MiniAppBackgroundTray({ sidebarCollapsed }: { sidebarCollapsed: 
     );
   }
 
+  const resolveMiniAppBackgroundTray = () => {
+    if (ready) {
+      return <Button variant="primary" size="sm" onClick={() => void enterHubLaunchTask(appId)}>立即进入</Button>;
+    }
+    if (failed) {
+      return <Button
+        variant="secondary"
+        size="sm"
+        icon={<X size={14} />}
+        aria-label={`关闭《${appName}》失败提示`}
+        title="关闭"
+        onClick={() => dismissHubLaunchTask(appId)}
+      />;
+    }
+    return <Button
+      variant="destructive"
+      size="sm"
+      icon={<X size={14} />}
+      aria-label={`中止加载《${appName}》`}
+      title="中止加载"
+      disabled={task.cancelling}
+      onClick={() => void cancelHubLaunch(appId)}
+    />;
+  };
+  const resolveTone = () => {
+    if (failed) {
+      return 'danger';
+    }
+    if (ready) {
+      return 'success';
+    }
+    return 'brand';
+  };
   return (
     <div className={`${styles.card} orbit-no-drag`}>
       <div className={styles.main}>
         <Button variant="ghost" size="sm" className={styles.summary} aria-label={label} title={label} onClick={open}>
           <span className={styles.name}>{appName}</span>
-          <Tag size="sm" tone={failed ? 'danger' : ready ? 'success' : 'brand'}>
+          <Tag size="sm" tone={resolveTone()}>
             {stage}{percent === null || ready ? '' : ` · ${percent}%`}
           </Tag>
         </Button>
@@ -83,28 +117,7 @@ export function MiniAppBackgroundTray({ sidebarCollapsed }: { sidebarCollapsed: 
           </Button>
         )}
       </div>
-      {ready ? (
-        <Button variant="primary" size="sm" onClick={() => void enterHubLaunchTask(appId)}>立即进入</Button>
-      ) : failed ? (
-        <Button
-          variant="secondary"
-          size="sm"
-          icon={<X size={14} />}
-          aria-label={`关闭《${appName}》失败提示`}
-          title="关闭"
-          onClick={() => dismissHubLaunchTask(appId)}
-        />
-      ) : (
-        <Button
-          variant="destructive"
-          size="sm"
-          icon={<X size={14} />}
-          aria-label={`中止加载《${appName}》`}
-          title="中止加载"
-          disabled={task.cancelling}
-          onClick={() => void cancelHubLaunch(appId)}
-        />
-      )}
+      {resolveMiniAppBackgroundTray()}
       {!failed && (
         <div className={styles.progress}>
           <MiniAppLaunchProgressBar percent={percent} />

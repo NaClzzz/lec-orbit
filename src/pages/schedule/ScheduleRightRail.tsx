@@ -1,3 +1,5 @@
+import { BusyBlockKind } from '../../shared/calendar-enums';
+import { CalendarEventSource } from '../../shared/business-enums';
 import { Badge } from '@lec-space/ui/plain-badge';
 import { Empty } from '@lec-space/ui/empty';
 import { Card } from '@lec-space/ui/plain-card';
@@ -274,7 +276,7 @@ export function ScheduleRightRail({
           `第 ${occ.meeting.startSection}-${occ.meeting.endSection} 节`,
         ].filter(Boolean);
         list.push({
-          kind: 'course',
+          kind: BusyBlockKind.Course,
           key: `crs:${occ.course.id}:${occ.meeting.id}`,
           sortTime: occ.startTime,
           title: occ.course.name,
@@ -290,7 +292,7 @@ export function ScheduleRightRail({
       if (!visibleCatIds.has(ev.calendarId)) continue;
       if (!eventCoversDate(ev, selectedDate)) continue;
       const metaParts = [
-        ev.source === 'studio' ? `团队 · ${ev.creatorName || '工作室'}` : '',
+        ev.source === CalendarEventSource.Studio ? `团队 · ${ev.creatorName || '工作室'}` : '',
         ev.location || '',
       ].filter(Boolean);
       list.push({
@@ -427,6 +429,120 @@ export function ScheduleRightRail({
     );
   };
 
+  const renderTaskList = () => {
+    if (taskGroups.openCount === 0 && taskGroups.completed.length === 0) {
+      return <Empty size="sm" title="暂无待办任务" description="在下方输入即可快速记一条" />;
+    }
+    return <>
+      {taskGroups.overdueOrToday.length > 0 && (
+        <div className={styles.railSubSection}>
+          <div className={styles.railSubTitle}>
+            今日与逾期（{taskGroups.overdueOrToday.length}）
+          </div>
+          {taskGroups.overdueOrToday.map((t) => renderTaskRow(t, true))}
+        </div>
+      )}
+
+      {taskGroups.upcoming.length > 0 && (
+        <div className={styles.railSubSection}>
+          <div className={styles.railSubTitle}>
+            即将到来（{taskGroups.upcoming.length}）
+          </div>
+          {taskGroups.upcoming.map((t) => renderTaskRow(t, true))}
+        </div>
+      )}
+
+      {taskGroups.inbox.length > 0 && (
+        <div className={styles.railSubSection}>
+          <div className={styles.railSubTitle}>
+            无日期收集箱（{taskGroups.inbox.length}）
+          </div>
+          {taskGroups.inbox.map((t) => renderTaskRow(t, false))}
+        </div>
+      )}
+
+      {taskGroups.completed.length > 0 && (
+        <div className={styles.railSubSection}>
+          <Button variant="ghost" size="sm"
+            type="button"
+            className={styles.railCollapseBtn}
+            onClick={() => setShowCompleted((v) => !v)}
+          >
+            {showCompleted ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            <span>已完成（{taskGroups.completed.length}）</span>
+          </Button>
+          {showCompleted && taskGroups.completed.map((t) => renderTaskRow(t, true))}
+        </div>
+      )}
+    </>;
+  };
+  const resolveScheduleRightRail = () => {
+    if (agendaEntries.length === 0 && selectedDayTasks.length === 0) {
+      return <div className={styles.railEmptyHint}>
+        <span>{selectedDayMeta.isToday ? '今天暂无排课或日程' : '当日暂无安排'}</span>
+        <Button variant="ghost" size="sm"
+          type="button"
+          className={styles.railEmptyBtn}
+          onClick={() => onCreateEventForDate(selectedDate)}
+        >
+          + 添加一条日程
+        </Button>
+      </div>;
+    }
+    return <>
+      {agendaEntries.map((entry) => (
+        <Button variant="ghost" size="sm"
+          key={entry.key}
+          type="button"
+          className={`${styles.railAgendaItem} ${
+                        entry.kind === 'course' ? styles.railAgendaCourse : styles.railAgendaEvent
+            }`}
+          style={{ '--rail-accent': entry.color } as CSSProperties}
+          onClick={() => {
+            if (entry.kind === 'course') {
+              onEditCourse(entry.course);
+            } else if (entry.kind === 'event') {
+              onEditEvent(entry.event);
+            } else {
+              onEditSubscription(entry.subscription);
+            }
+          }}
+        >
+          <span className={styles.railAgendaBar} aria-hidden />
+          <div className={styles.railAgendaContent}>
+            <div className={styles.railAgendaTopRow}>
+              <span className={styles.railAgendaTitle}>{entry.title}</span>
+              <span className={styles.railAgendaTime}>{entry.timeRange}</span>
+            </div>
+            {entry.meta && (
+              <div className={styles.railAgendaMeta}>
+                {(function renderAgendaItem() {
+                  if (entry.kind === 'course') {
+                    return <BookOpen size={11} />;
+                  }
+                  if (entry.kind === 'subscription') {
+                    return <Globe size={11} />;
+                  }
+                  return <MapPin size={11} />;
+                })()}
+                <span>{entry.meta}</span>
+              </div>
+            )}
+          </div>
+        </Button>
+      ))}
+
+      {selectedDayTasks.length > 0 && (
+        <div className={styles.railSubSection}>
+          <div className={styles.railSubTitle}>
+            当日待办（{selectedDayTasks.filter((t) => !t.completed).length}/
+            {selectedDayTasks.length}）
+          </div>
+          {selectedDayTasks.map((t) => renderTaskRow(t, false))}
+        </div>
+      )}
+    </>;
+  };
   return (
     <aside className={styles.rightRail} aria-label="迷你月历与当日联动面板">
       {/* 右上卡片：迷你月历（复用官方 Calendar 组件） */}
@@ -500,70 +616,7 @@ export function ScheduleRightRail({
             </div>
 
             <div className={styles.railScrollBody}>
-              {agendaEntries.length === 0 && selectedDayTasks.length === 0 ? (
-                <div className={styles.railEmptyHint}>
-                  <span>{selectedDayMeta.isToday ? '今天暂无排课或日程' : '当日暂无安排'}</span>
-                  <Button variant="ghost" size="sm"
-                    type="button"
-                    className={styles.railEmptyBtn}
-                    onClick={() => onCreateEventForDate(selectedDate)}
-                  >
-                    + 添加一条日程
-                  </Button>
-                </div>
-              ) : (
-                <>
-                  {agendaEntries.map((entry) => (
-                    <Button variant="ghost" size="sm"
-                      key={entry.key}
-                      type="button"
-                      className={`${styles.railAgendaItem} ${
-                        entry.kind === 'course' ? styles.railAgendaCourse : styles.railAgendaEvent
-                      }`}
-                      style={{ '--rail-accent': entry.color } as CSSProperties}
-                      onClick={() => {
-                        if (entry.kind === 'course') {
-                          onEditCourse(entry.course);
-                        } else if (entry.kind === 'event') {
-                          onEditEvent(entry.event);
-                        } else {
-                          onEditSubscription(entry.subscription);
-                        }
-                      }}
-                    >
-                      <span className={styles.railAgendaBar} aria-hidden />
-                      <div className={styles.railAgendaContent}>
-                        <div className={styles.railAgendaTopRow}>
-                          <span className={styles.railAgendaTitle}>{entry.title}</span>
-                          <span className={styles.railAgendaTime}>{entry.timeRange}</span>
-                        </div>
-                        {entry.meta && (
-                          <div className={styles.railAgendaMeta}>
-                            {entry.kind === 'course' ? (
-                              <BookOpen size={11} />
-                            ) : entry.kind === 'subscription' ? (
-                              <Globe size={11} />
-                            ) : (
-                              <MapPin size={11} />
-                            )}
-                            <span>{entry.meta}</span>
-                          </div>
-                        )}
-                      </div>
-                    </Button>
-                  ))}
-
-                  {selectedDayTasks.length > 0 && (
-                    <div className={styles.railSubSection}>
-                      <div className={styles.railSubTitle}>
-                        当日待办（{selectedDayTasks.filter((t) => !t.completed).length}/
-                        {selectedDayTasks.length}）
-                      </div>
-                      {selectedDayTasks.map((t) => renderTaskRow(t, false))}
-                    </div>
-                  )}
-                </>
-              )}
+              {resolveScheduleRightRail()}
             </div>
 
             <form className={styles.railQuickForm} onSubmit={(e) => void handleQuickSubmit(e)}>
@@ -588,52 +641,7 @@ export function ScheduleRightRail({
         {activeTab === 'tasks' && (
           <>
             <div className={styles.railScrollBody}>
-              {taskGroups.openCount === 0 && taskGroups.completed.length === 0 ? (
-                <Empty size="sm" title="暂无待办任务" description="在下方输入即可快速记一条" />
-              ) : (
-                <>
-                  {taskGroups.overdueOrToday.length > 0 && (
-                    <div className={styles.railSubSection}>
-                      <div className={styles.railSubTitle}>
-                        今日与逾期（{taskGroups.overdueOrToday.length}）
-                      </div>
-                      {taskGroups.overdueOrToday.map((t) => renderTaskRow(t, true))}
-                    </div>
-                  )}
-
-                  {taskGroups.upcoming.length > 0 && (
-                    <div className={styles.railSubSection}>
-                      <div className={styles.railSubTitle}>
-                        即将到来（{taskGroups.upcoming.length}）
-                      </div>
-                      {taskGroups.upcoming.map((t) => renderTaskRow(t, true))}
-                    </div>
-                  )}
-
-                  {taskGroups.inbox.length > 0 && (
-                    <div className={styles.railSubSection}>
-                      <div className={styles.railSubTitle}>
-                        无日期收集箱（{taskGroups.inbox.length}）
-                      </div>
-                      {taskGroups.inbox.map((t) => renderTaskRow(t, false))}
-                    </div>
-                  )}
-
-                  {taskGroups.completed.length > 0 && (
-                    <div className={styles.railSubSection}>
-                      <Button variant="ghost" size="sm"
-                        type="button"
-                        className={styles.railCollapseBtn}
-                        onClick={() => setShowCompleted((v) => !v)}
-                      >
-                        {showCompleted ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                        <span>已完成（{taskGroups.completed.length}）</span>
-                      </Button>
-                      {showCompleted && taskGroups.completed.map((t) => renderTaskRow(t, true))}
-                    </div>
-                  )}
-                </>
-              )}
+              {renderTaskList()}
             </div>
 
             <form className={styles.railQuickForm} onSubmit={(e) => void handleQuickSubmit(e)}>

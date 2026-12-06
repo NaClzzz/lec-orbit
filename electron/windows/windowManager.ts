@@ -278,12 +278,16 @@ export class WindowManager {
 
     wc.send('orbit:doc-bridge:themeChanged', this.currentTheme);
 
-    const resolved =
-      this.currentTheme === 'system'
-        ? nativeTheme.shouldUseDarkColors
-          ? 'dark'
-          : 'light'
-        : this.currentTheme;
+    const getWindowTheme = () => {
+      if (this.currentTheme === 'system') {
+        if (nativeTheme.shouldUseDarkColors) {
+          return 'dark';
+        }
+        return 'light';
+      }
+      return this.currentTheme;
+    };
+    const resolved = getWindowTheme();
 
     const script = buildDocThemeSyncScript(this.currentTheme, resolved);
     void wc.executeJavaScript(script).catch(() => undefined);
@@ -339,6 +343,25 @@ export class WindowManager {
     const safeBounds = resolveSafeWindowBounds(cfg.windowBounds, displays, primary);
     const isMac = process.platform === 'darwin';
 
+    const resolveBackgroundColor = () => {
+      if (isMac) {
+        return '#00000000';
+      }
+      if (nativeTheme.shouldUseDarkColors) {
+        return '#0d1117';
+      }
+      return '#f3f6fb';
+    };
+    const resolveTitleBarOverlay = () => {
+      if (!isMac) {
+        return {
+          color: '#00000000',
+          symbolColor: nativeTheme.shouldUseDarkColors ? '#e2e8f0' : '#334155',
+          height: 36,
+        };
+      }
+      return undefined;
+    };
     const win = new BrowserWindow({
       x: safeBounds.x,
       y: safeBounds.y,
@@ -352,16 +375,10 @@ export class WindowManager {
       // Apple HIG：macOS 左侧红绿灯 + 液态玻璃原生 vibrancy；Windows 统一 36px 顶部标题栏 + 动态明暗三键
       titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
       trafficLightPosition: isMac ? { x: 16, y: 14 } : undefined,
-      titleBarOverlay: !isMac
-        ? {
-            color: '#00000000',
-            symbolColor: nativeTheme.shouldUseDarkColors ? '#e2e8f0' : '#334155',
-            height: 36,
-          }
-        : undefined,
+      titleBarOverlay: resolveTitleBarOverlay(),
       vibrancy: isMac ? 'under-window' : undefined,
       visualEffectState: isMac ? 'active' : undefined,
-      backgroundColor: isMac ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#0d1117' : '#f3f6fb',
+      backgroundColor: resolveBackgroundColor(),
       webPreferences: {
         preload: this.preloadPath,
         contextIsolation: true,

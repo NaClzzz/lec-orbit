@@ -1,3 +1,4 @@
+import { InviteCodeState } from '../../shared/business-enums';
 import { CopyButton } from '@lec-space/ui/copy-button';
 import { Tag } from '@lec-space/ui/tag';
 import { Callout } from '@lec-space/ui/callout';
@@ -134,11 +135,11 @@ export function StudioInvitesCard() {
     {items?.length === 0 && <span className={styles.settingDesc}>暂无已创建的邀请码</span>}
     <div className={styles.socialList}>{items?.map(item => <div className={styles.socialRow} key={item.id}>
       <div className={styles.socialInfo}>
-        <div className={styles.socialTitleRow}><strong className={styles.inviteLabel}>{item.label}</strong><Tag tone={item.status === 'active' ? 'success' : 'neutral'}>{statusLabel[item.status]}</Tag></div>
+        <div className={styles.socialTitleRow}><strong className={styles.inviteLabel}>{item.label}</strong><Tag tone={item.status === InviteCodeState.Active ? 'success' : 'neutral'}>{statusLabel[item.status]}</Tag></div>
         <code>{item.code}</code>
         <span className={styles.settingDesc}>已用 {item.usedCount} / {item.maxUses ?? '不限'} · {item.expiresAt ? `有效期至 ${new Date(item.expiresAt).toLocaleDateString('zh-CN')}` : '长期有效'}{item.allowedStudentNumbers.length > 0 && ` · 白名单 ${item.allowedStudentNumbers.length} 人`}</span>
       </div>
-      {item.status === 'active' && <div className={styles.accountActions}>
+      {item.status === InviteCodeState.Active && <div className={styles.accountActions}>
         <CopyButton label="复制注册链接" aria-label="复制注册链接" value={() => inviteUrl(item.code)} disabled={busy}
           onClick={event => { if (!begin('copy')) event.preventDefault(); }} copyText={writeLink}
           onCopied={() => { if (mounted.current) setNotice('已复制 ' + item.code + ' 的注册链接，可发送给受邀人。'); finish(); }}

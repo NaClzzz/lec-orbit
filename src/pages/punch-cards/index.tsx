@@ -90,27 +90,30 @@ function CardArtwork({
     );
   }
 
+  const resolveCardArtwork = () => {
+    if (src) {
+      return <img
+        src={src}
+        alt={alt}
+        className={styles.artImg}
+        loading="lazy"
+        onError={() => {
+          setSrc(null);
+          setFailed(true);
+        }}
+      />;
+    }
+    if (failed) {
+      return <div className={styles.artPlaceholder}>
+        <Sparkles size={24} className={styles.lockedIcon} />
+        <span className={styles.lockedText}>{alt}</span>
+      </div>;
+    }
+    return <div className={styles.artShimmer} />;
+  };
   return (
     <div className={`${styles.artFrame} ${styles[`rarityBg${rarity}`]}`}>
-      {src ? (
-        <img
-          src={src}
-          alt={alt}
-          className={styles.artImg}
-          loading="lazy"
-          onError={() => {
-            setSrc(null);
-            setFailed(true);
-          }}
-        />
-      ) : failed ? (
-        <div className={styles.artPlaceholder}>
-          <Sparkles size={24} className={styles.lockedIcon} />
-          <span className={styles.lockedText}>{alt}</span>
-        </div>
-      ) : (
-        <div className={styles.artShimmer} />
-      )}
+      {resolveCardArtwork()}
     </div>
   );
 }
@@ -373,11 +376,16 @@ export function PunchCardsPage(): JSX.Element {
     if (actionResult.batchConversion) {
       return actionResult.batchConversion.groups.flatMap(({ gainedCard }) => gainedCard ? [gainedCard] : []);
     }
-    const ids = actionResult.gainedCardIds?.length
-      ? actionResult.gainedCardIds
-      : actionResult.gainedCardId
-        ? [actionResult.gainedCardId]
-        : [];
+    const resolveIds = () => {
+      if (actionResult.gainedCardIds?.length) {
+        return actionResult.gainedCardIds;
+      }
+      if (actionResult.gainedCardId) {
+        return [actionResult.gainedCardId];
+      }
+      return [];
+    };
+    const ids = resolveIds();
     return ids.map((id) => cardById.get(id)).filter((c): c is CardCollectionItem => Boolean(c));
   }, [actionResult, cardById]);
   const batchResult = actionResult?.batchConversion;
@@ -424,9 +432,18 @@ export function PunchCardsPage(): JSX.Element {
   const paidQuotaFull = weeklyPaidUsed >= weeklyPaidLimit;
   const starvedUntil = game?.statuses.starvedUntil;
   const starved = Boolean(starvedUntil && Date.parse(starvedUntil) > Date.now());
+  const resolveCardConversionPendingLabel = () => {
+    if (conversion.pending?.action === 'fuse-batch') {
+      return '批量融卡';
+    }
+    if (conversion.pending?.action === 'fuse') {
+      return '融卡';
+    }
+    return '拆卡';
+  };
   const pendingRecovery = conversion.pending && (
     <CardConversionPending
-      label={conversion.pending.action === 'fuse-batch' ? '批量融卡' : conversion.pending.action === 'fuse' ? '融卡' : '拆卡'}
+      label={resolveCardConversionPendingLabel()}
       busy={Boolean(busyAction)}
       missing={conversion.missing}
       expired={conversion.expired}
@@ -437,6 +454,137 @@ export function PunchCardsPage(): JSX.Element {
     />
   );
 
+  const resolveDivClassName = () => {
+    if (batchResult) {
+      return styles.resultGridBatch;
+    }
+    if (actionResult?.conversion && gainedCards.length === 2) {
+      return styles.resultGridPair;
+    }
+    if (gainedCards.length > 1) {
+      return styles.resultGridTen;
+    }
+    return styles.resultSingleWrap;
+  };
+  const resolveOrbitModalDialogTitle = () => {
+    if (batchResult) {
+      return '批量融卡结果';
+    }
+    if (actionResult?.drawCount === 10) {
+      return '十连抽卡结果';
+    }
+    if (actionResult?.action === 'fuse') {
+      return '融卡结果';
+    }
+    if (actionResult?.action === 'split') {
+      return '拆卡结果';
+    }
+    return '操作结果';
+  };
+  const resolveSize = () => {
+    if (actionResult?.drawCount === 10) {
+      return 'lg';
+    }
+    if (batchResult || gainedCards.length > 1) {
+      return 'md';
+    }
+    return 'sm';
+  };
+  const renderCopyableCards = () => {
+    if ((game?.copyableCards ?? []).length === 0) {
+      return <Callout tone="info">本周暂未有已结算的可复制主动卡，待团队发动其他主动卡后即可复刻。</Callout>;
+    }
+    return <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+      <span style={{ fontSize: 12, fontWeight: 600, opacity: 0.8 }}>
+        选择要复刻的本周已结算主动卡（效果减半，最多 +1h）
+      </span>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        {(game?.copyableCards ?? []).map((c) => (
+          <Button
+            key={c.id}
+            variant={copyCardId === c.id ? 'primary' : 'default'}
+            size="sm"
+            onClick={() => {
+              setCopyCardId(c.id);
+              setTargetId('');
+              setSecondTargetId('');
+            }}
+          >
+            [{c.rarity}] {c.name}
+          </Button>
+        ))}
+      </div>
+      {selectedCopyCard && (
+        <span style={{ fontSize: 12, opacity: 0.72 }}>{selectedCopyCard.effect}</span>
+      )}
+    </div>;
+  };
+  const resolvePunchCardsPage = () => {
+    if (!game) return null;
+    if (tab === 'events') {
+      return <Card className={styles.eventsCard}>
+        {game.events.length === 0 ? (
+          <Empty title="本周暂无卡牌动态" description="抽到第一张卡牌或发动效果后会记录在这里。" />
+        ) : (
+          <div className={styles.eventList}>
+            {game.events.map((ev) => (
+              <div key={ev.id} className={styles.eventRow}>
+                <span className={styles.eventMsg}>{ev.message}</span>
+                <span className={styles.eventTime}>
+                  {new Date(ev.at).toLocaleString('zh-CN', {
+                    month: '2-digit',
+                    day: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>;
+    }
+    if (visibleCards.length === 0) {
+      return <Card>
+        <Empty
+          title={tab === 'inventory' ? '背包里还没有这类卡牌' : '暂无匹配图鉴'}
+          description="点击上方「单抽一次」或「十连抽卡」试试手气吧。"
+        />
+      </Card>;
+    }
+    return <div className={styles.cardGrid}>
+      {visibleCards.map((card) => (
+        <Button
+          key={card.id}
+          type="button"
+          className={`${styles.cardTile} ${styles[`rarityBorder${card.rarity}`]} ${
+                    !card.unlocked ? styles.cardTileLocked : ''
+            }`}
+          disabled={!card.unlocked}
+          onClick={() => openCardModal(card)}
+        >
+          <CardArtwork
+            cardId={card.id}
+            unlocked={card.unlocked}
+            rarity={card.rarity}
+            alt={card.name ?? card.id}
+          />
+          <div className={styles.cardMeta}>
+            <div className={styles.cardMetaTop}>
+              <span className={`${styles.rarityChip} ${styles[`rarityChip${card.rarity}`]}`}>
+                {card.rarity}
+              </span>
+              {card.quantity > 0 && <span className={styles.qtyBadge}>×{card.quantity}</span>}
+            </div>
+            <div className={styles.cardName}>{card.unlocked ? card.name : '未解锁卡牌'}</div>
+            <div className={styles.cardSummary}>
+              {card.unlocked ? card.summary || card.effect || '点击查看详情' : '抽中后点亮图鉴'}
+            </div>
+          </div>
+        </Button>
+      ))}
+    </div>;
+  };
   return (
     <div className={styles.page}>
       <header className={styles.header}>
@@ -658,69 +806,7 @@ export function PunchCardsPage(): JSX.Element {
             </Card>
           )}
 
-          {tab === 'events' ? (
-            <Card className={styles.eventsCard}>
-              {game.events.length === 0 ? (
-                <Empty title="本周暂无卡牌动态" description="抽到第一张卡牌或发动效果后会记录在这里。" />
-              ) : (
-                <div className={styles.eventList}>
-                  {game.events.map((ev) => (
-                    <div key={ev.id} className={styles.eventRow}>
-                      <span className={styles.eventMsg}>{ev.message}</span>
-                      <span className={styles.eventTime}>
-                        {new Date(ev.at).toLocaleString('zh-CN', {
-                          month: '2-digit',
-                          day: '2-digit',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </Card>
-          ) : visibleCards.length === 0 ? (
-            <Card>
-              <Empty
-                title={tab === 'inventory' ? '背包里还没有这类卡牌' : '暂无匹配图鉴'}
-                description="点击上方「单抽一次」或「十连抽卡」试试手气吧。"
-              />
-            </Card>
-          ) : (
-            <div className={styles.cardGrid}>
-              {visibleCards.map((card) => (
-                <Button
-                  key={card.id}
-                  type="button"
-                  className={`${styles.cardTile} ${styles[`rarityBorder${card.rarity}`]} ${
-                    !card.unlocked ? styles.cardTileLocked : ''
-                  }`}
-                  disabled={!card.unlocked}
-                  onClick={() => openCardModal(card)}
-                >
-                  <CardArtwork
-                    cardId={card.id}
-                    unlocked={card.unlocked}
-                    rarity={card.rarity}
-                    alt={card.name ?? card.id}
-                  />
-                  <div className={styles.cardMeta}>
-                    <div className={styles.cardMetaTop}>
-                      <span className={`${styles.rarityChip} ${styles[`rarityChip${card.rarity}`]}`}>
-                        {card.rarity}
-                      </span>
-                      {card.quantity > 0 && <span className={styles.qtyBadge}>×{card.quantity}</span>}
-                    </div>
-                    <div className={styles.cardName}>{card.unlocked ? card.name : '未解锁卡牌'}</div>
-                    <div className={styles.cardSummary}>
-                      {card.unlocked ? card.summary || card.effect || '点击查看详情' : '抽中后点亮图鉴'}
-                    </div>
-                  </div>
-                </Button>
-              ))}
-            </div>
-          )}
+          {resolvePunchCardsPage()}
         </>
       )}
 
@@ -792,34 +878,7 @@ export function PunchCardsPage(): JSX.Element {
 
                 {isCopyCardUse && (
                   <div className={styles.selectRow}>
-                    {(game?.copyableCards ?? []).length === 0 ? (
-                      <Callout tone="info">本周暂未有已结算的可复制主动卡，待团队发动其他主动卡后即可复刻。</Callout>
-                    ) : (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
-                        <span style={{ fontSize: 12, fontWeight: 600, opacity: 0.8 }}>
-                          选择要复刻的本周已结算主动卡（效果减半，最多 +1h）
-                        </span>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                          {(game?.copyableCards ?? []).map((c) => (
-                            <Button
-                              key={c.id}
-                              variant={copyCardId === c.id ? 'primary' : 'default'}
-                              size="sm"
-                              onClick={() => {
-                                setCopyCardId(c.id);
-                                setTargetId('');
-                                setSecondTargetId('');
-                              }}
-                            >
-                              [{c.rarity}] {c.name}
-                            </Button>
-                          ))}
-                        </div>
-                        {selectedCopyCard && (
-                          <span style={{ fontSize: 12, opacity: 0.72 }}>{selectedCopyCard.effect}</span>
-                        )}
-                      </div>
-                    )}
+                    {renderCopyableCards()}
                   </div>
                 )}
 
@@ -896,8 +955,8 @@ export function PunchCardsPage(): JSX.Element {
       <OrbitModalDialog
         open={Boolean(actionResult)}
         onOpenChange={(open) => !open && setActionResult(null)}
-        size={actionResult?.drawCount === 10 ? 'lg' : batchResult || gainedCards.length > 1 ? 'md' : 'sm'}
-        title={batchResult ? '批量融卡结果' : actionResult?.drawCount === 10 ? '十连抽卡结果' : actionResult?.action === 'fuse' ? '融卡结果' : actionResult?.action === 'split' ? '拆卡结果' : '操作结果'}
+        size={resolveSize()}
+        title={resolveOrbitModalDialogTitle()}
         description={batchResult
           ? `成功 ${batchResult.successCount} 组，失败 ${batchResult.failCount} 组`
           : actionResult?.message}
@@ -909,9 +968,7 @@ export function PunchCardsPage(): JSX.Element {
                 role="list"
                 aria-label="获得的卡牌"
                 className={
-                  batchResult ? styles.resultGridBatch : actionResult.conversion && gainedCards.length === 2
-                    ? styles.resultGridPair
-                    : gainedCards.length > 1 ? styles.resultGridTen : styles.resultSingleWrap
+                  resolveDivClassName()
                 }
               >
                 {gainedCards.map((card, idx) => (

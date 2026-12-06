@@ -291,6 +291,36 @@ const executeMigrateLocalDrafts = async () => {
 
   const hideTopChrome = topView === 'templates' && isTemplateEditorOpen;
 
+  const resolveMailAdminPanel = () => {
+    if (status) {
+      return PROVIDER_LABEL[status.provider] ?? status.provider;
+    }
+    if (loadingInit) {
+      return '连接中…';
+    }
+    if (isLocalTemplateFallback) {
+      return '本地预览模式';
+    }
+    return '服务不可用';
+  };
+  const resolveTone = () => {
+    if (!status) {
+      if (loadingInit) {
+        return 'neutral';
+      }
+      if (isLocalTemplateFallback) {
+        return 'neutral';
+      }
+      return 'danger';
+    }
+    if (status.provider === 'dry-run') {
+      return 'warning';
+    }
+    if (status.configured) {
+      return 'success';
+    }
+    return 'danger';
+  };
   return (
     <div className={styles.mailWrap}>
       {/* 非画板编辑态：将标题、三视图切换与通道状态压进同一行，最大化首屏内容高度 */}
@@ -321,27 +351,11 @@ const executeMigrateLocalDrafts = async () => {
 
               <Tag
                 tone={
-                  !status
-                    ? loadingInit
-                      ? 'neutral'
-                      : isLocalTemplateFallback
-                        ? 'neutral'
-                        : 'danger'
-                    : status.provider === 'dry-run'
-                      ? 'warning'
-                      : status.configured
-                        ? 'success'
-                        : 'danger'
+                  resolveTone()
                 }
                 icon={<Mail size={13} />}
               >
-                {status
-                  ? (PROVIDER_LABEL[status.provider] ?? status.provider)
-                  : loadingInit
-                    ? '连接中…'
-                    : isLocalTemplateFallback
-                      ? '本地预览模式'
-                      : '服务不可用'}
+                {resolveMailAdminPanel()}
               </Tag>
 
               {status && (

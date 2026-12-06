@@ -1,3 +1,4 @@
+import { NotificationKind, OrbitNavKey } from '../../shared/business-enums';
 /** 发布与系统通知解析工具：从通知标题与 payload 中提取版本、Git Commit、变更记录、上一版 Diff 及直达链接。 */
 import type { OrbitNotificationItem } from '@/services/orbitServerApi';
 import type { OrbitNavTab } from '@/stores/useOrbitStore';
@@ -77,31 +78,31 @@ const KNOWN_APP_SPECS: Record<string, AppLinkSpec> = {
     displayName: '乐程云文档 (LecDoc)',
     repo: 'lec-org/lec-doc',
     appUrl: 'https://doc.lecspace.top',
-    inAppTab: 'doc',
+    inAppTab: OrbitNavKey.Doc,
   },
   lecdoc: {
     displayName: '乐程云文档 (LecDoc)',
     repo: 'lec-org/lec-doc',
     appUrl: 'https://doc.lecspace.top',
-    inAppTab: 'doc',
+    inAppTab: OrbitNavKey.Doc,
   },
   'lec-punch': {
     displayName: '考勤打卡 (LecPunch)',
     repo: 'lec-org/LecPunch',
     appUrl: 'https://punch.lecspace.top',
-    inAppTab: 'punch-today',
+    inAppTab: OrbitNavKey.PunchToday,
   },
   'lecpunch-api': {
     displayName: '考勤打卡 API',
     repo: 'lec-org/LecPunch',
     appUrl: 'https://punch.lecspace.top',
-    inAppTab: 'punch-today',
+    inAppTab: OrbitNavKey.PunchToday,
   },
   'lecpunch-web': {
     displayName: '考勤打卡前端',
     repo: 'lec-org/LecPunch',
     appUrl: 'https://punch.lecspace.top',
-    inAppTab: 'punch-today',
+    inAppTab: OrbitNavKey.PunchToday,
   },
   'lec-drive': {
     displayName: '云盘素材 (LecDrive)',
@@ -226,7 +227,7 @@ export function parseNotificationReleaseDetail(
     readStr(sources, 'shortSha') ?? (gitHash ? gitHash.slice(0, 8) : parsedTag.shortSha);
 
   const isRelease =
-    item.eventType === 'app.updated' ||
+    item.eventType === NotificationKind.AppUpdated ||
     Boolean(release) ||
     Boolean(version && /已更新至|已发布更新/.test(item.title));
 
@@ -240,11 +241,16 @@ export function parseNotificationReleaseDetail(
     readStr(sources, 'commitUrl', 'commitURL') ??
     (repo && gitHash ? `https://github.com/${repo}/commit/${gitHash}` : undefined);
 
-  const rawCommits = Array.isArray(release?.commits)
-    ? release.commits
-    : Array.isArray(payload?.commits)
-      ? payload.commits
-      : [];
+  const resolveRawCommits = () => {
+    if (Array.isArray(release?.commits)) {
+      return release.commits;
+    }
+    if (Array.isArray(payload?.commits)) {
+      return payload.commits;
+    }
+    return [];
+  };
+  const rawCommits = resolveRawCommits();
 
   const commits: ParsedReleaseCommit[] = rawCommits
     .map((entry) => asRecord(entry))
@@ -287,21 +293,26 @@ export function parseNotificationReleaseDetail(
   // 解析需求提出人（如 payload.release.proposer 或 requestedBy）
   const rawProposerObj = asRecord(release?.proposer ?? payload?.proposer);
   const rawProposerName = readStr(sources, 'proposer', 'requestedBy', 'requested_by');
-  const proposer: ParsedReleaseContributor | undefined = rawProposerObj
-    ? {
+  const resolveProposer = () => {
+    if (rawProposerObj) {
+      return {
         githubLogin: readStr([rawProposerObj], 'githubLogin', 'login'),
         handle: readStr([rawProposerObj], 'handle', 'username'),
         name: readStr([rawProposerObj], 'name'),
         avatar: readStr([rawProposerObj], 'avatar'),
         roleLabel: readStr([rawProposerObj], 'roleLabel') ?? '需求提出',
-      }
-    : rawProposerName
-      ? {
-          githubLogin: readStr(sources, 'proposerLogin', 'requestedByLogin'),
-          name: rawProposerName,
-          roleLabel: '需求提出',
-        }
-      : undefined;
+      };
+    }
+    if (rawProposerName) {
+      return {
+        githubLogin: readStr(sources, 'proposerLogin', 'requestedByLogin'),
+        name: rawProposerName,
+        roleLabel: '需求提出',
+      };
+    }
+    return undefined;
+  };
+  const proposer: ParsedReleaseContributor | undefined = resolveProposer();
 
   // 汇总贡献者：优先使用后端聚合的 contributors，否则从 commits、Co-authored-by 与顶层提交者推导
   const contributorMap = new Map<string, ParsedReleaseContributor>();
@@ -348,11 +359,16 @@ export function parseNotificationReleaseDetail(
     }
   };
 
-  const rawContributors = Array.isArray(release?.contributors)
-    ? release.contributors
-    : Array.isArray(payload?.contributors)
-      ? payload.contributors
-      : [];
+  const resolveRawContributors = () => {
+    if (Array.isArray(release?.contributors)) {
+      return release.contributors;
+    }
+    if (Array.isArray(payload?.contributors)) {
+      return payload.contributors;
+    }
+    return [];
+  };
+  const rawContributors = resolveRawContributors();
   for (const rawEntry of rawContributors) {
     const rec = asRecord(rawEntry);
     if (!rec) continue;

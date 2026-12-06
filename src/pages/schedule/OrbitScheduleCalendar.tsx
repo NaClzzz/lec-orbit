@@ -1,3 +1,4 @@
+import { AttendeeReply } from '../../shared/calendar-enums';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { ScrollArea } from '@lec-space/ui/scroll-area';
 import { PopoverContent, PopoverTrigger } from '@lec-space/ui/plain-popover';
@@ -20,7 +21,7 @@ export interface ScheduleEvent {
   end?: string;
   allDay?: boolean;
   color?: string;
-  status?: 'accepted' | 'tentative' | 'declined';
+  status?: `${AttendeeReply}`;
   location?: string;
   description?: string;
   attendees?: readonly string[];
@@ -148,26 +149,97 @@ export function OrbitScheduleCalendar({ events, date, today, view, weekStartsOn 
     const metaText = mode === 'timed'
       ? [time, event.location].filter(Boolean).join(' · ')
       : undefined;
+    const resolveEventButton = () => {
+      if (mode === 'month-dot') {
+        return <>
+          <span className={styles.calEventDot} aria-hidden="true" />
+          {time && <small className={styles.calEventTime}>{time}</small>}
+          <span className={styles.calEventTitle}>{event.title}</span>
+        </>;
+      }
+      if (mode === 'timed') {
+        return <>
+          <span className={styles.calEventTitle}>{event.title}</span>
+          {metaText && <span className={styles.calEventMeta}>{metaText}</span>}
+        </>;
+      }
+      return <span className={styles.calEventTitle}>{event.title}</span>;
+    };
     return <OrbitPopover key={id} avoidNativeView open={anchor === id} onOpenChange={open => open ? setAnchor(id) : close()}>
       <PopoverTrigger render={<button type="button" />} className={styles.calEvent} style={style} data-kind={mode} data-status={event.status}>
-        {mode === 'month-dot' ? (
-          <>
-            <span className={styles.calEventDot} aria-hidden="true" />
-            {time && <small className={styles.calEventTime}>{time}</small>}
-            <span className={styles.calEventTitle}>{event.title}</span>
-          </>
-        ) : mode === 'timed' ? (
-          <>
-            <span className={styles.calEventTitle}>{event.title}</span>
-            {metaText && <span className={styles.calEventMeta}>{metaText}</span>}
-          </>
-        ) : (
-          <span className={styles.calEventTitle}>{event.title}</span>
-        )}
+        {resolveEventButton()}
       </PopoverTrigger>
       <PopoverContent aria-label={event.title}>{anchor === id && renderEventPopover(event, { close })}</PopoverContent>
     </OrbitPopover>;
   }
+  const resolveOrbitScheduleCalendar = () => {
+    if (month) {
+      return dates.map((day, i) => {
+        const entries = days[i].entries;
+        const limit = Math.max(0, maxEventsPerDay);
+        const dayNum = Number(day.slice(-2));
+        const monthNum = Number(day.slice(5, 7));
+        const isToday = day === today;
+        const dayLabel = dayNum === 1 ? `${monthNum}月1日` : String(dayNum);
+        return <div key={day} className={styles.calCell} data-outside={day.slice(0, 7) !== date.slice(0, 7)} data-today={isToday} aria-current={isToday ? 'date' : undefined}>
+          {slot(
+            i,
+            -1,
+            '全天',
+            <span className={styles.calDayNumber} data-today={isToday} data-first-of-month={dayNum === 1 || undefined}>{dayLabel}</span>,
+            styles.calMonthSlot,
+          )}
+          <div className={styles.calCellEvents}>
+            {(day === expanded ? entries : entries.slice(0, limit)).map(({ event, allDay, startTime }) =>
+              eventButton(event, day, allDay ? 'allday' : 'month-dot', allDay ? undefined : startTime),
+            )}
+            {entries.length > limit && (
+              <Button size="sm" variant="ghost" className={styles.calMoreBtn} aria-expanded={day === expanded} onClick={() => setExpanded(day === expanded ? null : day)}>
+                {day === expanded ? '收起' : '还有 ' + (entries.length - limit) + ' 项'}
+              </Button>
+            )}
+          </div>
+        </div>;
+      });
+    }
+    return <>
+      {dates.map((day, i) => (
+        <div key={day} className={styles.calAllDay}>
+          {slot(i, -1, '全天', <span className={styles.calAllDayPlus} aria-hidden="true">＋</span>, styles.calAllDaySlot)}
+          <div className={styles.calAllDayList}>
+            {days[i].entries.filter(e => e.allDay).map(({ event }) => eventButton(event, day, 'allday'))}
+          </div>
+        </div>
+      ))}
+      <div className={styles.calHours}>
+        {hours.map(hour => (
+          <div key={hour} className={styles.calHourRow}>
+            {hour > 0 && <span className={styles.calHourLabel}>{formatMinutesToHm(hour * 60)}</span>}
+          </div>
+        ))}
+        {hasTodayInTimeView && nowMinutes != null && (
+          <span className={styles.calNowTimeBadge} style={{ top: (nowMinutes / 1440 * 100) + '%' }}>
+            {formatMinutesToHm(nowMinutes)}
+          </span>
+        )}
+      </div>
+      {dates.map((day, i) => <div key={day} className={styles.calColumn} data-today={day === today}>
+        {hours.map(hour => slot(i, hour, formatMinutesToHm(hour * 60)))}
+        {days[i].timed.map(({ event, startTime, endTime }) => {
+          const box = days[i].layout.get(event.id)!;
+          return eventButton(event, day, 'timed', `${startTime} - ${endTime}`, {
+            position: 'absolute',
+            left: `calc(${box.leftPercent}% + 2px)`,
+            width: `calc(${box.widthPercent}% - 4px)`,
+            top: `calc(${box.topPercent}% + 1px)`,
+            height: `calc(${box.heightPercent}% - 2px)`,
+            zIndex: box.zIndex,
+          });
+        })}
+        {day === today && nowMinutes != null && <div className={styles.calNow} style={{ top: (nowMinutes / 1440 * 100) + '%' }} />}
+      </div>)}
+    </>;
+  };
   return <div ref={rootRef} className={styles.calRoot} onKeyDown={e => moveSlot(e, month)}>
     {!externalToolbar && <div className={styles.calTools}>
       <Button aria-label="上一期" onClick={() => step(-1)}>上一期</Button>
@@ -205,69 +277,7 @@ export function OrbitScheduleCalendar({ events, date, today, view, weekStartsOn 
             </div>
           );
         })}
-        {month ? dates.map((day, i) => {
-          const entries = days[i].entries;
-          const limit = Math.max(0, maxEventsPerDay);
-          const dayNum = Number(day.slice(-2));
-          const monthNum = Number(day.slice(5, 7));
-          const isToday = day === today;
-          const dayLabel = dayNum === 1 ? `${monthNum}月1日` : String(dayNum);
-          return <div key={day} className={styles.calCell} data-outside={day.slice(0, 7) !== date.slice(0, 7)} data-today={isToday} aria-current={isToday ? 'date' : undefined}>
-            {slot(
-              i,
-              -1,
-              '全天',
-              <span className={styles.calDayNumber} data-today={isToday} data-first-of-month={dayNum === 1 || undefined}>{dayLabel}</span>,
-              styles.calMonthSlot,
-            )}
-            <div className={styles.calCellEvents}>
-              {(day === expanded ? entries : entries.slice(0, limit)).map(({ event, allDay, startTime }) =>
-                eventButton(event, day, allDay ? 'allday' : 'month-dot', allDay ? undefined : startTime),
-              )}
-              {entries.length > limit && (
-                <Button size="sm" variant="ghost" className={styles.calMoreBtn} aria-expanded={day === expanded} onClick={() => setExpanded(day === expanded ? null : day)}>
-                  {day === expanded ? '收起' : '还有 ' + (entries.length - limit) + ' 项'}
-                </Button>
-              )}
-            </div>
-          </div>;
-        }) : <>
-          {dates.map((day, i) => (
-            <div key={day} className={styles.calAllDay}>
-              {slot(i, -1, '全天', <span className={styles.calAllDayPlus} aria-hidden="true">＋</span>, styles.calAllDaySlot)}
-              <div className={styles.calAllDayList}>
-                {days[i].entries.filter(e => e.allDay).map(({ event }) => eventButton(event, day, 'allday'))}
-              </div>
-            </div>
-          ))}
-          <div className={styles.calHours}>
-            {hours.map(hour => (
-              <div key={hour} className={styles.calHourRow}>
-                {hour > 0 && <span className={styles.calHourLabel}>{formatMinutesToHm(hour * 60)}</span>}
-              </div>
-            ))}
-            {hasTodayInTimeView && nowMinutes != null && (
-              <span className={styles.calNowTimeBadge} style={{ top: (nowMinutes / 1440 * 100) + '%' }}>
-                {formatMinutesToHm(nowMinutes)}
-              </span>
-            )}
-          </div>
-          {dates.map((day, i) => <div key={day} className={styles.calColumn} data-today={day === today}>
-            {hours.map(hour => slot(i, hour, formatMinutesToHm(hour * 60)))}
-            {days[i].timed.map(({ event, startTime, endTime }) => {
-              const box = days[i].layout.get(event.id)!;
-              return eventButton(event, day, 'timed', `${startTime} - ${endTime}`, {
-                position: 'absolute',
-                left: `calc(${box.leftPercent}% + 2px)`,
-                width: `calc(${box.widthPercent}% - 4px)`,
-                top: `calc(${box.topPercent}% + 1px)`,
-                height: `calc(${box.heightPercent}% - 2px)`,
-                zIndex: box.zIndex,
-              });
-            })}
-            {day === today && nowMinutes != null && <div className={styles.calNow} style={{ top: (nowMinutes / 1440 * 100) + '%' }} />}
-          </div>)}
-        </>}
+        {resolveOrbitScheduleCalendar()}
       </div>
     </ScrollArea>
   </div>;

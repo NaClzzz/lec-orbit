@@ -1,3 +1,5 @@
+import { MiniAppInstallStage, MiniAppKind, MiniAppPublicationState } from '../../shared/business-enums';
+import { AppLaunchState, AppReviewState, WorkspaceDisplayMode } from '../../shared/business-enums';
 import { GlassButton } from '@lec-space/ui/button';
 /**
  * Orbit「工坊（Hub）」页面：
@@ -127,7 +129,7 @@ function getPendingRelease(item?: MiniAppCatalogItem) {
   // Older servers expose only the latest version.
   if (item?.pendingVersion !== undefined) return item.pendingVersion;
   const latest = item?.latestVersion;
-  return latest?.channel === 'release' && latest.status === 'pending' ? latest : undefined;
+  return latest?.channel === 'release' && latest.status === AppReviewState.Pending ? latest : undefined;
 }
 
 function getCardVersion(item: MiniAppCatalogItem, tab: HubFilterTab) {
@@ -139,7 +141,7 @@ function getCardVersion(item: MiniAppCatalogItem, tab: HubFilterTab) {
 interface UnifiedHubCard {
   appId: string;
   name: string;
-  type: 'miniapp' | 'minigame';
+  type: `${MiniAppKind}`;
   engine: MiniAppEngine;
   version: string;
   description: string;
@@ -185,6 +187,15 @@ function MiniAppWorkspaceHost({ app }: { app: RunningMiniAppState }): JSX.Elemen
     };
   }, [app.appId]);
 
+  const resolveMiniAppWorkspaceHost = () => {
+    if (app.error) {
+      return app.error;
+    }
+    if (app.overlayHidden) {
+      return '主区应用已临时避让当前弹窗';
+    }
+    return '工坊容器仅在 Orbit 桌面客户端运行';
+  };
   return (
     <div className={styles.workspaceWrap}>
       <header className={styles.workspaceBar}>
@@ -207,22 +218,22 @@ function MiniAppWorkspaceHost({ app }: { app: RunningMiniAppState }): JSX.Elemen
           )}
         </div>
         <div className={styles.workspaceActions}>
-          {app.supportedModes.includes('sidepanel') && (
+          {app.supportedModes.includes(WorkspaceDisplayMode.Sidepanel) && (
             <Button
               variant="secondary"
               size="sm"
               icon={<PanelRight size={13} />}
-              onClick={() => void getOrbitClient().hub.switchMode(app.appId, 'sidepanel')}
+              onClick={() => void getOrbitClient().hub.switchMode(app.appId, WorkspaceDisplayMode.Sidepanel)}
             >
               贴到右侧栏
             </Button>
           )}
-          {app.supportedModes.includes('standalone') && (
+          {app.supportedModes.includes(WorkspaceDisplayMode.Standalone) && (
             <Button
               variant="secondary"
               size="sm"
               icon={<ExternalLink size={13} />}
-              onClick={() => void getOrbitClient().hub.switchMode(app.appId, 'standalone')}
+              onClick={() => void getOrbitClient().hub.switchMode(app.appId, WorkspaceDisplayMode.Standalone)}
             >
               弹出独立窗
             </Button>
@@ -250,11 +261,7 @@ function MiniAppWorkspaceHost({ app }: { app: RunningMiniAppState }): JSX.Elemen
         {(!isDesktopRuntime() || app.overlayHidden || app.error) && (
           <div className={styles.workspacePlaceholder}>
             <p className={styles.placeholderTitle}>
-              {app.error
-                ? app.error
-                : app.overlayHidden
-                  ? '主区应用已临时避让当前弹窗'
-                  : '工坊容器仅在 Orbit 桌面客户端运行'}
+              {resolveMiniAppWorkspaceHost()}
             </p>
             <p className={styles.placeholderSub}>
               {app.overlayHidden ? '关闭弹窗后自动恢复原画面' : `${app.name} · v${app.version}`}
@@ -271,7 +278,7 @@ function InstallProgress({ progress }: { progress: MiniAppInstallProgress }): JS
   const percentLabel = percent === undefined ? '' : ` ${percent}%`;
   let label: string;
   switch (progress.stage) {
-    case 'downloading': {
+    case MiniAppInstallStage.Downloading: {
       const received = formatBytesCompact(progress.receivedBytes ?? 0);
       const total = progress.totalBytes === undefined ? '' : formatBytesCompact(progress.totalBytes);
       const unit = total.slice(total.lastIndexOf(' '));
@@ -282,19 +289,17 @@ function InstallProgress({ progress }: { progress: MiniAppInstallProgress }): JS
       label = `下载中${percentLabel} · ${bytes}${total ? ` / ${total}` : ''}${speed}`;
       break;
     }
-    case 'verifying':
+    case MiniAppInstallStage.Verifying:
       label = '校验文件完整性...';
       break;
-    case 'extracting': {
+    case MiniAppInstallStage.Extracting: {
       const fileCount = progress.extractedFiles !== undefined && progress.totalFiles !== undefined
         ? ` (${progress.extractedFiles}/${progress.totalFiles})`
         : '';
       label = `解压安装中${percentLabel}${fileCount}`;
       break;
     }
-    case 'done':
-    case 'cancelled':
-    case 'error':
+    default:
       return null;
   }
 
@@ -337,11 +342,11 @@ function HubWorkspace({ scope }: { scope: string }): JSX.Element {
   const [devTab, setDevTab] = useState<'dir' | 'url'>('dir');
   const [pickedDirPath, setPickedDirPath] = useState('');
   const [pickedDirManifest, setPickedDirManifest] = useState<OrbitAppManifest | null>(null);
-  const [devDirMode, setDevDirMode] = useState<MiniAppDisplayMode>('sidepanel');
+  const [devDirMode, setDevDirMode] = useState<MiniAppDisplayMode>(WorkspaceDisplayMode.Sidepanel);
   const [devUrl, setDevUrl] = useState('http://localhost:5173');
   const [devUrlName, setDevUrlName] = useState('本地热重载调试');
   const [devUrlAppId, setDevUrlAppId] = useState('dev-local-preview');
-  const [devUrlMode, setDevUrlMode] = useState<MiniAppDisplayMode>('sidepanel');
+  const [devUrlMode, setDevUrlMode] = useState<MiniAppDisplayMode>(WorkspaceDisplayMode.Sidepanel);
   const [devUrlIso, setDevUrlIso] = useState(false);
 
   // 上传 / GitHub 导入弹窗状态
@@ -445,7 +450,7 @@ function HubWorkspace({ scope }: { scope: string }): JSX.Element {
 
 
   const workspaceApp = useMemo(
-    () => hubRuntime.apps.find((a) => a.mode === 'workspace') ?? null,
+    () => hubRuntime.apps.find((a) => a.mode === WorkspaceDisplayMode.Workspace) ?? null,
     [hubRuntime.apps],
   );
 
@@ -515,8 +520,8 @@ function HubWorkspace({ scope }: { scope: string }): JSX.Element {
   const filteredCards = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return unifiedCards.filter((card) => {
-      if (tab === 'miniapp' && card.type !== 'miniapp') return false;
-      if (tab === 'minigame' && card.type !== 'minigame') return false;
+      if (tab === 'miniapp' && card.type !== MiniAppKind.Miniapp) return false;
+      if (tab === 'minigame' && card.type !== MiniAppKind.Minigame) return false;
       if (tab === 'mine') {
         if (!card.catalogItem || card.catalogItem.ownerId !== auth.profile?.subject) return false;
       }
@@ -713,9 +718,18 @@ function HubWorkspace({ scope }: { scope: string }): JSX.Element {
       setZipInfo(null);
       setUploadChangelog('');
       await refreshHubData({ afterWrite: true });
+      const resolveTitle = () => {
+        if (submission.directPublish) {
+          return '作品已直接发布上架';
+        }
+        if (uploadTarget) {
+          return '新版本已提交审核';
+        }
+        return '作品上传成功';
+      };
       notifyToast({
         tone: 'success',
-        title: submission.directPublish ? '作品已直接发布上架' : uploadTarget ? '新版本已提交审核' : '作品上传成功',
+        title: resolveTitle(),
         description:
           submission.directPublish
             ? '全员现在即可在工坊中启动体验。'
@@ -772,7 +786,7 @@ function HubWorkspace({ scope }: { scope: string }): JSX.Element {
       } else if (workshopAction.type === 'delete') {
         await orbitServerApi.deleteMiniAppGame(workshopAction.appId);
       } else {
-        await orbitServerApi.updateMiniAppStatus(workshopAction.appId, { status: 'suspended' });
+        await orbitServerApi.updateMiniAppStatus(workshopAction.appId, { status: MiniAppPublicationState.Suspended });
       }
       await refreshHubData({ afterWrite: true });
       setWorkshopAction(null);
@@ -799,14 +813,706 @@ function HubWorkspace({ scope }: { scope: string }): JSX.Element {
     });
   };
 
+  const resolveSegItems = () => {
+    if (auth.isAdmin) {
+      return [{ value: 'pending', label: `待审核${pendingCount ? ` (${pendingCount})` : ''}` }];
+    }
+    return [];
+  };
   const segItems = [
     { value: 'all', label: '全部' },
     { value: 'miniapp', label: '小程序' },
     { value: 'minigame', label: '小游戏' },
     { value: 'mine', label: '我的作品' },
-    ...(auth.isAdmin ? [{ value: 'pending', label: `待审核${pendingCount ? ` (${pendingCount})` : ''}` }] : []),
+    ...resolveSegItems(),
   ];
 
+  const getSubmissionLabel = () => {
+    if (uploadTarget) {
+      return '提交审核';
+    }
+    if (uploadSource === 'zip') {
+      return '校验并上传';
+    }
+    return '登记导入';
+  };
+  const renderUploadSource = () => {
+    if (uploadSource === 'zip') {
+      return <div className={styles.formStack}>
+        <div className={styles.pickerRow}>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<Upload size={14} />}
+            onClick={() => void handlePickZip()}
+          >
+            选择构建包
+          </Button>
+          <span className={styles.pickerHint}>
+            {zipInfo
+              ? `${zipInfo.fileName} (${formatBytesCompact(zipInfo.sizeBytes)})`
+              : '压缩包内需包含 orbit.manifest.json 与入口 HTML'}
+          </span>
+        </div>
+
+        {zipInfo && (
+          <div className={styles.previewBox}>
+            <strong>
+              {zipInfo.manifest.name}（{zipInfo.manifest.id} · v{zipInfo.manifest.version}）
+            </strong>
+            <span>
+              类型：{zipInfo.manifest.type === MiniAppKind.Minigame ? '小游戏' : '小程序'} · 引擎：
+              {engineDisplayLabel(zipInfo.manifest.engine)} · 默认形态：
+              {modeDisplayLabel(zipInfo.manifest.window.defaultMode)}
+            </span>
+          </div>
+        )}
+      </div>;
+    }
+    return <div className={styles.formStack}>
+      <Field><FieldLabel>构建包链接</FieldLabel>
+        <Input
+          placeholder="GitHub Releases ZIP 资产直链（https://github.com/.../releases/download/...）"
+          value={ghUrl}
+          onValueChange={setGhUrl}
+        />
+      </Field>
+      {ghUrl && <CopyButton value={ghUrl} label="复制构建包链接" />}
+      <Input
+        placeholder="64 位 SHA256 校验值（防篡改与本地缓存比对）"
+        value={ghSha256}
+        onValueChange={setGhSha256}
+      />
+      <Textarea
+        className={styles.textarea}
+        rows={5}
+        placeholder="粘贴该版本对应的 orbit.manifest.json 内容"
+        value={ghManifestText}
+        onValueChange={setGhManifestText}
+      />
+    </div>;
+  };
+  const renderDeveloperTools = () => {
+    if (devTab === 'dir') {
+      return <div className={styles.formStack}>
+        <div className={styles.pickerRow}>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<FolderOpen size={14} />}
+            onClick={() => void handlePickLocalDir()}
+          >
+            选择应用目录
+          </Button>
+          <span className={styles.pickerHint}>
+            {pickedDirPath || '需包含 orbit.manifest.json 与入口 HTML'}
+          </span>
+        </div>
+
+        {pickedDirManifest && (
+          <div className={styles.previewBox}>
+            <strong>
+              {pickedDirManifest.name}（{pickedDirManifest.id} · v{pickedDirManifest.version}）
+            </strong>
+            <span>
+              引擎：{engineDisplayLabel(pickedDirManifest.engine)} · COOP/COEP：
+              {pickedDirManifest.runtime.crossOriginIsolated ? '已开启' : '关闭'}
+            </span>
+          </div>
+        )}
+
+        <div className={styles.modeSelectRow}>
+          <span className={styles.fieldLabel}>启动形态</span>
+          <Select aria-label="启动形态"
+            value={devDirMode}
+            onValueChange={(v) => { if (v) setDevDirMode(v as MiniAppDisplayMode); }}
+            options={[
+              { value: WorkspaceDisplayMode.Sidepanel, label: '右侧伴随栏' },
+              { value: WorkspaceDisplayMode.Workspace, label: '主区全幅' },
+              { value: WorkspaceDisplayMode.Standalone, label: '独立窗口' },
+            ]}
+          />
+        </div>
+
+        <div className={styles.dialogFooter}>
+          <Button variant="secondary" size="sm" onClick={() => setDevOpen(false)}>
+            取消
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={!pickedDirManifest}
+            onClick={() => void handleLaunchLocalDir()}
+          >
+            在容器中运行
+          </Button>
+        </div>
+      </div>;
+    }
+    return <form className={styles.formStack} onSubmit={handleLaunchDevUrl}>
+      <Input
+        placeholder="本地开发地址，例如 http://localhost:5173"
+        value={devUrl}
+        onValueChange={setDevUrl}
+      />
+      <div className={styles.twoCol}>
+        <Input
+          placeholder="应用 ID（小写短横线）"
+          value={devUrlAppId}
+          onValueChange={setDevUrlAppId}
+        />
+        <Input
+          placeholder="显示名称"
+          value={devUrlName}
+          onValueChange={setDevUrlName}
+        />
+      </div>
+      <div className={styles.modeSelectRow}>
+        <span className={styles.fieldLabel}>启动形态</span>
+        <Select aria-label="启动形态"
+          value={devUrlMode}
+          onValueChange={(v) => { if (v) setDevUrlMode(v as MiniAppDisplayMode); }}
+          options={[
+            { value: WorkspaceDisplayMode.Sidepanel, label: '右侧伴随栏' },
+            { value: WorkspaceDisplayMode.Workspace, label: '主区全幅' },
+            { value: WorkspaceDisplayMode.Standalone, label: '独立窗口' },
+          ]}
+        />
+      </div>
+      <label className={styles.checkboxRow}>
+        <Checkbox
+          checked={devUrlIso}
+          onCheckedChange={(checked) => setDevUrlIso(checked === true)}
+        />
+        <span>注入 COOP/COEP 响应头（开启 SharedArrayBuffer 支持）</span>
+      </label>
+
+      <div className={styles.dialogFooter}>
+        <Button variant="secondary" size="sm" onClick={() => setDevOpen(false)}>
+          取消
+        </Button>
+        <Button variant="primary" size="sm" type="submit">
+          连接并运行
+        </Button>
+      </div>
+    </form>;
+  };
+  const renderLeaderboard = () => {
+    if (leaderboardLoading && leaderboardItems.length === 0) {
+      return <Skeleton variant="text" lines={4} />;
+    }
+    if (leaderboardItems.length === 0) {
+      return <div className={styles.lbEmpty}>暂无上榜作品，游玩并评分后自动展示</div>;
+    }
+    return <ol className={styles.lbCompactList}>
+      {leaderboardItems.map((item) => {
+        const targetCard = unifiedCards.find((c) => c.appId === item.appId);
+        const resolveMedalClass = () => {
+          if (item.rank === 1) {
+            return styles.rankGold;
+          }
+          if (item.rank === 2) {
+            return styles.rankSilver;
+          }
+          if (item.rank === 3) {
+            return styles.rankBronze;
+          }
+          return '';
+        };
+        const medalClass = resolveMedalClass();
+        const renderLeaderboardIcon = () => {
+          if (item.iconUrl) {
+            return <img src={item.iconUrl} alt="" className={styles.cardIconImg} />;
+          }
+          if (item.type === 'minigame') {
+            return <Gamepad2 size={14} />;
+          }
+          return <Layers size={14} />;
+        };
+        return (
+          <li key={item.appId}>
+            <Card padding="sm" className={styles.lbCompactRow}>
+              <Button variant="ghost" size="sm"
+                type="button"
+                className={styles.lbRowMainBtn}
+                onClick={() =>
+                  setEngagementTarget({
+                    appId: item.appId,
+                    name: item.name,
+                    initialTab: 'players',
+                  })
+                }
+                title="点击查看游玩趋势、热力图与谁玩过"
+              >
+                <span className={`${styles.rankNum} ${medalClass}`}>{item.rank}</span>
+                <div className={styles.lbIconSm}>
+                  {renderLeaderboardIcon()}
+                </div>
+                <div className={styles.lbCompactInfo}>
+                  <div className={styles.lbCompactTitleRow}>
+                    <strong className={styles.lbCompactName}>{item.name}</strong>
+                    {item.activePlayerCount > 0 && (
+                      <span className={styles.liveChip}>
+                        <span className={styles.liveDot} />
+                        {item.activePlayerCount}
+                      </span>
+                    )}
+                    {item.myRatingChances > 0 && (
+                      <span className={styles.rateReadyTag}>可评</span>
+                    )}
+                  </div>
+                  <div className={styles.lbCompactMeta}>
+                    <span className={styles.lbRatingInline}>
+                      <Star size={10} fill="currentColor" />
+                      {item.avgRating !== null ? item.avgRating.toFixed(1) : '暂无'}
+                      {item.ratingCount > 0 ? ` (${item.ratingCount})` : ''}
+                    </span>
+                    <span>
+                      {item.uniquePlayers}人 · {item.totalPlays}局
+                    </span>
+                  </div>
+                </div>
+              </Button>
+              {targetCard && (
+                <IconButton variant="secondary" size="sm"
+                  type="button"
+                  className={`orbit-inline-action ${styles.lbQuickPlayBtn}`}
+                  disabled={!launchTasks.has(item.appId) &&
+                    (launchingAppIds.has(item.appId) || installProgressByAppId.has(item.appId))}
+                  aria-label={`打开《${item.name}》`}
+                  onClick={() => void handleLaunchCard(targetCard)}
+                >
+                  <Play size={12} fill="currentColor" />
+                </IconButton>
+              )}
+            </Card>
+          </li>
+        );
+      })}
+    </ol>;
+  };
+  const renderPresence = () => {
+    if (hubPresence.length === 0) {
+      return <div className={styles.presenceEmpty}>
+        当前暂无同学在玩 · 打开任意作品后会在这里实时显示「谁正在玩什么」
+      </div>;
+    }
+    return <ul className={styles.presenceCardList}>
+      {hubPresence.map((p) => {
+        const targetCard = unifiedCards.find((c) => c.appId === p.appId);
+        return (
+          <li key={`${p.userId}:${p.appId}`} className={styles.presenceCardRow}>
+            <span className={styles.presenceAvatarMd} aria-hidden="true">
+              {p.avatar ? (
+                <img src={p.avatar} alt="" className={styles.presenceAvatarImg} />
+              ) : (
+                Array.from(p.displayName)[0]?.toLocaleUpperCase() || '?'
+              )}
+              <span className={styles.presenceOnlineDot} />
+            </span>
+            <div className={styles.presenceRowMeta}>
+              <div className={styles.presenceRowTop}>
+                <MemberMention
+                  handle={p.username || undefined}
+                  name={p.displayName}
+                  avatar={p.avatar || undefined}
+                  size="small"
+                  onSelectMember={setProfileSeed}
+                />
+                <span className={styles.presenceVerb}>正在玩</span>
+                <strong className={styles.presenceAppLink}>《{p.appName}》</strong>
+              </div>
+              <span className={styles.presenceTime}>{formatPlayingAgo(p.startedAt)}</span>
+            </div>
+            {targetCard && (
+              <Button variant="ghost" size="sm"
+                type="button"
+                className={styles.presenceJoinBtn}
+                onClick={() => void handleLaunchCard(targetCard)}
+              >
+                一起玩
+              </Button>
+            )}
+          </li>
+        );
+      })}
+    </ul>;
+  };
+  const resolveHubWorkspace = () => {
+    if (hubLoading && !filteredCards.length) {
+      return <Skeleton height={160} />;
+    }
+    if (filteredCards.length === 0) {
+      return <div className={styles.emptyWrap}>
+        <Empty
+          title="暂无符合条件的工坊作品"
+          description="点击右上角「本地调试」可直接运行本地小程序/小游戏目录，或点击「上传 / 导入」发布第一个作品。"
+        />
+      </div>;
+    }
+    return <div className={styles.grid}>
+      {filteredCards.map((card) => {
+        const pendingVersion = getPendingRelease(card.catalogItem);
+        const isMyWork = tab === 'mine' && card.catalogItem?.ownerId === auth.profile?.subject;
+        const isPublished = card.catalogItem?.status === MiniAppPublicationState.Published;
+        // 旧版服务端下架时可能保留待审构建，管理按钮须兼容这一状态。
+        const canManageWork = isMyWork && card.catalogItem?.pendingVersion !== undefined;
+        const recoveryVersion = card.catalogItem?.recoveryVersion;
+        const canUploadNewVersion = !pendingVersion && (recoveryVersion || card.catalogItem?.status === MiniAppPublicationState.Suspended);
+        const isReviewTab = auth.isAdmin && tab === 'pending';
+        const launchVersion = card.catalogItem ? getCardVersion(card.catalogItem, tab) : undefined;
+        const hasCloudFunctions = Boolean(
+          launchVersion?.manifest?.functions ||
+          launchVersion?.manifest?.permissions?.scopes?.includes('cloud.functions'),
+        );
+        const opensPendingBuild = pendingVersion && launchVersion?.id === pendingVersion.id;
+        const canOpen = !auth.isAdmin || isReviewTab || isMyWork || !opensPendingBuild;
+        const running = hubRuntime.apps.find((a) => a.appId === card.appId);
+        const task = launchTasks.get(card.appId);
+        const hasLaunchTask = task && task.status !== AppLaunchState.Cancelled;
+        const installProgress = hasLaunchTask ? undefined : installProgressByAppId.get(card.appId);
+        const isLaunching = launchingAppIds.has(card.appId) || Boolean(installProgress);
+        // 右键、键盘和可见菜单共用动作，同一处判断待审作品是否允许启动。
+        const resolveActions = () => {
+          if (canOpen) {
+            return [{ label: hasLaunchTask ? '查看启动任务' : '打开作品', run: () => void handleLaunchCard(card), disabled: isLaunching && !hasLaunchTask }];
+          }
+          return [];
+        };
+        const actions = [
+          ...resolveActions(),
+          ...(card.catalogItem ? [{ label: '游玩数据与评分', run: () => setEngagementTarget({ appId: card.appId, name: card.name }), disabled: false }] : []),
+        ];
+        const renderLaunchAction = () => {
+          if (hasLaunchTask) {
+            if (task.status === AppLaunchState.Ready) {
+              return '已就绪';
+            }
+            if (task.status === 'error') {
+              return '查看详情';
+            }
+            return '查看进度';
+          }
+          if (running) {
+            return '聚焦运行';
+          }
+          return '打开';
+        };
+        const renderCatalogIcon = () => {
+          if (card.iconUrl) {
+            return <img src={card.iconUrl} alt="" className={styles.cardIconImg} />;
+          }
+          if (card.type === MiniAppKind.Minigame) {
+            return <Gamepad2 size={20} />;
+          }
+          return <Layers size={20} />;
+        };
+        return (
+          <OrbitContextMenu key={card.appId} avoidNativeView>
+            <ContextMenuTrigger render={<Card className={styles.card} />} tabIndex={0} aria-label={card.name}>
+              <div className={styles.cardTop}>
+                <div className={styles.cardIcon}>
+                  {renderCatalogIcon()}
+                </div>
+                <div className={styles.cardHeadInfo}>
+                  <div className={styles.cardTitleRow}>
+                    <h3 className={styles.cardTitle}>{card.name}</h3>
+                    <span className={styles.cardVersion}>v{card.version}</span>
+                    <OrbitGlassDropdownMenu avoidNativeView>
+                      <GlassDropdownMenuTrigger className={styles.cardMoreTrigger} aria-label={'更多作品操作：' + card.name}>
+                        ⋯
+                      </GlassDropdownMenuTrigger>
+                      <GlassDropdownMenuContent align="end" className={styles.cardMoreMenu}>
+                        {actions.map((action) => (
+                          <GlassDropdownMenuItem key={action.label} value={action.label}
+                            disabled={action.disabled} onSelect={action.run}>{action.label}</GlassDropdownMenuItem>
+                        ))}
+                      </GlassDropdownMenuContent>
+                    </OrbitGlassDropdownMenu>
+                  </div>
+                  <div className={styles.cardTags}>
+                    <Tag size="sm" tone="neutral">
+                      {card.type === MiniAppKind.Minigame ? '小游戏' : '小程序'}
+                    </Tag>
+                    <Tag size="sm" tone="neutral">{engineDisplayLabel(card.engine)}</Tag>
+                    {card.isBuiltin && <Tag tone="success">官方示例</Tag>}
+                    {!card.isBuiltin && card.isInstalled && (
+                      <Tag tone="success" icon={<HardDrive size={10} />}>
+                        已缓存
+                      </Tag>
+                    )}
+                    {card.crossOriginIsolated && (
+                      <Tag size="sm" tone="neutral" icon={<ShieldCheck size={10} />}>
+                        SAB
+                      </Tag>
+                    )}
+                    {hasCloudFunctions && (
+                      <Tag size="sm" tone="neutral" icon={<Cloud size={10} />}>
+                        云函数
+                      </Tag>
+                    )}
+                    {pendingVersion && <Tag tone="warning">待审核</Tag>}
+                    {card.catalogItem?.status === MiniAppPublicationState.Suspended && <Tag tone="neutral">已下架</Tag>}
+                  </div>
+                </div>
+              </div>
+
+              <p className={styles.cardDesc}>
+                {card.description || '工作室成员自研工坊作品，点击即可在隔离沙箱中体验。'}
+              </p>
+
+              <div className={styles.cardMeta}>
+                {!card.isBuiltin && card.catalogItem ? (
+                  <MemberMention
+                    name={card.ownerName || '工作室成员'}
+                    avatar={card.catalogItem.ownerAvatar || undefined}
+                    size="small"
+                    onSelectMember={setProfileSeed}
+                  />
+                ) : (
+                  <span>{card.ownerName || '工作室成员'}</span>
+                )}
+                <span>
+                  默认：{modeDisplayLabel(card.defaultMode)}
+                  {card.installedSizeBytes ? ` · ${formatBytesCompact(card.installedSizeBytes)}` : ''}
+                </span>
+              </div>
+
+              {!card.isBuiltin && card.catalogItem && (
+                <div className={styles.cardEngagementRow}>
+                  <Button variant="ghost" size="sm"
+                    type="button"
+                    className={`${styles.ratingChip} ${
+                        (card.catalogItem.myRatingChances ?? 0) > 0 ? styles.ratingChipReady : ''
+                      }`}
+                    onClick={() =>
+                      setEngagementTarget({
+                        appId: card.appId,
+                        name: card.name,
+                        initialTab: 'reviews',
+                      })
+                    }
+                  >
+                    <Star size={11} fill="currentColor" />
+                    <span>
+                      {card.catalogItem.avgRating !== null && card.catalogItem.avgRating !== undefined
+                        ? `${card.catalogItem.avgRating.toFixed(1)} (${card.catalogItem.ratingCount ?? 0})`
+                        : '暂无评分'}
+                    </span>
+                    {(card.catalogItem.myRatingChances ?? 0) > 0 && (
+                      <span className={styles.rateReadyTag}>可评分</span>
+                    )}
+                  </Button>
+
+                  <span className={styles.playMetaPill}>
+                    <Users size={11} /> {card.catalogItem.uniquePlayers ?? 0}人 · {card.catalogItem.playCount ?? 0}局
+                  </span>
+
+                  {(() => {
+                    const liveHere = hubPresence.filter((p) => p.appId === card.appId);
+                    const liveCount = liveHere.length || card.catalogItem?.activePlayerCount || 0;
+                    if (liveCount <= 0) return null;
+                    const resolveLabel = () => {
+                      if (liveHere.length === 1) {
+                        return `${liveHere[0]!.displayName} 在玩`;
+                      }
+                      if (liveHere.length > 1) {
+                        return `${liveHere[0]!.displayName} 等 ${liveHere.length} 人在玩`;
+                      }
+                      return `${liveCount} 人在玩`;
+                    };
+                    const label = resolveLabel();
+                    return (
+                      <span className={styles.liveChip} title={liveHere.map((p) => p.displayName).join('、')}>
+                        <span className={styles.liveDot} />
+                        {label}
+                      </span>
+                    );
+                  })()}
+                </div>
+              )}
+
+              <div className={styles.cardActions}>
+                {canOpen && (
+                  <>
+                    <GlassButton
+                      material="tinted"
+                      size="sm"
+                      iconPosition="start" icon={<Play size={13} />}
+                      disabled={isLaunching && !hasLaunchTask}
+                      onClick={() => void handleLaunchCard(card)}
+                    >
+                      {renderLaunchAction()}
+                    </GlassButton>
+
+                    {card.supportedModes.includes(WorkspaceDisplayMode.Sidepanel) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon={<PanelRight size={13} />}
+                        disabled={isLaunching}
+                        onClick={() => void handleLaunchCard(card, WorkspaceDisplayMode.Sidepanel)}
+                      >
+                        右侧栏
+                      </Button>
+                    )}
+
+                    {card.supportedModes.includes(WorkspaceDisplayMode.Standalone) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon={<ExternalLink size={13} />}
+                        disabled={isLaunching}
+                        onClick={() => void handleLaunchCard(card, WorkspaceDisplayMode.Standalone)}
+                      >
+                        独立窗
+                      </Button>
+                    )}
+                  </>
+                )}
+                {!card.isBuiltin && card.catalogItem && (
+                  <Button variant="ghost" size="sm"
+                    type="button"
+                    className={styles.statsLinkBtn}
+                    onClick={() =>
+                      setEngagementTarget({
+                        appId: card.appId,
+                        name: card.name,
+                        initialTab: 'players',
+                      })
+                    }
+                  >
+                    <BarChart3 size={13} /> 数据趋势
+                  </Button>
+                )}
+              </div>
+
+              {installProgress && <InstallProgress progress={installProgress} />}
+
+              {canManageWork && (
+                <div className={styles.reviewBar}>
+                  {launchVersion && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<Cloud size={13} />}
+                      onClick={() =>
+                        setFnDialogTarget({
+                          appId: card.appId,
+                          appName: card.name,
+                          versionId: launchVersion.id,
+                          versionLabel: launchVersion.version,
+                          initialTab: hasCloudFunctions ? 'source' : 'secrets',
+                        })
+                      }
+                    >
+                      云函数管理
+                    </Button>
+                  )}
+                  {pendingVersion && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => openWorkshopAction({
+                        type: 'withdraw',
+                        appId: card.appId,
+                        name: card.name,
+                        versionId: pendingVersion.id,
+                        version: pendingVersion.version,
+                      })}
+                    >
+                      撤回送审
+                    </Button>
+                  )}
+                  {isPublished && (
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => openWorkshopAction({ type: 'suspend', appId: card.appId, name: card.name })}
+                    >
+                      下架作品
+                    </Button>
+                  )}
+                  {recoveryVersion && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => openWorkshopAction({
+                        type: 'resubmit',
+                        appId: card.appId,
+                        name: card.name,
+                        versionId: recoveryVersion.id,
+                        version: recoveryVersion.version,
+                      })}
+                    >
+                      重新送审
+                    </Button>
+                  )}
+                  {canUploadNewVersion && (
+                    <Button variant="secondary" size="sm"
+                      onClick={() => openUploadDialog({ appId: card.appId, name: card.name })}
+                    >
+                      上传新版本
+                    </Button>
+                  )}
+                  {card.catalogItem?.canDeleteGame && (
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => openWorkshopAction({ type: 'delete', appId: card.appId, name: card.name })}
+                    >
+                      删除游戏
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              {isReviewTab && pendingVersion && (
+                <div className={styles.reviewBar}>
+                  {hasCloudFunctions && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<Cloud size={13} />}
+                      onClick={() =>
+                        setFnDialogTarget({
+                          appId: card.appId,
+                          appName: card.name,
+                          versionId: pendingVersion.id,
+                          versionLabel: pendingVersion.version,
+                          initialTab: 'source',
+                        })
+                      }
+                    >
+                      审云函数源码
+                    </Button>
+                  )}
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon={<CheckCircle2 size={13} />}
+                    onClick={() => void approveVersion(card)}
+                  >
+                    批准上架
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    icon={<XCircle size={13} />}
+                    onClick={() => openWorkshopAction({ type: 'reject', appId: card.appId, name: card.name, versionId: pendingVersion.id, version: pendingVersion.version })}
+                  >
+                    驳回
+                  </Button>
+                </div>
+              )}
+            </ContextMenuTrigger>
+            <ContextMenuContent>{actions.map((action) => <ContextMenuItem key={action.label}
+              disabled={action.disabled} onClick={action.run}>{action.label}</ContextMenuItem>)}</ContextMenuContent>
+          </OrbitContextMenu>
+        );
+      })}
+    </div>;
+  };
   return (
     <div className={styles.page}>
       <header className={styles.header}>
@@ -846,22 +1552,22 @@ function HubWorkspace({ scope }: { scope: string }): JSX.Element {
                 <span className={styles.runningDot} />
                 <span className={styles.runningName}>{running.name}</span>
                 <span className={styles.runningMode}>{modeDisplayLabel(running.mode)}</span>
-                {running.mode !== 'sidepanel' && running.supportedModes.includes('sidepanel') && (
+                {running.mode !== WorkspaceDisplayMode.Sidepanel && running.supportedModes.includes(WorkspaceDisplayMode.Sidepanel) && (
                   <Button variant="ghost" size="sm"
                     type="button"
                     className={styles.runningBtn}
                     title="贴回右侧栏"
-                    onClick={() => void getOrbitClient().hub.switchMode(running.appId, 'sidepanel')}
+                    onClick={() => void getOrbitClient().hub.switchMode(running.appId, WorkspaceDisplayMode.Sidepanel)}
                   >
                     <PanelRight size={12} />
                   </Button>
                 )}
-                {running.mode !== 'standalone' && running.supportedModes.includes('standalone') && (
+                {running.mode !== WorkspaceDisplayMode.Standalone && running.supportedModes.includes(WorkspaceDisplayMode.Standalone) && (
                   <Button variant="ghost" size="sm"
                     type="button"
                     className={styles.runningBtn}
                     title="弹出独立窗"
-                    onClick={() => void getOrbitClient().hub.switchMode(running.appId, 'standalone')}
+                    onClick={() => void getOrbitClient().hub.switchMode(running.appId, WorkspaceDisplayMode.Standalone)}
                   >
                     <ExternalLink size={12} />
                   </Button>
@@ -936,351 +1642,7 @@ function HubWorkspace({ scope }: { scope: string }): JSX.Element {
             ))}
           </div>
 
-          {hubLoading && !filteredCards.length ? <Skeleton height={160} /> : filteredCards.length === 0 ? (
-            <div className={styles.emptyWrap}>
-              <Empty
-                title="暂无符合条件的工坊作品"
-                description="点击右上角「本地调试」可直接运行本地小程序/小游戏目录，或点击「上传 / 导入」发布第一个作品。"
-              />
-            </div>
-          ) : (
-            <div className={styles.grid}>
-          {filteredCards.map((card) => {
-            const pendingVersion = getPendingRelease(card.catalogItem);
-            const isMyWork = tab === 'mine' && card.catalogItem?.ownerId === auth.profile?.subject;
-            const isPublished = card.catalogItem?.status === 'published';
-            // 旧版服务端下架时可能保留待审构建，管理按钮须兼容这一状态。
-            const canManageWork = isMyWork && card.catalogItem?.pendingVersion !== undefined;
-            const recoveryVersion = card.catalogItem?.recoveryVersion;
-            const canUploadNewVersion = !pendingVersion && (recoveryVersion || card.catalogItem?.status === 'suspended');
-            const isReviewTab = auth.isAdmin && tab === 'pending';
-            const launchVersion = card.catalogItem ? getCardVersion(card.catalogItem, tab) : undefined;
-            const hasCloudFunctions = Boolean(
-              launchVersion?.manifest?.functions ||
-                launchVersion?.manifest?.permissions?.scopes?.includes('cloud.functions'),
-            );
-            const opensPendingBuild = pendingVersion && launchVersion?.id === pendingVersion.id;
-            const canOpen = !auth.isAdmin || isReviewTab || isMyWork || !opensPendingBuild;
-            const running = hubRuntime.apps.find((a) => a.appId === card.appId);
-            const task = launchTasks.get(card.appId);
-            const hasLaunchTask = task && task.status !== 'cancelled';
-            const installProgress = hasLaunchTask ? undefined : installProgressByAppId.get(card.appId);
-            const isLaunching = launchingAppIds.has(card.appId) || Boolean(installProgress);
-            // 右键、键盘和可见菜单共用动作，同一处判断待审作品是否允许启动。
-            const actions = [
-              ...(canOpen ? [{ label: hasLaunchTask ? '查看启动任务' : '打开作品', run: () => void handleLaunchCard(card), disabled: isLaunching && !hasLaunchTask }] : []),
-              ...(card.catalogItem ? [{ label: '游玩数据与评分', run: () => setEngagementTarget({ appId: card.appId, name: card.name }), disabled: false }] : []),
-            ];
-            return (
-              <OrbitContextMenu key={card.appId} avoidNativeView>
-              <ContextMenuTrigger render={<Card className={styles.card} />} tabIndex={0} aria-label={card.name}>
-                <div className={styles.cardTop}>
-                  <div className={styles.cardIcon}>
-                    {card.iconUrl ? (
-                      <img src={card.iconUrl} alt="" className={styles.cardIconImg} />
-                    ) : card.type === 'minigame' ? (
-                      <Gamepad2 size={20} />
-                    ) : (
-                      <Layers size={20} />
-                    )}
-                  </div>
-                  <div className={styles.cardHeadInfo}>
-                    <div className={styles.cardTitleRow}>
-                      <h3 className={styles.cardTitle}>{card.name}</h3>
-                      <span className={styles.cardVersion}>v{card.version}</span>
-                      <OrbitGlassDropdownMenu avoidNativeView>
-                        <GlassDropdownMenuTrigger className={styles.cardMoreTrigger} aria-label={'更多作品操作：' + card.name}>
-                          ⋯
-                        </GlassDropdownMenuTrigger>
-                        <GlassDropdownMenuContent align="end" className={styles.cardMoreMenu}>
-                          {actions.map((action) => (
-                            <GlassDropdownMenuItem key={action.label} value={action.label}
-                              disabled={action.disabled} onSelect={action.run}>{action.label}</GlassDropdownMenuItem>
-                          ))}
-                        </GlassDropdownMenuContent>
-                      </OrbitGlassDropdownMenu>
-                    </div>
-                    <div className={styles.cardTags}>
-                      <Tag size="sm" tone="neutral">
-                        {card.type === 'minigame' ? '小游戏' : '小程序'}
-                      </Tag>
-                      <Tag size="sm" tone="neutral">{engineDisplayLabel(card.engine)}</Tag>
-                      {card.isBuiltin && <Tag tone="success">官方示例</Tag>}
-                      {!card.isBuiltin && card.isInstalled && (
-                        <Tag tone="success" icon={<HardDrive size={10} />}>
-                          已缓存
-                        </Tag>
-                      )}
-                      {card.crossOriginIsolated && (
-                        <Tag size="sm" tone="neutral" icon={<ShieldCheck size={10} />}>
-                          SAB
-                        </Tag>
-                      )}
-                      {hasCloudFunctions && (
-                        <Tag size="sm" tone="neutral" icon={<Cloud size={10} />}>
-                          云函数
-                        </Tag>
-                      )}
-                      {pendingVersion && <Tag tone="warning">待审核</Tag>}
-                      {card.catalogItem?.status === 'suspended' && <Tag tone="neutral">已下架</Tag>}
-                    </div>
-                  </div>
-                </div>
-
-                <p className={styles.cardDesc}>
-                  {card.description || '工作室成员自研工坊作品，点击即可在隔离沙箱中体验。'}
-                </p>
-
-                <div className={styles.cardMeta}>
-                  {!card.isBuiltin && card.catalogItem ? (
-                    <MemberMention
-                      name={card.ownerName || '工作室成员'}
-                      avatar={card.catalogItem.ownerAvatar || undefined}
-                      size="small"
-                      onSelectMember={setProfileSeed}
-                    />
-                  ) : (
-                    <span>{card.ownerName || '工作室成员'}</span>
-                  )}
-                  <span>
-                    默认：{modeDisplayLabel(card.defaultMode)}
-                    {card.installedSizeBytes ? ` · ${formatBytesCompact(card.installedSizeBytes)}` : ''}
-                  </span>
-                </div>
-
-                {!card.isBuiltin && card.catalogItem && (
-                  <div className={styles.cardEngagementRow}>
-                    <Button variant="ghost" size="sm"
-                      type="button"
-                      className={`${styles.ratingChip} ${
-                        (card.catalogItem.myRatingChances ?? 0) > 0 ? styles.ratingChipReady : ''
-                      }`}
-                      onClick={() =>
-                        setEngagementTarget({
-                          appId: card.appId,
-                          name: card.name,
-                          initialTab: 'reviews',
-                        })
-                      }
-                    >
-                      <Star size={11} fill="currentColor" />
-                      <span>
-                        {card.catalogItem.avgRating !== null && card.catalogItem.avgRating !== undefined
-                          ? `${card.catalogItem.avgRating.toFixed(1)} (${card.catalogItem.ratingCount ?? 0})`
-                          : '暂无评分'}
-                      </span>
-                      {(card.catalogItem.myRatingChances ?? 0) > 0 && (
-                        <span className={styles.rateReadyTag}>可评分</span>
-                      )}
-                    </Button>
-
-                    <span className={styles.playMetaPill}>
-                      <Users size={11} /> {card.catalogItem.uniquePlayers ?? 0}人 · {card.catalogItem.playCount ?? 0}局
-                    </span>
-
-                    {(() => {
-                      const liveHere = hubPresence.filter((p) => p.appId === card.appId);
-                      const liveCount = liveHere.length || card.catalogItem?.activePlayerCount || 0;
-                      if (liveCount <= 0) return null;
-                      const label =
-                        liveHere.length === 1
-                          ? `${liveHere[0]!.displayName} 在玩`
-                          : liveHere.length > 1
-                            ? `${liveHere[0]!.displayName} 等 ${liveHere.length} 人在玩`
-                            : `${liveCount} 人在玩`;
-                      return (
-                        <span className={styles.liveChip} title={liveHere.map((p) => p.displayName).join('、')}>
-                          <span className={styles.liveDot} />
-                          {label}
-                        </span>
-                      );
-                    })()}
-                  </div>
-                )}
-
-                <div className={styles.cardActions}>
-                  {canOpen && (
-                    <>
-                      <GlassButton
-                        material="tinted"
-                        size="sm"
-                        iconPosition="start" icon={<Play size={13} />}
-                        disabled={isLaunching && !hasLaunchTask}
-                        onClick={() => void handleLaunchCard(card)}
-                      >
-                        {hasLaunchTask
-                          ? task.status === 'ready' ? '已就绪' : task.status === 'error' ? '查看详情' : '查看进度'
-                          : running ? '聚焦运行' : '打开'}
-                      </GlassButton>
-
-                      {card.supportedModes.includes('sidepanel') && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          icon={<PanelRight size={13} />}
-                          disabled={isLaunching}
-                          onClick={() => void handleLaunchCard(card, 'sidepanel')}
-                        >
-                          右侧栏
-                        </Button>
-                      )}
-
-                      {card.supportedModes.includes('standalone') && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          icon={<ExternalLink size={13} />}
-                          disabled={isLaunching}
-                          onClick={() => void handleLaunchCard(card, 'standalone')}
-                        >
-                          独立窗
-                        </Button>
-                      )}
-                    </>
-                  )}
-                  {!card.isBuiltin && card.catalogItem && (
-                    <Button variant="ghost" size="sm"
-                      type="button"
-                      className={styles.statsLinkBtn}
-                      onClick={() =>
-                        setEngagementTarget({
-                          appId: card.appId,
-                          name: card.name,
-                          initialTab: 'players',
-                        })
-                      }
-                    >
-                      <BarChart3 size={13} /> 数据趋势
-                    </Button>
-                  )}
-                </div>
-
-                {installProgress && <InstallProgress progress={installProgress} />}
-
-                {canManageWork && (
-                  <div className={styles.reviewBar}>
-                    {launchVersion && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        icon={<Cloud size={13} />}
-                        onClick={() =>
-                          setFnDialogTarget({
-                            appId: card.appId,
-                            appName: card.name,
-                            versionId: launchVersion.id,
-                            versionLabel: launchVersion.version,
-                            initialTab: hasCloudFunctions ? 'source' : 'secrets',
-                          })
-                        }
-                      >
-                        云函数管理
-                      </Button>
-                    )}
-                    {pendingVersion && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => openWorkshopAction({
-                          type: 'withdraw',
-                          appId: card.appId,
-                          name: card.name,
-                          versionId: pendingVersion.id,
-                          version: pendingVersion.version,
-                        })}
-                      >
-                        撤回送审
-                      </Button>
-                    )}
-                    {isPublished && (
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        onClick={() => openWorkshopAction({ type: 'suspend', appId: card.appId, name: card.name })}
-                      >
-                        下架作品
-                      </Button>
-                    )}
-                    {recoveryVersion && (
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        onClick={() => openWorkshopAction({
-                          type: 'resubmit',
-                          appId: card.appId,
-                          name: card.name,
-                          versionId: recoveryVersion.id,
-                          version: recoveryVersion.version,
-                        })}
-                      >
-                        重新送审
-                      </Button>
-                    )}
-                    {canUploadNewVersion && (
-                      <Button variant="secondary" size="sm"
-                        onClick={() => openUploadDialog({ appId: card.appId, name: card.name })}
-                      >
-                        上传新版本
-                      </Button>
-                    )}
-                    {card.catalogItem?.canDeleteGame && (
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        onClick={() => openWorkshopAction({ type: 'delete', appId: card.appId, name: card.name })}
-                      >
-                        删除游戏
-                      </Button>
-                    )}
-                  </div>
-                )}
-
-                {isReviewTab && pendingVersion && (
-                  <div className={styles.reviewBar}>
-                    {hasCloudFunctions && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        icon={<Cloud size={13} />}
-                        onClick={() =>
-                          setFnDialogTarget({
-                            appId: card.appId,
-                            appName: card.name,
-                            versionId: pendingVersion.id,
-                            versionLabel: pendingVersion.version,
-                            initialTab: 'source',
-                          })
-                        }
-                      >
-                        审云函数源码
-                      </Button>
-                    )}
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      icon={<CheckCircle2 size={13} />}
-                      onClick={() => void approveVersion(card)}
-                    >
-                      批准上架
-                    </Button>
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      icon={<XCircle size={13} />}
-                      onClick={() => openWorkshopAction({ type: 'reject', appId: card.appId, name: card.name, versionId: pendingVersion.id, version: pendingVersion.version })}
-                    >
-                      驳回
-                    </Button>
-                  </div>
-                )}
-              </ContextMenuTrigger>
-              <ContextMenuContent>{actions.map((action) => <ContextMenuItem key={action.label}
-                disabled={action.disabled} onClick={action.run}>{action.label}</ContextMenuItem>)}</ContextMenuContent>
-              </OrbitContextMenu>
-            );
-          })}
-        </div>
-          )}
+          {resolveHubWorkspace()}
         </div>
 
         {/* 右栏：常驻「此刻谁在玩」实时动态 + 「工坊排行榜」 */}
@@ -1296,52 +1658,7 @@ function HubWorkspace({ scope }: { scope: string }): JSX.Element {
               </span>
             </div>
 
-            {hubPresence.length === 0 ? (
-              <div className={styles.presenceEmpty}>
-                当前暂无同学在玩 · 打开任意作品后会在这里实时显示「谁正在玩什么」
-              </div>
-            ) : (
-              <ul className={styles.presenceCardList}>
-                {hubPresence.map((p) => {
-                  const targetCard = unifiedCards.find((c) => c.appId === p.appId);
-                  return (
-                    <li key={`${p.userId}:${p.appId}`} className={styles.presenceCardRow}>
-                      <span className={styles.presenceAvatarMd} aria-hidden="true">
-                        {p.avatar ? (
-                          <img src={p.avatar} alt="" className={styles.presenceAvatarImg} />
-                        ) : (
-                          Array.from(p.displayName)[0]?.toLocaleUpperCase() || '?'
-                        )}
-                        <span className={styles.presenceOnlineDot} />
-                      </span>
-                      <div className={styles.presenceRowMeta}>
-                        <div className={styles.presenceRowTop}>
-                          <MemberMention
-                            handle={p.username || undefined}
-                            name={p.displayName}
-                            avatar={p.avatar || undefined}
-                            size="small"
-                            onSelectMember={setProfileSeed}
-                          />
-                          <span className={styles.presenceVerb}>正在玩</span>
-                          <strong className={styles.presenceAppLink}>《{p.appName}》</strong>
-                        </div>
-                        <span className={styles.presenceTime}>{formatPlayingAgo(p.startedAt)}</span>
-                      </div>
-                      {targetCard && (
-                        <Button variant="ghost" size="sm"
-                          type="button"
-                          className={styles.presenceJoinBtn}
-                          onClick={() => void handleLaunchCard(targetCard)}
-                        >
-                          一起玩
-                        </Button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+            {renderPresence()}
           </section>
 
           <Card className={styles.hubLeaderboardAside} aria-label="工坊排行榜">
@@ -1393,90 +1710,7 @@ function HubWorkspace({ scope }: { scope: string }): JSX.Element {
             ))}
           </div>
 
-          {leaderboardLoading && leaderboardItems.length === 0 ? (
-            <Skeleton variant="text" lines={4} />
-          ) : leaderboardItems.length === 0 ? (
-            <div className={styles.lbEmpty}>暂无上榜作品，游玩并评分后自动展示</div>
-          ) : (
-            <ol className={styles.lbCompactList}>
-              {leaderboardItems.map((item) => {
-                const targetCard = unifiedCards.find((c) => c.appId === item.appId);
-                const medalClass =
-                  item.rank === 1
-                    ? styles.rankGold
-                    : item.rank === 2
-                      ? styles.rankSilver
-                      : item.rank === 3
-                        ? styles.rankBronze
-                        : '';
-                return (
-                  <li key={item.appId}>
-                    <Card padding="sm" className={styles.lbCompactRow}>
-                    <Button variant="ghost" size="sm"
-                      type="button"
-                      className={styles.lbRowMainBtn}
-                      onClick={() =>
-                        setEngagementTarget({
-                          appId: item.appId,
-                          name: item.name,
-                          initialTab: 'players',
-                        })
-                      }
-                      title="点击查看游玩趋势、热力图与谁玩过"
-                    >
-                      <span className={`${styles.rankNum} ${medalClass}`}>{item.rank}</span>
-                      <div className={styles.lbIconSm}>
-                        {item.iconUrl ? (
-                          <img src={item.iconUrl} alt="" className={styles.cardIconImg} />
-                        ) : item.type === 'minigame' ? (
-                          <Gamepad2 size={14} />
-                        ) : (
-                          <Layers size={14} />
-                        )}
-                      </div>
-                      <div className={styles.lbCompactInfo}>
-                        <div className={styles.lbCompactTitleRow}>
-                          <strong className={styles.lbCompactName}>{item.name}</strong>
-                          {item.activePlayerCount > 0 && (
-                            <span className={styles.liveChip}>
-                              <span className={styles.liveDot} />
-                              {item.activePlayerCount}
-                            </span>
-                          )}
-                          {item.myRatingChances > 0 && (
-                            <span className={styles.rateReadyTag}>可评</span>
-                          )}
-                        </div>
-                        <div className={styles.lbCompactMeta}>
-                          <span className={styles.lbRatingInline}>
-                            <Star size={10} fill="currentColor" />
-                            {item.avgRating !== null ? item.avgRating.toFixed(1) : '暂无'}
-                            {item.ratingCount > 0 ? ` (${item.ratingCount})` : ''}
-                          </span>
-                          <span>
-                            {item.uniquePlayers}人 · {item.totalPlays}局
-                          </span>
-                        </div>
-                      </div>
-                    </Button>
-                    {targetCard && (
-                      <IconButton variant="secondary" size="sm"
-                        type="button"
-                        className={`orbit-inline-action ${styles.lbQuickPlayBtn}`}
-                        disabled={!launchTasks.has(item.appId) &&
-                          (launchingAppIds.has(item.appId) || installProgressByAppId.has(item.appId))}
-                        aria-label={`打开《${item.name}》`}
-                        onClick={() => void handleLaunchCard(targetCard)}
-                      >
-                        <Play size={12} fill="currentColor" />
-                      </IconButton>
-                    )}
-                    </Card>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
+          {renderLeaderboard()}
         </Card>
         </div>
       </div>
@@ -1507,110 +1741,7 @@ function HubWorkspace({ scope }: { scope: string }): JSX.Element {
             ]}
           />
 
-          {devTab === 'dir' ? (
-            <div className={styles.formStack}>
-              <div className={styles.pickerRow}>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  icon={<FolderOpen size={14} />}
-                  onClick={() => void handlePickLocalDir()}
-                >
-                  选择应用目录
-                </Button>
-                <span className={styles.pickerHint}>
-                  {pickedDirPath || '需包含 orbit.manifest.json 与入口 HTML'}
-                </span>
-              </div>
-
-              {pickedDirManifest && (
-                <div className={styles.previewBox}>
-                  <strong>
-                    {pickedDirManifest.name}（{pickedDirManifest.id} · v{pickedDirManifest.version}）
-                  </strong>
-                  <span>
-                    引擎：{engineDisplayLabel(pickedDirManifest.engine)} · COOP/COEP：
-                    {pickedDirManifest.runtime.crossOriginIsolated ? '已开启' : '关闭'}
-                  </span>
-                </div>
-              )}
-
-              <div className={styles.modeSelectRow}>
-                <span className={styles.fieldLabel}>启动形态</span>
-                <Select aria-label="启动形态"
-                  value={devDirMode}
-                  onValueChange={(v) => { if (v) setDevDirMode(v as MiniAppDisplayMode); }}
-                  options={[
-                    { value: 'sidepanel', label: '右侧伴随栏' },
-                    { value: 'workspace', label: '主区全幅' },
-                    { value: 'standalone', label: '独立窗口' },
-                  ]}
-                />
-              </div>
-
-              <div className={styles.dialogFooter}>
-                <Button variant="secondary" size="sm" onClick={() => setDevOpen(false)}>
-                  取消
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={!pickedDirManifest}
-                  onClick={() => void handleLaunchLocalDir()}
-                >
-                  在容器中运行
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <form className={styles.formStack} onSubmit={handleLaunchDevUrl}>
-              <Input
-                placeholder="本地开发地址，例如 http://localhost:5173"
-                value={devUrl}
-                onValueChange={setDevUrl}
-              />
-              <div className={styles.twoCol}>
-                <Input
-                  placeholder="应用 ID（小写短横线）"
-                  value={devUrlAppId}
-                  onValueChange={setDevUrlAppId}
-                />
-                <Input
-                  placeholder="显示名称"
-                  value={devUrlName}
-                  onValueChange={setDevUrlName}
-                />
-              </div>
-              <div className={styles.modeSelectRow}>
-                <span className={styles.fieldLabel}>启动形态</span>
-                <Select aria-label="启动形态"
-                  value={devUrlMode}
-                  onValueChange={(v) => { if (v) setDevUrlMode(v as MiniAppDisplayMode); }}
-                  options={[
-                    { value: 'sidepanel', label: '右侧伴随栏' },
-                    { value: 'workspace', label: '主区全幅' },
-                    { value: 'standalone', label: '独立窗口' },
-                  ]}
-                />
-              </div>
-              <label className={styles.checkboxRow}>
-                <Checkbox
-                  checked={devUrlIso}
-                  onCheckedChange={(checked) => setDevUrlIso(checked === true)}
-                />
-                <span>注入 COOP/COEP 响应头（开启 SharedArrayBuffer 支持）</span>
-              </label>
-
-              <div className={styles.dialogFooter}>
-                <Button variant="secondary" size="sm" onClick={() => setDevOpen(false)}>
-                  取消
-                </Button>
-                <Button variant="primary" size="sm" type="submit">
-                  连接并运行
-                </Button>
-              </div>
-            </form>
-          )}
+          {renderDeveloperTools()}
         </div>
       </OrbitModalDialog>
 
@@ -1634,61 +1765,7 @@ function HubWorkspace({ scope }: { scope: string }): JSX.Element {
             ]}
           />
 
-          {uploadSource === 'zip' ? (
-            <div className={styles.formStack}>
-              <div className={styles.pickerRow}>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  icon={<Upload size={14} />}
-                  onClick={() => void handlePickZip()}
-                >
-                  选择构建包
-                </Button>
-                <span className={styles.pickerHint}>
-                  {zipInfo
-                    ? `${zipInfo.fileName} (${formatBytesCompact(zipInfo.sizeBytes)})`
-                    : '压缩包内需包含 orbit.manifest.json 与入口 HTML'}
-                </span>
-              </div>
-
-              {zipInfo && (
-                <div className={styles.previewBox}>
-                  <strong>
-                    {zipInfo.manifest.name}（{zipInfo.manifest.id} · v{zipInfo.manifest.version}）
-                  </strong>
-                  <span>
-                    类型：{zipInfo.manifest.type === 'minigame' ? '小游戏' : '小程序'} · 引擎：
-                    {engineDisplayLabel(zipInfo.manifest.engine)} · 默认形态：
-                    {modeDisplayLabel(zipInfo.manifest.window.defaultMode)}
-                  </span>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className={styles.formStack}>
-              <Field><FieldLabel>构建包链接</FieldLabel>
-              <Input
-                placeholder="GitHub Releases ZIP 资产直链（https://github.com/.../releases/download/...）"
-                value={ghUrl}
-                onValueChange={setGhUrl}
-              />
-              </Field>
-              {ghUrl && <CopyButton value={ghUrl} label="复制构建包链接" />}
-              <Input
-                placeholder="64 位 SHA256 校验值（防篡改与本地缓存比对）"
-                value={ghSha256}
-                onValueChange={setGhSha256}
-              />
-              <Textarea
-                className={styles.textarea}
-                rows={5}
-                placeholder="粘贴该版本对应的 orbit.manifest.json 内容"
-                value={ghManifestText}
-                onValueChange={setGhManifestText}
-              />
-            </div>
-          )}
+          {renderUploadSource()}
 
           {!uploadTarget && <div className={styles.modeSelectRow}>
             <span className={styles.fieldLabel}>发布通道</span>
@@ -1726,7 +1803,7 @@ function HubWorkspace({ scope }: { scope: string }): JSX.Element {
               取消
             </Button>
             <Button variant="primary" size="sm" type="submit" disabled={uploadSubmitting}>
-              {uploadTarget ? '提交审核' : uploadSource === 'zip' ? '校验并上传' : '登记导入'}
+              {getSubmissionLabel()}
             </Button>
           </div>
         </form>

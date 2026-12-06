@@ -1,3 +1,4 @@
+import { MailVariableKind } from '../../shared/business-enums';
 import { Select } from '@lec-space/ui/plain-select';
 import { Table } from '@lec-space/ui/table';
 import { Tag } from '@lec-space/ui/tag';
@@ -217,7 +218,7 @@ const currentValues = valuesByTemplate[activeTemplate.code] ?? {};
     const sampleMap: Record<string, string | boolean> = {};
     for (const def of activeTemplate.variables) {
       if (RECIPIENT_NAME_VAR_KEYS.has(def.key)) continue;
-      sampleMap[def.key] = def.kind === 'boolean' ? def.sample !== 'false' : def.sample;
+      sampleMap[def.key] = def.kind === MailVariableKind.Boolean ? def.sample !== 'false' : def.sample;
     }
     setValuesByTemplate((prev) => ({
       ...prev,
@@ -299,7 +300,7 @@ const currentValues = valuesByTemplate[activeTemplate.code] ?? {};
     const requiredMissing = new Set<string>();
     for (const { vars, lineNumber } of recipients) {
       for (const def of activeTemplate.variables) {
-        if (def.kind === 'boolean') continue;
+        if (def.kind === MailVariableKind.Boolean) continue;
         const value = vars[def.key];
         const label = lineNumber === undefined ? def.label : `${def.label}（第 ${lineNumber} 行）`;
         if (def.kind === 'url' && typeof value === 'string' && !isAbsoluteMailUrl(value)) {
@@ -380,7 +381,7 @@ const currentValues = valuesByTemplate[activeTemplate.code] ?? {};
   };
 
   const renderVariableField = (def: MailTemplateVariableDef) => {
-    if (def.kind === 'boolean') {
+    if (def.kind === MailVariableKind.Boolean) {
       const checked =
         typeof currentValues[def.key] === 'boolean'
           ? (currentValues[def.key] as boolean)
@@ -397,12 +398,16 @@ const currentValues = valuesByTemplate[activeTemplate.code] ?? {};
     }
 
     const val = typeof currentValues[def.key] === 'string' ? (currentValues[def.key] as string) : '';
-    const batchHint =
-      recipientMode === 'batch' && def.batchColumn
-        ? def.batchColumn === 'extra1'
-          ? '（名单第 3 列可覆盖）'
-          : '（名单第 4 列可覆盖）'
-        : '';
+    const resolveBatchHint = () => {
+      if (recipientMode === 'batch' && def.batchColumn) {
+        if (def.batchColumn === 'extra1') {
+          return '（名单第 3 列可覆盖）';
+        }
+        return '（名单第 4 列可覆盖）';
+      }
+      return '';
+    };
+    const batchHint = resolveBatchHint();
 
     if (def.kind === 'select') {
       const options = def.options ?? [];
@@ -479,6 +484,200 @@ const currentValues = valuesByTemplate[activeTemplate.code] ?? {};
 
   const swatchCss = resolveMailBannerPaint(activeTemplate.bannerTheme).swatch;
 
+  const resolveDescription = () => {
+    if (recipientMode === 'single') {
+      return <>
+        即将使用「{activeTemplate.name}」模板向{' '}
+        <strong>{singleName.trim() ? `${singleName.trim()} (${singleEmail.trim()})` : singleEmail.trim()}</strong>{' '}
+        投递邮件，邮件标题为「{livePreview.subject}」。
+      </>;
+    }
+    return <>
+      即将使用「{activeTemplate.name}」模板向 <strong>{parsedBatch.validRows.length} 位同学</strong>{' '}
+      批量入队投递（批次前缀：{batchKey.trim()}）。后台将按每分钟限速匀速发出，重复邮箱与同批次幂等键会自动防重发。
+    </>;
+  };
+  const renderPrimaryVariables = () => {
+    if (primaryVars.length > 0) {
+      return <div className={styles.dynamicFieldGrid}>
+        {primaryVars.map((def) => (
+          <div
+            key={def.key}
+            className={
+              def.kind === MailVariableKind.Textarea || def.kind === 'boolean'
+                ? styles.dynamicFieldFull
+                : undefined
+            }
+          >
+            {renderVariableField(def)}
+          </div>
+        ))}
+      </div>;
+    }
+    return <div className={styles.fieldHint}>
+      当前模板无需额外变量，确认收件人后即可直接发送。
+    </div>;
+  };
+  const resolveMailComposeView = () => {
+    if (recipientMode === 'single') {
+      return <div className={styles.fieldRow}>
+        <label className={styles.field}>
+          <span className={styles.fieldLabel}>
+            {nameVarDef?.label ?? '收件人姓名'}
+            {nameVarDef?.required && <span className={styles.requiredMark}>*</span>}
+          </span>
+          <Input
+            placeholder={nameVarDef?.placeholder || '陈同学'}
+            value={singleName}
+            onValueChange={setSingleName}
+          />
+        </label>
+        <label className={styles.field}>
+          <span className={styles.fieldLabel}>
+            收件人邮箱 <span className={styles.requiredMark}>*</span>
+          </span>
+          <Input
+            placeholder="student@qq.com"
+            value={singleEmail}
+            onValueChange={setSingleEmail}
+          />
+        </label>
+      </div>;
+    }
+    return <>
+      <div className={styles.field}>
+        <div className={styles.fieldLabelRow}>
+          <span className={styles.fieldLabel}>
+            批量粘贴名单（首行写表头即可按中文名或变量键自动匹配任意多列）
+          </span>
+          <Button
+            variant="default"
+            size="sm"
+            icon={<Copy size={12} />}
+            onClick={() => void handleCopyCsvHeader()}
+          >
+            复制表头模板
+          </Button>
+        </div>
+        <Textarea
+          rows={5}
+          placeholder={`邮箱,姓名,${primaryVars.slice(0, 3).map((v) => v.label).join(',') || '备注'}\nstudent1@qq.com,陈同学,${primaryVars.slice(0, 3).map((v) => v.sample || '').join(',')}`}
+          value={batchRawText}
+          onValueChange={(v) => {
+            setBatchRawText(v);
+            setSelectedBatchIndex(0);
+          }}
+        />
+      </div>
+
+      {parsedBatch.rows.length > 0 && (
+        <>
+          <div className={styles.parseSummaryRow}>
+            <Tag tone="success" icon={<Users size={12} />}>
+              有效 {parsedBatch.validRows.length} 人
+            </Tag>
+            {parsedBatch.matchedColumns.length > 0 && (
+              <Tag tone="brand">
+                表头匹配 {parsedBatch.matchedColumns.length} 列：
+                {parsedBatch.matchedColumns.map((c) => c.varLabel).join(' / ')}
+              </Tag>
+            )}
+            {parsedBatch.duplicateCount > 0 && (
+              <Tag tone="warning">去重 {parsedBatch.duplicateCount}</Tag>
+            )}
+            {parsedBatch.invalidCount > 0 && (
+              <Tag tone="danger">异常 {parsedBatch.invalidCount}</Tag>
+            )}
+            {parsedBatch.validRows.length > 1000 && (
+              <Tag tone="danger">
+                超出单批上限（{parsedBatch.validRows.length}/1000），请分批发送
+              </Tag>
+            )}
+            <span className={styles.fieldHint}>点击任意有效行即可在右侧切换预览</span>
+          </div>
+
+          <div className={styles.tableScroll}>
+            <Table className={styles.dataTable}>
+              <thead>
+                <tr>
+                  <th>行</th>
+                  <th>姓名</th>
+                  <th>邮箱</th>
+                  {parsedBatch.matchedColumns.length > 0
+                    ? parsedBatch.matchedColumns.slice(0, 3).map((col) => (
+                      <th key={col.varKey}>{col.varLabel}</th>
+                    ))
+                    : extra1Var && <th>{extra1Var.label}</th>}
+                  <th>校验</th>
+                </tr>
+              </thead>
+              <tbody>
+                {parsedBatch.rows.map((row) => {
+                  const isValid = !row.error && !row.isDuplicate;
+                  const validIdx = isValid
+                    ? (validIndexByLineNumber.get(row.lineNumber) ?? -1)
+                    : -1;
+                  const selected =
+                    isValid &&
+                    safeSelectedBatchRow?.lineNumber === row.lineNumber;
+                  const renderRecipientValidity = () => {
+                    if (isValid) {
+                      return <Tag tone={selected ? 'brand' : 'success'}>
+                        {selected ? '预览中' : '就绪'}
+                      </Tag>;
+                    }
+                    if (row.isDuplicate) {
+                      return <Tag tone="warning">{row.error || '重复邮箱'}</Tag>;
+                    }
+                    return <Tag tone="danger">{row.error}</Tag>;
+                  };
+                  const resolveTrClassName = () => {
+                    if (selected) {
+                      return styles.rowSelected;
+                    }
+                    if (isValid) {
+                      return styles.rowClickable;
+                    }
+                    if (row.isDuplicate) {
+                      return styles.rowDuplicate;
+                    }
+                    return styles.rowError;
+                  };
+                  return (
+                    <tr
+                      key={`${row.lineNumber}-${row.email}-${row.name}`}
+                      className={
+                        resolveTrClassName()
+                      }
+                      onClick={() => {
+                        if (isValid && validIdx >= 0) {
+                          setSelectedBatchIndex(validIdx);
+                        }
+                      }}
+                    >
+                      <td>{row.lineNumber}</td>
+                      <td>{row.name || '—'}</td>
+                      <td>{row.email || '—'}</td>
+                      {parsedBatch.matchedColumns.length > 0
+                        ? parsedBatch.matchedColumns.slice(0, 3).map((col) => (
+                          <td key={col.varKey}>
+                            {row.mappedVars[col.varKey] || '沿用默认'}
+                          </td>
+                        ))
+                        : extra1Var && <td>{row.extra1 || '沿用默认'}</td>}
+                      <td>
+                        {renderRecipientValidity()}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </Table>
+          </div>
+        </>
+      )}
+    </>;
+  };
   return (
     <>
       {/* 顶部当前模板高亮展示条：不做下拉选择，点击高亮模板名直接跳转编辑该模板 */}
@@ -537,181 +736,13 @@ const currentValues = valuesByTemplate[activeTemplate.code] ?? {};
             }
           >
             <div className={styles.formStack}>
-              {recipientMode === 'single' ? (
-                <div className={styles.fieldRow}>
-                  <label className={styles.field}>
-                    <span className={styles.fieldLabel}>
-                      {nameVarDef?.label ?? '收件人姓名'}
-                      {nameVarDef?.required && <span className={styles.requiredMark}>*</span>}
-                    </span>
-                    <Input
-                      placeholder={nameVarDef?.placeholder || '陈同学'}
-                      value={singleName}
-                      onValueChange={setSingleName}
-                    />
-                  </label>
-                  <label className={styles.field}>
-                    <span className={styles.fieldLabel}>
-                      收件人邮箱 <span className={styles.requiredMark}>*</span>
-                    </span>
-                    <Input
-                      placeholder="student@qq.com"
-                      value={singleEmail}
-                      onValueChange={setSingleEmail}
-                    />
-                  </label>
-                </div>
-              ) : (
-                <>
-                  <div className={styles.field}>
-                    <div className={styles.fieldLabelRow}>
-                      <span className={styles.fieldLabel}>
-                        批量粘贴名单（首行写表头即可按中文名或变量键自动匹配任意多列）
-                      </span>
-                      <Button
-                        variant="default"
-                        size="sm"
-                        icon={<Copy size={12} />}
-                        onClick={() => void handleCopyCsvHeader()}
-                      >
-                        复制表头模板
-                      </Button>
-                    </div>
-                    <Textarea
-                      rows={5}
-                      placeholder={`邮箱,姓名,${primaryVars.slice(0, 3).map((v) => v.label).join(',') || '备注'}\nstudent1@qq.com,陈同学,${primaryVars.slice(0, 3).map((v) => v.sample || '').join(',')}`}
-                      value={batchRawText}
-                      onValueChange={(v) => {
-                        setBatchRawText(v);
-                        setSelectedBatchIndex(0);
-                      }}
-                    />
-                  </div>
-
-                  {parsedBatch.rows.length > 0 && (
-                    <>
-                      <div className={styles.parseSummaryRow}>
-                        <Tag tone="success" icon={<Users size={12} />}>
-                          有效 {parsedBatch.validRows.length} 人
-                        </Tag>
-                        {parsedBatch.matchedColumns.length > 0 && (
-                          <Tag tone="brand">
-                            表头匹配 {parsedBatch.matchedColumns.length} 列：
-                            {parsedBatch.matchedColumns.map((c) => c.varLabel).join(' / ')}
-                          </Tag>
-                        )}
-                        {parsedBatch.duplicateCount > 0 && (
-                          <Tag tone="warning">去重 {parsedBatch.duplicateCount}</Tag>
-                        )}
-                        {parsedBatch.invalidCount > 0 && (
-                          <Tag tone="danger">异常 {parsedBatch.invalidCount}</Tag>
-                        )}
-                        {parsedBatch.validRows.length > 1000 && (
-                          <Tag tone="danger">
-                            超出单批上限（{parsedBatch.validRows.length}/1000），请分批发送
-                          </Tag>
-                        )}
-                        <span className={styles.fieldHint}>点击任意有效行即可在右侧切换预览</span>
-                      </div>
-
-                      <div className={styles.tableScroll}>
-                        <Table className={styles.dataTable}>
-                          <thead>
-                            <tr>
-                              <th>行</th>
-                              <th>姓名</th>
-                              <th>邮箱</th>
-                              {parsedBatch.matchedColumns.length > 0
-                                ? parsedBatch.matchedColumns.slice(0, 3).map((col) => (
-                                    <th key={col.varKey}>{col.varLabel}</th>
-                                  ))
-                                : extra1Var && <th>{extra1Var.label}</th>}
-                              <th>校验</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {parsedBatch.rows.map((row) => {
-                              const isValid = !row.error && !row.isDuplicate;
-                              const validIdx = isValid
-                                ? (validIndexByLineNumber.get(row.lineNumber) ?? -1)
-                                : -1;
-                              const selected =
-                                isValid &&
-                                safeSelectedBatchRow?.lineNumber === row.lineNumber;
-                              return (
-                                <tr
-                                  key={`${row.lineNumber}-${row.email}-${row.name}`}
-                                  className={
-                                    selected
-                                      ? styles.rowSelected
-                                      : isValid
-                                        ? styles.rowClickable
-                                        : row.isDuplicate
-                                          ? styles.rowDuplicate
-                                          : styles.rowError
-                                  }
-                                  onClick={() => {
-                                    if (isValid && validIdx >= 0) {
-                                      setSelectedBatchIndex(validIdx);
-                                    }
-                                  }}
-                                >
-                                  <td>{row.lineNumber}</td>
-                                  <td>{row.name || '—'}</td>
-                                  <td>{row.email || '—'}</td>
-                                  {parsedBatch.matchedColumns.length > 0
-                                    ? parsedBatch.matchedColumns.slice(0, 3).map((col) => (
-                                        <td key={col.varKey}>
-                                          {row.mappedVars[col.varKey] || '沿用默认'}
-                                        </td>
-                                      ))
-                                    : extra1Var && <td>{row.extra1 || '沿用默认'}</td>}
-                                  <td>
-                                    {isValid ? (
-                                      <Tag tone={selected ? 'brand' : 'success'}>
-                                        {selected ? '预览中' : '就绪'}
-                                      </Tag>
-                                    ) : row.isDuplicate ? (
-                                      <Tag tone="warning">{row.error || '重复邮箱'}</Tag>
-                                    ) : (
-                                      <Tag tone="danger">{row.error}</Tag>
-                                    )}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </Table>
-                      </div>
-                    </>
-                  )}
-                </>
-              )}
+              {resolveMailComposeView()}
             </div>
           </Card>
 
           <Card title="填写关键信息">
             <div className={styles.formStack}>
-              {primaryVars.length > 0 ? (
-                <div className={styles.dynamicFieldGrid}>
-                  {primaryVars.map((def) => (
-                    <div
-                      key={def.key}
-                      className={
-                        def.kind === 'textarea' || def.kind === 'boolean'
-                          ? styles.dynamicFieldFull
-                          : undefined
-                      }
-                    >
-                      {renderVariableField(def)}
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className={styles.fieldHint}>
-                  当前模板无需额外变量，确认收件人后即可直接发送。
-                </div>
-              )}
+              {renderPrimaryVariables()}
 
               {/* 低频选填项与幂等配置统一折叠 */}
               <Button
@@ -832,18 +863,7 @@ const currentValues = valuesByTemplate[activeTemplate.code] ?? {};
       <OrbitAlertDialog open={confirmOpen} busy={sending}
         onOpenChange={open => { if (!sending) setConfirmOpen(open); }}
         title={recipientMode === 'single' ? '确认发送官方邮件' : '确认批量入队发送'}
-        description={recipientMode === 'single' ? (
-            <>
-              即将使用「{activeTemplate.name}」模板向{' '}
-              <strong>{singleName.trim() ? `${singleName.trim()} (${singleEmail.trim()})` : singleEmail.trim()}</strong>{' '}
-              投递邮件，邮件标题为「{livePreview.subject}」。
-            </>
-          ) : (
-            <>
-              即将使用「{activeTemplate.name}」模板向 <strong>{parsedBatch.validRows.length} 位同学</strong>{' '}
-              批量入队投递（批次前缀：{batchKey.trim()}）。后台将按每分钟限速匀速发出，重复邮箱与同批次幂等键会自动防重发。
-            </>
-          )}
+        description={resolveDescription()}
         confirmLabel="确认入队发送" confirmVariant="primary" onConfirm={handleConfirmSend} />
     </>
   );

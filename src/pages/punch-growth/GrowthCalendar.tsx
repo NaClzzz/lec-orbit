@@ -11,9 +11,33 @@ function Day({ date, minutes, pending }: { date: string; minutes?: number; pendi
     cell?.setAttribute('aria-describedby', descriptionId);
     return () => cell?.removeAttribute('aria-describedby');
   }, [descriptionId]);
-  const description = pending ? '时长待同步' : minutes === undefined ? '无打卡记录' : `专注 ${minutes} 分钟`;
+  const resolveDescription = () => {
+    if (pending) {
+      return '时长待同步';
+    }
+    if (minutes === undefined) {
+      return '无打卡记录';
+    }
+    return `专注 ${minutes} 分钟`;
+  };
+  const description = resolveDescription();
+  const resolveDataHeat = () => {
+    if (minutes === undefined) {
+      return 'none';
+    }
+    if (minutes === 0) {
+      return 'zero';
+    }
+    if (minutes < 60) {
+      return 'low';
+    }
+    if (minutes < 180) {
+      return 'medium';
+    }
+    return 'high';
+  };
   return <span ref={ref} className={styles.heatDay} data-growth-day={date}
-    data-heat={minutes === undefined ? 'none' : minutes === 0 ? 'zero' : minutes < 60 ? 'low' : minutes < 180 ? 'medium' : 'high'}
+    data-heat={resolveDataHeat()}
     title={`${date} · ${description}`}>
     {Number(date.slice(-2))}<span className={styles.srOnly} id={descriptionId}>{description}</span>
   </span>;

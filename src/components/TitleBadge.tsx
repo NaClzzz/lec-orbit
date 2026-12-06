@@ -208,21 +208,44 @@ function renderTitleIcon(icon: TitleIconKey, size: number): JSX.Element {
 }
 
 export function TitleBadge({ title, size = 'sm', dimmed = false, onClick }: TitleBadgeProps): JSX.Element {
-  const iconPx = size === 'xs' ? 11 : size === 'md' ? 14 : 12;
-  const tierIconPx = size === 'xs' ? 10 : size === 'md' ? 12 : 11;
+  const resolveIconPx = () => {
+    if (size === 'xs') {
+      return 11;
+    }
+    if (size === 'md') {
+      return 14;
+    }
+    return 12;
+  };
+  const iconPx = resolveIconPx();
+  const resolveTierIconPx = () => {
+    if (size === 'xs') {
+      return 10;
+    }
+    if (size === 'md') {
+      return 12;
+    }
+    return 11;
+  };
+  const tierIconPx = resolveTierIconPx();
   const themeClass = styles[`theme_${title.theme}`] ?? styles.theme_amber;
   const sizeClass = styles[`size_${size}`] ?? styles.size_sm;
   const unlockCount = title.unlockCount ?? 0;
   const stackable = title.stackable !== false;
   const tier = computeTitleAchievementTier(unlockCount, stackable);
-  const tierSummary =
-    unlockCount > 0
-      ? stackable && tier.points > 0
-        ? `（${formatTitleTierText(tier)} · 累计达成 ${unlockCount} 次）`
-        : stackable
-          ? `（累计达成 ${unlockCount} 次）`
-          : '（一次性里程碑）'
-      : '';
+  const resolveTierSummary = () => {
+    if (unlockCount > 0) {
+      if (stackable && tier.points > 0) {
+        return `（${formatTitleTierText(tier)} · 累计达成 ${unlockCount} 次）`;
+      }
+      if (stackable) {
+        return `（累计达成 ${unlockCount} 次）`;
+      }
+      return '（一次性里程碑）';
+    }
+    return '';
+  };
+  const tierSummary = resolveTierSummary();
   const tooltip = `${title.name}${tierSummary}：${title.description}（提出人：${title.proposer}）`;
 
   const className = [

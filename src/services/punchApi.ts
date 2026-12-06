@@ -1,3 +1,4 @@
+import { WeeklyReportState } from '../shared/business-enums';
 import { overviewSection, overviewTransport } from './overview';
 /** LecPunch 后端接口统一 Axios 客户端：集中维护接口路径、鉴权拦截与响应适配。 */
 import axios, { AxiosError } from 'axios';
@@ -65,16 +66,21 @@ function normalizePunchError(err: unknown): PunchApiError {
   if (err instanceof AxiosError) {
     const status = err.response?.status;
     const payload = err.response?.data as { message?: unknown; error?: unknown } | undefined;
-    const rawMsg =
-      typeof payload?.message === 'string' && payload.message.trim()
-        ? payload.message.trim()
-        : Array.isArray(payload?.message)
-          ? payload.message
-              .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
-              .join('；')
-          : typeof payload?.error === 'string' && payload.error.trim()
-            ? payload.error.trim()
-            : undefined;
+    const resolveRawMsg = () => {
+      if (typeof payload?.message === 'string' && payload.message.trim()) {
+        return payload.message.trim();
+      }
+      if (Array.isArray(payload?.message)) {
+        return payload.message
+          .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+          .join('；');
+      }
+      if (typeof payload?.error === 'string' && payload.error.trim()) {
+        return payload.error.trim();
+      }
+      return undefined;
+    };
+    const rawMsg = resolveRawMsg();
     const serverMsg = rawMsg && !['Bad Request', 'Forbidden', 'Unauthorized', 'Not Found', 'Conflict'].includes(rawMsg)
       ? rawMsg
       : undefined;
@@ -278,16 +284,27 @@ function mapNetworkStatus(
   const allowed = Boolean(data.isAllowed ?? data.allowed);
   const wifiFingerprintEnabled = Boolean(data.wifiFingerprintEnabled);
   const scanFailed = !data.isAllowlisted && scan?.samples.length === 0;
+  const resolveReason = () => {
+    if (data.isAllowlisted) {
+      return undefined;
+    }
+    const getNetworkCheckReason = () => {
+      if (allowed) {
+        return undefined;
+      }
+      if (wifiFingerprintEnabled) {
+        return scan?.error || '未识别到工作室周边 Wi-Fi 环境指纹。';
+      }
+      return '当前出口网络未在工作室考勤白名单中。';
+    };
+    return data.reason || getNetworkCheckReason();
+  };
   return {
     allowed,
     ...(typeof data.isAllowlisted === 'boolean' ? { isAllowlisted: data.isAllowlisted } : {}),
     ipAllowed: typeof data.ipAllowed === 'boolean' ? data.ipAllowed : allowed,
     clientIp: data.clientIp,
-    reason: data.isAllowlisted ? undefined : data.reason || (allowed
-      ? undefined
-      : wifiFingerprintEnabled
-        ? scan?.error || '未识别到工作室周边 Wi-Fi 环境指纹。'
-        : '当前出口网络未在工作室考勤白名单中。'),
+    reason: resolveReason(),
     wifiFingerprintEnabled,
     wifiAllowed: typeof data.wifiAllowed === 'boolean' ? data.wifiAllowed : allowed,
     matchedCount: typeof data.matchedCount === 'number' ? data.matchedCount : 0,
@@ -377,6 +394,27 @@ function adaptTeamActive(data: unknown): { items: TeamActiveMember[]; isFever: b
       typeof item.displayName === 'string' && item.displayName.trim() ? item.displayName.trim() : undefined;
     const username =
       typeof item.username === 'string' && item.username.trim() ? item.username.trim() : undefined;
+    const resolveTeamName = () => {
+      if (typeof item.teamName === 'string') {
+        return item.teamName;
+      }
+      if (item.enrollYear) {
+        return `${item.enrollYear} 级`;
+      }
+      return undefined;
+    };
+    const resolveAvatar = () => {
+      if (typeof item.avatarUrl === 'string' && item.avatarUrl) {
+        return item.avatarUrl;
+      }
+      if (typeof item.avatarBase64 === 'string' && item.avatarBase64) {
+        return item.avatarBase64;
+      }
+      if (typeof item.avatar === 'string') {
+        return item.avatar;
+      }
+      return undefined;
+    };
     return {
       userId: String(item.memberKey ?? item.userId ?? ''),
       username,
@@ -387,20 +425,8 @@ function adaptTeamActive(data: unknown): { items: TeamActiveMember[]; isFever: b
       }),
       realName,
       nickname,
-      avatar:
-        typeof item.avatarUrl === 'string' && item.avatarUrl
-          ? item.avatarUrl
-          : typeof item.avatarBase64 === 'string' && item.avatarBase64
-            ? item.avatarBase64
-            : typeof item.avatar === 'string'
-              ? item.avatar
-              : undefined,
-      teamName:
-        typeof item.teamName === 'string'
-          ? item.teamName
-          : item.enrollYear
-            ? `${item.enrollYear} 级`
-            : undefined,
+      avatar: resolveAvatar(),
+      teamName: resolveTeamName(),
       checkedInAt: String(item.checkInAt ?? item.checkedInAt ?? new Date().toISOString()),
       durationSeconds: Number(item.elapsedSeconds ?? item.durationSeconds ?? 0),
       titles: normalizeTitleBadges(item.titles),
@@ -496,6 +522,27 @@ function adaptTeamRanking(data: unknown): TeamWeeklyRankingItem[] {
       typeof item.displayName === 'string' && item.displayName.trim() ? item.displayName.trim() : undefined;
     const username =
       typeof item.username === 'string' && item.username.trim() ? item.username.trim() : undefined;
+    const getMemberTeamName = () => {
+      if (typeof item.teamName === 'string') {
+        return item.teamName;
+      }
+      if (item.enrollYear) {
+        return `${item.enrollYear} 级`;
+      }
+      return undefined;
+    };
+    const getMemberAvatar = () => {
+      if (typeof item.avatarUrl === 'string' && item.avatarUrl) {
+        return item.avatarUrl;
+      }
+      if (typeof item.avatarBase64 === 'string' && item.avatarBase64) {
+        return item.avatarBase64;
+      }
+      if (typeof item.avatar === 'string') {
+        return item.avatar;
+      }
+      return undefined;
+    };
     return {
       userId: String(item.memberKey ?? item.userId ?? idx),
       username,
@@ -506,20 +553,8 @@ function adaptTeamRanking(data: unknown): TeamWeeklyRankingItem[] {
       }),
       realName,
       nickname,
-      avatar:
-        typeof item.avatarUrl === 'string' && item.avatarUrl
-          ? item.avatarUrl
-          : typeof item.avatarBase64 === 'string' && item.avatarBase64
-            ? item.avatarBase64
-            : typeof item.avatar === 'string'
-              ? item.avatar
-              : undefined,
-      teamName:
-        typeof item.teamName === 'string'
-          ? item.teamName
-          : item.enrollYear
-            ? `${item.enrollYear} 级`
-            : undefined,
+      avatar: getMemberAvatar(),
+      teamName: getMemberTeamName(),
       totalDurationSeconds: Number(item.totalDurationSeconds ?? 0),
       rank: Number(item.rank ?? idx + 1),
       qualified: Boolean(item.assessmentComplete ?? item.qualified),
@@ -993,7 +1028,7 @@ export const punchApi = {
     );
     return data?.item
       ? normalizeWeeklyReportItem(data.item, data.week ?? week)
-      : { week, weekKey: week, content: trimmed, status: 'generated' };
+      : { week, weekKey: week, content: trimmed, status: WeeklyReportState.Generated };
   },
 
   async fetchTeamEvents(): Promise<TeamEventItem[]> {

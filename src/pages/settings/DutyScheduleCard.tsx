@@ -482,6 +482,141 @@ export function DutyScheduleCard(): JSX.Element {
     }
   }
 
+  const resolveDutyScheduleCard = () => {
+    if (mode === 'visual') {
+      if (groups.length === 0) {
+        return <div className={styles.emptyGroupsBox}>
+          <span className={styles.emptyGroupsTitle}>暂无值日小组</span>
+          <span className={styles.emptyGroupsDesc}>
+            点击上方「新增小组」添加第一组值日生，首次保存时第 1 组将值本周。
+          </span>
+          <Button
+            size="sm"
+            icon={<Plus size={14} />}
+            disabled={isDisabled}
+            onClick={addGroup}
+          >
+            新增第 1 组
+          </Button>
+        </div>;
+      }
+      return <div className={styles.groupList}>
+        {groups.map((group, groupIdx) => {
+          const effectiveIdx = effectiveIndexByGroupId.get(group.id);
+          const isEmptyGroup = effectiveIdx === undefined;
+          const isThisWeek = !isEmptyGroup && previewWeek.index === effectiveIdx;
+          const isNextWeek =
+            !isEmptyGroup && previewGroups.length > 1 && previewWeek.nextIndex === effectiveIdx;
+          const groupMemberSet = new Set(group.members.map((n) => normalizeDutyMemberName(n)));
+          const inputValue = memberInputs[group.id] ?? '';
+          const displayNumber = isEmptyGroup ? groupIdx + 1 : effectiveIdx + 1;
+
+          const renderGroupMembers = () => {
+            if (group.members.length === 0) {
+              return <span className={styles.emptyMemberHint}>
+                空小组在保存时会自动忽略，请添加成员或删除此组
+              </span>;
+            }
+            return group.members.map((name, memberIdx) => (
+              <Tag
+                className={styles.memberChip} size="lg"
+                key={`${group.id}-${name}-${memberIdx}`}
+                tone={isThisWeek ? 'brand' : 'neutral'}
+                icon={
+                  <Avatar
+                    className={styles.chipAvatar}
+                    src={avatarByName.get(normalizeDutyMemberName(name))}
+                    alt={name} fallback={name.slice(0, 1)}
+                    size="sm"
+                  />
+                }
+                onRemove={
+                  isDisabled ? undefined : () => removeMemberFromGroup(group.id, memberIdx)
+                }
+                removeLabel={`从第 ${displayNumber} 组移除 ${name}`}
+              >
+                {name}
+              </Tag>
+            ));
+          };
+          return (
+            <section
+              key={group.id}
+              className={`${styles.groupCard} ${isThisWeek ? styles.groupCardActive : ''}`}
+            >
+              <div className={styles.groupHead}>
+                <div className={styles.groupMeta}>
+                  <span className={styles.groupTitle}>
+                    {isEmptyGroup ? `未分配小组 #${groupIdx + 1}` : `第 ${displayNumber} 组`}
+                  </span>
+                  {isThisWeek && <Tag tone="brand">本周生效</Tag>}
+                  {isNextWeek && <Tag tone="neutral">下周轮换</Tag>}
+                  {isEmptyGroup && <Tag tone="warning">空小组（保存时忽略）</Tag>}
+                  <span className={styles.groupCount}>{group.members.length} 人</span>
+                </div>
+
+                <div className={styles.groupControls}>
+                  <Button
+                    size="sm"
+                    icon={<ArrowUp size={13} />}
+                    aria-label={`上移第 ${displayNumber} 组`}
+                    disabled={isDisabled || groupIdx === 0}
+                    onClick={() => moveGroup(group.id, -1)}
+                  />
+                  <Button
+                    size="sm"
+                    icon={<ArrowDown size={13} />}
+                    aria-label={`下移第 ${displayNumber} 组`}
+                    disabled={isDisabled || groupIdx === groups.length - 1}
+                    onClick={() => moveGroup(group.id, 1)}
+                  />
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    icon={<Trash2 size={13} />}
+                    aria-label={`删除第 ${displayNumber} 组`}
+                    disabled={isDisabled}
+                    onClick={() => removeGroup(group.id)}
+                  />
+                </div>
+              </div>
+
+              <div className={styles.memberTagRow}>
+                {renderGroupMembers()}
+              </div>
+
+              <MemberCombobox
+                label={`向第 ${displayNumber} 组添加成员`}
+                placeholder="搜索姓名、用户名或拼音首字母，支持批量粘贴"
+                value=""
+                options={rosterCandidates.filter((candidate) => !groupMemberSet.has(normalizeDutyMemberName(candidate.name))
+                  && (!candidate.username || !groupMemberSet.has(normalizeDutyMemberName(candidate.username))))}
+                disabled={isDisabled}
+                onChange={(name) => addMembersToGroup(group.id, name)}
+                draft={{
+                  text: inputValue,
+                  onEdit: (text) => setMemberInputs((prev) => ({ ...prev, [group.id]: text })),
+                  onSubmit: (text) => addMembersToGroup(group.id, text),
+                }}
+              />
+            </section>
+          );
+        })}
+      </div>;
+    }
+    return <Textarea
+      aria-label="按轮换顺序填写值日小组"
+      rows={6}
+      value={draftText}
+      disabled={isDisabled}
+      placeholder={'张三、李四\n王五、赵六'}
+      onValueChange={(text: string) => {
+        setDraftText(text);
+        if (pendingModeSwitch) setPendingModeSwitch(null);
+        if (!conflict) setStatus('');
+      }}
+    />;
+  };
   return (
     <Card
       title="值日生管理"
@@ -532,139 +667,7 @@ export function DutyScheduleCard(): JSX.Element {
           </div>
         </div>
 
-        {mode === 'visual' ? (
-          groups.length === 0 ? (
-            <div className={styles.emptyGroupsBox}>
-              <span className={styles.emptyGroupsTitle}>暂无值日小组</span>
-              <span className={styles.emptyGroupsDesc}>
-                点击上方「新增小组」添加第一组值日生，首次保存时第 1 组将值本周。
-              </span>
-              <Button
-                size="sm"
-                icon={<Plus size={14} />}
-                disabled={isDisabled}
-                onClick={addGroup}
-              >
-                新增第 1 组
-              </Button>
-            </div>
-          ) : (
-            <div className={styles.groupList}>
-              {groups.map((group, groupIdx) => {
-                const effectiveIdx = effectiveIndexByGroupId.get(group.id);
-                const isEmptyGroup = effectiveIdx === undefined;
-                const isThisWeek = !isEmptyGroup && previewWeek.index === effectiveIdx;
-                const isNextWeek =
-                  !isEmptyGroup && previewGroups.length > 1 && previewWeek.nextIndex === effectiveIdx;
-                const groupMemberSet = new Set(group.members.map((n) => normalizeDutyMemberName(n)));
-                const inputValue = memberInputs[group.id] ?? '';
-                const displayNumber = isEmptyGroup ? groupIdx + 1 : effectiveIdx + 1;
-
-                return (
-                  <section
-                    key={group.id}
-                    className={`${styles.groupCard} ${isThisWeek ? styles.groupCardActive : ''}`}
-                  >
-                    <div className={styles.groupHead}>
-                      <div className={styles.groupMeta}>
-                        <span className={styles.groupTitle}>
-                          {isEmptyGroup ? `未分配小组 #${groupIdx + 1}` : `第 ${displayNumber} 组`}
-                        </span>
-                        {isThisWeek && <Tag tone="brand">本周生效</Tag>}
-                        {isNextWeek && <Tag tone="neutral">下周轮换</Tag>}
-                        {isEmptyGroup && <Tag tone="warning">空小组（保存时忽略）</Tag>}
-                        <span className={styles.groupCount}>{group.members.length} 人</span>
-                      </div>
-
-                      <div className={styles.groupControls}>
-                        <Button
-                          size="sm"
-                          icon={<ArrowUp size={13} />}
-                          aria-label={`上移第 ${displayNumber} 组`}
-                          disabled={isDisabled || groupIdx === 0}
-                          onClick={() => moveGroup(group.id, -1)}
-                        />
-                        <Button
-                          size="sm"
-                          icon={<ArrowDown size={13} />}
-                          aria-label={`下移第 ${displayNumber} 组`}
-                          disabled={isDisabled || groupIdx === groups.length - 1}
-                          onClick={() => moveGroup(group.id, 1)}
-                        />
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          icon={<Trash2 size={13} />}
-                          aria-label={`删除第 ${displayNumber} 组`}
-                          disabled={isDisabled}
-                          onClick={() => removeGroup(group.id)}
-                        />
-                      </div>
-                    </div>
-
-                    <div className={styles.memberTagRow}>
-                      {group.members.length === 0 ? (
-                        <span className={styles.emptyMemberHint}>
-                          空小组在保存时会自动忽略，请添加成员或删除此组
-                        </span>
-                      ) : (
-                        group.members.map((name, memberIdx) => (
-                          <Tag
-                            className={styles.memberChip} size="lg"
-                            key={`${group.id}-${name}-${memberIdx}`}
-                            tone={isThisWeek ? 'brand' : 'neutral'}
-                            icon={
-                              <Avatar
-                                className={styles.chipAvatar}
-                                src={avatarByName.get(normalizeDutyMemberName(name))}
-                                alt={name} fallback={name.slice(0, 1)}
-                                size="sm"
-                              />
-                            }
-                            onRemove={
-                              isDisabled ? undefined : () => removeMemberFromGroup(group.id, memberIdx)
-                            }
-                            removeLabel={`从第 ${displayNumber} 组移除 ${name}`}
-                          >
-                            {name}
-                          </Tag>
-                        ))
-                      )}
-                    </div>
-
-                    <MemberCombobox
-                      label={`向第 ${displayNumber} 组添加成员`}
-                      placeholder="搜索姓名、用户名或拼音首字母，支持批量粘贴"
-                      value=""
-                      options={rosterCandidates.filter((candidate) => !groupMemberSet.has(normalizeDutyMemberName(candidate.name))
-                        && (!candidate.username || !groupMemberSet.has(normalizeDutyMemberName(candidate.username))))}
-                      disabled={isDisabled}
-                      onChange={(name) => addMembersToGroup(group.id, name)}
-                      draft={{
-                        text: inputValue,
-                        onEdit: (text) => setMemberInputs((prev) => ({ ...prev, [group.id]: text })),
-                        onSubmit: (text) => addMembersToGroup(group.id, text),
-                      }}
-                    />
-                  </section>
-                );
-              })}
-            </div>
-          )
-        ) : (
-          <Textarea
-            aria-label="按轮换顺序填写值日小组"
-            rows={6}
-            value={draftText}
-            disabled={isDisabled}
-            placeholder={'张三、李四\n王五、赵六'}
-            onValueChange={(text: string) => {
-              setDraftText(text);
-              if (pendingModeSwitch) setPendingModeSwitch(null);
-              if (!conflict) setStatus('');
-            }}
-          />
-        )}
+        {resolveDutyScheduleCard()}
 
         {pendingModeSwitch && mode === 'text' && blocked !== 'access' && (
           <OrbitAlertDialog open title="切换值日排班编辑模式" busy={busy}

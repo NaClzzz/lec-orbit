@@ -1,3 +1,4 @@
+import { MailVariableKind } from '../../../common/business-enums.js';
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 
 /** 支持内置 5 套主题名，或自定义纯色 `#RRGGBB`、双色渐变 `#RRGGBB,#RRGGBB`。 */
@@ -21,7 +22,7 @@ export interface MailTemplateVariableDef {
   /** 是否必填（正式发信时校验，缺失则拒绝入队）。 */
   required?: boolean;
   /** 控件类型：单行文本 / 多行文本 / 链接 / 布尔开关 / 下拉枚举。 */
-  kind?: 'text' | 'textarea' | 'url' | 'boolean' | 'select';
+  kind?: `${MailVariableKind}`;
   /** 当 kind 为 select 时的候选选项列表。 */
   options?: string[];
   /** 是否收纳到发信页「更多选填项」折叠区，保持主表单极简。 */

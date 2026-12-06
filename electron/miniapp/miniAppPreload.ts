@@ -1,3 +1,4 @@
+import { OrderState, WorkspaceDisplayMode } from '../../src/shared/business-enums';
 /**
  * 工坊小程序 / 小游戏专用最小权限 Preload（contextIsolation: true, sandbox: true, nodeIntegration: false）：
  * - 仅暴露受控的 window.orbitSDK
@@ -7,7 +8,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 export type OrbitSdkTheme = 'light' | 'dark';
-export type OrbitSdkMode = 'sidepanel' | 'workspace' | 'standalone';
+export type OrbitSdkMode = `${WorkspaceDisplayMode}`;
 
 export interface OrbitSdkUser {
   userId: string;
@@ -73,7 +74,7 @@ export interface OrbitSdkOrderTicket {
   asset: OrbitSdkAsset;
   amount: number;
   weekKey: string;
-  status: 'pending_accept' | 'locked' | 'disputed' | 'settled' | 'refunded' | 'cancelled' | 'expired';
+  status: `${OrderState}`;
   creatorUserId: string;
   opponentUserId?: string;
   winnerUserId?: string;

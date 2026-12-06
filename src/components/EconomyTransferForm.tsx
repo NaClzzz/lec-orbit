@@ -40,11 +40,16 @@ export function EconomyTransferForm({ mode, max, onSubmit }: {
   const recipient = options.find((member) => member.id === target);
   const coins = /^\d+$/.test(amount.trim()) ? Number(amount) : 0;
   const valid = recipient && Number.isSafeInteger(coins) && coins >= 1 && coins <= max && description.trim();
-  const confirmDescription = recipient
-    ? mode === 'tip'
-      ? `向 ${recipient.name}${recipient.username ? `（@${recipient.username}）` : ''} 打赏 ${coins} 乐币（实际到账按平台规则结算）。备注：${description.trim()}`
-      : `向 ${recipient.name}${recipient.username ? `（@${recipient.username}）` : ''} 发放 ${coins} 乐币。备注：${description.trim()}`
-    : '';
+  const resolveConfirmDescription = () => {
+    if (recipient) {
+      if (mode === 'tip') {
+        return `向 ${recipient.name}${recipient.username ? `（@${recipient.username}）` : ''} 打赏 ${coins} 乐币（实际到账按平台规则结算）。备注：${description.trim()}`;
+      }
+      return `向 ${recipient.name}${recipient.username ? `（@${recipient.username}）` : ''} 发放 ${coins} 乐币。备注：${description.trim()}`;
+    }
+    return '';
+  };
+  const confirmDescription = resolveConfirmDescription();
 
   return <div className={styles.adminSurface} style={{ fontVariantNumeric: 'tabular-nums' }}>
     <MemberCombobox label={mode === 'grant' ? '获奖成员' : '收款成员'} value={target} disabled={busy}

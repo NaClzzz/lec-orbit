@@ -1,3 +1,4 @@
+import { MailVariableKind } from '../../shared/business-enums';
 import { Tag } from '@lec-space/ui/tag';
 import { SegmentedControl } from '@lec-space/ui/segmented-control';
 import { Input, Textarea } from '@lec-space/ui/input';
@@ -113,7 +114,7 @@ export function MailCanvasEditor({
   }>({
     open: false,
     mode: 'create',
-    initial: { key: '', label: '', sample: '', required: false, kind: 'text' },
+    initial: { key: '', label: '', sample: '', required: false, kind: MailVariableKind.Text },
   });
 
   const templateIdentity = creatingNew ? '__new__' : (editingTemplate?.code ?? '');
@@ -167,7 +168,7 @@ export function MailCanvasEditor({
     setVarDialog({
       open: true,
       mode: 'create',
-      initial: { key: '', label: '', sample: '', required: false, kind: 'text' },
+      initial: { key: '', label: '', sample: '', required: false, kind: MailVariableKind.Text },
       insertAfterCreate,
     });
   };
@@ -235,13 +236,19 @@ export function MailCanvasEditor({
           placeholder: `填写 ${key}`,
           sample: `示例${key}`,
           required: false,
-          kind: key.toLowerCase().includes('url') ? 'url' : 'text',
+          kind: key.toLowerCase().includes('url') ? MailVariableKind.Url : MailVariableKind.Text,
         })),
       ],
     }));
     notifyToast({ tone: 'success', title: `已自动补齐 ${undeclaredVarKeys.length} 个变量` });
   };
 
+  const resolveMailCanvasEditor = () => {
+    if (editingTemplate?.isSystem) {
+      return <Tag tone="brand">系统模板</Tag>;
+    }
+    return <Tag tone="success">{creatingNew ? '新建草稿' : '自定义'}</Tag>;
+  };
   return (
     <div className={styles.canvasStudio}>
       {/* 唯一 52px 沉浸顶栏 */}
@@ -257,11 +264,7 @@ export function MailCanvasEditor({
             value={draft.name}
             onChange={(e) => onChangeDraft((p) => ({ ...p, name: e.target.value }))}
           />
-          {editingTemplate?.isSystem ? (
-            <Tag tone="brand">系统模板</Tag>
-          ) : (
-            <Tag tone="success">{creatingNew ? '新建草稿' : '自定义'}</Tag>
-          )}
+          {resolveMailCanvasEditor()}
         </div>
 
         <SegmentedControl aria-label="邮件画板视图"

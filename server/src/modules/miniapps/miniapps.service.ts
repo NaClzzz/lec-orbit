@@ -1,3 +1,4 @@
+import { NotificationKind } from '../../common/business-enums.js';
 import { randomUUID } from 'node:crypto';
 import {
   BadGatewayException,
@@ -119,14 +120,33 @@ function isDeletableGame(app: MiniAppEntity): boolean {
 function versionMetadata(app: MiniAppEntity, version?: MiniAppVersionEntity) {
   const manifest = version?.manifestJson;
   const valid = manifest?.id === app.id && typeof manifest.name === 'string' && manifest.name !== '';
+  const resolveTagsJson = () => {
+    if (valid) {
+      if (Array.isArray(manifest.tags)) {
+        return manifest.tags.filter((tag): tag is string => typeof tag === 'string');
+      }
+      return [];
+    }
+    if (Array.isArray(app.tagsJson)) {
+      return app.tagsJson;
+    }
+    return [];
+  };
+  const resolveDescription = () => {
+    if (valid) {
+      if (typeof manifest.description === 'string') {
+        return manifest.description;
+      }
+      return '';
+    }
+    return app.description;
+  };
   return {
     name: valid ? manifest.name as string : app.name,
     type: valid && typeof manifest.type === 'string' ? manifest.type : app.type,
     engine: valid && typeof manifest.engine === 'string' ? manifest.engine : app.engine,
-    description: valid ? (typeof manifest.description === 'string' ? manifest.description : '') : app.description,
-    tagsJson: valid
-      ? (Array.isArray(manifest.tags) ? manifest.tags.filter((tag): tag is string => typeof tag === 'string') : [])
-      : (Array.isArray(app.tagsJson) ? app.tagsJson : []),
+    description: resolveDescription(),
+    tagsJson: resolveTagsJson(),
     iconUrl: version?.iconUrl ?? app.iconUrl,
   };
 }
@@ -240,7 +260,7 @@ export class MiniAppsService {
       const metadata = versionMetadata(app, version);
       await Promise.all(captains.map((captain) => this.notifications.createAndPush({
         sourceApp: 'orbit',
-        eventType: 'hub.version.pending',
+        eventType: NotificationKind.HubVersionPending,
         title: `工坊上新待审核：《${metadata.name}》v${version.version}`,
         body: `${user.displayName} 提交了 ${metadata.name}（${metadata.engine}），请前往「工坊 → 待审核」试玩并决定是否上架。`,
         payload: { appId: app.id, versionId: version.id, version: version.version },
@@ -667,9 +687,16 @@ export class MiniAppsService {
       }
       if (input.directPublish) await this.supersedeEarlierReleases(manager, ver);
 
-      const active = input.directPublish ? ver : app.activeVersionId
-        ? await versions.findOneBy({ id: app.activeVersionId, appId: app.id, status: 'approved' })
-        : null;
+      const resolveActive = async () => {
+        if (input.directPublish) {
+          return ver;
+        }
+        if (app.activeVersionId) {
+          return await versions.findOneBy({ id: app.activeVersionId, appId: app.id, status: 'approved' });
+        }
+        return null;
+      };
+      const active = await resolveActive();
       return { savedApp: app, savedVer: ver, active };
     });
 
@@ -799,7 +826,7 @@ export class MiniAppsService {
 
     void this.notifications.createAndPush({
       sourceApp: 'orbit',
-      eventType: 'hub.version.reviewed',
+      eventType: NotificationKind.HubVersionReviewed,
       title,
       body,
       payload: { appId: app.id, versionId: ver.id, decision },

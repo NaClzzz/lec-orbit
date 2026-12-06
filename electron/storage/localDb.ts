@@ -1,3 +1,4 @@
+import { CalendarSubscriptionSource, TimetableSource } from '../../src/shared/business-enums';
 /**
  * L3 结构化缓存与本地数据层：借鉴 Cherry Studio / AFFiNE 模式，
  * 使用 Node/Electron 内置 node:sqlite（WAL 模式 + PRAGMA user_version 迁移 + withWriteTx 同步事务），
@@ -1360,7 +1361,7 @@ export class LocalDB {
           weeks: sortedWeeks,
           weeksText: m.weeksText?.trim() || formatWeeksCompact(sortedWeeks),
           isAdjusted: Boolean(m.isAdjusted),
-          source: m.source ?? 'manual',
+          source: m.source ?? TimetableSource.Manual,
         };
       });
     };
@@ -1993,7 +1994,7 @@ export class LocalDB {
       this.upsertCalendarSubscriptionInternal(scope, {
         id: DEFAULT_CN_HOLIDAY_SUBSCRIPTION_ID,
         name: '中国法定节假日与调休',
-        kind: 'cn-holiday',
+        kind: CalendarSubscriptionSource.CnHoliday,
         url: 'https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/',
         color: '#F59E0B',
         visible: true,
@@ -2125,8 +2126,8 @@ export class LocalDB {
     const record: CalendarSubscription = {
       id: existing?.id ?? input.id?.trim() ?? `sub_${crypto.randomUUID().slice(0, 10)}`,
       name: input.name.trim(),
-      kind: existing?.kind ?? 'ics-url',
-      url: existing?.kind === 'cn-holiday' ? existing.url : input.url.trim(),
+      kind: existing?.kind ?? CalendarSubscriptionSource.IcsUrl,
+      url: existing?.kind === CalendarSubscriptionSource.CnHoliday ? existing.url : input.url.trim(),
       color: input.color ?? existing?.color ?? CALENDAR_COLOR_PALETTE[3],
       visible: input.visible ?? existing?.visible ?? true,
       isBuiltin: existing?.isBuiltin ?? false,

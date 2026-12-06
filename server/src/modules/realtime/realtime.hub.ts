@@ -202,8 +202,16 @@ export class RealtimeHub implements OnModuleInit, OnModuleDestroy {
 
   private deliverLocal(env: RealtimeEnvelope): void {
     const { event } = env;
-    const domain: Domain | undefined = event.type === 'hub.presence.updated' ? 'hub/presence'
-      : event.type.startsWith('announcement.') || event.type.startsWith('notification.') ? 'orbit/center' : undefined;
+    const resolveDomain = () => {
+      if (event.type === 'hub.presence.updated') {
+        return 'hub/presence';
+      }
+      if (event.type.startsWith('announcement.') || event.type.startsWith('notification.')) {
+        return 'orbit/center';
+      }
+      return undefined;
+    };
+    const domain: Domain | undefined = resolveDomain();
     const groups = env.targetUserId ? [this.clients.get(env.targetUserId)] : this.clients.values();
     const raw = JSON.stringify(event);
     for (const group of groups) {

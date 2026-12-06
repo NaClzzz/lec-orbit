@@ -1,3 +1,5 @@
+import { NotificationSignal, DesktopUpdateStage, PunchReceiptState } from '../shared/business-enums';
+import { ApprovalState, CaptainPanelKey, GrowthPanelKey, NotificationKind, OrbitNavKey } from '../shared/business-enums';
 /** Orbit 全局状态管理（Zustand）：协调身份、配置、弹窗避让与本地缓存。 */
 import { accountScope, orbitQueries, queryKey } from '@/services/queryCache';
 import { getCurrentPunchIsoWeek } from '@shared/punch';
@@ -61,59 +63,19 @@ import { launchHubApp } from '@/services/hubLaunchFlow';
 import { punchApi, PunchApiError } from '@/services/punchApi';
 
 export type OrbitNavTab =
-  | 'punch-today'
-  | 'schedule'
-  | 'punch-growth'
-  | 'punch-cards'
-  | 'punch-studio'
-  | 'doc'
-  | 'blogs'
-  | 'hub'
-  | 'inbox'
-  | 'captain-admin'
-  | 'products'
-  | 'settings';
+  `${OrbitNavKey}`;
 
-export type CaptainAdminSection = 'attendance' | 'weekly-reports' | 'members' | 'events' | 'wifi' | 'duty' | 'mail' | 'reports' | 'ledger' | 'economy';
+export type CaptainAdminSection = `${CaptainPanelKey}`;
 
-export type GrowthSegment = 'calendar' | 'titles' | 'assessment' | 'report';
+export type GrowthSegment = `${GrowthPanelKey}`;
 
 const NAV_SESSION_KEY = 'orbit:session-nav:v1';
 
-const VALID_NAV_TABS: ReadonlySet<OrbitNavTab> = new Set([
-  'punch-today',
-  'schedule',
-  'punch-growth',
-  'punch-cards',
-  'punch-studio',
-  'doc',
-  'blogs',
-  'hub',
-  'inbox',
-  'captain-admin',
-  'products',
-  'settings',
-]);
+const VALID_NAV_TABS: ReadonlySet<OrbitNavTab> = new Set(Object.values(OrbitNavKey));
 
-const VALID_CAPTAIN_SECTIONS: ReadonlySet<CaptainAdminSection> = new Set([
-  'attendance',
-  'weekly-reports',
-  'members',
-  'events',
-  'wifi',
-  'duty',
-  'mail',
-  'reports',
-  'ledger',
-  'economy',
-]);
+const VALID_CAPTAIN_SECTIONS: ReadonlySet<CaptainAdminSection> = new Set(Object.values(CaptainPanelKey));
 
-const VALID_GROWTH_SEGMENTS: ReadonlySet<GrowthSegment> = new Set([
-  'calendar',
-  'titles',
-  'assessment',
-  'report',
-]);
+const VALID_GROWTH_SEGMENTS: ReadonlySet<GrowthSegment> = new Set(Object.values(GrowthPanelKey));
 
 export interface SessionNavState {
   activeTab: OrbitNavTab;
@@ -124,9 +86,9 @@ export interface SessionNavState {
 /** 仅在当前窗口重载（Cmd/Ctrl + R）周期内保留所在页面与子页；全新冷启动自动回到今日专注。 */
 export function readSessionNavState(): SessionNavState {
   const fallback: SessionNavState = {
-    activeTab: 'punch-today',
+    activeTab: OrbitNavKey.PunchToday,
     captainAdminSection: null,
-    growthSegment: 'calendar',
+    growthSegment: GrowthPanelKey.Calendar,
   };
   try {
     if (typeof window === 'undefined' || !window.sessionStorage) return fallback;
@@ -134,17 +96,21 @@ export function readSessionNavState(): SessionNavState {
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<SessionNavState> | null;
     if (!parsed || typeof parsed !== 'object') return fallback;
+    const resolveCaptainAdminSection = () => {
+      if (parsed.captainAdminSection === null) {
+        return null;
+      }
+      if (typeof parsed.captainAdminSection === 'string' &&
+        VALID_CAPTAIN_SECTIONS.has(parsed.captainAdminSection as CaptainAdminSection)) {
+        return parsed.captainAdminSection as CaptainAdminSection;
+      }
+      return fallback.captainAdminSection;
+    };
     return {
       activeTab: typeof parsed.activeTab === 'string' && VALID_NAV_TABS.has(parsed.activeTab as OrbitNavTab)
         ? (parsed.activeTab as OrbitNavTab)
         : fallback.activeTab,
-      captainAdminSection:
-        parsed.captainAdminSection === null
-          ? null
-          : typeof parsed.captainAdminSection === 'string' &&
-              VALID_CAPTAIN_SECTIONS.has(parsed.captainAdminSection as CaptainAdminSection)
-            ? (parsed.captainAdminSection as CaptainAdminSection)
-            : fallback.captainAdminSection,
+      captainAdminSection: resolveCaptainAdminSection(),
       growthSegment:
         typeof parsed.growthSegment === 'string' &&
         VALID_GROWTH_SEGMENTS.has(parsed.growthSegment as GrowthSegment)
@@ -359,12 +325,12 @@ function cancelDeferredReads() {
 
 function runDeferredReads(tab: OrbitNavTab) {
   const state = useOrbitStore.getState();
-  if (blogTimer !== undefined && (tab === 'blogs' || tab === 'punch-studio')) {
+  if (blogTimer !== undefined && (tab === OrbitNavKey.Blogs || tab === 'punch-studio')) {
     clearTimeout(blogTimer);
     blogTimer = undefined;
     void state.refreshMemberBlogs();
   }
-  if (cardTimer !== undefined && tab === 'punch-cards') {
+  if (cardTimer !== undefined && tab === OrbitNavKey.PunchCards) {
     clearTimeout(cardTimer);
     cardTimer = undefined;
     void state.refreshCardGame({ silent: true });
@@ -378,8 +344,8 @@ function startInitialReads(state: OrbitStoreState, started?: ReadonlySet<string>
   if (!started?.has('punch/dashboard')) void state.refreshPunchData();
   void state.refreshStudioMembers();
   if (!started?.has('orbit/center') && orbitCenterAttemptedEpoch !== state.authEpoch) void state.refreshOrbitCenter();
-  if (!started?.has('blogs/members')) blogTimer = setTimeout(() => runDeferredReads('blogs'), 250);
-  if (!started?.has('punch/cards')) cardTimer = setTimeout(() => runDeferredReads('punch-cards'), 250);
+  if (!started?.has('blogs/members')) blogTimer = setTimeout(() => runDeferredReads(OrbitNavKey.Blogs), 250);
+  if (!started?.has('punch/cards')) cardTimer = setTimeout(() => runDeferredReads(OrbitNavKey.PunchCards), 250);
   runDeferredReads(state.activeTab);
 }
 
@@ -412,7 +378,7 @@ function repairRealtimeDomain(domain: OrbitRealtimeDomain) {
   const state = useOrbitStore.getState();
   reconciled.delete(domain);
   // 非工坊页只标记在线名单过期，下次进入工坊时由目录聚合一起读取。
-  if (domain === 'hub/presence' && state.activeTab !== 'hub') return;
+  if (domain === 'hub/presence' && state.activeTab !== OrbitNavKey.Hub) return;
   const pending = repairs.get(domain);
   if (pending) {
     pending.again = true;
@@ -549,10 +515,10 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       loginModalOpen: !auth.authenticated,
     });
     // 若主壳发生重载后当前不在「团队文档」页，但主进程 WebContentsView 仍处于激活态，立即兜底收起
-    if (get().activeTab !== 'doc' && docState.active) {
+    if (get().activeTab !== OrbitNavKey.Doc && docState.active) {
       void orbit.doc.deactivate();
     }
-    if (get().activeTab !== 'blogs' && blogState.active) {
+    if (get().activeTab !== OrbitNavKey.Blogs && blogState.active) {
       void orbit.blog.deactivate();
     }
     syncOverlayWithMain(get());
@@ -585,13 +551,13 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
 
   setActiveTab: (tab) => {
     const prev = get().activeTab;
-    if (tab !== 'doc' && (prev === 'doc' || get().docState.active)) {
+    if (tab !== OrbitNavKey.Doc && (prev === OrbitNavKey.Doc || get().docState.active)) {
       void getOrbitClient().doc.deactivate();
     }
-    if (tab !== 'blogs' && (prev === 'blogs' || get().blogState.active)) {
+    if (tab !== OrbitNavKey.Blogs && (prev === OrbitNavKey.Blogs || get().blogState.active)) {
       void getOrbitClient().blog.deactivate();
     }
-    if (tab !== 'hub' && prev === 'hub') {
+    if (tab !== OrbitNavKey.Hub && prev === OrbitNavKey.Hub) {
       hubVisit++;
       set({ hubLoading: false });
       void getOrbitClient().hub.setWorkspaceBounds({ x: 0, y: 0, width: 0, height: 0 });
@@ -603,17 +569,17 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       growthSegment: get().growthSegment,
     });
     if (!get().auth.authenticated) return;
-    if (prev !== tab && blogTimer === undefined && (tab === 'blogs' || (restoring && tab === 'punch-studio'))) {
+    if (prev !== tab && blogTimer === undefined && (tab === OrbitNavKey.Blogs || (restoring && tab === 'punch-studio'))) {
       void get().refreshMemberBlogs();
     }
     runDeferredReads(tab);
     const now = Date.now();
     if (
-      (tab === 'punch-today' || tab === 'punch-growth' || tab === 'punch-studio') &&
+      (tab === OrbitNavKey.PunchToday || tab === 'punch-growth' || tab === 'punch-studio') &&
       now - lastPunchSyncAt >= 15_000
     ) {
       void get().refreshPunchData();
-    } else if (tab === 'punch-cards') {
+    } else if (tab === OrbitNavKey.PunchCards) {
       if (!get().cardGame || now - lastCardSyncAt >= 15_000) {
         void get().refreshCardGame({ silent: Boolean(get().cardGame) });
       }
@@ -642,8 +608,8 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   },
 
   openTitleCabinet: () => {
-    set({ growthSegment: 'titles' });
-    get().setActiveTab('punch-growth');
+    set({ growthSegment: GrowthPanelKey.Titles });
+    get().setActiveTab(OrbitNavKey.PunchGrowth);
   },
 
   setAuthState: (auth) => {
@@ -770,7 +736,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   openBlogTarget: (userId, url) => {
     const target = parseBlogUrl(url ?? get().memberBlogs.find((blog) => blog.userId === userId)?.blogUrl);
     if (!userId.trim() || !target) return;
-    get().setActiveTab('blogs');
+    get().setActiveTab(OrbitNavKey.Blogs);
     set({ selectedBlogUserId: userId, pendingBlogUrl: target.href });
   },
 
@@ -906,7 +872,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       updateInfo,
       // 发现更新版本号或进入下载/就绪态时重新展示全局更新提示
       updateBannerDismissed:
-        updateInfo.stage === 'downloading' ||
+        updateInfo.stage === DesktopUpdateStage.Downloading ||
         updateInfo.stage === 'downloaded' ||
         (updateInfo.latestVersion && updateInfo.latestVersion !== prev.updateInfo?.latestVersion)
           ? false
@@ -1273,7 +1239,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     const continuous = (sequences.get('orbit/center') ?? -1) >= 0 && reconciled.has('orbit/center');
     const centerInterval = continuous && !resumed ? centerPollLimit : minIntervalMs;
     if (now - lastOrbitSyncAt >= centerInterval) void get().refreshOrbitCenter();
-    if (resumed && get().activeTab === 'hub' && now - lastPresenceSyncAt >= minIntervalMs) void get().refreshHubPresence();
+    if (resumed && get().activeTab === OrbitNavKey.Hub && now - lastPresenceSyncAt >= minIntervalMs) void get().refreshHubPresence();
     if (now - lastCalendarSyncAt >= minIntervalMs) {
       lastCalendarSyncAt = now;
       void useCalendarStore.getState().syncStudioEvents({ silent: true });
@@ -1461,11 +1427,11 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
 
     try {
       // 1. 待处理状态先向服务端确认接受，校验有效期并通知房主
-      if (notif.actionStatus === 'pending') {
+      if (notif.actionStatus === ApprovalState.Pending) {
         await orbitServerApi.handleNotificationAction(notif.id, 'approve');
         set((s) => ({
           orbitNotifications: s.orbitNotifications.map((n) =>
-            n.id === notif.id ? { ...n, actionStatus: 'approved', isRead: true } : n,
+            n.id === notif.id ? { ...n, actionStatus: ApprovalState.Approved, isRead: true } : n,
           ),
         }));
       }
@@ -1547,7 +1513,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       await orbitServerApi.handleNotificationAction(notif.id, 'deny');
       set((s) => ({
         orbitNotifications: s.orbitNotifications.map((n) =>
-          n.id === notif.id ? { ...n, actionStatus: 'denied', isRead: true } : n,
+          n.id === notif.id ? { ...n, actionStatus: ApprovalState.Denied, isRead: true } : n,
         ),
       }));
       notifyToast({
@@ -1573,8 +1539,16 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       }
       return;
     }
-    const domain = event.type === 'hub.presence.updated' ? 'hub/presence'
-      : event.type.startsWith('announcement.') || event.type.startsWith('notification.') ? 'orbit/center' : undefined;
+    const resolveDomain = () => {
+      if (event.type === 'hub.presence.updated') {
+        return 'hub/presence';
+      }
+      if (event.type.startsWith('announcement.') || event.type.startsWith('notification.')) {
+        return 'orbit/center';
+      }
+      return undefined;
+    };
+    const domain = resolveDomain();
     if (domain && sequences.has(domain)) {
       const last = sequences.get(domain)!;
       const seq = event.seq;
@@ -1594,7 +1568,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     if (
       useCalendarStore
         .getState()
-        .applyStudioWsEvent(event, mySub, () => get().setActiveTab('schedule'))
+        .applyStudioWsEvent(event, mySub, () => get().setActiveTab(OrbitNavKey.Schedule))
     ) {
       return;
     }
@@ -1614,7 +1588,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
           tone: 'info',
           title: '收到新公告',
           description: ann.title,
-          action: { label: '立即查看', onClick: () => get().setActiveTab('inbox') },
+          action: { label: '立即查看', onClick: () => get().setActiveTab(OrbitNavKey.Inbox) },
         });
       }
       return;
@@ -1623,16 +1597,19 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       const p = event.payload;
       updateCenter((s) => ({
         orbitAnnouncements: s.orbitAnnouncements.map((a) =>
-          a.id === String(p.id)
-            ? {
+          {
+            if (a.id === String(p.id)) {
+              return {
                 ...a,
                 title: typeof p.title === 'string' ? p.title : a.title,
                 contentHtml: typeof p.contentHtml === 'string' ? p.contentHtml : a.contentHtml,
                 contentText: typeof p.contentText === 'string' ? p.contentText : a.contentText,
                 pinned: typeof p.pinned === 'boolean' ? p.pinned : a.pinned,
                 updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : a.updatedAt,
-              }
-            : a,
+              };
+            }
+            return a;
+          },
         ),
       }));
       return;
@@ -1650,41 +1627,49 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       const readerId = String(p.userId ?? '');
       updateCenter((s) => ({
         orbitAnnouncements: s.orbitAnnouncements.map((a) =>
-          a.id === annId
-            ? {
+          {
+            if (a.id === annId) {
+              return {
                 ...a,
                 readCount: typeof p.readCount === 'number' ? p.readCount : a.readCount,
                 totalCount: typeof p.totalCount === 'number' ? p.totalCount : a.totalCount,
                 isReadByMe: a.isReadByMe || readerId === mySub,
-              }
-            : a,
+              };
+            }
+            return a;
+          },
         ),
       }));
       return;
     }
-    if (event.type === 'notification.created') {
+    if (event.type === NotificationSignal.Created) {
       const notif = event.payload as unknown as OrbitNotificationItem;
       updateCenter((s) => ({
         orbitServerOnline: true,
         orbitNotifications: [notif, ...s.orbitNotifications.filter((n) => n.id !== notif.id)],
       }));
       const isBlogEvent = notif.sourceApp === 'lec-blog';
-      if (isBlogEvent && get().auth.authenticated && (get().activeTab === 'blogs' || get().memberBlogs.length > 0)) {
+      if (isBlogEvent && get().auth.authenticated && (get().activeTab === OrbitNavKey.Blogs || get().memberBlogs.length > 0)) {
         void get().refreshMemberBlogs();
       }
-      const isRoomInvite = notif.eventType === 'hub.room_invite';
+      const isRoomInvite = notif.eventType === NotificationKind.HubRoomInvite;
       const blogTargetUrl = isBlogEvent ? parseBlogUrl(notif.payload?.postUrl ?? notif.payload?.blogUrl) : null;
       const blogAuthorId = typeof notif.payload?.userId === 'string' ? notif.payload.userId.trim() : '';
       void getOrbitClient().system.notify(notif.title, notif.body);
+      const resolveAction = () => {
+        if (isRoomInvite) {
+          return { label: '接受并进房', onClick: () => void get().acceptHubRoomInvite(notif) };
+        }
+        if (blogTargetUrl && blogAuthorId) {
+          return { label: '前往阅读', onClick: () => get().openBlogTarget(blogAuthorId, blogTargetUrl.href) };
+        }
+        return { label: '前往处理', onClick: () => get().setActiveTab(OrbitNavKey.Inbox) };
+      };
       notifyToast({
-        tone: notif.eventType === 'doc.edit_request' || isRoomInvite ? 'info' : 'success',
+        tone: notif.eventType === NotificationKind.DocEditRequest || isRoomInvite ? 'info' : 'success',
         title: notif.title,
         description: notif.body,
-        action: isRoomInvite
-          ? { label: '接受并进房', onClick: () => void get().acceptHubRoomInvite(notif) }
-          : blogTargetUrl && blogAuthorId
-            ? { label: '前往阅读', onClick: () => get().openBlogTarget(blogAuthorId, blogTargetUrl.href) }
-            : { label: '前往处理', onClick: () => get().setActiveTab('inbox') },
+        action: resolveAction(),
       });
       return;
     }
@@ -1705,20 +1690,23 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       }
       return;
     }
-    if (event.type === 'notification.updated') {
+    if (event.type === NotificationSignal.Updated) {
       const p = event.payload;
       const id = String(p.id ?? '');
       updateCenter((s) => ({
         orbitNotifications: s.orbitNotifications.map((n) =>
-          n.id === id
-            ? {
+          {
+            if (n.id === id) {
+              return {
                 ...n,
                 actionStatus:
                   (p.actionStatus as OrbitNotificationItem['actionStatus']) ?? n.actionStatus,
                 actionNote: typeof p.actionNote === 'string' ? p.actionNote : n.actionNote,
                 isRead: typeof p.isRead === 'boolean' ? p.isRead : n.isRead,
-              }
-            : n,
+              };
+            }
+            return n;
+          },
         ),
       }));
     }
@@ -1776,7 +1764,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       await punchApi.acknowledgeNotification(id);
       if (epoch !== get().authEpoch) return;
       set((s) => ({
-        notifications: s.notifications.map((n) => (n.id === id ? { ...n, status: 'acknowledged' } : n)),
+        notifications: s.notifications.map((n) => (n.id === id ? { ...n, status: PunchReceiptState.Acknowledged } : n)),
       }));
       notifyToast({ tone: 'success', title: '已标记为已读' });
     } catch (err) {

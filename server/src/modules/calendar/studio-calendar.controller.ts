@@ -18,6 +18,9 @@ import { SsoAuthGuard } from '../../common/guards/sso-auth.guard.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import { StudioCalendarService } from './studio-calendar.service.js';
 
+import { AttendeeReply, CalendarRecurrenceType } from './calendar.enums.js';
+import { CalendarOccurrenceService } from './calendar-occurrence.service.js';
+
 const UuidSchema = z.string().uuid('无效的日程 ID');
 
 /** 严格校验真实日历日期（拒绝 2026-02-31 等伪造日期）。 */
@@ -49,8 +52,27 @@ const ListQuerySchema = z.object({
   to: DateOnlySchema.optional(),
 });
 
+const pathPart = z.string().trim().min(1).max(100).regex(/^[^/\\\\\u0000-\u001f]+$/u, '目录或标题不能包含分隔符');
+const settings = {
+  recurrenceType: z.enum(CalendarRecurrenceType).optional(),
+  recurrenceInterval: z.number().int().min(1).max(52).optional(),
+  recurrenceWeekday: z.number().int().min(1).max(7).nullable().optional(),
+  recurrenceUntilDate: DateOnlySchema.nullable().optional(),
+  autoDocEnabled: z.boolean().optional(),
+  autoDocCreateWeekday: z.number().int().min(1).max(7).optional(),
+  autoDocCreateTime: TimeSchema.optional(),
+  autoDocRootFolder: pathPart.optional(),
+  autoDocTitlePrefix: pathPart.optional(),
+  autoDocSectionPrompts: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+};
+const OccurrenceChangeSchema = z.object({
+  startDate: DateOnlySchema.optional(), endDate: DateOnlySchema.optional(),
+  startTime: TimeSchema.optional(), endTime: TimeSchema.optional(), cancelled: z.literal(true).optional(),
+}).strict().refine(v => Object.keys(v).length > 0 && (!v.cancelled || Object.keys(v).length === 1), '请选择改期或取消');
+
 const CreateStudioEventSchema = z
   .object({
+    ...settings,
     title: z.string().trim().min(1, '请输入日程标题').max(120),
     description: z.string().max(1000).optional(),
     location: z.string().max(120).optional(),
@@ -67,6 +89,7 @@ const CreateStudioEventSchema = z
 
 const UpdateStudioEventSchema = z
   .object({
+    ...settings,
     title: z.string().trim().min(1, '日程标题不能为空').max(120).optional(),
     description: z.string().max(1000).optional(),
     location: z.string().max(120).optional(),
@@ -85,7 +108,7 @@ const UpdateStudioEventSchema = z
   );
 
 const RsvpSchema = z.object({
-  status: z.enum(['accepted', 'tentative', 'declined']),
+  status: z.enum(AttendeeReply),
 });
 
 const BusyScheduleSnapshotSchema = z.object({
@@ -160,7 +183,18 @@ const QueryFreeBusySchema = z
 @Controller('api/v1/studio-calendar')
 @UseGuards(SsoAuthGuard)
 export class StudioCalendarController {
-  constructor(private readonly service: StudioCalendarService) {}
+  constructor(private readonly service: StudioCalendarService, private readonly occurrences: CalendarOccurrenceService) {}
+
+  @Patch('occurrences/:id')
+  changeOccurrence(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: unknown) {
+    return this.occurrences.synchronize(UuidSchema.parse(id), user, OccurrenceChangeSchema.parse(body));
+  }
+
+  @Post('occurrences/:id/document')
+  @HttpCode(HttpStatus.OK)
+  generateDocument(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.occurrences.synchronize(UuidSchema.parse(id), user);
+  }
 
   @Get('events')
   async list(@CurrentUser() user: AuthUser, @Query() rawQuery: Record<string, unknown>) {

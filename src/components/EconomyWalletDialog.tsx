@@ -54,6 +54,17 @@ function WalletView({ onClose }: { onClose: () => void }) {
   const refreshCardGame = useOrbitStore((state) => state.refreshCardGame);
   const info = wallet.data;
   const tipLimit = info ? Math.min(info.coinBalance, info.quotas.maxCoinPerOrder, info.quotas.dailyCoinRemaining) : 0;
+  const resolveWalletView = () => {
+    if (ledger.data?.length) {
+      return <ul className={styles.adminDetailList}>
+        {ledger.data.map((item) => <li className={styles.phase2WalletRow} key={item.entryId}>
+          <div><strong>{item.title}</strong><p className={styles.adminHint}>{item.appId} · {formatAdminTime(item.createdAt)}</p></div>
+          <Tag tone={item.delta < 0 ? 'danger' : 'success'}>{item.delta > 0 ? '+' : ''}{item.delta} {assets[item.asset]}</Tag>
+        </li>)}
+      </ul>;
+    }
+    return <Empty title="暂无账单记录" />;
+  };
   return <OrbitModalDialog open title="乐币钱包" size="lg" onOpenChange={(open) => { if (!open) onClose(); }}
     footer={<Button onClick={onClose}>关闭</Button>}>
     <div className={styles.adminStack} style={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -70,12 +81,7 @@ function WalletView({ onClose }: { onClose: () => void }) {
       {section === 'ledger' && <div className={styles.adminStack}>
         <div className={styles.adminToolbar}><Select aria-label="筛选账单资产" value={asset} onValueChange={(value) => { if (value !== null) setAsset(value); }}
           options={[{ value: 'all', label: '全部资产' }, { value: 'coin', label: '乐币' }, { value: 'punch_minutes', label: '打卡分钟' }]} /></div>
-        <WalletQueryState {...ledger}>{ledger.data?.length ? <ul className={styles.adminDetailList}>
-          {ledger.data.map((item) => <li className={styles.phase2WalletRow} key={item.entryId}>
-            <div><strong>{item.title}</strong><p className={styles.adminHint}>{item.appId} · {formatAdminTime(item.createdAt)}</p></div>
-            <Tag tone={item.delta < 0 ? 'danger' : 'success'}>{item.delta > 0 ? '+' : ''}{item.delta} {assets[item.asset]}</Tag>
-          </li>)}
-        </ul> : <Empty title="暂无账单记录" />}</WalletQueryState>
+        <WalletQueryState {...ledger}>{resolveWalletView()}</WalletQueryState>
       </div>}
       {section === 'orders' && <WalletQueryState {...orders}>{orders.data?.length ? <ul className={styles.adminDetailList}>
         {orders.data.map((order) => <li className={styles.phase2WalletRow} key={order.orderId}>

@@ -62,22 +62,32 @@ export function MemberMention({
     avatar: matched.avatar,
     studioMember: matched,
   } : fallbackProfile;
-  const tooltip = profile && onSelectMember
-    ? `${displayName}${matched?.social.github?.username ? ` · GitHub @${matched.social.github.username}` : ''}（点击查看工作室名片）`
-    : fallbackGithubUrl
-      ? `GitHub @${githubLogin}（未绑定 LecSSO，点击打开 GitHub 主页）`
-      : displayName;
-  const handleClick = profile && onSelectMember
-    ? (e: React.MouseEvent<HTMLButtonElement>) => {
+  const resolveTooltip = () => {
+    if (profile && onSelectMember) {
+      return `${displayName}${matched?.social.github?.username ? ` · GitHub @${matched.social.github.username}` : ''}（点击查看工作室名片）`;
+    }
+    if (fallbackGithubUrl) {
+      return `GitHub @${githubLogin}（未绑定 LecSSO，点击打开 GitHub 主页）`;
+    }
+    return displayName;
+  };
+  const tooltip = resolveTooltip();
+  const resolveHandleClick = () => {
+    if (profile && onSelectMember) {
+      return (e: React.MouseEvent<HTMLButtonElement>) => {
         e.stopPropagation();
         onSelectMember(profile);
-      }
-    : fallbackGithubUrl
-      ? (e: React.MouseEvent<HTMLButtonElement>) => {
-          e.stopPropagation();
-          void getOrbitClient().system.openExternal(fallbackGithubUrl);
-        }
-      : undefined;
+      };
+    }
+    if (fallbackGithubUrl) {
+      return (e: React.MouseEvent<HTMLButtonElement>) => {
+        e.stopPropagation();
+        void getOrbitClient().system.openExternal(fallbackGithubUrl);
+      };
+    }
+    return undefined;
+  };
+  const handleClick = resolveHandleClick();
 
   return (
     <Mention

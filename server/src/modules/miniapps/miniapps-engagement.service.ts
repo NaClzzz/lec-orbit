@@ -1,3 +1,4 @@
+import { NotificationKind, WorkspaceDisplayMode } from '../../common/business-enums.js';
 /**
  * 工坊互动统计、实时在玩状态（Presence）、防刷评分机会与排行榜服务：
  * - 实时在玩：桌面端打开作品时每 30 秒上报心跳，关闭时主动清除（Redis / 内存 65 秒 TTL 兜底），通过 RealtimeHub 广播；
@@ -872,8 +873,9 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
       };
     });
 
-    const players: MiniAppPlayerStatDTO[] = canViewPlayers
-      ? publicPlayRows.map((p) => {
+    const resolvePlayers = () => {
+      if (canViewPlayers) {
+        return publicPlayRows.map((p) => {
           const m = memberMap.get(p.userId);
           const r = ratingByUser.get(p.userId);
           return {
@@ -888,8 +890,11 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
             score: r?.score !== null && r?.score !== undefined ? Number(r.score) : null,
             comment: r?.comment ?? '',
           };
-        })
-      : [];
+        });
+      }
+      return [];
+    };
+    const players: MiniAppPlayerStatDTO[] = resolvePlayers();
 
     return {
       appId: app.id,
@@ -1020,7 +1025,7 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
       roomId: string;
       roomName?: string;
       message?: string;
-      mode?: 'sidepanel' | 'workspace' | 'standalone';
+      mode?: `${WorkspaceDisplayMode}`;
       expiresInSeconds?: number;
       meta?: Record<string, unknown>;
       appNameHint?: string;
@@ -1083,7 +1088,7 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
     for (const member of validMembers) {
       const notif = await this.notifications.createAndPush({
         sourceApp: 'orbit',
-        eventType: 'hub.room_invite',
+        eventType: NotificationKind.HubRoomInvite,
         title: `${user.displayName} 邀请你加入《${appName}》组队`,
         body:
           customMsg ||

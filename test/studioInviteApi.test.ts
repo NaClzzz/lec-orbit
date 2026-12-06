@@ -1,4 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import { getOrbitEndpoints } from '../src/shared/env';
 import type { AuthService as DesktopAuthService } from '../electron/auth/authService';
 mock.module('electron', () => ({ BrowserWindow: class {}, powerMonitor: {}, session: {}, shell: {} }));
 const { AuthService } = await import('../electron/auth/authService');
@@ -15,6 +16,23 @@ afterEach(() => mock.restore());
 
 const invite = { id: 'test', code: 'LEC-TEST', label: '录取', status: 'active', usedCount: 0,
   maxUses: null, expiresAt: null, allowedStudentNumbers: [] };
+
+test('桌面权限识别 LecSSO 裸角色和本组织角色，兼容旧队长名', () => {
+  const org = getOrbitEndpoints().ssoOrganizationId;
+  const service = Object.create(AuthService.prototype) as DesktopAuthService;
+  const profile = { organizations: [org], organizationRoles: [] as string[] };
+  Object.assign(service, { profile, tokenCache: new Map() });
+  for (const role of ['captain', 'admin', 'lec-captain']) {
+    for (const wireValue of [role, org + ':' + role]) {
+      profile.organizationRoles = [wireValue];
+      expect(service.getState().isAdmin).toBe(true);
+    }
+  }
+  for (const role of ['member', '其他组织:admin', org + ':senior-captain']) {
+    profile.organizationRoles = [role];
+    expect(service.getState().isAdmin).toBe(false);
+  }
+});
 
 test('异常成功响应不能变成可复制的无效注册链接或导致列表渲染崩溃', async () => {
   const { service, http } = setup();

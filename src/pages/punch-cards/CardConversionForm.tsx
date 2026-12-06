@@ -71,6 +71,15 @@ function ConversionBoostTiers({ options, activeTier, balance, busy, groups, onCh
         {options.map((option) => {
           const selected = option.tier === activeTier;
           const total = option.cost * (groups ?? 1);
+          const resolveConversionBoostTiers = () => {
+            if (groups === undefined) {
+              if (option.cost === 0) {
+                return '免费';
+              }
+              return `${option.cost} 乐币`;
+            }
+            return `${option.cost} 乐币/组 · 共 ${total} 乐币`;
+          };
           return (
             <Button
               key={option.tier}
@@ -84,9 +93,7 @@ function ConversionBoostTiers({ options, activeTier, balance, busy, groups, onCh
               <span className={styles.conversionTierName}>{TIER_LABELS[option.tier]}</span>
               <strong className={styles.conversionTierRate}>{option.rate}%</strong>
               <small className={styles.conversionTierCost}>
-                {groups === undefined
-                  ? option.cost === 0 ? '免费' : `${option.cost} 乐币`
-                  : `${option.cost} 乐币/组 · 共 ${total} 乐币`}
+                {resolveConversionBoostTiers()}
               </small>
             </Button>
           );
@@ -235,6 +242,37 @@ export function BatchFuseForm({
     pairs.push({ cardId: materialIds[i], secondCardId: materialIds[i + 1] });
   }
 
+  const resolveBatchFuseForm = () => {
+    if (selected && activeOption && count > 0) {
+      return <>
+        <div>
+          <strong>投入材料</strong>
+          <ul className={styles.batchFuseMaterials}>
+            {materials.map((card) => <li key={card.id}>{card.name} ×{card.quantity}</li>)}
+          </ul>
+        </div>
+        <p className={styles.conversionNote}>优先投入持有量最多的卡牌。每组失败时随机返还一张材料，消耗另一张。</p>
+        <dl className={styles.conversionSummary}>
+          <div><dt>单组成功率</dt><dd>{activeOption.rate}%</dd></div>
+          <div>
+            <dt>预计产出</dt>
+            <dd>随机 {selected.rule.outputRarity} {count === 1 ? '1' : `1～${count}`} 张（至少一组成功时）</dd>
+          </div>
+          <div><dt>总费用</dt><dd>{totalCost} 乐币</dd></div>
+        </dl>
+        <ConversionBoostTiers
+          options={tierOptions}
+          activeTier={activeOption.tier}
+          balance={balance}
+          busy={busy}
+          groups={count}
+          onChange={setBoostTier}
+        />
+        {totalCost > 0 && <p className={styles.conversionNote}>总费用按投入组数计算，失败组也扣费。</p>}
+      </>;
+    }
+    return <Callout tone="info">至少需要两张同品质卡牌才能融卡。</Callout>;
+  };
   return (
     <div className={styles.conversionForm}>
       <div className={styles.batchFuseFields}>
@@ -263,34 +301,7 @@ export function BatchFuseForm({
           </div>
         </div>
       </div>
-      {selected && activeOption && count > 0 ? (
-        <>
-          <div>
-            <strong>投入材料</strong>
-            <ul className={styles.batchFuseMaterials}>
-              {materials.map((card) => <li key={card.id}>{card.name} ×{card.quantity}</li>)}
-            </ul>
-          </div>
-          <p className={styles.conversionNote}>优先投入持有量最多的卡牌。每组失败时随机返还一张材料，消耗另一张。</p>
-          <dl className={styles.conversionSummary}>
-            <div><dt>单组成功率</dt><dd>{activeOption.rate}%</dd></div>
-            <div>
-              <dt>预计产出</dt>
-              <dd>随机 {selected.rule.outputRarity} {count === 1 ? '1' : `1～${count}`} 张（至少一组成功时）</dd>
-            </div>
-            <div><dt>总费用</dt><dd>{totalCost} 乐币</dd></div>
-          </dl>
-          <ConversionBoostTiers
-            options={tierOptions}
-            activeTier={activeOption.tier}
-            balance={balance}
-            busy={busy}
-            groups={count}
-            onChange={setBoostTier}
-          />
-          {totalCost > 0 && <p className={styles.conversionNote}>总费用按投入组数计算，失败组也扣费。</p>}
-        </>
-      ) : <Callout tone="info">至少需要两张同品质卡牌才能融卡。</Callout>}
+      {resolveBatchFuseForm()}
       {insufficientBalance && <Callout tone="info">乐币不足，可以选择免费档位。</Callout>}
       {starved && <Callout tone="info">兵粮寸断期间无法融卡。</Callout>}
       {error && <Callout tone="danger">{error}</Callout>}

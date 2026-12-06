@@ -25,6 +25,19 @@ const FORMAL_USER: AuthUser = {
 };
 
 describe('EconomyGatewayService 交易隔离、过期退款提交与定时回收复检', () => {
+  it('查询订单识别历史收款方角色并返回交易对方', async () => {
+    const now = new Date();
+    const order = { id: '订单', acceptExpiresAt: now, createdAt: now };
+    const participants = [{ role: 'creator', userId: '付款人' }, { role: 'recipient', userId: FORMAL_USER.userId }];
+    const db = {
+      getRepository: (entity: unknown) => entity === EconomyOrderEntity
+        ? { findOne: async () => order }
+        : { find: async () => participants },
+    };
+    const gateway = new EconomyGatewayService(db as never, cfg, {} as never, {} as never);
+    expect((await gateway.getWager(FORMAL_USER, '应用', order.id)).opponentUserId).toBe(FORMAL_USER.userId);
+  });
+
   it('assertTradingCounterparty 补查 PunchUserEntity（logtoUserId 或 id）命中 status=test 时抛 403', async () => {
     const punchRows = [
       { id: 'pu-by-logto', logtoUserId: 'sub-punch-test', username: 'qa.logto', status: 'test' },

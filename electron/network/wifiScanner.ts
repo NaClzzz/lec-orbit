@@ -423,12 +423,16 @@ export function formatWifiExecError(platformLabel: string, err: unknown): string
     return `${platformLabel} 缺少系统 Wi-Fi 扫描工具，无法读取周边无线信号。`;
   }
 
-  const rawStderr =
-    typeof e.stderr === 'string'
-      ? e.stderr
-      : Buffer.isBuffer(e.stderr)
-        ? e.stderr.toString('utf8')
-        : '';
+  const resolveRawStderr = () => {
+    if (typeof e.stderr === 'string') {
+      return e.stderr;
+    }
+    if (Buffer.isBuffer(e.stderr)) {
+      return e.stderr.toString('utf8');
+    }
+    return '';
+  };
+  const rawStderr = resolveRawStderr();
 
   // 优先提取 stderr 中的有效报错行；否则剥离 Node.js 自动拼接的 "Command failed: <完整命令>" 行
   const cleanFromStderr = rawStderr

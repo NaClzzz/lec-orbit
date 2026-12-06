@@ -43,22 +43,36 @@ function Credentials() {
   const [revoking, setRevoking] = useState<EconomyCredential | null>(null);
   const [issued, setIssued] = useState<EconomyIssuedCredential | null>(null);
   const action = useAdminAction();
-  return <div className={surfaceStyles.adminStack}>
-    <div><GlassButton material="tinted" className={surfaceStyles.adminPrimary} size="sm" onClick={() => setEditor('new')}>签发 / 轮换凭证</GlassButton></div>
-    <AdminQueryState {...credentials}>
-      {credentials.data?.length ? <Table className={styles.adminTable} aria-label="工坊应用凭证">
+  const resolveCredentials = () => {
+    if (credentials.data?.length) {
+      return <Table className={styles.adminTable} aria-label="工坊应用凭证">
         <thead><tr><th>应用 ID</th><th>允许资产</th><th>单笔配额</th><th>每日订单</th><th>状态</th><th className={styles.adminActionsCol}>操作</th></tr></thead>
         <tbody>{credentials.data.map((value) => <tr key={value.appId}>
           <td data-label="应用 ID">{value.appId}</td><td data-label="允许资产">{value.allowedAssets.map((asset) => assets[asset]).join('、')}</td>
           <td data-label="单笔配额">{value.maxCoinPerOrder} 乐币 / {value.maxPunchPerOrder} 分钟</td>
           <td data-label="每日订单">{value.dailyOrderLimit}</td>
-          <td data-label="状态"><Tag tone={value.status === 'active' ? 'success' : 'neutral'}>{value.status === 'active' ? '有效' : value.status === 'revoked' ? '已吊销' : value.status}</Tag></td>
+          <td data-label="状态"><Tag tone={value.status === 'active' ? 'success' : 'neutral'}>{(function getCredentialStatusLabel() {
+            if (value.status === 'active') {
+              return '有效';
+            }
+            if (value.status === 'revoked') {
+              return '已吊销';
+            }
+            return value.status;
+          })()}</Tag></td>
           <td data-label="操作"><div className={surfaceStyles.adminToolbar}>
             <Button className={styles.rowAction} size="sm" onClick={() => setEditor(value)}>轮换</Button>
             {value.status !== 'revoked' && <Button className={styles.rowDanger} size="sm" variant="destructive" onClick={() => setRevoking(value)}>吊销</Button>}
           </div></td>
         </tr>)}</tbody>
-      </Table> : <AdminEmpty title="暂无已签发凭证" />}
+      </Table>;
+    }
+    return <AdminEmpty title="暂无已签发凭证" />;
+  };
+  return <div className={surfaceStyles.adminStack}>
+    <div><GlassButton material="tinted" className={surfaceStyles.adminPrimary} size="sm" onClick={() => setEditor('new')}>签发 / 轮换凭证</GlassButton></div>
+    <AdminQueryState {...credentials}>
+      {resolveCredentials()}
     </AdminQueryState>
     {editor && <CredentialEditor credential={editor === 'new' ? undefined : editor} busy={action.busy}
       onClose={() => setEditor(null)} onSave={(appId, input) => void action.run(async () => {

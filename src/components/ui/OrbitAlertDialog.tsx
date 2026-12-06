@@ -66,6 +66,17 @@ export function OrbitAlertDialog({ open, onOpenChange, title, description, confi
     }
   };
 
+  const resolveOrbitAlertDialog = () => {
+    if (requireSlideToConfirm) {
+      return <GlassSlideToConfirm className={styles.slide} fillClassName={styles.dangerFill}
+        disabled={confirmDisabled || (busy && slideState === 'idle')} pendingLabel={pendingLabel} successLabel={successLabel}
+        errorLabel={errorLabel} onConfirm={submitSlide}>{`滑动以${confirmLabel}`}</GlassSlideToConfirm>;
+    }
+    if (busy === undefined) {
+      return <AlertAction variant={confirmVariant} disabled={confirmDisabled} action={onConfirm}>{confirmLabel}</AlertAction>;
+    }
+    return <Button variant={confirmVariant} disabled={busy || confirmDisabled} aria-busy={busy} onClick={onConfirm}>{confirmLabel}</Button>;
+  };
   return (
     <Alert open={open} dismissible={!locked} onOpenChange={onOpenChange}>
       <AlertBackdrop />
@@ -76,12 +87,7 @@ export function OrbitAlertDialog({ open, onOpenChange, title, description, confi
         <AlertActions>
           <AlertAction disabled={locked}>{cancelLabel}</AlertAction>
           {alternative}
-          {requireSlideToConfirm ? (
-            <GlassSlideToConfirm className={styles.slide} fillClassName={styles.dangerFill}
-              disabled={confirmDisabled || (busy && slideState === 'idle')} pendingLabel={pendingLabel} successLabel={successLabel}
-              errorLabel={errorLabel} onConfirm={submitSlide}>{`滑动以${confirmLabel}`}</GlassSlideToConfirm>
-          ) : busy === undefined ? <AlertAction variant={confirmVariant} disabled={confirmDisabled} action={onConfirm}>{confirmLabel}</AlertAction>
-            : <Button variant={confirmVariant} disabled={busy || confirmDisabled} aria-busy={busy} onClick={onConfirm}>{confirmLabel}</Button>}
+          {resolveOrbitAlertDialog()}
         </AlertActions>
       </AlertContent>
     </Alert>

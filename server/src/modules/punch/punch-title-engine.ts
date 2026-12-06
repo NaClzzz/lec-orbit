@@ -1,3 +1,5 @@
+import { CardAlignment } from '../../common/business-enums.js';
+import { AttendanceState } from '../../common/business-enums.js';
 /**
  * 称号系统纯计算引擎（零外部时区库依赖，严格按 Asia/Shanghai UTC+8 自然日与考核周评估全部 29 个称号）。
  * 覆盖原 LecPunch 11 个基础称号 + Orbit 18 个扩展称号（含课表联动与无课表分层兜底、长期持久化与显隐控制）。
@@ -78,7 +80,7 @@ export interface TitleEngineSession {
   checkInAt: Date;
   checkOutAt?: Date;
   durationSeconds?: number;
-  status: 'active' | 'completed' | 'invalidated';
+  status: `${AttendanceState}`;
   weekKey: string;
 }
 
@@ -98,7 +100,7 @@ export interface TitleEngineGambleEvent {
 
 export type TitleEngineAngelDevilEvent = {
   receiptKey: string;
-  kind: 'angel' | 'devil';
+  kind: `${CardAlignment}`;
   atMs: number;
   affectedCount: number;
 };
@@ -276,8 +278,16 @@ function computeScheduleWeekNumber(
   const target = parseDateOnlyUtc(targetDateStr);
   if (!start || !target) return -1;
   const startIso = start.getUTCDay() === 0 ? 7 : start.getUTCDay();
-  const offsetToWeekStart =
-    weekStartDay === 7 ? (startIso === 7 ? 0 : startIso) : startIso - 1;
+  const resolveOffsetToWeekStart = () => {
+    if (weekStartDay === 7) {
+      if (startIso === 7) {
+        return 0;
+      }
+      return startIso;
+    }
+    return startIso - 1;
+  };
+  const offsetToWeekStart = resolveOffsetToWeekStart();
   const alignedStartMs = start.getTime() - offsetToWeekStart * DAY_MS;
   const diffDays = Math.floor((target.getTime() - alignedStartMs) / DAY_MS);
   return Math.floor(diffDays / 7) + 1;
@@ -679,7 +689,7 @@ export function extractAngelDevilEventFromReceipt(receipt: {
   }
 
   if (affected.size === 0) return null;
-  return { receiptKey, kind: isAngel ? 'angel' : 'devil', atMs, affectedCount: affected.size };
+  return { receiptKey, kind: isAngel ? CardAlignment.Angel : CardAlignment.Devil, atMs, affectedCount: affected.size };
 }
 
 /** 判断一条抽卡回执是否触发了 SSR 大保底（用于「自古枪兵幸运e」）。 */
@@ -987,7 +997,7 @@ export function evaluateTeamTitles(
   for (const session of input.sessions) {
     const metrics = metricsByUser.get(session.userId);
     if (!metrics) continue;
-    if (session.status === 'invalidated') continue;
+    if (session.status === AttendanceState.Invalidated) continue;
 
     const startMs = session.checkInAt.getTime();
     const startParts = getShanghaiParts(startMs);
@@ -1038,12 +1048,16 @@ export function evaluateTeamTitles(
         metrics.dailyIntervals.set(cursorDayKey, list);
       }
 
-      const segSec =
-        effectiveEndMs > startMs
-          ? overlapSeconds(startMs, effectiveEndMs, dStartMs, dEndMs)
-          : cursorDayKey === startDayKey
-            ? validDuration
-            : 0;
+      const resolveSegSec = () => {
+        if (effectiveEndMs > startMs) {
+          return overlapSeconds(startMs, effectiveEndMs, dStartMs, dEndMs);
+        }
+        if (cursorDayKey === startDayKey) {
+          return validDuration;
+        }
+        return 0;
+      };
+      const segSec = resolveSegSec();
       if (segSec > 0) {
         metrics.dailySeconds.set(cursorDayKey, (metrics.dailySeconds.get(cursorDayKey) ?? 0) + segSec);
       }
@@ -1242,12 +1256,16 @@ export function evaluateTeamTitles(
     // 11. 相思了
     const currentWeekTotal = getWeekTotal(member.id, currentWeekKey, true);
     const remainingGoalSeconds = Math.max(0, goalSeconds - currentWeekTotal);
-    const pressureRatio =
-      remainingGoalSeconds <= 0
-        ? 0
-        : remainingWeekSeconds <= 0
-          ? 1
-          : remainingGoalSeconds / remainingWeekSeconds;
+    const resolvePressureRatio = () => {
+      if (remainingGoalSeconds <= 0) {
+        return 0;
+      }
+      if (remainingWeekSeconds <= 0) {
+        return 1;
+      }
+      return remainingGoalSeconds / remainingWeekSeconds;
+    };
+    const pressureRatio = resolvePressureRatio();
     const lovesickActive = remainingGoalSeconds > 0 && pressureRatio >= 0.3;
 
     // 14. 差一步美满（与周考核结算口径一致，按年级目标自适应综合时长：goal - 1h < prev1Total < goal）
@@ -1304,7 +1322,7 @@ export function evaluateTeamTitles(
     for (const event of angelDevilEvents) {
       if (seenAngelDevilKeys.has(event.receiptKey)) continue;
       seenAngelDevilKeys.add(event.receiptKey);
-      (event.kind === 'angel' ? angelEvents : devilEvents).push(event);
+      (event.kind === CardAlignment.Angel ? angelEvents : devilEvents).push(event);
     }
     // 仅在单卡称号批次中按人数门槛筛选（天使 ≥3 人、魔鬼 ≥2 名队友）；薛定谔的圣洁仅要求双卡均真实生效（affectedCount > 0）
     const qualifiedAngelEvents = angelEvents.filter((event) => event.affectedCount >= 3);
@@ -1341,7 +1359,7 @@ export function evaluateTeamTitles(
     if (schrodingerUnlocked) {
       schrodingerProgressText = '已解锁（长期保留）';
     } else if (latestAngelDevilEvent && nowMs - latestAngelDevilEvent.atMs <= DAY_MS) {
-      schrodingerProgressText = latestAngelDevilEvent.kind === 'angel'
+      schrodingerProgressText = latestAngelDevilEvent.kind === CardAlignment.Angel
         ? '已有效发动天使卡，等待 24 小时内有效发动万箭穿心'
         : '已有效发动万箭穿心，等待 24 小时内有效发动天使卡';
     }
@@ -1395,19 +1413,28 @@ export function evaluateTeamTitles(
       prevClassEval.classDays > 0 &&
       prevClassEval.totalClassOverlapSec <= GOOD_STUDENT_GRACE_SECONDS;
     const formatClassFallbackLabel = (mode: ScheduleResolveMode): string =>
-      mode === 'grade-fallback'
-        ? '未导课表（按同年级课表兜底）· '
-        : mode === 'standard-fallback'
-          ? '未导课表（按标准教学时段兜底）· '
-          : '';
+      {
+        if (mode === 'grade-fallback') {
+          return '未导课表（按同年级课表兜底）· ';
+        }
+        if (mode === 'standard-fallback') {
+          return '未导课表（按标准教学时段兜底）· ';
+        }
+        return '';
+      };
     const curFallbackLabel = formatClassFallbackLabel(curClassEval.mode);
     // 按实际触发周对应的课表解析模式生成兜底文案，避免刚导课表或开学首周出现口径错位
+    const resolveMostHonestFallbackLabel = () => {
+      if (curClassEval.honestQualified) {
+        return curClassEval.mode;
+      }
+      if (prevClassEval.honestQualified) {
+        return prevClassEval.mode;
+      }
+      return curClassEval.mode;
+    };
     const mostHonestFallbackLabel = formatClassFallbackLabel(
-      curClassEval.honestQualified
-        ? curClassEval.mode
-        : prevClassEval.honestQualified
-          ? prevClassEval.mode
-          : curClassEval.mode,
+      resolveMostHonestFallbackLabel(),
     );
     const goodStudentFallbackLabel = formatClassFallbackLabel(
       goodStudentUnlocked ? prevClassEval.mode : curClassEval.mode,
@@ -1440,6 +1467,93 @@ export function evaluateTeamTitles(
 
     const goalHours = Math.round(goalSeconds / 3600);
 
+    const getPurpleEggProgress = () => {
+      if (purpleEggActive) {
+        return `上周完成 ${(prev1Total / 3600).toFixed(1)}h / ${goalHours}h`;
+      }
+      if (existedLastWeek) {
+        return '上周已顺利达标';
+      }
+      return '新成员首周免挂紫蛋';
+    };
+    const getLowStaminaProgress = () => {
+      if (lowStaminaActive) {
+        return `上周综合时长 ${(prev1Total / 3600).toFixed(1)}h，为有效打卡成员垫底`;
+      }
+      if (!existedLastWeek) {
+        return '新成员首周免挂预警';
+      }
+      if (prev1Recorded === 0) {
+        return '上周无打卡记录（计入快思了）';
+      }
+      return `上周综合时长 ${(prev1Total / 3600).toFixed(1)}h（未垫底）`;
+    };
+    const getAlmostGoneProgress = () => {
+      if (almostGoneActive) {
+        return '上周连续一整周 0 打卡记录';
+      }
+      if (existedLastWeek) {
+        return '上周已有有效打卡记录';
+      }
+      return '新成员首周免挂预警';
+    };
+    const getUneasyProgress = () => {
+      if (uneasyUnlocked) {
+        return `落后排行榜上一名 ${(maxRankGapSec / 3600).toFixed(1)}h（> 5h）`;
+      }
+      if (curRankGapSec > 0) {
+        return `当前落后上一名 ${(curRankGapSec / 3600).toFixed(1)}h / 5h`;
+      }
+      return '当前稳居前列或暂无有效差距';
+    };
+    const getDeadlineMasterProgress = () => {
+      if (deadlineMasterUnlocked) {
+        return '已连续 2 周精准压线';
+      }
+      if (prev1Hit) {
+        return '上周已压线（1/2 周）';
+      }
+      return `目标区间 ${goalHours}–${goalHours + 1} 小时`;
+    };
+    const getDragonKingProgress = () => {
+      if (dragonKingUnlocked) {
+        return '本周已对吕洞宾触发者成功反击';
+      }
+      if (luDongbinUnlocked) {
+        return '已触发吕洞宾，等待成功反击施害者';
+      }
+      return '需先获得「吕洞宾」称号再成功反击';
+    };
+    const getGoodStudentProgress = () => {
+      if (goodStudentUnlocked) {
+        return `${goodStudentFallbackLabel}上周上课期间零打卡，荣获三好学生`;
+      }
+      if (curClassEval.classDays === 0) {
+        return `${curFallbackLabel}本周暂无排课`;
+      }
+      if (curClassEval.totalClassOverlapSec > GOOD_STUDENT_GRACE_SECONDS) {
+        return `${curFallbackLabel}本周已在课中打卡 ${Math.round(curClassEval.totalClassOverlapSec / 60)} 分钟`;
+      }
+      return `${curFallbackLabel}本周目前课中零打卡（需整周保持且周打卡 ≥ 1h）`;
+    };
+    const getMostHonestProgress = () => {
+      if (mostHonestUnlocked) {
+        return `${mostHonestFallbackLabel}已达成每天上课期间猛猛打卡`;
+      }
+      if (curClassEval.classDays === 0) {
+        return `${curFallbackLabel}本周暂无排课`;
+      }
+      return `${curFallbackLabel}本周 ${curClassEval.honestHitDays}/${curClassEval.classDays} 个上课日达标`;
+    };
+    const resolveProgressText = () => {
+      if (contributorKingUnlocked) {
+        return '已达成连续 3 次发版合并 PR（长期保留）';
+      }
+      if (!member.githubUsername) {
+        return '未绑定 GitHub 账号（绑定后自动统计 PR）';
+      }
+      return `当前连续参与 ${Math.min(3, contribRes.currentStreak)}/3 个版本`;
+    };
     const statusById: Record<string, { unlocked: boolean; progressText?: string }> = {
       'punch-god': {
         unlocked: punchGodUnlocked,
@@ -1461,11 +1575,7 @@ export function evaluateTeamTitles(
       },
       'contributor-king': {
         unlocked: contributorKingUnlocked,
-        progressText: contributorKingUnlocked
-          ? '已达成连续 3 次发版合并 PR（长期保留）'
-          : !member.githubUsername
-            ? '未绑定 GitHub 账号（绑定后自动统计 PR）'
-            : `当前连续参与 ${Math.min(3, contribRes.currentStreak)}/3 个版本`,
+        progressText: resolveProgressText(),
       },
       'monthly-perfect': {
         unlocked: monthlyPerfectUnlocked,
@@ -1515,21 +1625,11 @@ export function evaluateTeamTitles(
       },
       'most-honest': {
         unlocked: mostHonestUnlocked,
-        progressText: mostHonestUnlocked
-          ? `${mostHonestFallbackLabel}已达成每天上课期间猛猛打卡`
-          : curClassEval.classDays === 0
-            ? `${curFallbackLabel}本周暂无排课`
-            : `${curFallbackLabel}本周 ${curClassEval.honestHitDays}/${curClassEval.classDays} 个上课日达标`,
+        progressText: getMostHonestProgress(),
       },
       'good-student': {
         unlocked: goodStudentUnlocked,
-        progressText: goodStudentUnlocked
-          ? `${goodStudentFallbackLabel}上周上课期间零打卡，荣获三好学生`
-          : curClassEval.classDays === 0
-            ? `${curFallbackLabel}本周暂无排课`
-            : curClassEval.totalClassOverlapSec > GOOD_STUDENT_GRACE_SECONDS
-              ? `${curFallbackLabel}本周已在课中打卡 ${Math.round(curClassEval.totalClassOverlapSec / 60)} 分钟`
-              : `${curFallbackLabel}本周目前课中零打卡（需整周保持且周打卡 ≥ 1h）`,
+        progressText: getGoodStudentProgress(),
       },
       'weekly-perfect': {
         unlocked: weeklyPerfectUnlocked,
@@ -1539,19 +1639,11 @@ export function evaluateTeamTitles(
       },
       'dragon-king': {
         unlocked: dragonKingUnlocked,
-        progressText: dragonKingUnlocked
-          ? '本周已对吕洞宾触发者成功反击'
-          : luDongbinUnlocked
-            ? '已触发吕洞宾，等待成功反击施害者'
-            : '需先获得「吕洞宾」称号再成功反击',
+        progressText: getDragonKingProgress(),
       },
       'deadline-master': {
         unlocked: deadlineMasterUnlocked,
-        progressText: deadlineMasterUnlocked
-          ? '已连续 2 周精准压线'
-          : prev1Hit
-            ? '上周已压线（1/2 周）'
-            : `目标区间 ${goalHours}–${goalHours + 1} 小时`,
+        progressText: getDeadlineMasterProgress(),
       },
       'lu-dongbin': {
         unlocked: luDongbinUnlocked,
@@ -1589,11 +1681,7 @@ export function evaluateTeamTitles(
       },
       uneasy: {
         unlocked: uneasyUnlocked,
-        progressText: uneasyUnlocked
-          ? `落后排行榜上一名 ${(maxRankGapSec / 3600).toFixed(1)}h（> 5h）`
-          : curRankGapSec > 0
-            ? `当前落后上一名 ${(curRankGapSec / 3600).toFixed(1)}h / 5h`
-            : '当前稳居前列或暂无有效差距',
+        progressText: getUneasyProgress(),
       },
       'quit-gambling': {
         unlocked: quitGamblingUnlocked,
@@ -1610,29 +1698,15 @@ export function evaluateTeamTitles(
       },
       'almost-gone': {
         unlocked: almostGoneActive,
-        progressText: almostGoneActive
-          ? '上周连续一整周 0 打卡记录'
-          : existedLastWeek
-            ? '上周已有有效打卡记录'
-            : '新成员首周免挂预警',
+        progressText: getAlmostGoneProgress(),
       },
       'low-stamina': {
         unlocked: lowStaminaActive,
-        progressText: lowStaminaActive
-          ? `上周综合时长 ${(prev1Total / 3600).toFixed(1)}h，为有效打卡成员垫底`
-          : !existedLastWeek
-            ? '新成员首周免挂预警'
-            : prev1Recorded === 0
-              ? '上周无打卡记录（计入快思了）'
-              : `上周综合时长 ${(prev1Total / 3600).toFixed(1)}h（未垫底）`,
+        progressText: getLowStaminaProgress(),
       },
       'purple-egg': {
         unlocked: purpleEggActive,
-        progressText: purpleEggActive
-          ? `上周完成 ${(prev1Total / 3600).toFixed(1)}h / ${goalHours}h`
-          : existedLastWeek
-            ? '上周已顺利达标'
-            : '新成员首周免挂紫蛋',
+        progressText: getPurpleEggProgress(),
       },
     };
 
@@ -1641,6 +1715,15 @@ export function evaluateTeamTitles(
     const memberExistingByTitle = input.existingAchievementKeysByUser?.get(member.id);
 
     // 为全部 29 项称号提取本次评估窗口内命中的幂等达成键（用于 5 进制逢 5 进 1 升阶计数）
+    const resolveDetectedKeysByTitleId = () => {
+      if (ssrPityReceiptKeys.length > 0) {
+        return ssrPityReceiptKeys.map((rk) => `ssr-pity:${rk}`);
+      }
+      if (input.ssrPityUsers?.has(member.id)) {
+        return ['ssr-pity:legacy'];
+      }
+      return [];
+    };
     const detectedKeysByTitleId: Record<string, string[]> = {
       'punch-god': [
         ...(curWeekRecorded > FIFTY_HOURS_SECONDS ? [`week:${currentWeekKey}`] : []),
@@ -1688,11 +1771,7 @@ export function evaluateTeamTitles(
       'lu-dongbin': luDongbinUnlocked ? [`week:${currentWeekKey}`] : [],
       'almost-perfect': almostPerfectUnlocked ? [`week:${prevWeek1Key}`] : [],
       'lancer-luck-e':
-        ssrPityReceiptKeys.length > 0
-          ? ssrPityReceiptKeys.map((rk) => `ssr-pity:${rk}`)
-          : input.ssrPityUsers?.has(member.id)
-            ? ['ssr-pity:legacy']
-            : [],
+        resolveDetectedKeysByTitleId(),
       'early-bird': extractNonOverlappingStreakKeys(
         metrics.earlyBirdDays,
         3,

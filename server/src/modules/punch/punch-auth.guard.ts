@@ -1,3 +1,5 @@
+import { PunchTeamState } from '../../common/business-enums.js';
+import { AttendanceState, PunchMemberState, PunchRole } from '../../common/business-enums.js';
 /**
  * LecPunch 统一认证与管理员守卫：
  * - 复用 Orbit 的 AuthService（LecSSO JWKS + Opaque userinfo）；
@@ -32,7 +34,7 @@ export interface PunchAuthUser {
   teamId: string;
   username: string;
   displayName: string;
-  role: 'member' | 'admin';
+  role: `${PunchRole}`;
   enrollYear: number;
   avatarUrl?: string;
   /** 是否为受控测试账号（绝不允许对正式成员数据产生写影响或广播）。 */
@@ -97,15 +99,15 @@ export class PunchAuthGuard implements CanActivate {
     }
 
     const member = await this.resolveOrProvisionMember(ssoUser);
-    if (member.status === 'disabled') {
+    if (member.status === PunchMemberState.Disabled) {
       throw new ForbiddenException('当前账号已被禁用');
     }
 
     // 兜底合并历史迁移时暂存在 punch_users.id 下的期初乐币账户到当前 ssoSub
     await this.economyLedger.mergeLegacyAccountIfNeeded(member.id, ssoUser.userId);
 
-    const effectiveRole: 'member' | 'admin' =
-      ssoUser.isCaptain || member.role === 'admin' ? 'admin' : 'member';
+    const effectiveRole: `${PunchRole}` =
+      ssoUser.isCaptain || member.role === PunchRole.Admin ? PunchRole.Admin : PunchRole.Member;
 
     const punchUser: PunchAuthUser = {
       userId: member.id,
@@ -123,7 +125,7 @@ export class PunchAuthGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
-    if (adminOnly && punchUser.role !== 'admin') {
+    if (adminOnly && punchUser.role !== PunchRole.Admin) {
       throw new ForbiddenException('仅管理员/队长可执行该操作');
     }
     // 架构级默认拒绝：受控测试队长可执行所有只读巡检接口，但绝不允许执行任何考勤管理写操作，
@@ -152,7 +154,7 @@ export class PunchAuthGuard implements CanActivate {
       .createQueryBuilder()
       .update(PunchAttendanceSessionEntity)
       .set({
-        status: 'invalidated',
+        status: AttendanceState.Invalidated,
         invalidReason: () => "COALESCE(invalid_reason, 'account_downgraded_to_test')",
         durationSeconds: () => 'COALESCE(duration_seconds, 0)',
         checkOutAt: now,
@@ -190,12 +192,12 @@ export class PunchAuthGuard implements CanActivate {
         user.avatarUrl = ssoUser.avatar;
         dirty = true;
       }
-      if (ssoUser.isCaptain && user.role !== 'admin') {
-        user.role = 'admin';
+      if (ssoUser.isCaptain && user.role !== PunchRole.Admin) {
+        user.role = PunchRole.Admin;
         dirty = true;
       }
-      if (isTestAccount && user.status === 'active') {
-        user.status = 'test';
+      if (isTestAccount && user.status === PunchMemberState.Active) {
+        user.status = PunchMemberState.Test;
         dirty = true;
         downgradedToTest = true;
       }
@@ -217,9 +219,9 @@ export class PunchAuthGuard implements CanActivate {
         let downgradedToTest = false;
         user.logtoUserId = ssoUser.userId;
         if (ssoUser.avatar) user.avatarUrl = ssoUser.avatar;
-        if (ssoUser.isCaptain) user.role = 'admin';
-        if (isTestAccount && user.status === 'active') {
-          user.status = 'test';
+        if (ssoUser.isCaptain) user.role = PunchRole.Admin;
+        if (isTestAccount && user.status === PunchMemberState.Active) {
+          user.status = PunchMemberState.Test;
           downgradedToTest = true;
         }
         const now = new Date();
@@ -233,13 +235,13 @@ export class PunchAuthGuard implements CanActivate {
     }
 
     // 首次登录自动建档到默认 active 团队
-    let team = await this.teamRepo.findOne({ where: { status: 'active' } });
+    let team = await this.teamRepo.findOne({ where: { status: PunchTeamState.Active } });
     const now = new Date();
     if (!team) {
       team = this.teamRepo.create({
         id: newObjectIdHex(),
         name: 'LEC 乐程工作室',
-        status: 'active',
+        status: PunchTeamState.Active,
         createdAt: now,
         updatedAt: now,
       });
@@ -247,12 +249,16 @@ export class PunchAuthGuard implements CanActivate {
     }
 
     // 测试账号无入学届别时落 0（非当年 UTC 年份），防止任何路径误把测试号计入最新在读届别
-    const resolvedEnrollYear =
-      typeof rosterMember?.enrollYear === 'number' && rosterMember.enrollYear >= 2015
-        ? rosterMember.enrollYear
-        : isTestAccount
-          ? 0
-          : new Date().getUTCFullYear();
+    const getMemberEnrollYear = () => {
+      if (typeof rosterMember?.enrollYear === 'number' && rosterMember.enrollYear >= 2015) {
+        return rosterMember.enrollYear;
+      }
+      if (isTestAccount) {
+        return 0;
+      }
+      return new Date().getUTCFullYear();
+    };
+    const resolvedEnrollYear = getMemberEnrollYear();
 
     const created = this.userRepo.create({
       id: newObjectIdHex(),
@@ -261,8 +267,8 @@ export class PunchAuthGuard implements CanActivate {
       passwordHash: null,
       displayName: ssoUser.displayName || ssoUser.username || '工作室成员',
       teamId: team.id,
-      role: ssoUser.isCaptain ? 'admin' : 'member',
-      status: isTestAccount ? 'test' : 'active',
+      role: ssoUser.isCaptain ? PunchRole.Admin : PunchRole.Member,
+      status: isTestAccount ? PunchMemberState.Test : PunchMemberState.Active,
       enrollYear: resolvedEnrollYear,
       studentId: null,
       realName: ssoUser.displayName || null,

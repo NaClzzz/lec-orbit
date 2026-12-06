@@ -50,55 +50,59 @@ export function BlogPostList({ authorId, onRead }: BlogPostListProps): JSX.Eleme
     return () => controller.abort();
   }, [authorId, page, retry]);
 
+  const resolveBlogPostList = () => {
+    if (loading) {
+      return <Card className={styles.postSkeleton} aria-label="正在加载文章">
+        <Skeleton width="45%" />
+        <Skeleton width="70%" />
+        <Skeleton width="55%" />
+      </Card>;
+    }
+    if (error) {
+      return <div className={styles.inlineStatus}>
+        <Callout tone="danger">{error}</Callout>
+        <Button variant="secondary" size="sm" onClick={() => setRetry((count) => count + 1)}>重试</Button>
+      </div>;
+    }
+    if (!result?.items.length) {
+      return <Empty
+        icon={<BookOpen size={26} />}
+        title={authorId ? '这位成员还没有同步文章' : '暂无博客动态'}
+        description={authorId ? '仍可打开博客主页查看原文。' : '成员的 RSS 或 Atom 文章同步后会显示在这里。'}
+      />;
+    }
+    return result.items.map((item) => {
+      const author = item.displayName || item.username || item.blogTitle || item.userId;
+      const url = parseBlogUrl(item.postUrl);
+      return (
+        <Card key={item.id} padding="sm" className={styles.postCard}>
+          <div className={styles.postMeta}>
+            <Avatar src={item.avatarUrl || undefined} alt={author} fallback={(author).slice(0, 1)} size="sm" />
+            <span title={item.blogTitle || author}>{author}{item.blogTitle && item.blogTitle !== author ? ` · ${item.blogTitle}` : ''}</span>
+            <time dateTime={item.publishedAt}>{new Date(item.publishedAt).toLocaleDateString('zh-CN')}</time>
+          </div>
+          <h3>{item.title}</h3>
+          {item.summary && <p className={styles.postSummary}>{item.summary}</p>}
+          <div className={styles.postActions}>
+            <Tag tone="neutral">{item.sourceType === 'NATIVE' ? '站内' : 'RSS / Atom'}</Tag>
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<ArrowRight size={14} />}
+              aria-label={`阅读原文《${item.title}》`}
+              disabled={!url}
+              onClick={() => url && onRead(item.userId, url.href)}
+            >
+              阅读原文
+            </Button>
+          </div>
+        </Card>
+      );
+    });
+  };
   return (
     <div className={styles.postList} aria-busy={loading}>
-      {loading ? (
-        <Card className={styles.postSkeleton} aria-label="正在加载文章">
-          <Skeleton width="45%" />
-          <Skeleton width="70%" />
-          <Skeleton width="55%" />
-        </Card>
-      ) : error ? (
-        <div className={styles.inlineStatus}>
-          <Callout tone="danger">{error}</Callout>
-          <Button variant="secondary" size="sm" onClick={() => setRetry((count) => count + 1)}>重试</Button>
-        </div>
-      ) : !result?.items.length ? (
-        <Empty
-          icon={<BookOpen size={26} />}
-          title={authorId ? '这位成员还没有同步文章' : '暂无博客动态'}
-          description={authorId ? '仍可打开博客主页查看原文。' : '成员的 RSS 或 Atom 文章同步后会显示在这里。'}
-        />
-      ) : (
-        result.items.map((item) => {
-          const author = item.displayName || item.username || item.blogTitle || item.userId;
-          const url = parseBlogUrl(item.postUrl);
-          return (
-            <Card key={item.id} padding="sm" className={styles.postCard}>
-              <div className={styles.postMeta}>
-                <Avatar src={item.avatarUrl || undefined} alt={author} fallback={(author).slice(0, 1)} size="sm" />
-                <span title={item.blogTitle || author}>{author}{item.blogTitle && item.blogTitle !== author ? ` · ${item.blogTitle}` : ''}</span>
-                <time dateTime={item.publishedAt}>{new Date(item.publishedAt).toLocaleDateString('zh-CN')}</time>
-              </div>
-              <h3>{item.title}</h3>
-              {item.summary && <p className={styles.postSummary}>{item.summary}</p>}
-              <div className={styles.postActions}>
-                <Tag tone="neutral">{item.sourceType === 'NATIVE' ? '站内' : 'RSS / Atom'}</Tag>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={<ArrowRight size={14} />}
-                  aria-label={`阅读原文《${item.title}》`}
-                  disabled={!url}
-                  onClick={() => url && onRead(item.userId, url.href)}
-                >
-                  阅读原文
-                </Button>
-              </div>
-            </Card>
-          );
-        })
-      )}
+      {resolveBlogPostList()}
       {result && result.total > PAGE_SIZE && (
         <div className={styles.pagination}>
           <Pagination

@@ -254,6 +254,25 @@ export function WifiFingerprintCard(): JSX.Element {
     );
   };
 
+  const resolveSegmentedControlValue = () => {
+    if (!config) return '-82';
+    if (config.minRssi >= -78) {
+      return '-75';
+    }
+    if (config.minRssi <= -85) {
+      return '-88';
+    }
+    return '-82';
+  };
+  const resolveAction = () => {
+    if (config) {
+      return `${config.anchors.length} 个锚点`;
+    }
+    if (loading) {
+      return '同步中…';
+    }
+    return '未加载';
+  };
   return (
     <Card
       title="工作室环境指纹校验（队长管理）"
@@ -265,7 +284,7 @@ export function WifiFingerprintCard(): JSX.Element {
             </Tag>
           )}
           <Tag tone="brand" icon={<Wifi size={13} />}>
-            {config ? `${config.anchors.length} 个锚点` : loading ? '同步中…' : '未加载'}
+            {resolveAction()}
           </Tag>
         </div>
       }
@@ -330,7 +349,7 @@ export function WifiFingerprintCard(): JSX.Element {
                 className={styles.wifiThresholdOptions}
                 size="sm"
                 value={
-                  config.minRssi >= -78 ? '-75' : config.minRssi <= -85 ? '-88' : '-82'
+                  resolveSegmentedControlValue()
                 }
                 onValueChange={(v) => void handleThresholdChange({ minRssi: Number(v) })}
                 options={[

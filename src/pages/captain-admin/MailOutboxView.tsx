@@ -1,3 +1,4 @@
+import { MailDeliveryState } from '../../shared/business-enums';
 import { Tag } from '@lec-space/ui/tag';
 import { Input } from '@lec-space/ui/input';
 import { Empty } from '@lec-space/ui/empty';
@@ -189,6 +190,109 @@ const loadMessages = useCallback(async () => {
     }
   };
 
+  const renderOutbox = () => {
+    if (isLocalFallback) {
+      return <Empty
+        title="线上发信服务尚未部署"
+        description="当前为本地草稿离线模式，发件箱投递记录将在服务端部署并恢复连通后自动展示。"
+      />;
+    }
+    if (messages.length === 0) {
+      return <Empty
+        title={loading ? '正在加载发件箱…' : '暂无发信记录'}
+        description="发出的招新 Offer、面试通知与公告邮件都会在此留痕，并支持一键重投失败邮件。"
+      />;
+    }
+    return <div className={styles.messageList}>
+      {messages.map((msg) => (
+        <div key={msg.id} className={styles.messageItem}>
+          <div className={styles.messageMain}>
+            <div className={styles.messageTop}>
+              <Tag tone={STATUS_TONE[msg.status]}>{STATUS_LABEL[msg.status]}</Tag>
+              <span className={styles.messageSubject}>{msg.subject}</span>
+            </div>
+            <div className={styles.messageMeta}>
+              <span>
+                收件人：{msg.toName ? `${msg.toName} <${msg.toEmail}>` : msg.toEmail}
+              </span>
+              <span>模板：{msg.templateId}</span>
+              <span>
+                尝试：{msg.attempts}/{msg.maxAttempts}
+              </span>
+              <span>操作人：{msg.createdByName || msg.source}</span>
+              <span>{new Date(msg.createdAt).toLocaleString('zh-CN')}</span>
+            </div>
+            {msg.lastError && (
+              <div className={styles.messageError}>错误：{msg.lastError}</div>
+            )}
+          </div>
+
+          <div className={styles.actionRow}>
+            <Button
+              variant="default"
+              size="sm"
+              icon={<Eye size={13} />}
+              onClick={() => void handleOpenDetail(msg.id)}
+            >
+              详情
+            </Button>
+            {(msg.retryable ?? (msg.status === MailDeliveryState.Failed || msg.status === 'dead')) && (
+              <Button
+                variant="primary"
+                size="sm"
+                icon={<RotateCcw size={13} />}
+                aria-busy={busyActionId === msg.id}
+                disabled={Boolean(busyActionId) || busyActionId === msg.id}
+                onClick={() => void handleRetry(msg.id)}
+              >
+                重投
+              </Button>
+            )}
+            {(msg.status === MailDeliveryState.Pending || msg.status === 'failed') && (
+              <Button
+                variant="default"
+                size="sm"
+                icon={<XCircle size={13} />}
+                aria-busy={busyActionId === msg.id}
+                disabled={Boolean(busyActionId) || busyActionId === msg.id}
+                onClick={() => void handleCancel(msg.id)}
+              >
+                取消
+              </Button>
+            )}
+          </div>
+        </div>
+      ))}
+      {(pageOffset > 0 || messages.length === PAGE_SIZE) && (
+        <div
+          className={styles.actionRow}
+          style={{ justifyContent: 'space-between', paddingTop: 10 }}
+        >
+          <span style={{ fontSize: 12, color: 'var(--orbit-text-muted)' }}>
+            第 {Math.floor(pageOffset / PAGE_SIZE) + 1} 页（本页 {messages.length} 条）
+          </span>
+          <div className={styles.actionRow}>
+            <Button
+              variant="default"
+              size="sm"
+              disabled={pageOffset === 0 || loading}
+              onClick={() => setPageOffset((prev) => Math.max(0, prev - PAGE_SIZE))}
+            >
+              上一页
+            </Button>
+            <Button
+              variant="default"
+              size="sm"
+              disabled={messages.length < PAGE_SIZE || loading}
+              onClick={() => setPageOffset((prev) => prev + PAGE_SIZE)}
+            >
+              下一页
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>;
+  };
   return (
     <>
       <Card
@@ -214,9 +318,12 @@ const loadMessages = useCallback(async () => {
                 className={`${styles.filterChip} ${statusFilter === st ? styles.filterChipActive : ''}`}
                 onClick={() => setStatusFilter(st)}
               >
-                {st === 'all'
-                  ? `全部${counts ? ` (${counts.total})` : ''}`
-                  : `${STATUS_LABEL[st]}${counts ? ` (${counts[st]})` : ''}`}
+                {(function resolveMailOutboxView() {
+                  if (st === 'all') {
+                    return `全部${counts ? ` (${counts.total})` : ''}`;
+                  }
+                  return `${STATUS_LABEL[st]}${counts ? ` (${counts[st]})` : ''}`;
+                })()}
               </Button>
             ))}
 
@@ -230,107 +337,7 @@ const loadMessages = useCallback(async () => {
             </div>
           </div>
 
-          {isLocalFallback ? (
-            <Empty
-              title="线上发信服务尚未部署"
-              description="当前为本地草稿离线模式，发件箱投递记录将在服务端部署并恢复连通后自动展示。"
-            />
-          ) : messages.length === 0 ? (
-            <Empty
-              title={loading ? '正在加载发件箱…' : '暂无发信记录'}
-              description="发出的招新 Offer、面试通知与公告邮件都会在此留痕，并支持一键重投失败邮件。"
-            />
-          ) : (
-            <div className={styles.messageList}>
-              {messages.map((msg) => (
-                <div key={msg.id} className={styles.messageItem}>
-                  <div className={styles.messageMain}>
-                    <div className={styles.messageTop}>
-                      <Tag tone={STATUS_TONE[msg.status]}>{STATUS_LABEL[msg.status]}</Tag>
-                      <span className={styles.messageSubject}>{msg.subject}</span>
-                    </div>
-                    <div className={styles.messageMeta}>
-                      <span>
-                        收件人：{msg.toName ? `${msg.toName} <${msg.toEmail}>` : msg.toEmail}
-                      </span>
-                      <span>模板：{msg.templateId}</span>
-                      <span>
-                        尝试：{msg.attempts}/{msg.maxAttempts}
-                      </span>
-                      <span>操作人：{msg.createdByName || msg.source}</span>
-                      <span>{new Date(msg.createdAt).toLocaleString('zh-CN')}</span>
-                    </div>
-                    {msg.lastError && (
-                      <div className={styles.messageError}>错误：{msg.lastError}</div>
-                    )}
-                  </div>
-
-                  <div className={styles.actionRow}>
-                    <Button
-                      variant="default"
-                      size="sm"
-                      icon={<Eye size={13} />}
-                      onClick={() => void handleOpenDetail(msg.id)}
-                    >
-                      详情
-                    </Button>
-                    {(msg.retryable ?? (msg.status === 'failed' || msg.status === 'dead')) && (
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        icon={<RotateCcw size={13} />}
-                        aria-busy={busyActionId === msg.id}
-                        disabled={Boolean(busyActionId) || busyActionId === msg.id}
-                        onClick={() => void handleRetry(msg.id)}
-                      >
-                        重投
-                      </Button>
-                    )}
-                    {(msg.status === 'pending' || msg.status === 'failed') && (
-                      <Button
-                        variant="default"
-                        size="sm"
-                        icon={<XCircle size={13} />}
-                        aria-busy={busyActionId === msg.id}
-                        disabled={Boolean(busyActionId) || busyActionId === msg.id}
-                        onClick={() => void handleCancel(msg.id)}
-                      >
-                        取消
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              ))}
-              {(pageOffset > 0 || messages.length === PAGE_SIZE) && (
-                <div
-                  className={styles.actionRow}
-                  style={{ justifyContent: 'space-between', paddingTop: 10 }}
-                >
-                  <span style={{ fontSize: 12, color: 'var(--orbit-text-muted)' }}>
-                    第 {Math.floor(pageOffset / PAGE_SIZE) + 1} 页（本页 {messages.length} 条）
-                  </span>
-                  <div className={styles.actionRow}>
-                    <Button
-                      variant="default"
-                      size="sm"
-                      disabled={pageOffset === 0 || loading}
-                      onClick={() => setPageOffset((prev) => Math.max(0, prev - PAGE_SIZE))}
-                    >
-                      上一页
-                    </Button>
-                    <Button
-                      variant="default"
-                      size="sm"
-                      disabled={messages.length < PAGE_SIZE || loading}
-                      onClick={() => setPageOffset((prev) => prev + PAGE_SIZE)}
-                    >
-                      下一页
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+          {renderOutbox()}
         </div>
       </Card>
 

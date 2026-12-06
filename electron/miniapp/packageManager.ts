@@ -1,3 +1,4 @@
+import { MiniAppInstallStage } from '../../src/shared/business-enums';
 /**
  * 工坊离线包管理器：
  * - 发现随客户端内置的官方种子模板 Demo（resources/seed-apps/*）
@@ -207,15 +208,15 @@ export class MiniAppPackageManager {
       try {
         const record = await this.installRemote(params, controller.signal, reportProgress);
         controller.signal.throwIfAborted();
-        reportProgress?.({ stage: 'done', percent: 100 });
+        reportProgress?.({ stage: MiniAppInstallStage.Done, percent: 100 });
         return record;
       } catch (error) {
         if (isMiniAppInstallCancelledError(error) || isMiniAppInstallCancelledError(controller.signal.reason)) {
-          reportProgress?.({ stage: 'cancelled', percent: null, message: MINIAPP_INSTALL_CANCELLED_MESSAGE });
+          reportProgress?.({ stage: MiniAppInstallStage.Cancelled, percent: null, message: MINIAPP_INSTALL_CANCELLED_MESSAGE });
           throw new MiniAppInstallCancelledError(appId);
         }
         reportProgress?.({
-          stage: 'error',
+          stage: MiniAppInstallStage.Error,
           percent: null,
           message: error instanceof Error ? error.message : String(error),
         });
@@ -295,7 +296,7 @@ export class MiniAppPackageManager {
       signal.throwIfAborted();
       const actualSha256 = await this.downloadBundle(params.bundleUrl, tempZipPath, maxBytes, signal, onProgress);
       signal.throwIfAborted();
-      onProgress?.({ stage: 'verifying', percent: null });
+      onProgress?.({ stage: MiniAppInstallStage.Verifying, percent: null });
       signal.throwIfAborted();
       if (expectedSha256 && expectedSha256 !== actualSha256) {
         throw new Error('构建包 SHA256 校验不匹配，已拒绝加载');
@@ -308,7 +309,7 @@ export class MiniAppPackageManager {
         maxCompressedBytes: maxBytes,
         maxUncompressedBytes: isGithub ? 800 * 1024 * 1024 : undefined,
         onProgress: onProgress && (({ extractedFiles, totalFiles, percent }) =>
-          onProgress({ stage: 'extracting', extractedFiles, totalFiles, percent })),
+          onProgress({ stage: MiniAppInstallStage.Extracting, extractedFiles, totalFiles, percent })),
         onBeforeCommit: async (extracted) => {
           await fs.promises.rm(tempZipPath, { force: true });
           signal.throwIfAborted();
@@ -383,7 +384,7 @@ export class MiniAppPackageManager {
         if (!complete && now - lastProgressAt < 150) return;
         lastProgressAt = now;
         onProgress({
-          stage: 'downloading',
+          stage: MiniAppInstallStage.Downloading,
           receivedBytes,
           totalBytes,
           speedBytesPerSec: Math.round(receivedBytes * 1000 / Math.max(1, now - start)),

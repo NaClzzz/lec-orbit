@@ -1,3 +1,5 @@
+import { MailVariableKind } from '../../common/business-enums.js';
+import { MailDeliveryState } from '../../common/business-enums.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
@@ -226,7 +228,7 @@ function toSummaryDto(entity: MailMessageEntity): MailMessageSummaryDto {
     attempts: entity.attempts,
     maxAttempts: entity.maxAttempts,
     lastError: entity.lastError,
-    retryable: (entity.status === 'failed' || entity.status === 'dead') &&
+    retryable: (entity.status === MailDeliveryState.Failed || entity.status === 'dead') &&
       !entity.lastError.startsWith(UNCERTAIN_DELIVERY_PREFIX),
     nextRetryAt: entity.nextRetryAt.toISOString(),
     sentAt: entity.sentAt ? entity.sentAt.toISOString() : null,
@@ -419,9 +421,9 @@ export class MailService {
         placeholder: v.placeholder?.trim() || undefined,
         sample: v.sample ?? '',
         required: Boolean(v.required),
-        kind: v.kind ?? 'text',
+        kind: v.kind ?? MailVariableKind.Text,
         options:
-          v.kind === 'select' && Array.isArray(v.options)
+          v.kind === MailVariableKind.Select && Array.isArray(v.options)
             ? v.options.map((o) => o.trim()).filter(Boolean).slice(0, 30)
             : undefined,
         advanced: Boolean(v.advanced),
@@ -929,7 +931,7 @@ export class MailService {
       .createQueryBuilder()
       .update(MailMessageEntity)
       .set({
-        status: 'pending',
+        status: MailDeliveryState.Pending,
         attempts: 0,
         lastError: '',
         nextRetryAt: () => 'NOW()',
@@ -963,7 +965,7 @@ export class MailService {
       .createQueryBuilder()
       .update(MailMessageEntity)
       .set({
-        status: 'pending',
+        status: MailDeliveryState.Pending,
         attempts: 0,
         lastError: '',
         nextRetryAt: () => 'NOW()',
@@ -996,7 +998,7 @@ export class MailService {
       .createQueryBuilder()
       .update(MailMessageEntity)
       .set({
-        status: 'cancelled',
+        status: MailDeliveryState.Cancelled,
         lockedAt: null,
         lockedBy: '',
         updatedAt: () => 'NOW()',
@@ -1082,7 +1084,7 @@ export class MailService {
       .createQueryBuilder()
       .update(MailMessageEntity)
       .set({
-        status: 'pending',
+        status: MailDeliveryState.Pending,
         attempts: () => 'GREATEST(0, attempts - 1)',
         lockedAt: null,
         lockedBy: '',
@@ -1106,7 +1108,7 @@ export class MailService {
       .createQueryBuilder()
       .update(MailMessageEntity)
       .set({
-        status: 'dead',
+        status: MailDeliveryState.Dead,
         lastError:
           `${UNCERTAIN_DELIVERY_PREFIX}（可能已发出但写回超时或进程中断），请通过发信服务商核对投递记录`,
         lockedAt: null,
@@ -1160,7 +1162,7 @@ export class MailService {
       .createQueryBuilder()
       .update(MailMessageEntity)
       .set({
-        status: 'sent',
+        status: MailDeliveryState.Sent,
         provider: receipt.provider,
         providerMessageId: receipt.providerMessageId,
         lastError: '',
@@ -1185,7 +1187,7 @@ export class MailService {
       this.logger.error(`已投递邮件的发件箱记录缺失 id=${receipt.id} provider=${receipt.provider}`);
       return true;
     }
-    return existing.status === 'sent' || existing.status === 'cancelled';
+    return existing.status === MailDeliveryState.Sent || existing.status === 'cancelled';
   }
 
   private async claimNextMessage(): Promise<MailMessageEntity | null> {
@@ -1259,7 +1261,7 @@ export class MailService {
           .createQueryBuilder()
           .update(MailMessageEntity)
           .set({
-            status: isDead ? 'dead' : 'failed',
+            status: isDead ? MailDeliveryState.Dead : MailDeliveryState.Failed,
             provider: this.provider.kind,
             lastError: errorMessage,
             nextRetryAt,

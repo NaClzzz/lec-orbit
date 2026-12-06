@@ -1,3 +1,4 @@
+import { NetworkEligibility } from '../../common/business-enums.js';
 import {
   Body,
   ConflictException,
@@ -25,7 +26,7 @@ import { newObjectIdHex } from './punch-shared.util.js';
 const CreateEligSchema = z.object({
   studentId: z.string().trim().min(1).max(32),
   realName: z.string().trim().min(1).max(48),
-  status: z.enum(['allowed', 'blocked']).default('allowed'),
+  status: z.enum(['allowed', 'blocked']).default(NetworkEligibility.Allowed),
   note: z.string().max(200).optional(),
 });
 

@@ -78,11 +78,15 @@ import { AddAttendanceNetworkExemption1765600000000 } from './migrations/1765600
 import { AddWeeklyReportContent1765700000000 } from './migrations/1765700000000-AddWeeklyReportContent.js';
 import { IndexAngelDevilCardReceipts1765800000000 } from './migrations/1765800000000-IndexAngelDevilCardReceipts.js';
 
+import { CalendarOccurrenceEntity } from '../modules/calendar/entities/calendar-occurrence.entity.js';
+import { AddCalendarOccurrences1765900000000 } from './migrations/1765900000000-AddCalendarOccurrences.js';
+
 export const ALL_ENTITIES = [
   OrbitMemberEntity,
   AnnouncementEntity,
   AnnouncementReceiptEntity,
   StudioCalendarEventEntity,
+  CalendarOccurrenceEntity,
   MemberBusySnapshotEntity,
   NotificationEntity,
   NotificationReadEntity,
@@ -150,6 +154,7 @@ export const ALL_MIGRATIONS = [
   AddAttendanceNetworkExemption1765600000000,
   AddWeeklyReportContent1765700000000,
   IndexAngelDevilCardReceipts1765800000000,
+  AddCalendarOccurrences1765900000000,
 ];
 
 export function buildTypeOrmOptions(cfg: AppConfig): DataSourceOptions {

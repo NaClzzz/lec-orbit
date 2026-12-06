@@ -19,12 +19,16 @@ function SocialVisual({ item }: { item: SocialConnectionItem }): JSX.Element {
   const [avatarFailed, setAvatarFailed] = useState(false);
   const avatarUrl = item.linked ? item.identity?.avatar : null;
   const normalized = item.target.toLowerCase();
-  const brandToneClass =
-    normalized === 'github'
-      ? styles.socialIconGithub
-      : normalized === 'feishu' || normalized === 'lark'
-        ? styles.socialIconFeishu
-        : '';
+  const resolveBrandToneClass = () => {
+    if (normalized === 'github') {
+      return styles.socialIconGithub;
+    }
+    if (normalized === 'feishu' || normalized === 'lark') {
+      return styles.socialIconFeishu;
+    }
+    return '';
+  };
+  const brandToneClass = resolveBrandToneClass();
 
   useEffect(() => {
     setAvatarFailed(false);
@@ -139,7 +143,16 @@ export function SocialBindingsCard(): JSX.Element {
     const url = `${baseSso}/account/social/${encodeURIComponent(item.connectorId)}${suffix}?redirect=${returnUrl}`;
     pendingBrowserSyncRef.current = true;
     await getOrbitClient().system.openExternal(url);
-    const actionLabel = action === 'add' ? '绑定' : action === 'change' ? '换绑' : '解绑';
+    const resolveActionLabel = () => {
+      if (action === 'add') {
+        return '绑定';
+      }
+      if (action === 'change') {
+        return '换绑';
+      }
+      return '解绑';
+    };
+    const actionLabel = resolveActionLabel();
     notifyToast({
       tone: 'info',
       title: `已在浏览器打开 ${item.name} ${actionLabel}页`,
@@ -152,6 +165,87 @@ export function SocialBindingsCard(): JSX.Element {
     await getOrbitClient().system.openExternal(`${baseSso}/account/security`);
   };
 
+  const resolveSocialBindingsCard = () => {
+    if (loading && items.length === 0) {
+      return <div className={styles.socialEmpty}>正在同步 LecSSO 第三方账号绑定状态…</div>;
+    }
+    if (items.length === 0 && !error) {
+      return <div className={styles.socialEmpty}>
+        当前暂未启用第三方社交连接器，管理员在 LecSSO 控制台配置后将自动展示在此处。
+      </div>;
+    }
+    return items.map((item) => {
+      const view = buildIdentityPresentation(item);
+      const renderSocialLink = () => {
+        if (view.profileUrl) {
+          return <button
+            type="button"
+            className={styles.socialProfileLink}
+            title={`在浏览器中打开 ${view.profileUrl}`}
+            onClick={() => void getOrbitClient().system.openExternal(view.profileUrl!)}
+          >
+            <span>{view.primary}</span>
+            <ArrowUpRight size={12} />
+          </button>;
+        }
+        return <span className={item.linked ? styles.socialPrimaryText : styles.socialSub}>
+          {view.primary}
+        </span>;
+      };
+      return (
+        <div key={item.connectorId} className={styles.socialRow}>
+          <div className={styles.socialLeft}>
+            <SocialVisual item={item} />
+            <div className={styles.socialInfo}>
+              <div className={styles.socialTitleRow}>
+                <span className={styles.settingTitle}>{item.name}</span>
+                <Tag tone={item.linked ? 'success' : 'neutral'}>
+                  {item.linked ? '已绑定' : '未绑定'}
+                </Tag>
+              </div>
+              <div className={styles.socialMetaLine}>
+                {renderSocialLink()}
+                {view.secondary && (
+                  <span className={styles.socialSub}>{view.secondary}</span>
+                )}
+              </div>
+            </div>
+          </div>
+          <div className={styles.accountActions}>
+            {item.linked ? (
+              <>
+                <Button
+                  variant="default"
+                  size="sm"
+                  icon={<ExternalLink size={13} />}
+                  onClick={() => void openSocialAction(item, 'change')}
+                >
+                  换绑
+                </Button>
+                <Button
+                  variant="default"
+                  size="sm"
+                  icon={<Unlink size={13} />}
+                  onClick={() => setUnlinkTarget(item)}
+                >
+                  解绑
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="primary"
+                size="sm"
+                icon={<Link2 size={13} />}
+                onClick={() => void openSocialAction(item, 'add')}
+              >
+                立即绑定
+              </Button>
+            )}
+          </div>
+        </div>
+      );
+    });
+  };
   return (
     <section aria-labelledby="social-bindings-title">
       <header className={styles.groupHeader}>
@@ -191,83 +285,7 @@ export function SocialBindingsCard(): JSX.Element {
       )}
 
       <div className={styles.socialList}>
-        {loading && items.length === 0 ? (
-          <div className={styles.socialEmpty}>正在同步 LecSSO 第三方账号绑定状态…</div>
-        ) : items.length === 0 && !error ? (
-          <div className={styles.socialEmpty}>
-            当前暂未启用第三方社交连接器，管理员在 LecSSO 控制台配置后将自动展示在此处。
-          </div>
-        ) : (
-          items.map((item) => {
-            const view = buildIdentityPresentation(item);
-            return (
-              <div key={item.connectorId} className={styles.socialRow}>
-                <div className={styles.socialLeft}>
-                  <SocialVisual item={item} />
-                  <div className={styles.socialInfo}>
-                    <div className={styles.socialTitleRow}>
-                      <span className={styles.settingTitle}>{item.name}</span>
-                      <Tag tone={item.linked ? 'success' : 'neutral'}>
-                        {item.linked ? '已绑定' : '未绑定'}
-                      </Tag>
-                    </div>
-                    <div className={styles.socialMetaLine}>
-                      {view.profileUrl ? (
-                        <button
-                          type="button"
-                          className={styles.socialProfileLink}
-                          title={`在浏览器中打开 ${view.profileUrl}`}
-                          onClick={() => void getOrbitClient().system.openExternal(view.profileUrl!)}
-                        >
-                          <span>{view.primary}</span>
-                          <ArrowUpRight size={12} />
-                        </button>
-                      ) : (
-                        <span className={item.linked ? styles.socialPrimaryText : styles.socialSub}>
-                          {view.primary}
-                        </span>
-                      )}
-                      {view.secondary && (
-                        <span className={styles.socialSub}>{view.secondary}</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-                <div className={styles.accountActions}>
-                  {item.linked ? (
-                    <>
-                      <Button
-                        variant="default"
-                        size="sm"
-                        icon={<ExternalLink size={13} />}
-                        onClick={() => void openSocialAction(item, 'change')}
-                      >
-                        换绑
-                      </Button>
-                      <Button
-                        variant="default"
-                        size="sm"
-                        icon={<Unlink size={13} />}
-                        onClick={() => setUnlinkTarget(item)}
-                      >
-                        解绑
-                      </Button>
-                    </>
-                  ) : (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      icon={<Link2 size={13} />}
-                      onClick={() => void openSocialAction(item, 'add')}
-                    >
-                      立即绑定
-                    </Button>
-                  )}
-                </div>
-              </div>
-            );
-          })
-        )}
+        {resolveSocialBindingsCard()}
       </div>
       <OrbitAlertDialog open={Boolean(unlinkTarget)} onOpenChange={open => { if (!open) setUnlinkTarget(null); }}
         requireSlideToConfirm title={`解绑 ${unlinkTarget?.name ?? ''} 账号`}

@@ -143,6 +143,100 @@ export function ProductNavPage(): JSX.Element {
     openExternal(item);
   };
 
+  const resolveProductNavPage = () => {
+    if (groupedSections.length === 0) {
+      return <div className={styles.emptyWrap}>
+        <Empty
+          title="没有找到匹配的产品入口"
+          description={`未找到包含「${query}」的工作室产品，试试搜索 Devtron、Logto、Line 或 OJ。`}
+        >
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setQuery('');
+              setGroupFilter('all');
+            }}
+          >
+            查看全部入口
+          </Button>
+        </Empty>
+      </div>;
+    }
+    return <div className={styles.sections}>
+      {groupedSections.map(({ group, items }) => (
+        <section key={group.id} className={styles.section} aria-label={group.label}>
+          <div className={styles.sectionHead}>
+            <h2 className={styles.sectionTitle}>{group.label}</h2>
+            <span className={styles.sectionCaption}>{group.caption}</span>
+            <span className={styles.sectionCount}>{items.length}</span>
+          </div>
+
+          <div className={styles.grid}>
+            {items.map((item) => {
+              const rendered = renderProductIcon(item.icon);
+              return (
+                <Card
+                  key={item.id}
+                  padding="sm"
+                  className={styles.card}
+                  style={{ '--card-accent': item.accent } as CSSProperties}
+                >
+                  <div className={styles.cardTop}>
+                    <span
+                      className={`${styles.iconTile} ${rendered.isBrandImg ? styles.iconTileBrand : ''} ${rendered.isBrandLight ? styles.iconTileBrandLight : ''}`}
+                    >
+                      {rendered.node}
+                    </span>
+                    <div className={styles.titleBlock}>
+                      <h3 className={styles.name}>
+                        <button className={styles.productLink} onClick={() => handleCardPrimaryAction(item)}>{item.name}</button>
+                      </h3>
+                      <span className={styles.subtitle}>{item.subtitle}</span>
+                    </div>
+                    {item.badge && (
+                      <Tag className={styles.statusTag} size="sm" tone={item.badge.tone === 'info' ? 'brand' : item.badge.tone}>
+                        {item.badge.label}
+                      </Tag>
+                    )}
+                  </div>
+
+                  <p className={styles.description}>{item.description}</p>
+
+                  <div className={styles.cardFooter}>
+                    <span className={styles.hostLabel} title={item.url}>
+                      {item.hostLabel}
+                    </span>
+                    <div className={styles.footerActions}>
+                      {item.inAppTab && (
+                        <Button size="sm" variant="secondary" className="orbit-inline-action" onClick={() => handleCardPrimaryAction(item)}>
+                          应用内打开
+                        </Button>
+                      )}
+                      <Tooltip>
+                        <TooltipTrigger render={
+                          <CopyButton value={item.url} copyText={(url) => getOrbitClient().system.copyText(url)}
+                            size="sm" variant="ghost" aria-label={`复制 ${item.name} 链接`} />
+                        } />
+                        <TooltipContent>复制链接</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger render={
+                          <IconButton variant="ghost" size="sm" aria-label={`在浏览器中打开 ${item.name}`} onClick={() => openExternal(item)}>
+                            <ExternalLink size={13} aria-hidden="true" />
+                          </IconButton>
+                        } />
+                        <TooltipContent>在浏览器中打开</TooltipContent>
+                      </Tooltip>
+                    </div>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        </section>
+      ))}
+    </div>;
+  };
   return (
     <div className={styles.page}>
       <header className={styles.header}>
@@ -176,99 +270,7 @@ export function ProductNavPage(): JSX.Element {
         </div>
       </div>
 
-      {groupedSections.length === 0 ? (
-        <div className={styles.emptyWrap}>
-          <Empty
-            title="没有找到匹配的产品入口"
-            description={`未找到包含「${query}」的工作室产品，试试搜索 Devtron、Logto、Line 或 OJ。`}
-          >
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setQuery('');
-                setGroupFilter('all');
-              }}
-            >
-              查看全部入口
-            </Button>
-          </Empty>
-        </div>
-      ) : (
-        <div className={styles.sections}>
-          {groupedSections.map(({ group, items }) => (
-            <section key={group.id} className={styles.section} aria-label={group.label}>
-              <div className={styles.sectionHead}>
-                <h2 className={styles.sectionTitle}>{group.label}</h2>
-                <span className={styles.sectionCaption}>{group.caption}</span>
-                <span className={styles.sectionCount}>{items.length}</span>
-              </div>
-
-              <div className={styles.grid}>
-                {items.map((item) => {
-                  const rendered = renderProductIcon(item.icon);
-                  return (
-                    <Card
-                      key={item.id}
-                      padding="sm"
-                      className={styles.card}
-                      style={{ '--card-accent': item.accent } as CSSProperties}
-                    >
-                      <div className={styles.cardTop}>
-                        <span
-                          className={`${styles.iconTile} ${rendered.isBrandImg ? styles.iconTileBrand : ''} ${rendered.isBrandLight ? styles.iconTileBrandLight : ''}`}
-                        >
-                          {rendered.node}
-                        </span>
-                        <div className={styles.titleBlock}>
-                          <h3 className={styles.name}>
-                            <button className={styles.productLink} onClick={() => handleCardPrimaryAction(item)}>{item.name}</button>
-                          </h3>
-                          <span className={styles.subtitle}>{item.subtitle}</span>
-                        </div>
-                        {item.badge && (
-                          <Tag className={styles.statusTag} size="sm" tone={item.badge.tone === 'info' ? 'brand' : item.badge.tone}>
-                            {item.badge.label}
-                          </Tag>
-                        )}
-                      </div>
-
-                      <p className={styles.description}>{item.description}</p>
-
-                      <div className={styles.cardFooter}>
-                        <span className={styles.hostLabel} title={item.url}>
-                          {item.hostLabel}
-                        </span>
-                        <div className={styles.footerActions}>
-                          {item.inAppTab && (
-                            <Button size="sm" variant="secondary" className="orbit-inline-action" onClick={() => handleCardPrimaryAction(item)}>
-                              应用内打开
-                            </Button>
-                          )}
-                          <Tooltip>
-                            <TooltipTrigger render={
-                              <CopyButton value={item.url} copyText={(url) => getOrbitClient().system.copyText(url)}
-                                size="sm" variant="ghost" aria-label={`复制 ${item.name} 链接`} />
-                            } />
-                            <TooltipContent>复制链接</TooltipContent>
-                          </Tooltip>
-                          <Tooltip>
-                            <TooltipTrigger render={
-                              <IconButton variant="ghost" size="sm" aria-label={`在浏览器中打开 ${item.name}`} onClick={() => openExternal(item)}>
-                                <ExternalLink size={13} aria-hidden="true" />
-                              </IconButton>
-                            } />
-                            <TooltipContent>在浏览器中打开</TooltipContent>
-                          </Tooltip>
-                        </div>
-                      </div>
-                    </Card>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
-        </div>
-      )}
+      {resolveProductNavPage()}
     </div>
   );
 }

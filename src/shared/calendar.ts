@@ -1,3 +1,4 @@
+import { CalendarItemKind } from './business-enums';
 /**
  * Orbit 统一日历（日程 + 待办任务 + 课程融合）共享领域层：
  * - 定义自定义日历分组、日程事件、待办任务的 Zod Schema 与默认配色
@@ -107,9 +108,37 @@ export const SaveCalendarCategoryInputSchema = z.object({
 });
 export type SaveCalendarCategoryInput = z.input<typeof SaveCalendarCategoryInputSchema>;
 
-export type AttendeeResponseStatus = 'accepted' | 'tentative' | 'declined';
+import { AttendeeReply, CalendarRecurrenceType, MeetingDocStatus } from './calendar-enums';
+
+export type AttendeeResponseStatus = `${AttendeeReply}`;
+const meetingSettings = {
+  recurrenceType: z.nativeEnum(CalendarRecurrenceType).optional(),
+  recurrenceInterval: z.number().int().optional(),
+  recurrenceWeekday: z.number().int().nullable().optional(),
+  recurrenceUntilDate: z.string().nullable().optional(),
+  autoDocEnabled: z.boolean().optional(),
+  autoDocCreateWeekday: z.number().int().optional(),
+  autoDocCreateTime: z.string().optional(),
+  autoDocRootFolder: z.string().optional(),
+  autoDocTitlePrefix: z.string().optional(),
+  autoDocSectionPrompts: z.array(z.string()).optional(),
+};
+const MeetingSettingsSchema = z.object(meetingSettings);
+export type CalendarMeetingSettings = z.infer<typeof MeetingSettingsSchema>;
 
 export const CalendarEventSchema = z.object({
+  ...meetingSettings,
+  seriesId: z.string().optional(),
+  seriesStartDate: z.string().optional(),
+  seriesEndDate: z.string().optional(),
+  seriesStartTime: z.string().optional(),
+  seriesEndTime: z.string().optional(),
+  occurrenceId: z.string().optional(),
+  originalDate: z.string().optional(),
+  docStatus: z.nativeEnum(MeetingDocStatus).optional(),
+  docError: z.string().nullable().optional(),
+  autoDocDueAt: z.string().optional(),
+  linkedDoc: z.object({ pageId: z.string(), slugId: z.string(), title: z.string(), pageUrl: z.string() }).nullable().optional(),
   id: z.string().min(1),
   calendarId: z.string().min(1),
   title: z.string().trim().min(1, '日程标题不能为空').max(120),
@@ -133,12 +162,13 @@ export const CalendarEventSchema = z.object({
   /** 按年级批量邀请的入学年份（如 [2023, 2024]） */
   attendeeGrades: z.array(z.number().int()).optional(),
   /** 成员回复状态映射 */
-  attendeeResponses: z.record(z.string(), z.enum(['accepted', 'tentative', 'declined'])).optional(),
+  attendeeResponses: z.record(z.string(), z.nativeEnum(AttendeeReply).transform((v): AttendeeResponseStatus => v)).optional(),
 });
 export type CalendarEvent = z.infer<typeof CalendarEventSchema>;
 
 export const UpsertCalendarEventInputSchema = z
   .object({
+    ...meetingSettings,
     id: z.string().min(1).optional(),
     calendarId: z.string().min(1).default(DEFAULT_PERSONAL_CALENDAR_ID),
     title: z.string().trim().min(1, '请输入日程标题').max(120),
@@ -399,7 +429,7 @@ export interface CalendarReminderInput {
 
 export interface CalendarReminderNotice {
   key: string;
-  kind: 'event' | 'task';
+  kind: `${CalendarItemKind}`;
   title: string;
   body: string;
 }
@@ -429,7 +459,7 @@ export function evaluateCalendarReminders(
       if (sentKeys.has(key)) continue;
       notices.push({
         key,
-        kind: 'event',
+        kind: CalendarItemKind.Event,
         title: diff === 0 ? `日程开始：${ev.title}` : `${diff} 分钟后日程：${ev.title}`,
         body: [
           `${ev.startTime}–${ev.endTime}`,
@@ -452,7 +482,7 @@ export function evaluateCalendarReminders(
       if (sentKeys.has(key)) continue;
       notices.push({
         key,
-        kind: 'task',
+        kind: CalendarItemKind.Task,
         title: diff === 0 ? `任务截止：${task.title}` : `任务即将截止（${diff} 分钟后）：${task.title}`,
         body: `截止时间 ${task.dueTime}${task.description ? ` · ${task.description.slice(0, 60)}` : ''}`,
       });

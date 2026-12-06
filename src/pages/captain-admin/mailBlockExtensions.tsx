@@ -1,3 +1,4 @@
+import { MailVariableKind } from '../../shared/business-enums';
 /**
  * TipTap 通用邮件块级组件（类似 lec-doc / Resend 自由块组件）：
  * 1. `mailInfoRow`（「关键信息行」组件）：【标签】+ 原子变量芯片（或固定文案），支持拖拽放到正文任意位置，绑定变量为空时发信自动隐藏；
@@ -272,9 +273,27 @@ function createButtonNodeView(bridge: MailVariableBridge) {
     const [editing, setEditing] = useState(false);
 
     const variables = bridge.variablesRef.current;
-    const urlVars = variables.filter((v) => v.kind === 'url');
+    const urlVars = variables.filter((v) => v.kind === MailVariableKind.Url);
     const boundVar = urlVar ? variables.find((v) => v.key === urlVar) : null;
 
+    const resolveCreateButtonNodeView = () => {
+      if (boundVar) {
+        return `链接：${boundVar.label}`;
+      }
+      if (href) {
+        return href;
+      }
+      return '未绑链接';
+    };
+    const resolveJustifyContent = () => {
+      if (align === 'center') {
+        return 'center';
+      }
+      if (align === 'right') {
+        return 'flex-end';
+      }
+      return 'flex-start';
+    };
     return (
       <NodeViewWrapper
         as="div"
@@ -293,8 +312,7 @@ function createButtonNodeView(bridge: MailVariableBridge) {
           <div
             className={styles.ttButtonPreviewStage}
             style={{
-              justifyContent:
-                align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start',
+              justifyContent: resolveJustifyContent(),
             }}
           >
             <button
@@ -310,7 +328,7 @@ function createButtonNodeView(bridge: MailVariableBridge) {
 
           <div className={styles.ttButtonBlockMeta} contentEditable={false}>
             <span className={styles.ttInfoSamplePreview}>
-              {boundVar ? `链接：${boundVar.label}` : href ? href : '未绑链接'}
+              {resolveCreateButtonNodeView()}
             </span>
             <button
               type="button"
