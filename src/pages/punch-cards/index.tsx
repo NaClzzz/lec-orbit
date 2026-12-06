@@ -601,10 +601,6 @@ export function PunchCardsPage(): JSX.Element {
             </Card>
           )}
 
-          {tab === 'catalog' && game.collection.length > 0 && <Card>
-            <Statistic label="图鉴发现进度" size="sm" value={discoveredCount} suffix={' / ' + game.collection.length} />
-            <Progress value={discoveredCount} max={game.collection.length} aria-label="已发现的卡牌种类"><ProgressTrack><ProgressIndicator /></ProgressTrack></Progress>
-          </Card>}
           <div className={styles.toolbar}>
             <GlassTabs
               aria-label="卡牌工坊栏目"
@@ -645,6 +641,22 @@ export function PunchCardsPage(): JSX.Element {
               </div>
             )}
           </div>
+
+          {tab === 'catalog' && game.collection.length > 0 && (
+            <Card>
+              <Statistic
+                label="图鉴发现进度"
+                size="sm"
+                value={discoveredCount}
+                suffix={' / ' + game.collection.length}
+              />
+              <Progress value={discoveredCount} max={game.collection.length} aria-label="已发现的卡牌种类">
+                <ProgressTrack>
+                  <ProgressIndicator />
+                </ProgressTrack>
+              </Progress>
+            </Card>
+          )}
 
           {tab === 'events' ? (
             <Card className={styles.eventsCard}>
