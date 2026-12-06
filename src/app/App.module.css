@@ -299,6 +299,11 @@
 .dock {
   gap: clamp(3px, calc((100cqh - 445px) / 11), 10px);
 }
+/* 取消 Dock 图标常驻 GPU 合成层，避免 hover 放大时拉伸原始尺寸光栅纹理发虚 */
+.dock > div:not([data-glass-host]),
+.dock [data-tab] {
+  will-change: auto;
+}
 .dock [data-slot="badge"][data-tone="danger"] { --lg-badge-fg: #fff; }
 .dockFooter { display: flex; flex: none; align-items: center; flex-direction: column; gap: 6px; }
 @container (max-height: 470px) {
