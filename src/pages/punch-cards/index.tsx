@@ -601,10 +601,6 @@ export function PunchCardsPage(): JSX.Element {
             </Card>
           )}
 
-          {tab === 'catalog' && game.collection.length > 0 && <Card>
-            <Statistic label="图鉴发现进度" size="sm" value={discoveredCount} suffix={' / ' + game.collection.length} />
-            <Progress value={discoveredCount} max={game.collection.length} aria-label="已发现的卡牌种类"><ProgressTrack><ProgressIndicator /></ProgressTrack></Progress>
-          </Card>}
           <div className={styles.toolbar}>
             <GlassTabs
               aria-label="卡牌工坊栏目"
@@ -645,6 +641,22 @@ export function PunchCardsPage(): JSX.Element {
               </div>
             )}
           </div>
+
+          {tab === 'catalog' && game.collection.length > 0 && (
+            <Card>
+              <Statistic
+                label="图鉴发现进度"
+                size="sm"
+                value={discoveredCount}
+                suffix={' / ' + game.collection.length}
+              />
+              <Progress value={discoveredCount} max={game.collection.length} aria-label="已发现的卡牌种类">
+                <ProgressTrack>
+                  <ProgressIndicator />
+                </ProgressTrack>
+              </Progress>
+            </Card>
+          )}
 
           {tab === 'events' ? (
             <Card className={styles.eventsCard}>
@@ -774,7 +786,6 @@ export function PunchCardsPage(): JSX.Element {
                     starved={starved}
                     busy={Boolean(busyAction)}
                     error={conversion.error}
-                    onClose={closeCardModal}
                     onSubmit={conversion.submit}
                   />
                 )}
@@ -838,9 +849,6 @@ export function PunchCardsPage(): JSX.Element {
                   confirmLabel="确认赠送" confirmVariant="primary" onConfirm={async () => { await handleExecuteCardAction(); setConfirmGift(false); }} />
                 {!conversionMode && (
                   <div className={styles.detailFooter}>
-                    <Button variant="default" size="sm" disabled={Boolean(busyAction)} onClick={closeCardModal}>
-                      关闭
-                    </Button>
                     <Button
                       variant="primary"
                       size="sm"
@@ -877,7 +885,6 @@ export function PunchCardsPage(): JSX.Element {
                 starved={starved}
                 busy={Boolean(busyAction || conversion.pending)}
                 error={conversion.error}
-                onClose={closeBatchFuse}
                 onSubmit={conversion.submit}
               />
             </div>

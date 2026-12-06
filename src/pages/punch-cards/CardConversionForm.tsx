@@ -25,7 +25,6 @@ interface CardConversionFormProps {
   starved: boolean;
   busy: boolean;
   error: string;
-  onClose: () => void;
   onSubmit: (input: CardConversionDraft) => void;
 }
 
@@ -64,7 +63,11 @@ function ConversionBoostTiers({ options, activeTier, balance, busy, groups, onCh
         <strong>乐币加成档位</strong>
         <small>可用 {balance} 乐币</small>
       </div>
-      <div className={styles.conversionTierGrid} role="radiogroup" aria-label="乐币加成档位">
+      <div
+        className={`${styles.conversionTierGrid} ${groups !== undefined ? styles.conversionTierGridBatch : ''}`}
+        role="radiogroup"
+        aria-label="乐币加成档位"
+      >
         {options.map((option) => {
           const selected = option.tier === activeTier;
           const total = option.cost * (groups ?? 1);
@@ -102,7 +105,6 @@ export function CardConversionForm({
   starved,
   busy,
   error,
-  onClose,
   onSubmit,
 }: CardConversionFormProps) {
   const [secondCardId, setSecondCardId] = useState('');
@@ -172,7 +174,6 @@ export function CardConversionForm({
       {error && <Callout tone="danger">{error}</Callout>}
 
       <div className={styles.detailFooter}>
-        <Button variant="default" size="sm" disabled={busy} onClick={onClose}>关闭</Button>
         <GlassButton
           material="tinted"
           size="sm"
@@ -201,7 +202,7 @@ interface BatchFuseFormProps extends Omit<CardConversionFormProps, 'mode' | 'car
 const BATCH_FUSE_RARITIES: CardBatchFuseRarity[] = ['N', 'R', 'SR'];
 
 export function BatchFuseForm({
-  rules, maxGroups, collection, balance, starved, busy, error, onClose, onSubmit,
+  rules, maxGroups, collection, balance, starved, busy, error, onSubmit,
 }: BatchFuseFormProps) {
   const choices = BATCH_FUSE_RARITIES.flatMap((rarity) => {
     const rule = rules[rarity];
@@ -294,7 +295,6 @@ export function BatchFuseForm({
       {starved && <Callout tone="info">兵粮寸断期间无法融卡。</Callout>}
       {error && <Callout tone="danger">{error}</Callout>}
       <div className={styles.detailFooter}>
-        <Button variant="default" size="sm" disabled={busy} onClick={onClose}>关闭</Button>
         <GlassButton
           material="tinted"
           size="sm"

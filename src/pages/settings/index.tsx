@@ -528,7 +528,7 @@ export function SettingsPage({ theme }: { theme: BackdropTheme }): JSX.Element {
 
             <GlassSwitch className={styles.settingTile} labelSide="left" size="md"
               label={<span className={styles.settingTitle}>桌面打卡悬浮球</span>}
-              description={<span className={styles.settingDesc}>切至后台或最小化时浮现，回主窗自动收起</span>}
+              description={<span className={styles.settingDesc}>最小化或隐藏到托盘时浮现，回主窗自动收起</span>}
               checked={config.floatingBallEnabled}
               onCheckedChange={(checked) => void safeUpdateConfig({ floatingBallEnabled: checked })}
             />

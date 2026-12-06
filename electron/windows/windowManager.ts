@@ -384,7 +384,6 @@ export class WindowManager {
 
     const syncFloating = () => this.syncFloatingBallVisibility();
     win.on('focus', syncFloating);
-    win.on('blur', syncFloating);
     win.on('minimize', syncFloating);
     win.on('restore', syncFloating);
     win.on('show', syncFloating);
@@ -870,9 +869,9 @@ export class WindowManager {
     if (main && !main.isDestroyed()) {
       // 主窗尚未首次就绪前暂不闪现悬浮球
       if (!this.mainWindowReady) return false;
-      // 主窗位于前台聚焦时自动收起悬浮球；切到后台 / 最小化 / 隐藏托盘时自动显示
-      const mainInForeground = main.isVisible() && !main.isMinimized() && main.isFocused();
-      return !mainInForeground;
+      // 仅在主窗最小化或隐藏到托盘时显示悬浮球，主窗可见时（即使失焦）自动收起
+      const mainVisibleOnDesktop = main.isVisible() && !main.isMinimized();
+      return !mainVisibleOnDesktop;
     }
     return true;
   }

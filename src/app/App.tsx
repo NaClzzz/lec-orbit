@@ -33,7 +33,7 @@ import {
   Settings,
   Users,
 } from '@lec-space/icons';
-import { ChevronDown, PanelLeftClose, PanelLeftOpen, Search, Compass, Gamepad2, GraduationCap, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { ChevronDown, PanelLeftClose, PanelLeftOpen, Search, Compass, Gamepad2, GraduationCap, ShieldCheck, Sparkles, Terminal, X } from 'lucide-react';
 import { formatReadableDuration, getCurrentIsoWeek } from '@shared/punch';
 import { evaluateFocusReminder } from '@shared/reminders';
 import { evaluateCalendarReminders } from '@shared/calendar';
@@ -939,8 +939,8 @@ export function App(): JSX.Element {
       aria-disabled={!ready || undefined}
       onClick={() => { if (ready) useOrbitStore.getState().setCommandPaletteOpen(true); }}
     >
-      {sidebarCollapsed ? <kbd>{shortcut}</kbd> : <Search size={16} aria-hidden="true" />}
-      {!sidebarCollapsed && <><span>命令面板</span><kbd>{shortcut}</kbd></>}
+      {sidebarCollapsed ? <Terminal size={16} aria-hidden="true" /> : <Search size={16} aria-hidden="true" />}
+      {!sidebarCollapsed && <><span>快捷命令</span><kbd>{shortcut}</kbd></>}
     </button>
   );
   const handleSignOut = () => {
@@ -948,7 +948,7 @@ export function App(): JSX.Element {
     void signOut();
   };
 
-  const modeLabel = sidebarCollapsed ? '展开为文字侧栏' : '收起为 Dock';
+  const modeLabel = sidebarCollapsed ? '展开侧栏' : '收起侧栏';
   const modeButton = (
     <button type="button" aria-label={modeLabel} className={`${styles.commandButton} orbit-no-drag`} onClick={toggleSidebarCollapsed}>
       {sidebarCollapsed ? <PanelLeftOpen size={16} /> : <><PanelLeftClose size={16} /><span>{modeLabel}</span></>}
@@ -1088,7 +1088,7 @@ export function App(): JSX.Element {
 
       {sidebarCollapsed ? (
         <>
-          <Tooltip><TooltipTrigger render={commandButton} /><TooltipContent side="right">命令面板 · {shortcut}</TooltipContent></Tooltip>
+          <Tooltip><TooltipTrigger render={commandButton} /><TooltipContent side="right">快捷命令 · {shortcut}</TooltipContent></Tooltip>
           <Tooltip><TooltipTrigger render={modeButton} /><TooltipContent side="right">{modeLabel}</TooltipContent></Tooltip>
         </>
       ) : <>{commandButton}{modeButton}</>}
