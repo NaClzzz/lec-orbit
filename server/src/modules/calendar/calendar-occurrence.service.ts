@@ -667,6 +667,9 @@ export class CalendarOccurrenceService {
     let currentTask: ExternalDocSyncTask | null = phase1.syncTask;
     let finalEvent = phase1.event;
     let finalInfo = phase1.info;
+    let lastOwnsLease = false;
+    let lastStillSyncing = false;
+    let lastSyncError: unknown;
     let anyMaterialChange = phase1.changed;
     let canNotify = true;
     const allNotices: NotificationEntity[] = [];
@@ -677,6 +680,9 @@ export class CalendarOccurrenceService {
       notices: NotificationEntity[];
       changed: boolean;
       canNotify: boolean;
+      ownsLease: boolean;
+      stillSyncing: boolean;
+      syncError: unknown;
       followUpTask: ExternalDocSyncTask | null;
     };
 
@@ -690,6 +696,9 @@ export class CalendarOccurrenceService {
         if (!ref) {
           return {
             canNotify: false,
+            ownsLease: false,
+            stillSyncing: false,
+            syncError: outcome.error,
             event: finalEvent,
             info: finalInfo,
             notices: [] as NotificationEntity[],
@@ -793,6 +802,9 @@ export class CalendarOccurrenceService {
         const changed = hasMaterialChange(beforeWrite, row);
         return {
           canNotify: Boolean(event && !row.cancelled),
+          ownsLease,
+          stillSyncing: Boolean(row.docSyncingUntil && row.docSyncingUntil.getTime() > phase2Now.getTime()),
+          syncError: outcome.error,
           event: resolvedEvent,
           info: occurrenceInfo(resolvedEvent, row),
           notices: roundNotices,
@@ -803,6 +815,9 @@ export class CalendarOccurrenceService {
 
       finalEvent = phase2.event;
       finalInfo = phase2.info;
+      lastOwnsLease = phase2.ownsLease;
+      lastStillSyncing = phase2.stillSyncing;
+      lastSyncError = phase2.syncError;
       allNotices.push(...phase2.notices);
       if (phase2.changed) {
         anyMaterialChange = true;
@@ -813,7 +828,12 @@ export class CalendarOccurrenceService {
 
     if (canNotify) await this.dispatchRealtime(allNotices, anyMaterialChange, phase1.allMembers, phase1.recipients, id);
 
-    if (manual && finalInfo.docError) {
+    // 租约已被接管时，旧手动请求只向调用者报告结果，已绑定的页面仍可正常返回。
+    if (manual && !lastOwnsLease && lastSyncError && !finalInfo.linkedDoc) {
+      if (lastStillSyncing) throw new ConflictException('会议文档正在同步中，请稍候刷新');
+      throw new BadGatewayException(lastSyncError instanceof Error ? lastSyncError.message : '会议文档同步失败');
+    }
+    if (manual && finalInfo.docError && (lastOwnsLease || !finalInfo.linkedDoc)) {
       throw new BadGatewayException(finalInfo.docError);
     }
     return { event: finalEvent, occurrence: finalInfo };

@@ -1,5 +1,5 @@
 import { expect, mock, spyOn } from 'bun:test';
-import { ConflictException } from '@nestjs/common';
+import { BadGatewayException, ConflictException } from '@nestjs/common';
 import { NotificationSignal } from '../src/common/business-enums.js';
 import type { AuthUser } from '../src/modules/auth/auth.types.js';
 import type { CalendarOccurrenceService } from '../src/modules/calendar/calendar-occurrence.service.js';
@@ -120,7 +120,12 @@ for (const succeeds of [false, true]) {
         const lease = held.docSyncingUntil!.getTime();
         expect(lease).toBe(takeover.getTime() + 45_000);
         finish.open();
-        await old;
+        if (succeeds) {
+          expect((await old).linkedDoc?.pageId).toBe('p');
+        } else {
+          await expect(old).rejects.toBeInstanceOf(ConflictException);
+          await expect(old).rejects.toThrow('正在同步中');
+        }
         const row = await f.getRow();
         expect(row.docSyncingUntil?.getTime()).toBe(lease);
         expect(row).toMatchObject({ docStatus: MeetingDocStatus.PENDING, docError: null, docRetryCount: 0, docNextRetryAt: null });
@@ -137,6 +142,46 @@ for (const succeeds of [false, true]) {
     },
   });
 }
+for (const manual of [true, false]) {
+  occurrenceRaces.push({
+    name: `接管者释放租约且错误已清空，旧${manual ? '手动请求透传建页错误' : '自动同步请求正常返回'}`,
+    async run(f) {
+      f.bridge.ensureMeetingDoc.mockImplementationOnce(async () => {
+        const takeover = new Date(now.getTime() + 46_000);
+        await expect(f.service.synchronize(f.id, f.captain, undefined, takeover)).rejects.toThrow('接管请求失败');
+        expect((await f.getRow()).docSyncingUntil).toBeNull();
+        // 模拟队长重存配置，清除接管请求的失败状态与退避记录。
+        await f.patchRow({ docStatus: MeetingDocStatus.PENDING, docError: null, docRetryCount: 0, docNextRetryAt: null });
+        throw new Error('旧请求超时');
+      }).mockRejectedValueOnce(new Error('接管请求失败'));
+      const old = f.service.synchronize(f.id, manual ? f.captain : undefined, undefined, now);
+      if (manual) {
+        await expect(old).rejects.toBeInstanceOf(BadGatewayException);
+        await expect(old).rejects.toThrow('旧请求超时');
+      } else {
+        expect(await old).toMatchObject({ linkedDoc: null, docError: null });
+      }
+      const row = await f.getRow();
+      expect(row.docPageId ?? null).toBeNull();
+      expect(row).toMatchObject({ docSyncingUntil: null, docStatus: MeetingDocStatus.PENDING, docError: null, docRetryCount: 0, docNextRetryAt: null });
+    },
+  });
+}
+occurrenceRaces.push({
+  name: '接管者已绑定页面但改名失败，旧手动建页请求失败晚归仍返回已绑定页面',
+  async run(f) {
+    f.bridge.ensureMeetingDoc.mockImplementationOnce(async () => {
+      const takeover = new Date(now.getTime() + 46_000);
+      await expect(f.service.synchronize(f.id, f.captain, undefined, takeover)).rejects.toThrow('接管请求改名失败');
+      throw new Error('旧请求超时');
+    }).mockResolvedValueOnce({ ...meetingPage, title: '旧标题' });
+    f.bridge.updateMeetingDocTitle.mockRejectedValueOnce(new Error('接管请求改名失败'));
+    expect(await f.service.synchronize(f.id, f.captain, undefined, now)).toMatchObject({
+      linkedDoc: { pageId: 'p' }, docStatus: MeetingDocStatus.FAILED, docError: '接管请求改名失败',
+    });
+    expect(await f.getRow()).toMatchObject({ docSyncingUntil: null, docRetryCount: 1, docNextRetryAt: expect.any(Date) });
+  },
+});
 for (const status of [MeetingDocStatus.FAILED, MeetingDocStatus.PENDING]) {
   occurrenceRaces.push({
     name: `已建页场次处于 ${status} 时改回原日期，清空退避并停止重复扫描`,
