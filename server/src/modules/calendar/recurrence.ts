@@ -52,7 +52,7 @@ export function meetingDetails(event: CalendarSettings & { allDay?: boolean }, d
   const [year, month, day] = date.split('-').map(Number);
   const offset = (isoDay(date) - event.autoDocCreateWeekday + 7) % 7;
   let dueDate = addDays(date, -offset);
-  if (offset === 0 && event.autoDocCreateTime > (event.allDay ? '00:00' : startTime)) dueDate = addDays(date, -7);
+  if (offset === 0 && event.autoDocCreateTime >= (event.allDay ? '00:00' : startTime)) dueDate = addDays(date, -7);
   return {
     title: `${event.autoDocTitlePrefix}-${year}.${month}.${day}`,
     folderPath: [event.autoDocRootFolder, `${year}年`, `${month}月`],

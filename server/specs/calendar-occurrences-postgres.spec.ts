@@ -38,6 +38,15 @@ test.skipIf(!dsn)('真实 PostgreSQL 下迁移可重复，场次与单篇会议�
       VALUES ($1,'旧日程','2026-12-05','2026-12-05','甲',now(),now())`, [oldId]);
     await migration.up(runner);
     await migration.up(runner);
+    const indexes = (await runner.query(
+      `SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname IN ($2, $3, $4)`,
+      [schema, 'idx_calendar_occ_failed_doc', 'idx_calendar_occ_override_dates', 'idx_calendar_events_auto_doc'],
+    )) as Array<{ indexname: string }>;
+    expect(indexes.map((item) => item.indexname).sort()).toEqual([
+      'idx_calendar_events_auto_doc',
+      'idx_calendar_occ_failed_doc',
+      'idx_calendar_occ_override_dates',
+    ]);
     const eventRepo = db.getRepository(StudioCalendarEventEntity);
     expect(await eventRepo.findOneByOrFail({ id: oldId })).toMatchObject({ autoDocEnabled: false, recurrenceType: CalendarRecurrenceType.NONE });
 
@@ -79,11 +88,32 @@ test.skipIf(!dsn)('真实 PostgreSQL 下迁移可重复，场次与单篇会议�
 
     const single = await service.create(captain, { title: '单次文档会议', startDate: '2026-12-20', autoDocEnabled: true });
     const original = (await service.list({ from: '2026-12-20', to: '2026-12-20' })).find(row => row.id === single.id)!;
-    await instanceService.synchronize(original.occurrenceId!, captain);
+
+    // 真实 PG 下验证慢 HTTP 外部建页期间不阻塞同一日程的并发 rsvp() 写入
+    let releaseSlowHttp!: () => void;
+    let slowHttpStarted!: () => void;
+    const slowStartedPromise = new Promise<void>((resolve) => { slowHttpStarted = resolve; });
+    createPage.mockImplementationOnce(async (p: EnsureMeetingDocInput) => {
+      slowHttpStarted();
+      await new Promise<void>((done) => { releaseSlowHttp = done; });
+      return { pageId: p.idempotencyKey, slugId: 's', spaceSlug: 't', title: p.title, pageUrl: '/team/p', grantedCount: 2, created: true };
+    });
+
+    const slowSyncPromise = instanceService.synchronize(original.occurrenceId!, captain);
+    await slowStartedPromise;
+    // 在外部 HTTP 阻塞期间，rsvp 应立即完成而不被数据库行锁阻塞
+    const rsvpStart = Date.now();
+    const rsvpedDuringHttp = await service.rsvp(member, single.id, 'accepted');
+    expect(Date.now() - rsvpStart).toBeLessThan(2000);
+    expect(rsvpedDuringHttp.attendeeResponses[member.userId]).toBe('accepted');
+    releaseSlowHttp();
+    await slowSyncPromise;
+
     for (const date of ['2027-01-02', '2026-12-15']) {
       const updated = await service.update(captain, single.id, { startDate: date, endDate: date });
       expect(updated.occurrenceId).toBe(original.occurrenceId);
       expect(updated.startDate).toBe(date);
+      expect(updated.attendeeResponses[member.userId]).toBe('accepted');
       expect((await service.list()).find(row => row.id === single.id)?.startDate).toBe(date);
     }
     expect(createPage).toHaveBeenCalledTimes(2);

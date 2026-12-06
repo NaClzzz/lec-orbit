@@ -375,6 +375,13 @@ export class StudioCalendarService {
       const rows = await qb.getMany();
       const from = range?.from ?? addDays(range!.to!, -365);
       const to = range?.to ?? addDays(from, 365);
+      const expandableRows = rows.filter(
+        (row) => row.recurrenceType !== CalendarRecurrenceType.NONE || row.autoDocEnabled || Boolean(row.autoDocActorId),
+      );
+      const expandedByEvent =
+        expandableRows.length > 0
+          ? await this.occurrences.expandMany(expandableRows, from, to)
+          : new Map<string, Array<ReturnType<typeof occurrenceInfo>>>();
       const result: StudioCalendarEventDTO[] = [];
       let singles = 0;
       for (const row of rows) {
@@ -383,7 +390,9 @@ export class StudioCalendarService {
           if (!limitSingleEvents || singles < 1000) result.push(dto);
           singles++;
         } else {
-          for (const instance of await this.occurrences.expand(row, from, to)) result.push({ ...dto, ...instance });
+          for (const instance of expandedByEvent.get(row.id) ?? []) {
+            result.push({ ...dto, ...instance });
+          }
         }
       }
       return result.sort((a, b) => a.startDate.localeCompare(b.startDate) || Number(b.allDay) - Number(a.allDay) ||
@@ -397,11 +406,18 @@ export class StudioCalendarService {
       .limit(1000);
     const rows = await qb.getMany();
     rows.reverse();
+    const singleDocRows = rows.filter(
+      (row) => row.recurrenceType === CalendarRecurrenceType.NONE && Boolean(row.autoDocActorId),
+    );
+    const singleMap =
+      singleDocRows.length > 0
+        ? await this.occurrences.findSingles(singleDocRows)
+        : new Map();
     const result: StudioCalendarEventDTO[] = [];
     for (const row of rows) {
       const dto = toDto(row);
       if (dto.recurrenceType === CalendarRecurrenceType.NONE && row.autoDocActorId) {
-        const instance = await this.occurrences.findSingle(row);
+        const instance = singleMap.get(row.id);
         if (instance?.cancelled) continue;
         if (instance) Object.assign(dto, occurrenceInfo(row, instance));
       }
@@ -507,61 +523,102 @@ export class StudioCalendarService {
       throw new BadRequestException('同一天的结束时间必须晚于开始时间');
     }
 
-    existing.title = input.title !== undefined ? input.title.trim() : existing.title;
-    existing.description =
-      input.description !== undefined ? input.description.trim() : existing.description;
-    existing.location = input.location !== undefined ? input.location.trim() : existing.location;
-    existing.allDay = nextAllDay;
-    if (!adjustSingle) {
-      existing.startDate = nextStartDate;
-      existing.endDate = nextEndDate;
-      existing.startTime = nextStartTime;
-      existing.endTime = nextEndTime;
-    }
-    if (input.reminderMinutes !== undefined) {
-      existing.reminderMinutes = input.reminderMinutes;
-    }
-
     const attendeesChanged =
       input.attendeeUserIds !== undefined || input.attendeeGrades !== undefined;
-    if (input.attendeeUserIds !== undefined) {
-      existing.attendeeUserIds = dedupeStrings(input.attendeeUserIds);
-    }
-    if (input.attendeeGrades !== undefined) {
-      existing.attendeeGrades = dedupeGrades(input.attendeeGrades);
-    }
+    const hasAutoDocPatch =
+      input.autoDocEnabled !== undefined ||
+      input.autoDocCreateWeekday !== undefined ||
+      input.autoDocCreateTime !== undefined ||
+      input.autoDocRootFolder !== undefined ||
+      input.autoDocTitlePrefix !== undefined ||
+      input.autoDocSectionPrompts !== undefined;
+    const prevRecurrenceType = existing.recurrenceType;
+    const prevTitlePrefix = existing.autoDocTitlePrefix;
+    const hasCaptainRole = this.rosterService.hasCurrentCaptainRole(user.roles);
 
-    // 变更受邀人/年级后，清理已移出受邀名单成员的残留 RSVP 记录
-    if (attendeesChanged && isTargetedStudioEvent(existing) && existing.attendeeResponses) {
-      const members = await this.rosterService.listActive();
-      const memberById = new Map(members.map((m) => [m.userId, m]));
-      const pruned: Record<string, AttendeeResponseStatus> = {};
-      for (const [uid, status] of Object.entries(existing.attendeeResponses)) {
-        const m = memberById.get(uid) ?? { userId: uid, enrollYear: null };
-        if (isMemberInStudioEvent(existing, m)) {
-          pruned[uid] = status;
-        }
+    /** 将本次增量变更应用到目标实体上，保留并发 rsvp() 写入的未改动 attendeeResponses。 */
+    const applyPatchToEntity = (
+      target: StudioCalendarEventEntity,
+      membersForPrune?: MemberDTO[],
+    ) => {
+      if (input.title !== undefined) target.title = input.title.trim();
+      if (input.description !== undefined) target.description = input.description.trim();
+      if (input.location !== undefined) target.location = input.location.trim();
+      if (input.allDay !== undefined) target.allDay = input.allDay;
+      if (!adjustSingle) {
+        if (input.startDate !== undefined) target.startDate = input.startDate;
+        if (input.endDate !== undefined) target.endDate = input.endDate;
+        if (input.startTime !== undefined) target.startTime = input.startTime;
+        if (input.endTime !== undefined) target.endTime = input.endTime;
       }
-      existing.attendeeResponses = pruned;
-    }
-
-    applySettings(user, existing, input, this.rosterService.hasCurrentCaptainRole(user.roles));
-    existing.updatedAt = new Date();
+      if (input.reminderMinutes !== undefined) {
+        target.reminderMinutes = input.reminderMinutes;
+      }
+      if (input.attendeeUserIds !== undefined) {
+        target.attendeeUserIds = dedupeStrings(input.attendeeUserIds);
+      }
+      if (input.attendeeGrades !== undefined) {
+        target.attendeeGrades = dedupeGrades(input.attendeeGrades);
+      }
+      // 变更受邀人/年级后，基于最新 attendeeResponses 清理已移出受邀名单成员的残留回复
+      if (attendeesChanged && isTargetedStudioEvent(target) && target.attendeeResponses) {
+        const memberById = new Map((membersForPrune ?? []).map((m) => [m.userId, m]));
+        const pruned: Record<string, AttendeeResponseStatus> = {};
+        for (const [uid, status] of Object.entries(target.attendeeResponses)) {
+          const m = memberById.get(uid) ?? { userId: uid, enrollYear: null };
+          if (isMemberInStudioEvent(target, m)) {
+            pruned[uid] = status;
+          }
+        }
+        target.attendeeResponses = pruned;
+      }
+      applySettings(user, target, input, hasCaptainRole);
+      target.updatedAt = new Date();
+    };
 
     let dto: StudioCalendarEventDTO;
+    let finalScope: Pick<StudioCalendarEventEntity, 'attendeeUserIds' | 'attendeeGrades' | 'creatorId'> = existing;
     if (adjustSingle) {
-      const occurrence = await this.occurrences.updateSingleEvent(existing, user, {
-        startDate: input.startDate, endDate: input.endDate, startTime: input.startTime, endTime: input.endTime,
-      });
-      dto = { ...toDto(existing), ...occurrence };
+      const { event: savedEvent, occurrence } = await this.occurrences.updateSingleEvent(
+        existing.id,
+        existing.startDate,
+        user,
+        {
+          startDate: input.startDate,
+          endDate: input.endDate,
+          startTime: input.startTime,
+          endTime: input.endTime,
+        },
+        async (lockedEvent, manager) => {
+          const members = attendeesChanged ? await this.rosterService.listActive(manager) : undefined;
+          applyPatchToEntity(lockedEvent, members);
+        },
+        { resetDocRetry: hasAutoDocPatch },
+      );
+      finalScope = savedEvent;
+      dto = { ...toDto(savedEvent), ...occurrence };
     } else {
+      const members = attendeesChanged ? await this.rosterService.listActive() : undefined;
+      applyPatchToEntity(existing, members);
       await this.repo.save(existing);
+      const convertedToRecurring =
+        prevRecurrenceType === CalendarRecurrenceType.NONE &&
+        existing.recurrenceType !== CalendarRecurrenceType.NONE;
+      const prefixChanged =
+        input.autoDocTitlePrefix !== undefined && existing.autoDocTitlePrefix !== prevTitlePrefix;
+      if (hasAutoDocPatch || convertedToRecurring || prefixChanged) {
+        await this.occurrences.reconcileSeriesUpdate(existing, {
+          resetRetry: hasAutoDocPatch,
+          convertedToRecurring,
+          prefixChanged,
+        });
+      }
       dto = toDto(existing);
     }
     if (user.isTestAccount) {
       await this.hub.pushToUser(user.userId, { type: CalendarSignal.StudioCalendarUpdated, payload: dto });
     } else {
-      await this.emitCalendarRealtime(CalendarSignal.StudioCalendarUpdated, dto, [prevScope, existing]);
+      await this.emitCalendarRealtime(CalendarSignal.StudioCalendarUpdated, dto, [prevScope, finalScope]);
     }
     return dto;
   }

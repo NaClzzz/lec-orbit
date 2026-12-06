@@ -126,6 +126,92 @@ const REMINDER_OPTIONS = [
   { value: '60', label: '提前 1 小时' },
 ];
 
+const SAFE_DOC_PATH_PART_RE = /^[^/\\\u0000-\u001f]+$/u;
+
+type MeetingSettingsFormState = ReturnType<typeof meetingFormValues>;
+
+/** 校验工作室日程重复周期与会议云文档配置字段，拦截空值、非法路径分隔符与倒挂截止日。 */
+export function validateStudioMeetingSettings(params: {
+  isStudioTarget: boolean;
+  captain: boolean;
+  startDate: string;
+  meetingSettings: MeetingSettingsFormState;
+}): string | null {
+  if (!params.isStudioTarget) return null;
+  const { meetingSettings, startDate, captain } = params;
+  if (
+    meetingSettings.recurrenceType !== CalendarRecurrenceType.NONE &&
+    meetingSettings.recurrenceUntilDate &&
+    meetingSettings.recurrenceUntilDate < startDate
+  ) {
+    return '重复截止日期不能早于首次日程日期';
+  }
+  if (!captain || !meetingSettings.autoDocEnabled) {
+    return null;
+  }
+  const rootFolder = meetingSettings.autoDocRootFolder.trim();
+  if (!rootFolder) {
+    return '请输入云文档根目录';
+  }
+  if (!SAFE_DOC_PATH_PART_RE.test(rootFolder)) {
+    return '云文档根目录不能包含 /、\\ 或控制字符';
+  }
+  const titlePrefix = meetingSettings.autoDocTitlePrefix.trim();
+  if (!titlePrefix) {
+    return '请输入云文档标题前缀';
+  }
+  if (!SAFE_DOC_PATH_PART_RE.test(titlePrefix)) {
+    return '云文档标题前缀不能包含 /、\\ 或控制字符';
+  }
+  return null;
+}
+
+/**
+ * 构造提交给工作室日程接口的周期与自动文档字段：
+ * - 仅在正式队长开启 autoDocEnabled 时提交完整 autoDoc* 字段；
+ * - 关闭状态不提交隐藏的根目录/标题前缀，仅当编辑原已开启的日程并关闭时显式提交 autoDocEnabled: false。
+ */
+export function buildStudioMeetingSettingsPayload(params: {
+  isStudioTarget: boolean;
+  captain: boolean;
+  meetingSettings: MeetingSettingsFormState;
+  previouslyAutoDocEnabled: boolean;
+  attendeeUserIds: string[];
+  attendeeGrades: number[];
+}): Partial<UpsertCalendarEventInput> {
+  if (!params.isStudioTarget) return {};
+  const { meetingSettings, captain, previouslyAutoDocEnabled, attendeeUserIds, attendeeGrades } = params;
+  const base: Partial<UpsertCalendarEventInput> = {
+    recurrenceType: meetingSettings.recurrenceType,
+    recurrenceUntilDate:
+      meetingSettings.recurrenceType === CalendarRecurrenceType.NONE
+        ? null
+        : meetingSettings.recurrenceUntilDate,
+    attendeeUserIds,
+    attendeeGrades,
+  };
+  if (!captain) {
+    return base;
+  }
+  if (meetingSettings.autoDocEnabled) {
+    return {
+      ...base,
+      autoDocEnabled: true,
+      autoDocCreateWeekday: meetingSettings.autoDocCreateWeekday,
+      autoDocCreateTime: meetingSettings.autoDocCreateTime,
+      autoDocRootFolder: meetingSettings.autoDocRootFolder.trim(),
+      autoDocTitlePrefix: meetingSettings.autoDocTitlePrefix.trim(),
+    };
+  }
+  if (previouslyAutoDocEnabled) {
+    return {
+      ...base,
+      autoDocEnabled: false,
+    };
+  }
+  return base;
+}
+
 export function EventTaskEditorDialog({
   open,
   onOpenChange,
@@ -657,6 +743,7 @@ export function EventTaskEditorDialog({
   );
 
   const handleSubmit = async () => {
+    if (saving) return;
     setError(null);
     if (kind === CalendarItemKind.Event) {
       if (!evTitle.trim()) {
@@ -672,21 +759,27 @@ export function EventTaskEditorDialog({
         setError('同一天的结束时间必须晚于开始时间');
         return;
       }
+      const isStudioTarget = evCalendarId === DEFAULT_STUDIO_CALENDAR_ID;
+      const meetingError = validateStudioMeetingSettings({
+        isStudioTarget,
+        captain,
+        startDate: evStartDate,
+        meetingSettings,
+      });
+      if (meetingError) {
+        setError(meetingError);
+        return;
+      }
       setSaving(true);
       try {
-        const isStudioTarget = evCalendarId === DEFAULT_STUDIO_CALENDAR_ID;
-        const getStudioSettings = () => {
-          if (isStudioTarget) {
-            return {
-              recurrenceType: meetingSettings.recurrenceType,
-              ...(captain ? meetingSettings : {}),
-              recurrenceUntilDate: meetingSettings.recurrenceType === CalendarRecurrenceType.NONE ? null : meetingSettings.recurrenceUntilDate,
-              attendeeUserIds: selectedUserIds,
-              attendeeGrades: selectedGrades,
-            };
-          }
-          return {};
-        };
+        const studioSettings = buildStudioMeetingSettingsPayload({
+          isStudioTarget,
+          captain,
+          meetingSettings,
+          previouslyAutoDocEnabled: Boolean(draft?.editingEvent?.autoDocEnabled),
+          attendeeUserIds: selectedUserIds,
+          attendeeGrades: selectedGrades,
+        });
         await onSaveEvent({
           id: draft?.editingEvent?.id,
           calendarId: evCalendarId,
@@ -699,7 +792,7 @@ export function EventTaskEditorDialog({
           startTime: evStartTime,
           endTime: evEndTime,
           reminderMinutes: evReminder === 'none' ? null : Number(evReminder),
-          ...getStudioSettings(),
+          ...studioSettings,
         });
         onOpenChange(false);
       } catch (err) {
@@ -1247,12 +1340,17 @@ export function EventTaskEditorDialog({
 
   const resolveFooterNode = () => {
     if (draft?.editingEvent) {
+      const isOccurrenceSeries = Boolean(draft.editingEvent.occurrenceId);
+      const deleteLabel = isOccurrenceSeries ? '删除整个日程' : '删除日程';
+      const deleteDetail = isOccurrenceSeries
+        ? '将永久删除该日程及其所有场次。'
+        : '将永久删除这条日程。';
       return <Button
         variant="destructive"
         aria-busy={deleting}
         disabled={saving || deleting}
         icon={<Trash2 size={14} />}
-        onClick={() => confirm('删除日程', '将永久删除这条日程。', async () => {
+        onClick={() => confirm(deleteLabel, deleteDetail, async () => {
           if (deleting || saving) return;
           setDeleting(true);
           setError(null);
@@ -1266,7 +1364,7 @@ export function EventTaskEditorDialog({
           }
         })}
       >
-        删除日程
+        {deleteLabel}
       </Button>;
     }
     if (draft?.editingTask) {

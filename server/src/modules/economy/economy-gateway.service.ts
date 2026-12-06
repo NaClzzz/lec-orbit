@@ -392,7 +392,7 @@ export class EconomyGatewayService {
         now > target.acceptExpiresAt ||
         (target.asset === 'punch_minutes' && target.weekKey !== currentWeekKey);
       if (expired) {
-        await this.refundOrderTx(manager, target, parts, 'expired', '超时未应战自动退还', now);
+        await this.refundOrderTx(manager, target, parts, OrderState.Expired, '超时未应战自动退还', now);
         return { expired: true };
       }
 
@@ -528,10 +528,14 @@ export class EconomyGatewayService {
       if (user.isTestAccount && target.creatorUserId !== user.userId) {
         throw new ForbiddenException('受控测试账号仅可取消自己发起的历史赌约');
       }
-      if (target.status === OrderState.Cancelled || target.status === 'refunded' || target.status === 'expired') {
+      if (
+        target.status === OrderState.Cancelled ||
+        target.status === OrderState.Refunded ||
+        target.status === OrderState.Expired
+      ) {
         return;
       }
-      if (target.status !== 'pending_accept') {
+      if (target.status !== OrderState.PendingAccept) {
         throw new ConflictException('赌约已锁定开局，无法单方面取消');
       }
 
@@ -546,7 +550,7 @@ export class EconomyGatewayService {
         throw new ForbiddenException('无权取消该托管赌约');
       }
 
-      await this.refundOrderTx(manager, target, parts, 'cancelled', '成员主动取消并退还筹码', now);
+      await this.refundOrderTx(manager, target, parts, OrderState.Cancelled, '成员主动取消并退还筹码', now);
     });
 
     return { ok: true };
@@ -805,12 +809,12 @@ export class EconomyGatewayService {
         // 幂等：已处于争议态或已终态则直接返回
         if (
           target.status === OrderState.Disputed ||
-          target.status === 'settled' ||
-          target.status === 'refunded'
+          target.status === OrderState.Settled ||
+          target.status === OrderState.Refunded
         ) {
           return { order: target, participants: parts, notifyUsers: [] as string[] };
         }
-        if (target.status !== 'locked') {
+        if (target.status !== OrderState.Locked) {
           throw new ConflictException(`托管单当前状态（${target.status}）不可进入争议态`);
         }
 
@@ -870,11 +874,12 @@ export class EconomyGatewayService {
         });
 
         // 强幂等：已终态直接返回原结果
-        if (target.status === OrderState.Settled || target.status === 'refunded') {
+        if (target.status === OrderState.Settled || target.status === OrderState.Refunded) {
           return { order: target, participants: parts, notifyUsers: [] as string[] };
         }
         const canSettle =
-          target.status === 'locked' || (params.allowDisputed && target.status === 'disputed');
+          target.status === OrderState.Locked ||
+          (params.allowDisputed && target.status === OrderState.Disputed);
         if (!canSettle) {
           throw new ConflictException(`托管单当前状态（${target.status}）不可结算`);
         }
@@ -892,7 +897,7 @@ export class EconomyGatewayService {
           const reasonText = crossWeekPunch
             ? '跨考核周自动流局退还'
             : params.summary || '和棋/流局自动退还';
-          await this.refundOrderTx(manager, target, parts, 'refunded', reasonText, now);
+          await this.refundOrderTx(manager, target, parts, OrderState.Refunded, reasonText, now);
           return {
             order: target,
             participants: parts,
@@ -1107,8 +1112,8 @@ export class EconomyGatewayService {
       }
       if (
         target.status !== OrderState.PendingAccept &&
-        target.status !== 'locked' &&
-        target.status !== 'disputed'
+        target.status !== OrderState.Locked &&
+        target.status !== OrderState.Disputed
       ) {
         throw new ConflictException(`订单当前状态为 ${target.status}，无法强制解冻`);
       }
@@ -1120,7 +1125,7 @@ export class EconomyGatewayService {
         manager,
         target,
         parts,
-        'refunded',
+        OrderState.Refunded,
         note.trim() || '队长仲裁流局退款',
         now,
       );
@@ -1199,7 +1204,7 @@ export class EconomyGatewayService {
             .where('o.id = :id', { id: cand.id })
             .getOne();
 
-          if (!target || (target.status !== OrderState.PendingAccept && target.status !== 'locked')) {
+          if (!target || (target.status !== OrderState.PendingAccept && target.status !== OrderState.Locked)) {
             return;
           }
           // 持行锁后按最新状态复检过期或跨周条件，防止扫描与加锁窗口内刚被应战进入 locked 的订单被误回收
@@ -1207,8 +1212,8 @@ export class EconomyGatewayService {
             target.asset === 'punch_minutes' && target.weekKey !== currentWeekKey;
           const isStillExpired =
             crossWeekPunch ||
-            (target.status === 'pending_accept' && target.acceptExpiresAt <= now) ||
-            (target.status === 'locked' &&
+            (target.status === OrderState.PendingAccept && target.acceptExpiresAt <= now) ||
+            (target.status === OrderState.Locked &&
               target.settleExpiresAt !== null &&
               target.settleExpiresAt <= now);
           if (!isStillExpired) {
@@ -1218,10 +1223,10 @@ export class EconomyGatewayService {
             where: { orderId: target.id },
           });
           const reason =
-            target.status === 'pending_accept'
+            target.status === OrderState.PendingAccept
               ? '超时未应战自动解冻退还'
               : '对局超时未收到裁判结算，自动流局退还';
-          await this.refundOrderTx(manager, target, parts, 'expired', reason, now);
+          await this.refundOrderTx(manager, target, parts, OrderState.Expired, reason, now);
           reaped += 1;
         });
       } catch (err) {
@@ -1237,7 +1242,7 @@ export class EconomyGatewayService {
     manager: EntityManager,
     order: EconomyOrderEntity,
     parts: EconomyOrderParticipantEntity[],
-    nextStatus: 'cancelled' | 'refunded' | 'expired',
+    nextStatus: OrderState.Cancelled | OrderState.Refunded | OrderState.Expired,
     summary: string,
     now: Date,
   ): Promise<void> {

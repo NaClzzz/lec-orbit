@@ -32,12 +32,31 @@ export class AddCalendarOccurrences1765900000000 implements MigrationInterface {
       doc_error text,
       doc_created_at timestamptz,
       doc_updated_at timestamptz,
+      doc_syncing_until timestamptz,
+      doc_retry_count int NOT NULL DEFAULT 0,
+      doc_next_retry_at timestamptz,
       CONSTRAINT uq_calendar_occurrence_date UNIQUE (event_id, original_date),
       FOREIGN KEY (event_id) REFERENCES studio_calendar_events(id) ON DELETE CASCADE
     )`);
+    await runner.query(`ALTER TABLE studio_calendar_occurrences
+      ADD COLUMN IF NOT EXISTS doc_syncing_until timestamptz,
+      ADD COLUMN IF NOT EXISTS doc_retry_count int NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS doc_next_retry_at timestamptz`);
+    await runner.query(`CREATE INDEX IF NOT EXISTS idx_calendar_occ_failed_doc
+      ON studio_calendar_occurrences (event_id)
+      WHERE doc_status = 'failed' AND doc_page_id IS NOT NULL AND cancelled = false`);
+    await runner.query(`CREATE INDEX IF NOT EXISTS idx_calendar_occ_override_dates
+      ON studio_calendar_occurrences (event_id, override_start_date, override_end_date)
+      WHERE override_start_date IS NOT NULL`);
+    await runner.query(`CREATE INDEX IF NOT EXISTS idx_calendar_events_auto_doc
+      ON studio_calendar_events (id)
+      WHERE auto_doc_enabled = true AND deleted_at IS NULL`);
   }
 
   async down(runner: QueryRunner): Promise<void> {
+    await runner.query('DROP INDEX IF EXISTS idx_calendar_events_auto_doc');
+    await runner.query('DROP INDEX IF EXISTS idx_calendar_occ_override_dates');
+    await runner.query('DROP INDEX IF EXISTS idx_calendar_occ_failed_doc');
     await runner.query('DROP TABLE IF EXISTS studio_calendar_occurrences');
     await runner.query(`ALTER TABLE studio_calendar_events
       DROP COLUMN IF EXISTS recurrence_type,

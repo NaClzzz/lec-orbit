@@ -5,14 +5,16 @@ import { ForbiddenException } from '@nestjs/common';
 import type { DataSource, FindOperator, Repository } from 'typeorm';
 import type { AppConfig } from '../src/config/env.config.js';
 import type { AuthUser } from '../src/modules/auth/auth.types.js';
-import { CalendarOccurrenceService } from '../src/modules/calendar/calendar-occurrence.service.js';
+import { CalendarOccurrenceService, resolveMeetingMemberName } from '../src/modules/calendar/calendar-occurrence.service.js';
 import { CalendarRecurrenceType as Frequency, MeetingDocStatus } from '../src/modules/calendar/calendar.enums.js';
 import { CalendarOccurrenceEntity } from '../src/modules/calendar/entities/calendar-occurrence.entity.js';
 import { StudioCalendarEventEntity } from '../src/modules/calendar/entities/studio-calendar-event.entity.js';
+import { StudioCalendarService } from '../src/modules/calendar/studio-calendar.service.js';
 import { applySettings, calendarSettings, meetingDetails, originalDates } from '../src/modules/calendar/recurrence.js';
-import { DocBridgeService, type EnsureMeetingDocInput } from '../src/modules/notifications/docbridge.service.js';
+import { DocBridgeError, DocBridgeService, type EnsureMeetingDocInput } from '../src/modules/notifications/docbridge.service.js';
 import { NotificationEntity } from '../src/modules/notifications/entities/notification.entity.js';
 import { isCaptainRole } from '../src/modules/auth/auth.service.js';
+import type { MemberBusySnapshotEntity } from '../src/modules/calendar/entities/member-busy-snapshot.entity.js';
 import type { RosterService } from '../src/modules/roster/roster.service.js';
 import type { RealtimeHub } from '../src/modules/realtime/realtime.hub.js';
 
@@ -25,23 +27,43 @@ function setup() {
   const event: StudioCalendarEventEntity = Object.assign(new StudioCalendarEventEntity(), calendarSettings({ recurrenceType: Frequency.BIWEEKLY }), {
     id: randomUUID(), creatorId: member.userId, startDate: '2026-12-05', endDate: '2026-12-05', startTime: '19:30', endTime: '21:00',
     allDay: false, location: '会议室', description: '复盘', attendeeUserIds: ['乙'], attendeeGrades: [2026], autoDocEnabled: true,
-    autoDocActorId: captain.userId, autoDocSectionPrompts: ['进展', '待讨论'],
+    autoDocActorId: captain.userId, autoDocSectionPrompts: ['进展', '待讨论'], createdAt: before, updatedAt: before,
   });
   const rows = new Map<string, CalendarOccurrenceEntity>();
   const notices: NotificationEntity[] = [];
   const repo = {
     find: async (options: { select?: { id?: boolean } }) => {
-      if (options.select?.id) return [...rows.values()].filter(row => row.docStatus === MeetingDocStatus.FAILED && row.docPageId && !row.cancelled);
+      if (options.select?.id) {
+        return [...rows.values()].filter(
+          (row) =>
+            (row.docStatus === MeetingDocStatus.FAILED || row.docStatus === MeetingDocStatus.PENDING) &&
+            row.docPageId &&
+            !row.cancelled,
+        );
+      }
       return [...rows.values()];
     },
-    findOneBy: async ({ id }: { id: string }) => rows.get(id),
+    findOneBy: async (where: { id?: string; eventId?: string; originalDate?: string }) => {
+      if (where.id) return rows.get(where.id) ?? null;
+      return [...rows.values()].find(
+        (r) =>
+          (!where.eventId || r.eventId === where.eventId) &&
+          (!where.originalDate || r.originalDate === where.originalDate),
+      ) ?? null;
+    },
     findOneOrFail: async ({ where, lock }: { where: { id: string }; lock: { mode: string } }) => {
       expect(lock.mode).toBe('pessimistic_write');
       return rows.get(where.id);
     },
-    save: async (row: CalendarOccurrenceEntity) => rows.set(row.id, row),
+    save: async (item: CalendarOccurrenceEntity | CalendarOccurrenceEntity[]) => {
+      const list = Array.isArray(item) ? item : [item];
+      for (const row of list) {
+        rows.set(row.id, row);
+      }
+      return item;
+    },
     findBy: async ({ originalDate }: { originalDate: FindOperator<string[]> }) =>
-      [...rows.values()].filter(r => originalDate.value.includes(r.originalDate)),
+      [...rows.values()].filter((r) => originalDate.value.includes(r.originalDate)),
     createQueryBuilder: () => {
       let values: Partial<CalendarOccurrenceEntity>[] = [];
       const builder = {
@@ -49,25 +71,57 @@ function setup() {
         values: (items: typeof values) => { values = items; return builder; },
         execute: async () => {
           for (const row of values) {
-            if ([...rows.values()].some(r => r.originalDate === row.originalDate)) continue;
-            rows.set(row.id!, Object.assign(new CalendarOccurrenceEntity(), { cancelled: false, docStatus: MeetingDocStatus.PENDING }, row));
+            if ([...rows.values()].some((r) => r.originalDate === row.originalDate && r.eventId === row.eventId)) continue;
+            rows.set(
+              row.id!,
+              Object.assign(
+                new CalendarOccurrenceEntity(),
+                {
+                  cancelled: false,
+                  docStatus: MeetingDocStatus.PENDING,
+                  docRetryCount: 0,
+                  docNextRetryAt: null,
+                  docSyncingUntil: null,
+                },
+                row,
+              ),
+            );
           }
         },
       };
       return builder;
     },
   };
+  let activeTransactions = 0;
   const manager = {
     getRepository: () => repo,
     findOne: async () => event,
     create: (_type: unknown, record: NotificationEntity) => record,
-    save: async (_type: unknown, records: NotificationEntity[]) => notices.push(...records),
+    save: async (_type: unknown, records: NotificationEntity | NotificationEntity[] | StudioCalendarEventEntity) => {
+      if (Array.isArray(records)) {
+        notices.push(...records);
+        return records;
+      }
+      if (records instanceof StudioCalendarEventEntity) {
+        Object.assign(event, records);
+        return event;
+      }
+      notices.push(records as NotificationEntity);
+      return records;
+    },
   };
   // 测试替身串行执行事务，并断言服务确实请求了行锁；数据库锁由 PostgreSQL 实现。
   let pending = Promise.resolve<unknown>(undefined);
   const db = {
     transaction: (action: (scope: typeof manager) => Promise<unknown>) => {
-      const next = pending.then(() => action(manager));
+      const next = pending.then(async () => {
+        activeTransactions += 1;
+        try {
+          return await action(manager);
+        } finally {
+          activeTransactions -= 1;
+        }
+      });
       pending = next.catch(() => undefined);
       return next;
     },
@@ -91,7 +145,7 @@ function setup() {
     events as unknown as Repository<StudioCalendarEventEntity>, db as unknown as DataSource,
     roster as unknown as RosterService, bridge as unknown as DocBridgeService, hub as unknown as RealtimeHub);
   const first = async () => (await service.expand(event, event.startDate, event.startDate))[0]!;
-  return { service, event, first, notices, rows, bridge, roster, hub, members };
+  return { service, event, first, notices, rows, bridge, roster, hub, members, getActiveTransactions: () => activeTransactions };
 }
 
 describe('会议场次与文档', () => {
@@ -198,15 +252,195 @@ describe('会议场次与文档', () => {
     await expect(service.synchronize(occurrenceId, captain)).rejects.toThrow('失去权限');
     expect(bridge.ensureMeetingDoc).not.toHaveBeenCalled();
   });
+
+  it('两阶段短事务在外部 HTTP 期间释放事务锁，并发改期后自动触发标题再校准', async () => {
+    const { service, first, bridge, rows, getActiveTransactions } = setup();
+    const { occurrenceId } = await first();
+    let releaseHttp!: () => void;
+    const httpStarted = new Promise<void>((resolve) => {
+      bridge.ensureMeetingDoc.mockImplementationOnce(async (payload: EnsureMeetingDocInput) => {
+        // 断言进入外部 HTTP 时，数据库事务已经提交释放
+        expect(getActiveTransactions()).toBe(0);
+        resolve();
+        await new Promise<void>((done) => { releaseHttp = done; });
+        return { pageId: 'p-slow', slugId: 's', spaceSlug: 'team', pageUrl: '/team/p-slow', title: payload.title, created: true, grantedCount: 2 };
+      });
+    });
+
+    const syncingPromise = service.synchronize(occurrenceId, captain, undefined, due);
+    await httpStarted;
+
+    // 外部 HTTP 阻塞期间，并发对同一场次改期不会被锁阻塞，立即落库新时间
+    const rescheduled = await service.synchronize(occurrenceId, member, { startDate: '2026-12-10' }, due);
+    expect(rescheduled.startDate).toBe('2026-12-10');
+    expect(bridge.ensureMeetingDoc).toHaveBeenCalledTimes(1);
+
+    // 放行慢 HTTP 后，短事务 2 发现当前最新预期标题已变化，自动补一轮改名校准到 2026.12.10
+    releaseHttp();
+    const synced = await syncingPromise;
+    expect(synced.docStatus).toBe(MeetingDocStatus.READY);
+    expect(synced.linkedDoc?.title).toBe('乐程双周会-2026.12.10');
+    expect(bridge.updateMeetingDocTitle).toHaveBeenCalledWith({
+      pageId: 'p-slow',
+      actorSsoSub: captain.userId,
+      title: '乐程双周会-2026.12.10',
+    });
+    expect(rows.get(occurrenceId)?.docSyncingUntil).toBeNull();
+  });
+
+  it('失败退避跳过冷却期重试、不可自愈错误停止自动重试且杜绝重复广播，队长重存配置后恢复', async () => {
+    const { service, event, first, bridge, hub, members, rows } = setup();
+    const { occurrenceId } = await first();
+    const t0 = new Date('2026-12-02T09:00:00+08:00');
+
+    // 1. 桥接 503 可重试错误：进入 1 分钟退避，冷却期内再次 scanDue 不打接口也不发广播
+    bridge.ensureMeetingDoc.mockRejectedValueOnce(new DocBridgeError('会议文档同步失败（HTTP 503）', { upstreamStatus: 503, retryable: true }));
+    await service.scanDue(t0);
+    expect(bridge.ensureMeetingDoc).toHaveBeenCalledTimes(1);
+    const pushCountAfterFirstFail = hub.pushToUser.mock.calls.length + hub.broadcast.mock.calls.length;
+    expect(rows.get(occurrenceId)?.docRetryCount).toBe(1);
+
+    await service.scanDue(new Date(t0.getTime() + 30_000));
+    expect(bridge.ensureMeetingDoc).toHaveBeenCalledTimes(1);
+    expect(hub.pushToUser.mock.calls.length + hub.broadcast.mock.calls.length).toBe(pushCountAfterFirstFail);
+
+    // 2. 超过 1 分钟后重试若遇 400 不可自愈错误，直接停止自动重试
+    bridge.ensureMeetingDoc.mockRejectedValueOnce(new DocBridgeError('会议文档同步失败（HTTP 400：参数无效）', { upstreamStatus: 400, retryable: false }));
+    await service.scanDue(new Date(t0.getTime() + 61_000));
+    expect(bridge.ensureMeetingDoc).toHaveBeenCalledTimes(2);
+    expect(rows.get(occurrenceId)?.docNextRetryAt).toBeNull();
+    const pushCountAfter400 = hub.pushToUser.mock.calls.length + hub.broadcast.mock.calls.length;
+
+    await service.scanDue(new Date(t0.getTime() + 24 * 3_600_000));
+    expect(bridge.ensureMeetingDoc).toHaveBeenCalledTimes(2);
+    expect(hub.pushToUser.mock.calls.length + hub.broadcast.mock.calls.length).toBe(pushCountAfter400);
+
+    // 3. 队长重新保存配置触发 reconcileSeriesUpdate 后，清除退避状态并恢复扫描同步
+    await service.reconcileSeriesUpdate(event, { resetRetry: true });
+    await service.scanDue(new Date(t0.getTime() + 24 * 3_600_000));
+    expect(bridge.ensureMeetingDoc).toHaveBeenCalledTimes(3);
+    expect(rows.get(occurrenceId)?.docStatus).toBe(MeetingDocStatus.READY);
+
+    // 4. 队长失权后：首次标记失权，后续扫描不反复广播
+    const occ2 = (await service.expand(event, '2026-12-19', '2026-12-19'))[0]!;
+    members[0].roles = ['member'];
+    const due2 = new Date('2026-12-16T09:00:00+08:00');
+    await service.scanDue(due2);
+    const pushAfterLostRole = hub.pushToUser.mock.calls.length + hub.broadcast.mock.calls.length;
+    await service.scanDue(new Date(due2.getTime() + 120_000));
+    expect(hub.pushToUser.mock.calls.length + hub.broadcast.mock.calls.length).toBe(pushAfterLostRole);
+    expect(rows.get(occ2.occurrenceId)?.docError).toContain('失去权限');
+  });
+
+  it('studio:admin 可改期/取消他人场次，但无权配置 autoDoc 或手动建页', async () => {
+    const { service, event, first, roster } = setup();
+    const { occurrenceId } = await first();
+    const studioAdmin = {
+      userId: '管理员',
+      username: 'admin',
+      isCaptain: true,
+      isStudio: true,
+      roles: ['studio:admin'],
+    } as AuthUser;
+
+    // 可改期与取消
+    const moved = await service.synchronize(occurrenceId, studioAdmin, { startDate: '2026-12-06' }, before);
+    expect(moved.startDate).toBe('2026-12-06');
+    // 仍不可手动生成会议文档或配置 autoDoc*
+    await expect(service.synchronize(occurrenceId, studioAdmin, undefined, due)).rejects.toThrow(ForbiddenException);
+    expect(() =>
+      applySettings(studioAdmin, event, { autoDocEnabled: true }, roster.hasCurrentCaptainRole(studioAdmin.roles)),
+    ).toThrow(ForbiddenException);
+    // 取消也允许
+    const cancelled = await service.synchronize(occurrenceId, studioAdmin, { cancelled: true }, before);
+    expect(cancelled.cancelled).toBe(true);
+  });
+
+  it('meetingDetails 同星期且时间相等严格提前 7 天，成员空白 displayName 自动兜底', async () => {
+    const { service, event, first, bridge, members } = setup();
+    // 2026-12-02 是周三，配置周三 09:00 创建；开会也是周三 09:00 时应提前到上周三 2026-11-25T09:00
+    expect(meetingDetails(event, '2026-12-02', '09:00').due).toBe('2026-11-25T09:00');
+    // 全天会议配置周三 00:00 创建同样提前 7 天
+    expect(meetingDetails({ ...event, allDay: true, autoDocCreateTime: '00:00' }, '2026-12-02', '00:00').due).toBe('2026-11-25T00:00');
+    // 空白 displayName 兜底测试
+    expect(resolveMeetingMemberName({ userId: 'u1', username: '  alice  ', displayName: '   ' })).toBe('alice');
+    expect(resolveMeetingMemberName({ userId: 'u2', username: '   ', displayName: '   ' })).toBe('u2');
+
+    members[1].displayName = '   ';
+    const { occurrenceId } = await first();
+    await service.synchronize(occurrenceId, captain, undefined, due);
+    expect(bridge.ensureMeetingDoc.mock.calls[0][0].members).toEqual([
+      { ssoSub: '甲', name: 'a', handle: 'a' },
+      { ssoSub: '乙', name: 'b', handle: 'b' },
+    ]);
+  });
+
+  it('StudioCalendarService.update 修改单次文档会议时间保留并发写入的 attendeeResponses，且 studio:admin 不 403', async () => {
+    const { service: occService, event, first, roster, hub } = setup();
+    event.recurrenceType = Frequency.NONE;
+    event.attendeeResponses = { 甲: 'accepted' };
+    await first();
+
+    const eventRepo = {
+      findOne: async () => ({
+        ...event,
+        attendeeUserIds: [...event.attendeeUserIds],
+        attendeeGrades: [...event.attendeeGrades],
+        attendeeResponses: { ...event.attendeeResponses },
+      }),
+      save: async (e: StudioCalendarEventEntity) => {
+        Object.assign(event, e);
+        return event;
+      },
+    } as unknown as Repository<StudioCalendarEventEntity>;
+
+    const studioService = new StudioCalendarService(
+      eventRepo,
+      {} as Repository<MemberBusySnapshotEntity>,
+      roster as unknown as RosterService,
+      hub as unknown as RealtimeHub,
+      occService,
+    );
+
+    // 模拟在 StudioCalendarService.update 读取 existing 之后、短事务 1 加锁之前，并发 rsvp 写入了乙的回复
+    const origUpdateSingle = occService.updateSingleEvent.bind(occService);
+    spyOn(occService, 'updateSingleEvent').mockImplementation(async (eventId, origDate, user, change, mutate, opts) => {
+      event.attendeeResponses = { ...event.attendeeResponses, 乙: 'accepted' };
+      return origUpdateSingle(eventId, origDate, user, change, mutate, opts);
+    });
+
+    const studioAdmin = {
+      userId: '管理员',
+      username: 'admin',
+      displayName: '管理员',
+      avatar: '',
+      isCaptain: true,
+      isStudio: true,
+      organizations: ['studio'],
+      roles: ['studio:admin'],
+    } as AuthUser;
+
+    const updated = await studioService.update(studioAdmin, event.id, {
+      startDate: '2026-12-06',
+      endDate: '2026-12-06',
+    });
+    expect(updated.startDate).toBe('2026-12-06');
+    expect(updated.attendeeResponses).toEqual({ 甲: 'accepted', 乙: 'accepted' });
+  });
 });
 
 describe('LecDoc 会议文档桥接', () => {
-  it('两条请求使用内部令牌和约定字段，兼容裸响应与 data 包装，拒绝不完整响应', async () => {
+  it('两条请求使用内部令牌和约定字段，兼容裸响应与 data 包装，透传下游错误体并区分 4xx/5xx 可重试性', async () => {
     const bridge = new DocBridgeService({ lecDocInternalUrl: 'http://lec-doc', lecDocInternalToken: '仅用于测试' } as AppConfig);
     const page = { pageId: 'p', slugId: 's', spaceSlug: 'team', pageUrl: '/team/p', title: '会议', created: true, grantedCount: 1 };
     const fetch = spyOn(globalThis, 'fetch');
-    fetch.mockResolvedValueOnce(Response.json(page)).mockResolvedValueOnce(Response.json({ data: { ...page, updated: true } }))
-      .mockResolvedValueOnce(Response.json({ pageId: 'p' })).mockResolvedValueOnce(new Response('', { status: 503 }));
+    const longText = '错误详情'.repeat(200);
+    fetch
+      .mockResolvedValueOnce(Response.json(page))
+      .mockResolvedValueOnce(Response.json({ data: { ...page, updated: true } }))
+      .mockResolvedValueOnce(Response.json({ pageId: 'p' }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message: ['成员姓名不能为空', '目录名无效'] }), { status: 400 }))
+      .mockResolvedValueOnce(new Response(longText, { status: 503 }));
     try {
       const input = { idempotencyKey: 'orbit:occurrence:' + randomUUID(), actorSsoSub: '队长', members: [], folderPath: ['会议'], title: '会议' };
       expect(await bridge.ensureMeetingDoc(input)).toEqual(page);
@@ -218,7 +452,29 @@ describe('LecDoc 会议文档桥接', () => {
         expect(request).toMatchObject({ method: 'POST', headers: { 'X-Orbit-Internal-Token': '仅用于测试' }, body: JSON.stringify(body) });
       }
       await expect(bridge.ensureMeetingDoc(input)).rejects.toThrow('同步失败');
-      await expect(bridge.updateMeetingDocTitle(update)).rejects.toThrow('503');
+
+      let err400: unknown;
+      try {
+        await bridge.ensureMeetingDoc(input);
+      } catch (e) {
+        err400 = e;
+      }
+      expect(err400).toBeInstanceOf(DocBridgeError);
+      expect((err400 as DocBridgeError).retryable).toBe(false);
+      expect((err400 as DocBridgeError).upstreamStatus).toBe(400);
+      expect((err400 as DocBridgeError).message).toContain('成员姓名不能为空；目录名无效');
+
+      let err503: unknown;
+      try {
+        await bridge.updateMeetingDocTitle(update);
+      } catch (e) {
+        err503 = e;
+      }
+      expect(err503).toBeInstanceOf(DocBridgeError);
+      expect((err503 as DocBridgeError).retryable).toBe(true);
+      expect((err503 as DocBridgeError).upstreamStatus).toBe(503);
+      expect((err503 as DocBridgeError).message).toContain('HTTP 503');
+      expect((err503 as DocBridgeError).message.length).toBeLessThan(560);
     } finally { fetch.mockRestore(); }
   });
 });

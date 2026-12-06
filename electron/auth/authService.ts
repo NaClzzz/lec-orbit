@@ -1,4 +1,4 @@
-import { StudioRole } from '../../src/shared/business-enums';
+import { InviteCodeState, StudioRole } from '../../src/shared/business-enums';
 /**
  * LecSSO 桌面原生认证服务：
  * 1. 默认在主进程走 OIDC PKCE + Logto RFC 0004 Experience API v2，支持 Orbit 100% 原生 Liquid Glass 登录弹窗；
@@ -96,7 +96,12 @@ const REFRESH_SECRET_KEY = 'refresh:campus';
 
 const studioInviteSchema = z.object({
   id: z.string().min(1), code: z.string().trim().min(1), label: z.string(),
-  status: z.enum(['active', 'expired', 'exhausted', 'revoked']),
+  status: z.enum([
+    InviteCodeState.Active,
+    InviteCodeState.Expired,
+    InviteCodeState.Exhausted,
+    InviteCodeState.Revoked,
+  ]),
   usedCount: z.number().int(), maxUses: z.number().int().nullable(),
   expiresAt: z.string().nullable(), allowedStudentNumbers: z.array(z.string()),
 }) satisfies z.ZodType<StudioInvite>;

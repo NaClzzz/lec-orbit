@@ -927,7 +927,7 @@ export function SchedulePage(): JSX.Element {
             {real?.location && <div>地点：{real.location}</div>}
             {real?.description && <div className={styles.popoverCardDesc}>{real.description}</div>}
           </div>
-          {real?.occurrenceId && <MeetingOccurrenceCard key={real.occurrenceId} event={real} editable={meetingCaptain || real.creatorId === auth.profile?.subject} captain={meetingCaptain} close={close} confirm={confirm} />}
+          {real?.occurrenceId && <MeetingOccurrenceCard key={real.occurrenceId} event={real} editable={editable} captain={meetingCaptain} close={close} confirm={confirm} />}
           {real?.source === CalendarEventSource.Studio && auth.profile?.subject && (
             <div className={styles.popoverCardActions}>
               {(

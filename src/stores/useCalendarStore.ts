@@ -574,9 +574,12 @@ export const useCalendarStore = create<CalendarStoreState>((set, get) => ({
       id: existingStudio ? undefined : input.id,
     });
     if (existingStudio) {
-      await orbitServerApi.deleteStudioCalendarEvent(existingStudio.seriesId ?? existingStudio.id);
+      const sid = existingStudio.seriesId ?? existingStudio.id;
+      await orbitServerApi.deleteStudioCalendarEvent(sid);
       studioMutationVersion += 1;
-      const nextStudio = get().studioEvents.filter((e) => e.id !== existingStudio.id);
+      const nextStudio = get().studioEvents.filter(
+        (e) => e.id !== existingStudio.id && e.seriesId !== sid,
+      );
       set({ studioEvents: nextStudio });
       void getOrbitClient()
         .storage.setCache(STUDIO_EVENTS_CACHE_KEY, nextStudio)

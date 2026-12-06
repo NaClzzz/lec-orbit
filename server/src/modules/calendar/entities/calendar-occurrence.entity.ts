@@ -61,4 +61,16 @@ export class CalendarOccurrenceEntity {
 
   @Column({ name: 'doc_updated_at', type: 'timestamptz', nullable: true })
   docUpdatedAt: Date | null;
+
+  /** 两阶段短事务租约截止时间，防止外部 HTTP 期间并发重复建页或改名。 */
+  @Column({ name: 'doc_syncing_until', type: 'timestamptz', nullable: true })
+  docSyncingUntil: Date | null;
+
+  /** 连续同步失败次数，用于定时扫描指数退避与上限控制。 */
+  @Column({ name: 'doc_retry_count', type: 'int', default: 0 })
+  docRetryCount: number;
+
+  /** 下一次允许自动重试的时间；为空表示停止自动重试或当前无需重试。 */
+  @Column({ name: 'doc_next_retry_at', type: 'timestamptz', nullable: true })
+  docNextRetryAt: Date | null;
 }

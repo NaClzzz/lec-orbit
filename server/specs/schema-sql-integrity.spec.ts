@@ -50,7 +50,7 @@ describe('TypeORM 真实实体 Schema 与 SQL 物理列名一致性门禁', () =
     const tableColumns = await buildRealEntityColumnMap();
 
     const occurrences = tableColumns.get('studio_calendar_occurrences');
-    for (const name of ['id', 'event_id', 'original_date', 'override_start_date', 'override_end_date', 'override_start_time', 'override_end_time', 'cancelled', 'doc_status', 'doc_page_id', 'doc_actor_id', 'doc_slug_id', 'doc_title', 'doc_url', 'doc_error', 'doc_created_at', 'doc_updated_at']) {
+    for (const name of ['id', 'event_id', 'original_date', 'override_start_date', 'override_end_date', 'override_start_time', 'override_end_time', 'cancelled', 'doc_status', 'doc_page_id', 'doc_actor_id', 'doc_slug_id', 'doc_title', 'doc_url', 'doc_error', 'doc_created_at', 'doc_updated_at', 'doc_syncing_until', 'doc_retry_count', 'doc_next_retry_at']) {
       expect(occurrences?.has(name)).toBe(true);
     }
     const events = tableColumns.get('studio_calendar_events');

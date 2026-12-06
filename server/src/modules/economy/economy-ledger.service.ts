@@ -252,7 +252,7 @@ export class EconomyLedgerService {
     if (!hold || hold.status === HoldState.Released) {
       return;
     }
-    if (hold.status === 'captured') {
+    if (hold.status === HoldState.Captured) {
       throw new ConflictException('冻结单已被结算划转，无法解冻');
     }
 

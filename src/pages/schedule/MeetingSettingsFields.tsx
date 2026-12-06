@@ -25,17 +25,37 @@ const frequencies = [
 ];
 const weekdays = Object.values(CalendarWeekday).map((value, index) => ({ value, label: '周' + '一二三四五六日'[index] }));
 
+const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** 严格校验 YYYY-MM-DD 格式及真实日历日期，防止空值或非法日期渲染出 NaN 年 / NaN 月。 */
+function parseValidDateParts(date: string): [number, number, number] | null {
+  const match = ISO_DATE_PATTERN.exec(date.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (
+    probe.getUTCFullYear() !== year ||
+    probe.getUTCMonth() !== month - 1 ||
+    probe.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return [year, month, day];
+}
+
 /** 归档预览使用当前表单的首次开会日期，后续场次按照实际改期日期生成。 */
 export function MeetingSettingsFields({ date, captain, values, onChange }: {
   date: string; captain: boolean; values: FormValues; onChange: (next: FormValues) => void;
 }) {
   const set = <K extends keyof FormValues>(key: K, value: FormValues[K]) => onChange({ ...values, [key]: value });
-  const [year, month, day] = date.split('-').map(Number);
+  const dateParts = parseValidDateParts(date);
   return <section className={styles.attendeeSection} aria-label="重复与会议文档">
     <label className={styles.field}>重复周期<Select aria-label="重复周期" options={frequencies} value={values.recurrenceType}
       onValueChange={value => value && set('recurrenceType', value as Frequency)} /></label>
     {values.recurrenceType !== Frequency.NONE && <label className={styles.field}>重复截止日期
-      <DatePicker aria-label="重复截止日期" min={date} value={values.recurrenceUntilDate} clearable
+      <DatePicker aria-label="重复截止日期" min={dateParts ? date : undefined} value={values.recurrenceUntilDate} clearable
         onValueChange={v => set('recurrenceUntilDate', v || null)} /></label>}
     {captain && <label className={styles.inlineRow}><Switch aria-label="会前自动创建云文档" checked={values.autoDocEnabled}
       onCheckedChange={v => set('autoDocEnabled', v)} />会前自动创建云文档</label>}
@@ -50,7 +70,7 @@ export function MeetingSettingsFields({ date, captain, values, onChange }: {
         onValueChange={v => set('autoDocRootFolder', v)} /></label>
       <label className={styles.field}>标题前缀<Input aria-label="文档标题前缀" value={values.autoDocTitlePrefix}
         onValueChange={v => set('autoDocTitlePrefix', v)} /></label>
-      {date && <small>团队空间 / {values.autoDocRootFolder} / {year}年 / {month}月 / {values.autoDocTitlePrefix}-{year}.{month}.{day}</small>}
+      {dateParts && <small>团队空间 / {values.autoDocRootFolder} / {dateParts[0]}年 / {dateParts[1]}月 / {values.autoDocTitlePrefix}-{dateParts[0]}.{dateParts[1]}.{dateParts[2]}</small>}
     </>}
   </section>;
 }
