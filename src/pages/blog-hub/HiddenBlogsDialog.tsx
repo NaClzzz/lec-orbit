@@ -53,18 +53,21 @@ export function HiddenBlogsDialog({ open, onOpenChange }: {
   }, [open, retry]);
 
   async function restore(member: MemberBlogItem): Promise<void> {
+    const startEpoch = useOrbitStore.getState().authEpoch;
     setRestoringId(member.userId);
     setError(null);
     try {
       await blogApi.adminRestoreBlog(member.userId);
+      if (useOrbitStore.getState().authEpoch !== startEpoch) return;
       setItems((prev) => prev.filter((item) => item.userId !== member.userId));
-      if (myBlog?.userId === member.userId) setMyBlog({ ...myBlog, status: 'ACTIVE' });
+      if (myBlog?.userId === member.userId) setMyBlog({ ...myBlog, status: 'ACTIVE' }, startEpoch);
       notifyToast({ tone: 'success', title: `已恢复 ${memberName(member)} 的博客` });
-      void refreshMemberBlogs();
+      void refreshMemberBlogs({ afterWrite: true });
     } catch (err) {
+      if (useOrbitStore.getState().authEpoch !== startEpoch) return;
       setError(err instanceof Error ? err.message : '恢复博客失败');
     } finally {
-      setRestoringId(null);
+      if (useOrbitStore.getState().authEpoch === startEpoch) setRestoringId(null);
     }
   }
 

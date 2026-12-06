@@ -1,3 +1,4 @@
+import { invalidateAdminCache } from '@/services/queryCache';
 import { GlassButton } from '@lec-space/ui/button';
 import { Tag } from '@lec-space/ui/tag';
 import { Select } from '@lec-space/ui/plain-select';
@@ -21,7 +22,7 @@ const statuses = Object.entries(eventLabels).map(([value, label]) => ({ value, l
 export function TeamEventsAdminPanel() {
   const [status, setStatus] = useState('all');
   const [editor, setEditor] = useState<AdminTeamEventItem | 'new' | null>(null);
-  const events = useAdminQuery(punchApi.fetchAdminTeamEvents, '加载团队活动失败');
+  const events = useAdminQuery(punchApi.fetchAdminTeamEvents, '加载团队活动失败', true, { cacheKey: ['events'] });
   const action = useAdminAction();
   const refreshPunchData = useOrbitStore((state) => state.refreshPunchData);
   const visible = events.data?.filter((event) => status === 'all' || event.status === status) ?? [];
@@ -63,8 +64,9 @@ export function TeamEventsAdminPanel() {
               await punchApi.updateAdminTeamEvent(editor.id, { ...input, description: input.description ?? null });
             }
             setEditor(null);
+            invalidateAdminCache('events');
             events.reload();
-            void refreshPunchData();
+            void refreshPunchData({ afterWrite: true });
           }, '保存团队活动失败', '团队活动已保存')} />
       )}
     </div>

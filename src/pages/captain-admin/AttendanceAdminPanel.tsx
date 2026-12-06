@@ -1,3 +1,4 @@
+import { invalidateAdminCache, orbitQueries, queryKey } from '@/services/queryCache';
 import { GlassButton } from '@lec-space/ui/button';
 import { GlassTabs } from '@lec-space/ui/tabs';
 import { Statistic } from '@lec-space/ui/statistic';
@@ -13,7 +14,7 @@ import { Avatar } from '@lec-space/ui/avatar';
 import { Button } from '@lec-space/ui/plain-button';
 import { MemberProfileDialog, type MemberProfileSeed } from '@/components/MemberProfileDialog';
 import { OrbitModalDialog } from '@/components/ui';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { resolveStudioMemberByHint } from '@shared/memberMatch';
 import {
@@ -25,10 +26,10 @@ import {
 import { MemberCombobox } from '@/components/MemberCombobox';
 import { punchApi, PunchApiError } from '@/services/punchApi';
 import { notifyToast } from '@/services/orbitToast';
-import { useOrbitStore } from '@/stores/useOrbitStore';
+import { selectAccountScope, useOrbitStore } from '@/stores/useOrbitStore';
 import {
   AdminConfirm, AdminEmpty, AdminQueryState, AdminWeekPicker,
-  formatAdminAdjustment, formatAdminTime, useAdminAction, useAdminQuery,
+  formatAdminAdjustment, formatAdminTime, notifyAdminError, useAdminAction, useAdminQuery,
 } from './adminPanelShared';
 import styles from './CaptainAdmin.module.css';
 import surfaceStyles from '@/components/AdminSurface.module.css';
@@ -77,9 +78,18 @@ function formatTotalDuration(seconds: number) {
 }
 
 export function AttendanceAdminPanel() {
-  const members = useAdminQuery(punchApi.fetchAdminMembers, '加载正式成员失败');
-  const studioMembers = useOrbitStore((s) => s.studioMembers);
   const [section, setSection] = useState('durations');
+  const scope = useOrbitStore(selectAccountScope);
+  const membersKey = queryKey(scope, 'admin/members', []);
+  // 时长页通过聚合读取名单，切换到其他子页时由成员查询接续订阅。
+  useEffect(() => {
+    if (section === 'durations') return orbitQueries.retain(membersKey);
+  }, [section, membersKey]);
+  const snapshot = () => orbitQueries.peek<AdminMemberItem[]>(membersKey);
+  const cachedMembers = useSyncExternalStore(orbitQueries.subscribe, snapshot, snapshot);
+  const members = useAdminQuery(punchApi.fetchAdminMembers, '加载正式成员失败', section !== 'durations', { cacheKey: ['members'], ttlMs: 60_000 });
+  const memberList = section === 'durations' ? cachedMembers?.value : members.data;
+  const studioMembers = useOrbitStore((s) => s.studioMembers);
   const [adjustmentMemberId, setAdjustmentMemberId] = useState('');
   const [adjusting, setAdjusting] = useState(false);
   const [recordMemberId, setRecordMemberId] = useState('');
@@ -87,11 +97,9 @@ export function AttendanceAdminPanel() {
   const [exportAll, setExportAll] = useState(false);
   const [exportWeek, setExportWeek] = useState(getCurrentPunchIsoWeek);
   const exporting = useAdminAction();
-  const membersRef = useRef<AdminMemberItem[] | undefined>(members.data);
-  if (members.data !== undefined) {
-    membersRef.current = members.data;
-  }
-  const options = (members.data ?? []).map((member) => {
+  const membersRef = useRef<AdminMemberItem[] | undefined>(memberList);
+  membersRef.current = memberList;
+  const options = (memberList ?? []).map((member) => {
     const sso = resolveStudioMemberByHint({ handle: member.username, name: member.realName || member.displayName }, studioMembers);
     return {
       id: member.id,
@@ -102,7 +110,7 @@ export function AttendanceAdminPanel() {
       avatar: sso?.avatar || member.avatarBase64 || member.avatarUrl || undefined,
     };
   });
-  const recordMember = members.data?.find((member) => member.id === recordMemberId);
+  const recordMember = memberList?.find((member) => member.id === recordMemberId);
 
   const downloadCsv = () => exporting.run(async () => {
     const week = exportAll ? undefined : exportWeek;
@@ -134,7 +142,7 @@ export function AttendanceAdminPanel() {
         <GlassTabs aria-label="考勤管理区" value={section} onValueChange={setSection} options={sections} />
         <GlassButton material="tinted" className={surfaceStyles.adminPrimary} size="sm" onClick={() => setExportOpen(true)}>导出打卡记录 CSV</GlassButton>
       </div>
-      <WeeklyDurations active={section === 'durations'} members={members.data ?? []} onAdjust={(userId) => {
+      <WeeklyDurations active={section === 'durations'} members={memberList ?? []} membersKey={membersKey} onAdjust={(userId) => {
         setAdjustmentMemberId(userId);
         setSection('adjustments');
       }} onReview={(userId) => {
@@ -176,8 +184,9 @@ export function AttendanceAdminPanel() {
   );
 }
 
-function WeeklyDurations({ active, members, onAdjust, onReview }: {
+function WeeklyDurations({ active, members, membersKey, onAdjust, onReview }: {
   active: boolean;
+  membersKey: string;
   members: AdminMemberItem[];
   onAdjust: (userId: string) => void;
   onReview: (userId: string) => void;
@@ -188,8 +197,22 @@ function WeeklyDurations({ active, members, onAdjust, onReview }: {
   const [search, setSearch] = useState('');
   const [grade, setGrade] = useState('all');
   const [sort, setSort] = useState('recorded');
-  const load = useCallback(() => punchApi.fetchAdminWeeklyDurations({ week }), [week]);
-  const durations = useAdminQuery(load, '加载时长统计失败', active);
+  const load = useCallback((isCurrent: () => boolean) => {
+    const sameAccount = () => queryKey(selectAccountScope(useOrbitStore.getState()), 'admin/members', []) === membersKey;
+    const parts = punchApi.fetchAttendanceOverview(week,
+      (read, refresh) => orbitQueries.read(membersKey, async membersCurrent => {
+        const current = () => membersCurrent() && sameAccount();
+        try { return await read(current); }
+        catch (error) {
+          if (current()) notifyAdminError('加载正式成员失败', error);
+          throw error;
+        }
+      }, 60_000, refresh), () => isCurrent() && sameAccount());
+    // 名单错误已单独提示，周时长仍可正常展示。
+    void parts.members.catch(() => undefined);
+    return parts.weeklyDurations;
+  }, [membersKey, week]);
+  const durations = useAdminQuery(load, '加载时长统计失败', active, { cacheKey: ['attendance/durations', week], ttlMs: 20_000 });
   if (!active) return null;
 
   const data = durations.data;
@@ -312,8 +335,8 @@ function Adjustments({ userId, members, onBusyChange }: { userId: string; member
   const pending = useRef<{ payload: string; requestKey: string } | null>(null);
   const loadContext = useCallback(() => punchApi.fetchAdminAdjustmentContext(userId), [userId]);
   const loadAdjustments = useCallback(() => punchApi.fetchAdminWeeklyAdjustments(week), [week]);
-  const context = useAdminQuery(loadContext, '加载成员调时数据失败', Boolean(userId));
-  const adjustments = useAdminQuery(loadAdjustments, '加载调时流水失败');
+  const context = useAdminQuery(loadContext, '加载成员调时数据失败', Boolean(userId), { cacheKey: ['attendance/context', userId] });
+  const adjustments = useAdminQuery(loadAdjustments, '加载调时流水失败', true, { cacheKey: ['attendance/adjustments', week] });
   const action = useAdminAction();
   const durationSeconds = Number(minutes) * 60;
   const validMinutes = Number.isInteger(Number(minutes)) && durationSeconds >= 1 && durationSeconds <= 36_000;
@@ -335,6 +358,7 @@ function Adjustments({ userId, members, onBusyChange }: { userId: string; member
       onBusyChange(true);
       try {
         await punchApi.createAdminDurationAdjustment({ ...input, requestKey });
+        invalidateAdminCache('attendance');
         pending.current = null;
         setMinutes('');
         setReason('');
@@ -415,17 +439,19 @@ function MemberRecords({ member }: { member: AdminMemberItem }) {
   const [page, setPage] = useState(1);
   const [confirm, setConfirm] = useState<{ kind: 'mark' | 'delete'; record: AdminAttendanceRecord } | null>(null);
   const load = useCallback(() => punchApi.fetchMemberRecords(member.memberKey, page), [member.memberKey, page]);
-  const records = useAdminQuery(load, '加载成员打卡记录失败');
+  const records = useAdminQuery(load, '加载成员打卡记录失败', true, { cacheKey: ['attendance/records', member.memberKey, page] });
   const action = useAdminAction();
 
   const mark = (record: AdminAttendanceRecord, marked: boolean) => action.run(async () => {
     await punchApi.markAdminRecord(record.id, marked);
+    invalidateAdminCache('attendance/records');
     setConfirm(null);
     records.reload();
   }, '更新异常标记失败', marked ? '已标记异常' : '已取消标记');
 
   const remove = (record: AdminAttendanceRecord) => action.run(async () => {
     await punchApi.deleteAdminRecord(record.id);
+    invalidateAdminCache('attendance');
     setConfirm(null);
     if (page > 1 && records.data?.items.length === 1) setPage(page - 1);
     else records.reload();

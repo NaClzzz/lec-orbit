@@ -86,6 +86,8 @@ function Credentials() {
   </div>;
 }
 
+const loadCredentialApps = () => orbitServerApi.listMiniApps();
+
 function CredentialEditor({ credential, busy, onClose, onSave }: {
   credential?: EconomyCredential; busy: boolean; onClose: () => void;
   onSave: (appId: string, input: EconomyCredentialInput) => void;
@@ -95,7 +97,7 @@ function CredentialEditor({ credential, busy, onClose, onSave }: {
   const [coin, setCoin] = useState(String(credential?.maxCoinPerOrder ?? 50));
   const [minutes, setMinutes] = useState(String(credential?.maxPunchPerOrder ?? 30));
   const [daily, setDaily] = useState(String(credential?.dailyOrderLimit ?? 200));
-  const apps = useAdminQuery(orbitServerApi.listMiniApps, '加载工坊应用失败', !credential);
+  const apps = useAdminQuery(loadCredentialApps, '加载工坊应用失败', !credential);
   const valid = appId.trim() && allowed.length > 0 && [[coin, 500], [minutes, 60], [daily, 2000]].every(([text, max]) =>
     /^\d+$/.test(String(text)) && Number(text) >= 1 && Number(text) <= Number(max));
   return <OrbitModalDialog open title="签发 / 轮换凭证" description="为已有应用轮换密钥会使旧密钥失效。"

@@ -34,7 +34,7 @@ export function WeeklyReportsAdminPanel() {
   const [status, setStatus] = useState('all');
   const [selected, setSelected] = useState<AdminWeeklyReportRow | null>(null);
   const load = useCallback(() => punchApi.fetchAdminWeeklyReports(week), [week]);
-  const reports = useAdminQuery(load, '加载成员周报失败');
+  const reports = useAdminQuery(load, '加载成员周报失败', true, { cacheKey: ['weekly-reports', week], ttlMs: 20_000 });
   const external = useAdminAction();
   const rows = reports.data?.items ?? [];
   const resolveRowMember = (row: AdminWeeklyReportRow) => {

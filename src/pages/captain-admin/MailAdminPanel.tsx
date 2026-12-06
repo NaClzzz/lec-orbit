@@ -25,11 +25,11 @@ import {
   type MailTemplateDefinition,
   type SaveMailTemplatePayload,
 } from '@shared/mailTemplates';
+import { useMailStatus } from './useMailStatus';
+import { invalidateAdminCache, permissionDenied } from '@/services/queryCache';
 import { OrbitHttpError } from '@/services/dutySync';
 import {
-  orbitServerApi,
-  type OrbitMailServiceStatus,
-  type OrbitMailStatusCounts,
+  orbitServerApi, type OrbitMailStatusCounts,
 } from '@/services/orbitServerApi';
 import { notifyToast } from '@/services/orbitToast';
 import { useOrbitStore } from '@/stores/useOrbitStore';
@@ -60,7 +60,9 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
 
   const [topView, setTopView] = useState<MailTopView>('templates');
   const [isTemplateEditorOpen, setIsTemplateEditorOpen] = useState(false);
-  const [status, setStatus] = useState<OrbitMailServiceStatus | null>(null);
+  const { status: cachedStatus, read: readMailStatus } = useMailStatus();
+  const [statusFailed, setStatusFailed] = useState(false);
+  const status = statusFailed ? null : cachedStatus;
   const readOnly = status?.readOnly === true;
   const [counts, setCounts] = useState<OrbitMailStatusCounts | null>(null);
   const [loadingInit, setLoadingInit] = useState(true);
@@ -76,14 +78,19 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
   const [selectedTemplateCode, setSelectedTemplateCode] = useState<string>('recruit-offer');
   const [editingTemplateCode, setEditingTemplateCode] = useState<string | null>(null);
   const loadSeqRef = useRef(0);
+  const mounted = useRef(false);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (force = false, changed = false) => {
+    if (!mounted.current) {
+      if (changed) await readMailStatus(true, true).catch(() => undefined);
+      return;
+    }
     const seq = ++loadSeqRef.current;
     setLoadingInit(true);
     setServiceNotice(null);
 
     const [statusResult, templatesResult] = await Promise.allSettled([
-      orbitServerApi.getMailStatus(),
+      readMailStatus(force, changed),
       orbitServerApi.listMailTemplates(),
     ]);
     // 丢弃过期慢响应，防止切号或连点刷新时覆写最新状态
@@ -94,11 +101,13 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
       statusResult.reason instanceof OrbitHttpError &&
       statusResult.reason.status === 404;
 
+    const templatesDenied = templatesResult.status === 'rejected' && permissionDenied(templatesResult.reason);
+    if (templatesDenied) invalidateAdminCache('mail/status');
+    setStatusFailed(statusResult.status === 'rejected');
     if (statusResult.status === 'fulfilled') {
-      setStatus(statusResult.value);
-      setCounts(statusResult.value.counts);
+      setCounts(templatesDenied ? null : statusResult.value.counts);
     } else {
-      setStatus(null);
+      if (permissionDenied(statusResult.reason)) setCounts(null);
       const err = statusResult.reason;
       if (statusIs404) {
         setServiceNotice(
@@ -136,7 +145,7 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
     }
 
     setLoadingInit(false);
-  }, [draftScope]);
+  }, [draftScope, readMailStatus]);
 
   const [overwriteConfirmDrafts, setOverwriteConfirmDrafts] = useState<MailTemplateDefinition[] | null>(
     null,
@@ -192,7 +201,7 @@ const executeMigrateLocalDrafts = async () => {
           description: lastError instanceof Error ? lastError.message : '请稍后重试剩余草稿',
         });
       }
-      await loadAll();
+      await loadAll(true, synced > 0);
     } finally {
       setMigratingDrafts(false);
     }
@@ -210,8 +219,10 @@ const executeMigrateLocalDrafts = async () => {
   };
 
   useEffect(() => {
+    mounted.current = true;
     void loadAll();
     return () => {
+      mounted.current = false;
       loadSeqRef.current += 1;
     };
   }, [loadAll]);
@@ -233,6 +244,7 @@ const executeMigrateLocalDrafts = async () => {
         mode === 'create'
           ? await orbitServerApi.createMailTemplate(payload)
           : await orbitServerApi.updateMailTemplate(code, payload);
+      void readMailStatus(true, true).catch(() => undefined);
       const latest = await orbitServerApi.listMailTemplates();
       setTemplates(latest.length > 0 ? latest : [...SYSTEM_MAIL_TEMPLATES]);
       return saved;
@@ -246,6 +258,7 @@ const executeMigrateLocalDrafts = async () => {
   const handleDeleteOrResetTemplate = async (code: string): Promise<void> => {
     if (!isLocalTemplateFallback) {
       await orbitServerApi.deleteOrResetMailTemplate(code);
+      void readMailStatus(true, true).catch(() => undefined);
       const latest = await orbitServerApi.listMailTemplates();
       setTemplates(latest.length > 0 ? latest : [...SYSTEM_MAIL_TEMPLATES]);
       return;
@@ -344,7 +357,7 @@ const executeMigrateLocalDrafts = async () => {
               icon={<RefreshCw size={13} />}
               aria-busy={loadingInit}
               disabled={migratingDrafts || loadingInit}
-              onClick={() => void loadAll()}
+              onClick={() => void loadAll(true)}
             >
               刷新
             </Button>
@@ -390,7 +403,7 @@ const executeMigrateLocalDrafts = async () => {
             setTopView('templates');
           }}
           serviceStatus={status}
-          onSentSuccess={() => void loadAll()}
+          onSentSuccess={() => void loadAll(true, true)}
         />
       )}
 

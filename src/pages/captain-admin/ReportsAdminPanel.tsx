@@ -1,3 +1,4 @@
+import { invalidateAdminCache } from '@/services/queryCache';
 import { MemberMention, resolveStudioMemberByHint } from '@/components/MemberMention';
 import { MemberProfileDialog, type MemberProfileSeed } from '@/components/MemberProfileDialog';
 import { useOrbitStore } from '@/stores/useOrbitStore';
@@ -24,7 +25,7 @@ export function ReportsAdminPanel() {
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<AdminReportItem | null>(null);
   const load = useCallback(() => punchApi.fetchAdminReports(page), [page]);
-  const reports = useAdminQuery(load, '加载反馈失败');
+  const reports = useAdminQuery(load, '加载反馈失败', true, { cacheKey: ['reports', page] });
   const data = reports.data;
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
 
@@ -61,7 +62,7 @@ export function ReportsAdminPanel() {
     <MemberProfileDialog seed={profile} onClose={() => setProfile(null)} />
     {selected && <ReportDetails reporterName={displayName(selected.reporterUsername, selected.reporterDisplayName)}
       processorName={displayName(selected.processedBy, selected.processedByDisplayName)} key={selected.id} item={selected} onClose={() => setSelected(null)}
-      onSaved={() => { setSelected(null); reports.reload(); }} />}
+      onSaved={() => { invalidateAdminCache('reports'); setSelected(null); reports.reload(); }} />}
   </div>;
 }
 

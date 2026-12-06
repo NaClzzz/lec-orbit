@@ -1,4 +1,5 @@
 /** Orbit 后端接口与 WebSocket 实时推送客户端。 */
+import { overviewSection, overviewTransport } from './overview';
 import axios, { AxiosError } from 'axios';
 import type {
   EconomyAsset, EconomyCredential, EconomyCredentialInput, EconomyGrantInput, EconomyIssuedCredential,
@@ -283,8 +284,13 @@ export interface FreeBusySnapshotPayload {
   }>;
 }
 
+export type OrbitRealtimeDomain = 'orbit/center' | 'hub/presence';
+
 export interface OrbitWsEvent {
+  domain?: OrbitRealtimeDomain;
+  seq?: number;
   type:
+    | 'orbit.ready'
     | 'announcement.created'
     | 'announcement.updated'
     | 'announcement.deleted'
@@ -386,12 +392,12 @@ export interface OrbitMailSendBatchResult {
 }
 
 const client = axios.create({
-  baseURL: getOrbitEndpoints().orbitApiBase,
   timeout: 15_000,
   headers: { Accept: 'application/json' },
 });
 
 client.interceptors.request.use(async (config) => {
+  config.baseURL ??= getOrbitEndpoints().orbitApiBase;
   const token = await getOrbitClient().auth.getApiToken('orbit');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -475,6 +481,29 @@ export const orbitServerApi = {
     });
     return res.status === 409 ? null : dutyVersion(res.data?.version);
   },
+  async fetchInboxOverview(canFallback?: () => boolean) {
+    const response = overviewTransport.read(client, getOrbitEndpoints().orbitApiBase, '/api/v1/inbox/overview');
+    const [announcements, notifications] = await Promise.allSettled([
+      overviewSection(response, 'announcements', (items: OrbitAnnouncement[]) => items, () => orbitServerApi.listAnnouncements(), OrbitHttpError, canFallback),
+      overviewSection(response, 'notifications', (items: OrbitNotificationItem[]) => items, () => orbitServerApi.listNotifications(), OrbitHttpError, canFallback),
+    ]);
+    return { announcements, notifications };
+  },
+
+  fetchHubOverview(
+    loadPresence: (read: () => Promise<ActiveHubPlayer[]>) => Promise<ActiveHubPlayer[]> = read => read(),
+    canFallbackCatalog?: () => boolean,
+    stillOnHub = canFallbackCatalog,
+  ) {
+    const response = overviewTransport.read(client, getOrbitEndpoints().orbitApiBase, '/api/v1/hub/overview', { sort: 'composite', type: 'all' });
+    return {
+      catalog: overviewSection(response, 'catalog', (items: MiniAppCatalogItem[]) => items, () => orbitServerApi.listMiniApps(), OrbitHttpError, canFallbackCatalog),
+      presence: loadPresence(() => overviewSection(response, 'presence', (items: ActiveHubPlayer[]) => items, () => orbitServerApi.listMiniAppPresence(), OrbitHttpError, stillOnHub)),
+      leaderboard: overviewSection(response, 'leaderboard', (value: { sort: 'composite' | 'rating' | 'plays'; items: MiniAppLeaderboardItem[] }) => value,
+        () => orbitServerApi.getMiniAppLeaderboard({ sort: 'composite', type: 'all' }), OrbitHttpError, stillOnHub),
+    };
+  },
+
   async listAnnouncements(): Promise<OrbitAnnouncement[]> {
     const { data } = await client.get<{ items: OrbitAnnouncement[] }>('/api/v1/announcements');
     return data.items ?? [];
@@ -983,7 +1012,7 @@ export const orbitServerApi = {
 };
 
 /** 建立带自动指数退避重连的 Orbit 实时 WebSocket 订阅。 */
-export function connectOrbitWebSocket(onEvent: (event: OrbitWsEvent) => void): () => void {
+export function connectOrbitWebSocket(onEvent: (event: OrbitWsEvent) => void, onConnection?: (connected: boolean) => void): () => void {
   let disposed = false;
   let ws: WebSocket | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1005,11 +1034,15 @@ export function connectOrbitWebSocket(onEvent: (event: OrbitWsEvent) => void): (
         return;
       }
       const wsUrl = `${getOrbitEndpoints().orbitWsUrl}?token=${encodeURIComponent(token)}`;
-      ws = new WebSocket(wsUrl);
-      ws.onopen = () => {
+      const connection = new WebSocket(wsUrl);
+      ws = connection;
+      connection.onopen = () => {
+        if (disposed || ws !== connection) return;
         attempt = 0;
+        onConnection?.(true);
       };
-      ws.onmessage = (ev) => {
+      connection.onmessage = (ev) => {
+        if (disposed || ws !== connection) return;
         try {
           const parsed = JSON.parse(String(ev.data)) as OrbitWsEvent;
           if (parsed?.type) onEvent(parsed);
@@ -1017,12 +1050,14 @@ export function connectOrbitWebSocket(onEvent: (event: OrbitWsEvent) => void): (
           // 忽略非 JSON 心跳帧
         }
       };
-      ws.onclose = () => {
+      connection.onclose = () => {
+        if (disposed || ws !== connection) return;
+        onConnection?.(false);
         ws = null;
         scheduleReconnect();
       };
-      ws.onerror = () => {
-        ws?.close();
+      connection.onerror = () => {
+        connection.close();
       };
     } catch {
       scheduleReconnect();
@@ -1033,6 +1068,7 @@ export function connectOrbitWebSocket(onEvent: (event: OrbitWsEvent) => void): (
 
   return () => {
     disposed = true;
+    onConnection?.(false);
     if (retryTimer) clearTimeout(retryTimer);
     ws?.close();
     ws = null;

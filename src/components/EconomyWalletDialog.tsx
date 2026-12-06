@@ -40,6 +40,8 @@ function WalletQueryState({ loading, error, reload, children }: { loading: boole
   return <>{children}</>;
 }
 
+const loadWalletOrders = () => orbitServerApi.listMyEconomyOrders();
+
 function WalletView({ onClose }: { onClose: () => void }) {
   const [section, setSection] = useState('ledger');
   const [asset, setAsset] = useState('all');
@@ -48,7 +50,7 @@ function WalletView({ onClose }: { onClose: () => void }) {
     asset: asset === 'all' ? undefined : asset as EconomyAsset, limit: 100,
   }), [asset]);
   const ledger = useAdminQuery(loadLedger, '加载钱包账单失败', section === 'ledger');
-  const orders = useAdminQuery(orbitServerApi.listMyEconomyOrders, '加载托管订单失败', section === 'orders');
+  const orders = useAdminQuery(loadWalletOrders, '加载托管订单失败', section === 'orders');
   const refreshCardGame = useOrbitStore((state) => state.refreshCardGame);
   const info = wallet.data;
   const tipLimit = info ? Math.min(info.coinBalance, info.quotas.maxCoinPerOrder, info.quotas.dailyCoinRemaining) : 0;
@@ -90,7 +92,7 @@ function WalletView({ onClose }: { onClose: () => void }) {
           wallet.reload();
           ledger.reload();
           orders.reload();
-          void refreshCardGame({ silent: true });
+          void refreshCardGame({ silent: true, afterWrite: true });
         }} />)}</WalletQueryState>}
     </div>
   </OrbitModalDialog>;

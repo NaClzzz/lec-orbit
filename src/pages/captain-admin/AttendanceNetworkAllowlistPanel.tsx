@@ -1,3 +1,4 @@
+import { invalidateAdminCache } from '@/services/queryCache';
 import { MemberMention } from '@/components/MemberMention';
 import { MemberProfileDialog, type MemberProfileSeed } from '@/components/MemberProfileDialog';
 import { GlassButton } from '@lec-space/ui/button';
@@ -15,7 +16,7 @@ import { AdminConfirm, AdminEmpty, AdminQueryState, useAdminAction, useAdminQuer
 import styles from './AttendanceNetworkAllowlistPanel.module.css';
 
 export function AttendanceNetworkAllowlistPanel() {
-  const list = useAdminQuery(punchApi.fetchAdminNetworkAllowlist, '加载打卡白名单失败');
+  const list = useAdminQuery(punchApi.fetchAdminNetworkAllowlist, '加载打卡白名单失败', true, { cacheKey: ['network/allowlist'], ttlMs: 20_000 });
   const action = useAdminAction();
   const refreshNetworkStatus = useOrbitStore((state) => state.refreshNetworkStatus);
   const [profile, setProfile] = useState<MemberProfileSeed | null>(null);
@@ -103,6 +104,7 @@ export function AttendanceNetworkAllowlistPanel() {
           await punchApi.updateAdminNetworkAllowlist(change.member.id, change.enabled);
           setChange(null);
           if (change.enabled) setSelectedId('');
+          invalidateAdminCache('network/allowlist');
           list.reload();
           void refreshNetworkStatus();
         }, change.enabled ? '加入打卡白名单失败' : '移出打卡白名单失败', change.enabled ? '已加入打卡白名单' : '已移出打卡白名单')}

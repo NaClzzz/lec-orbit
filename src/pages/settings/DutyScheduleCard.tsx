@@ -24,7 +24,8 @@ import {
 import { orbitServerApi } from '@/services/orbitServerApi';
 import { punchApi } from '@/services/punchApi';
 import { DutyVersionError, OrbitHttpError } from '@/services/dutySync';
-import { useOrbitStore } from '@/stores/useOrbitStore';
+import { invalidateAdminCache, orbitQueries, queryKey } from '@/services/queryCache';
+import { selectAccountScope, useOrbitStore } from '@/stores/useOrbitStore';
 import styles from './DutyScheduleCard.module.css';
 
 type EditorMode = 'visual' | 'text';
@@ -49,6 +50,11 @@ interface RosterCandidate {
 }
 
 export function DutyScheduleCard(): JSX.Element {
+  const scope = useOrbitStore(selectAccountScope);
+  const key = queryKey(scope, 'admin/duty');
+  const readSchedule = () => orbitServerApi.getEditableDutySchedule();
+  const draftChanged = useRef(false);
+  const readSequence = useRef(0);
   const studioMembers = useOrbitStore((s) => s.studioMembers);
   const refreshStudioMembers = useOrbitStore((s) => s.refreshStudioMembers);
 
@@ -89,6 +95,7 @@ export function DutyScheduleCard(): JSX.Element {
 
   function handleError(error: unknown, fallback: string, loading = false) {
     if (error instanceof OrbitHttpError && (error.status === 401 || error.status === 403)) {
+      invalidateAdminCache('duty');
       setGroups([]);
       setDraftText('');
       setSavedText(null);
@@ -109,29 +116,40 @@ export function DutyScheduleCard(): JSX.Element {
 
   useEffect(() => {
     let active = true;
-    orbitServerApi
-      .getEditableDutySchedule()
-      .then((result) => {
-        if (!active) return;
-        const text = serializeDutyGroups(result.groups);
-        setGroups(result.groups.map((members) => createGroup(members)));
-        setDraftText(text);
-        setSavedText(text);
-        setAnchor(result.anchor);
-        setVersion(result.version);
-        setMemberInputs({});
-        setPendingModeSwitch(null);
-        textModeSnapshotRef.current = null;
-        setStatus('');
-        setBlocked(null);
-      })
-      .catch((error) => {
-        if (active) handleError(error, '未能读取排班，请检查服务连接后重试。', true);
-      });
+    const release = orbitQueries.retain(key);
+    const seq = ++readSequence.current;
+    type Schedule = Awaited<ReturnType<typeof readSchedule>>;
+    const apply = (result: Schedule) => {
+      const text = serializeDutyGroups(result.groups);
+      setGroups(result.groups.map((members) => createGroup(members)));
+      setDraftText(text);
+      setSavedText(text);
+      setAnchor(result.anchor);
+      setVersion(result.version);
+      setMemberInputs({});
+      setPendingModeSwitch(null);
+      textModeSnapshotRef.current = null;
+      setStatus('');
+      setBlocked(null);
+    };
+    const cached = orbitQueries.peek<Schedule>(key);
+    if (cached) apply(cached.value);
+    void orbitQueries.read(key, readSchedule, 60_000, attempt > 0).then(result => {
+      if (!active || seq !== readSequence.current || result.version === cached?.value.version) return;
+      if (cached && draftChanged.current) {
+        setConflict(true);
+        setStatus('排班已在其他设备修改，草稿已保留。请读取最新名单后核对。', 'error');
+      } else {
+        apply(result);
+      }
+    }).catch(error => {
+      if (active && seq === readSequence.current) handleError(error, '未能读取排班，请检查服务连接后重试。', !cached);
+    });
     return () => {
       active = false;
+      release();
     };
-  }, [attempt]);
+  }, [attempt, key]);
 
   // 静默拉取全员目录（LecSSO 工作室花名册 + 本周榜单兜底）
   useEffect(() => {
@@ -225,6 +243,7 @@ export function DutyScheduleCard(): JSX.Element {
 
   const hasPendingMember = mode === 'visual' && Object.values(memberInputs).some((value) => value.trim());
   const isDirty = savedText !== null && (savedText !== currentComparableText || hasPendingMember);
+  draftChanged.current = isDirty;
   const isDisabled = savedText === null || busy || blocked !== null;
 
   function syncVisualGroups(next: EditableDutyGroup[]) {
@@ -419,6 +438,8 @@ export function DutyScheduleCard(): JSX.Element {
     setBusy(true);
     try {
       const nextVersion = await orbitServerApi.saveDutySchedule(normalizedGroups, version);
+      readSequence.current++;
+      invalidateAdminCache('duty');
       if (nextVersion === null) {
         setConflict(true);
         setLatest(null);
@@ -445,7 +466,7 @@ export function DutyScheduleCard(): JSX.Element {
   async function compareLatest() {
     setBusy(true);
     try {
-      const result = await orbitServerApi.getEditableDutySchedule();
+      const result = await orbitQueries.read(key, readSchedule, 60_000, true);
       const text = serializeDutyGroups(result.groups);
       setLatest(text);
       setSavedText(text);

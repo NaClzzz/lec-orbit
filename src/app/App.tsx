@@ -179,6 +179,7 @@ export function App(): JSX.Element {
   const activeTab = useOrbitStore((s) => s.activeTab);
   const config = useOrbitStore((s) => s.config);
   const auth = useOrbitStore((s) => s.auth);
+  const authEpoch = useOrbitStore((s) => s.authEpoch);
   const attendance = useOrbitStore((s) => s.attendance);
   const weeklyStats = useOrbitStore((s) => s.weeklyStats);
   const notifications = useOrbitStore((s) => s.notifications);
@@ -374,8 +375,13 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     if (isAuxiliaryWindow || !auth.authenticated) return;
-    return connectOrbitWebSocket(applyOrbitWsEvent);
-  }, [isAuxiliaryWindow, auth.authenticated, applyOrbitWsEvent]);
+    return connectOrbitWebSocket(event => {
+      if (authEpoch === useOrbitStore.getState().authEpoch) applyOrbitWsEvent(event);
+    }, connected => {
+      const state = useOrbitStore.getState();
+      if (authEpoch === state.authEpoch) state.setOrbitWsConnected(connected);
+    });
+  }, [isAuxiliaryWindow, auth.authenticated, authEpoch, applyOrbitWsEvent]);
 
   useEffect(() => {
     if (isAuxiliaryWindow) return;
@@ -394,10 +400,15 @@ export function App(): JSX.Element {
   // 应用主动静默同步：切回窗口及前台定时自动拉取，无需用户手动点刷新
   useEffect(() => {
     if (isAuxiliaryWindow || !auth.authenticated) return;
+    let hiddenAt = document.visibilityState === 'hidden' ? Date.now() : undefined;
     const onWake = () => {
-      if (document.visibilityState === 'visible') {
-        syncStaleData(15_000);
+      if (document.visibilityState !== 'visible') {
+        hiddenAt ??= Date.now();
+        return;
       }
+      const resumed = hiddenAt !== undefined && Date.now() - hiddenAt >= 15_000;
+      hiddenAt = undefined;
+      syncStaleData(15_000, resumed);
     };
     window.addEventListener('focus', onWake);
     document.addEventListener('visibilitychange', onWake);

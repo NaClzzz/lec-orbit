@@ -1,3 +1,4 @@
+import { invalidateAdminCache } from '@/services/queryCache';
 import { MemberProfileDialog, type MemberProfileSeed } from '@/components/MemberProfileDialog';
 import { GlassButton } from '@lec-space/ui/button';
 import { GlassTabs } from '@lec-space/ui/tabs';
@@ -46,7 +47,7 @@ export function MembersAdminPanel() {
 }
 
 function FormalMembers() {
-  const members = useAdminQuery(punchApi.fetchAdminMembers, '加载成员列表失败');
+  const members = useAdminQuery(punchApi.fetchAdminMembers, '加载成员列表失败', true, { cacheKey: ['members'], ttlMs: 60_000 });
   const studioMembers = useOrbitStore((s) => s.studioMembers);
   const [search, setSearch] = useState('');
   const [grade, setGrade] = useState('all');
@@ -109,6 +110,9 @@ function FormalMembers() {
       {editor && <MemberEditor member={editor} busy={action.busy} onClose={() => setEditor(null)}
         onSave={(input) => void action.run(async () => {
           await punchApi.updateAdminMember(editor.id, input);
+          invalidateAdminCache('members');
+          invalidateAdminCache('attendance/durations');
+          invalidateAdminCache('network/allowlist');
           setEditor(null);
           setGrade('all');
           members.reload();
@@ -120,6 +124,9 @@ function FormalMembers() {
           if (removing.roleVerified) return;
           return action.run(async () => {
             await punchApi.deleteAdminMember(removing.id);
+            invalidateAdminCache('members');
+            invalidateAdminCache('attendance/durations');
+            invalidateAdminCache('network/allowlist');
             setGrade('all');
             members.reload();
           }, '删除正式成员失败', '正式成员已删除', true);
@@ -186,7 +193,7 @@ function MemberEditor({ member, busy, onClose, onSave }: {
 }
 
 function EligibilityEntries() {
-  const entries = useAdminQuery(punchApi.fetchEligibilityEntries, '加载准入名单失败');
+  const entries = useAdminQuery(punchApi.fetchEligibilityEntries, '加载准入名单失败', true, { cacheKey: ['eligibility'], ttlMs: 60_000 });
   const [editor, setEditor] = useState<MemberEligibilityEntry | 'new' | null>(null);
   const [removing, setRemoving] = useState<MemberEligibilityEntry | null>(null);
   const action = useAdminAction();
@@ -209,6 +216,7 @@ function EligibilityEntries() {
                   <Button className={styles.rowAction} size="sm" disabled={action.busy} onClick={() => setEditor(entry)}>编辑</Button>
                   <Button className={styles.rowAction} size="sm" disabled={action.busy} onClick={() => void action.run(async () => {
                     await punchApi.updateEligibilityEntry(entry.id, { status: entry.status === 'allowed' ? 'blocked' : 'allowed' });
+                    invalidateAdminCache('eligibility');
                     entries.reload();
                   }, '更新准入状态失败', '准入状态已更新')}>{entry.status === 'allowed' ? '禁用' : '允许'}</Button>
                   <Button className={styles.rowDanger} size="sm" disabled={action.busy} variant="destructive" onClick={() => setRemoving(entry)}>删除</Button>
@@ -224,6 +232,7 @@ function EligibilityEntries() {
           if (editor === 'new') await punchApi.createEligibilityEntry({ studentId, realName, status, note: note || undefined });
           else await punchApi.updateEligibilityEntry(editor.id, { realName, status, note: note || null });
           setEditor(null);
+          invalidateAdminCache('eligibility');
           entries.reload();
         }, '保存准入记录失败', '准入记录已保存')} />}
       {removing && <AdminConfirm requireSlideToConfirm title="删除准入记录"
@@ -231,6 +240,7 @@ function EligibilityEntries() {
         confirmLabel="确认删除" busy={action.busy} onClose={() => setRemoving(null)}
         onConfirm={() => action.run(async () => {
           await punchApi.deleteEligibilityEntry(removing.id);
+          invalidateAdminCache('eligibility');
           entries.reload();
         }, '删除准入记录失败', '准入记录已删除', true)} />}
     </div>

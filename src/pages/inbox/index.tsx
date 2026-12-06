@@ -431,7 +431,7 @@ export function InboxPage(): JSX.Element {
         notifyToast({ tone: 'success', title: '公告已发布并推送给全员' });
       }
       setEditorOpen(false);
-      await refreshOrbitCenter();
+      await refreshOrbitCenter({ afterWrite: true });
     } catch (err) {
       setEditorError(err instanceof Error ? err.message : '保存公告失败');
     } finally {
@@ -443,13 +443,13 @@ export function InboxPage(): JSX.Element {
     await orbitServerApi.deleteAnnouncement(id);
     if (viewingAnn?.id === id) setViewingAnn(null);
     notifyToast({ tone: 'info', title: '公告已撤回删除' });
-    await refreshOrbitCenter();
+    await refreshOrbitCenter({ afterWrite: true });
   };
 
   const handleMarkOrbitNotifRead = async (id: string) => {
     try {
       await orbitServerApi.markNotificationRead(id);
-      await refreshOrbitCenter();
+      await refreshOrbitCenter({ afterWrite: true });
     } catch {
       // 忽略瞬时错误
     }
@@ -458,7 +458,7 @@ export function InboxPage(): JSX.Element {
   const handleMarkAllRead = async () => {
     try {
       await orbitServerApi.markAllNotificationsRead();
-      await refreshOrbitCenter();
+      await refreshOrbitCenter({ afterWrite: true });
       notifyToast({ tone: 'success', title: '已全部标为已读' });
     } catch (err) {
       notifyToast({
@@ -484,7 +484,7 @@ export function InboxPage(): JSX.Element {
             ? '已自动为对方授予云文档编辑权并回推通知。'
             : '已通知申请人审批结果。',
       });
-      await refreshOrbitCenter();
+      await refreshOrbitCenter({ afterWrite: true });
     } catch (err) {
       notifyToast({
         tone: 'error',

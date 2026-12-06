@@ -1,4 +1,6 @@
 /** Orbit 全局状态管理（Zustand）：协调身份、配置、弹窗避让与本地缓存。 */
+import { accountScope, orbitQueries, queryKey } from '@/services/queryCache';
+import { getCurrentPunchIsoWeek } from '@shared/punch';
 import { create } from 'zustand';
 import { useScheduleStore } from './useScheduleStore';
 import {
@@ -48,9 +50,11 @@ import {
 import {
   orbitServerApi,
   type ActiveHubPlayer,
+  type MiniAppLeaderboardItem,
   type OrbitAnnouncement,
   type OrbitNotificationItem,
   type OrbitWsEvent,
+  type OrbitRealtimeDomain,
 } from '@/services/orbitServerApi';
 import { notifyToast } from '@/services/orbitToast';
 import { launchHubApp } from '@/services/hubLaunchFlow';
@@ -76,6 +80,8 @@ export type GrowthSegment = 'calendar' | 'titles' | 'assessment' | 'report';
 
 interface OrbitStoreState {
   ready: boolean;
+  /** 身份或角色切换后递增，用于隔离本次认证的读取。 */
+  authEpoch: number;
   activeTab: OrbitNavTab;
   /** 队长管理二级子页：为 null 时展示一级平铺入口卡片，选中后切换为顶部二级导航工作区。 */
   captainAdminSection: CaptainAdminSection | null;
@@ -139,6 +145,7 @@ interface OrbitStoreState {
   hubBuiltins: MiniAppBuiltinItem[];
   hubInstalled: InstalledMiniAppRecord[];
   hubCatalog: MiniAppCatalogItem[];
+  hubLeaderboard: MiniAppLeaderboardItem[];
   hubPresence: ActiveHubPlayer[];
   hubLoading: boolean;
   hubError: string | null;
@@ -154,14 +161,15 @@ interface OrbitStoreState {
   setDocState: (docState: DocViewState) => void;
   setHubRuntime: (snapshot: MiniAppRuntimeSnapshot) => void;
   refreshHubLocal: () => Promise<void>;
-  refreshHubData: () => Promise<void>;
+  refreshHubData: (options?: { afterWrite?: boolean }) => Promise<void>;
+  refreshHubDefaultLeaderboard: () => Promise<void>;
   refreshHubPresence: () => Promise<void>;
   setBlogState: (blogState: BlogViewState) => void;
-  setMyBlog: (myBlog: MyBlogDetail | null) => void;
+  setMyBlog: (myBlog: MyBlogDetail | null, expectedEpoch?: number) => void;
   openBlogTarget: (userId: string, url?: string) => void;
   consumeBlogUrl: () => string | null;
   clearBlogTarget: (userId: string) => void;
-  refreshMemberBlogs: () => Promise<void>;
+  refreshMemberBlogs: (options?: { afterWrite?: boolean }) => Promise<void>;
   refreshBlogPublicConfig: (force?: boolean) => Promise<BlogPublicConfig | null>;
   setUpdateInfo: (info: UpdateCheckResult) => void;
   dismissUpdateBanner: () => void;
@@ -173,14 +181,16 @@ interface OrbitStoreState {
   popOverlay: () => void;
   refreshDocRecents: (query?: string) => Promise<void>;
   refreshNetworkStatus: (forceWifiScan?: boolean) => Promise<NetworkPolicyStatus | null>;
-  refreshPunchData: (options?: { notifyOnError?: boolean }) => Promise<void>;
+  refreshPunchData: (options?: { notifyOnError?: boolean; afterWrite?: boolean }) => Promise<void>;
   refreshStudioMembers: (force?: boolean) => Promise<void>;
-  refreshCardGame: (options?: { silent?: boolean }) => Promise<void>;
+  refreshCardGame: (options?: { afterWrite?: boolean; silent?: boolean }) => Promise<void>;
   setCardGame: (game: CardGameView) => void;
-  refreshOrbitCenter: () => Promise<void>;
+  refreshOrbitCenter: (options?: { afterWrite?: boolean }) => Promise<void>;
   acceptHubRoomInvite: (notif: OrbitNotificationItem) => Promise<void>;
   denyHubRoomInvite: (notif: OrbitNotificationItem) => Promise<void>;
-  syncStaleData: (minIntervalMs?: number) => void;
+  setOrbitWsConnected: (connected: boolean) => void;
+  pollHubPresence: () => Promise<void>;
+  syncStaleData: (minIntervalMs?: number, resumed?: boolean) => void;
   sendAttendanceHeartbeat: () => Promise<void>;
   applyOrbitWsEvent: (event: OrbitWsEvent) => void;
   toggleCheckInOut: () => Promise<{ ok: boolean; message: string; status?: number }>;
@@ -211,6 +221,21 @@ const initialDoc: DocViewState = {
 
 let lastPunchSyncAt = 0;
 let lastOrbitSyncAt = 0;
+// 首连只关心本代际是否发起过读取，失败后的重试仍由同步时钟和重连负责。
+let orbitCenterAttemptedEpoch: number | undefined;
+type CenterSnapshot = Pick<OrbitStoreState, 'orbitAnnouncements' | 'orbitNotifications' | 'orbitServerOnline'>;
+type CenterUpdate = (state: CenterSnapshot) => Partial<CenterSnapshot>;
+let pendingCenterUpdates: CenterUpdate[] | undefined;
+let lastCalendarSyncAt = 0;
+let lastPresenceSyncAt = 0;
+let wsConnected = false;
+let wsHasConnected = false;
+const sequences = new Map<OrbitRealtimeDomain, number>();
+// 每个连接须先完成 HTTP 补齐与域握手，才能延长相应轮询。
+const reconciled = new Set<OrbitRealtimeDomain>();
+const repairs = new Map<OrbitRealtimeDomain, { again: boolean }>();
+const centerPollLimit = 120_000;
+const presencePollLimit = 60_000;
 let lastCardSyncAt = 0;
 let consecutiveEnvMisses = 0;
 let lastEnvLeaveNotifiedAt = 0;
@@ -221,6 +246,101 @@ let blogsRequestId = 0;
 let docRecentsRequestId = 0;
 let blogConfigInFlight: Promise<BlogPublicConfig | null> | null = null;
 const MEMBER_BLOG_CACHE = 'blogs:members';
+
+export function selectAccountScope(state: OrbitStoreState) {
+  return accountScope(state.auth, state.authEpoch);
+}
+
+let initializedEpoch: number | undefined;
+let restoring: { epoch: number; started: Set<string> } | undefined;
+let pendingAuth: AuthState | undefined;
+let hubVisit = 0;
+let hubOverviewRequest = 0;
+let hubLocalRequest = 0;
+let blogTimer: ReturnType<typeof setTimeout> | undefined;
+let cardTimer: ReturnType<typeof setTimeout> | undefined;
+let cachedArt: string[] | undefined;
+let punchErrorRequested = false;
+let cardErrorRequested = false;
+
+function cancelDeferredReads() {
+  clearTimeout(blogTimer);
+  clearTimeout(cardTimer);
+  blogTimer = cardTimer = undefined;
+  cachedArt = undefined;
+}
+
+function runDeferredReads(tab: OrbitNavTab) {
+  const state = useOrbitStore.getState();
+  if (blogTimer !== undefined && (tab === 'blogs' || tab === 'punch-studio')) {
+    clearTimeout(blogTimer);
+    blogTimer = undefined;
+    void state.refreshMemberBlogs();
+  }
+  if (cardTimer !== undefined && tab === 'punch-cards') {
+    clearTimeout(cardTimer);
+    cardTimer = undefined;
+    void state.refreshCardGame({ silent: true });
+  }
+}
+
+/** 恢复缓存期间保留同代际的首次读取，推送与恢复顺序互换也只启动一次。 */
+function startInitialReads(state: OrbitStoreState, started?: ReadonlySet<string>) {
+  if (!state.auth.authenticated || initializedEpoch === state.authEpoch || restoring?.epoch === state.authEpoch) return;
+  initializedEpoch = state.authEpoch;
+  if (!started?.has('punch/dashboard')) void state.refreshPunchData();
+  void state.refreshStudioMembers();
+  if (!started?.has('orbit/center') && orbitCenterAttemptedEpoch !== state.authEpoch) void state.refreshOrbitCenter();
+  if (!started?.has('blogs/members')) blogTimer = setTimeout(() => runDeferredReads('blogs'), 250);
+  if (!started?.has('punch/cards')) cardTimer = setTimeout(() => runDeferredReads('punch-cards'), 250);
+  runDeferredReads(state.activeTab);
+}
+
+function readStore<T>(state: OrbitStoreState, domain: string, load: (isCurrent: () => boolean) => Promise<T>, params?: unknown, afterWrite = false) {
+  if (restoring?.epoch === state.authEpoch) restoring.started.add(domain);
+  if (afterWrite) orbitQueries.invalidate(domain);
+  return orbitQueries.read(queryKey(selectAccountScope(state), domain, params), load);
+}
+
+function readPresence(state: OrbitStoreState, load = () => orbitServerApi.listMiniAppPresence()) {
+  const visit = hubVisit;
+  return readStore(state, 'hub/presence', async current => {
+    try {
+      const items = await load();
+      if (current() && visit === hubVisit && state.authEpoch === useOrbitStore.getState().authEpoch) {
+        lastPresenceSyncAt = Date.now();
+        if (wsConnected) reconciled.add('hub/presence');
+        useOrbitStore.setState({ hubPresence: items });
+      }
+      return items;
+    } catch (error) {
+      if (current() && visit === hubVisit) reconciled.delete('hub/presence');
+      throw error;
+    }
+  }, { visit });
+}
+
+/** 缺口期间每域最多一次在途补齐；等待中又有缺口时，完成后再读一次最新快照。 */
+function repairRealtimeDomain(domain: OrbitRealtimeDomain) {
+  const state = useOrbitStore.getState();
+  reconciled.delete(domain);
+  // 非工坊页只标记在线名单过期，下次进入工坊时由目录聚合一起读取。
+  if (domain === 'hub/presence' && state.activeTab !== 'hub') return;
+  const pending = repairs.get(domain);
+  if (pending) {
+    pending.again = true;
+    return;
+  }
+  const token = { again: false };
+  repairs.set(domain, token);
+  orbitQueries.invalidate(domain);
+  const request = domain === 'hub/presence' ? state.refreshHubPresence() : state.refreshOrbitCenter();
+  void request.finally(() => {
+    if (repairs.get(domain) !== token) return;
+    repairs.delete(domain);
+    if (token.again) repairRealtimeDomain(domain);
+  });
+}
 
 // 初值保留为未知，渲染进程重载后首次同步可纠正仍存活的原生视图。
 let lastOverlayRequest: { visible: boolean } | undefined;
@@ -239,6 +359,7 @@ function syncOverlayWithMain(state: OrbitStoreState): void {
 
 export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   ready: false,
+  authEpoch: 0,
   activeTab: 'punch-today',
   captainAdminSection: null,
   growthSegment: 'calendar',
@@ -288,11 +409,12 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   hubBuiltins: [],
   hubInstalled: [],
   hubCatalog: [],
+  hubLeaderboard: [],
   hubPresence: [],
   hubLoading: false,
   hubError: null,
 
-  bootstrap: async () => {
+  bootstrap: () => readStore(get(), 'session/bootstrap', async () => {
     const orbit = getOrbitClient();
     const authBeforeBootstrap = get().auth;
     const [
@@ -318,14 +440,19 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     ]);
     // 恢复结果可能在其他启动请求完成前已由主进程推送，不用较早的快照覆盖它。
     const latestAuth = get().auth;
-    const auth = latestAuth === authBeforeBootstrap ? authSnapshot : latestAuth;
+    const auth = pendingAuth ?? (latestAuth === authBeforeBootstrap ? authSnapshot : latestAuth);
+    pendingAuth = undefined;
+    const epoch = get().authEpoch + Number(accountScope(auth, 0) !== accountScope(latestAuth, 0));
+    const started = new Set<string>();
+    restoring = { epoch, started };
     set({
       ready: true,
       config,
+      authEpoch: epoch,
       auth,
       docState,
       blogState,
-      docRecents,
+      docRecents: accountScope(auth, 0) === accountScope(authSnapshot, 0) ? docRecents : [],
       updateInfo,
       hubRuntime,
       hubBuiltins,
@@ -342,30 +469,30 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     syncOverlayWithMain(get());
 
     // 先从 L3 SQLite 读 SWR 秒开缓存，再静默刷新最新接口
-    const [cachedAttendance, cachedCardGame] = await Promise.all([
+    const [attendanceEntry, cardEntry] = await Promise.all([
       orbit.storage.getCache<AttendanceSnapshot>('punch:attendance'),
       orbit.storage.getCache<CardGameView>('punch:card-game'),
-    ]);
+    ]).finally(() => {
+      if (restoring?.started === started) restoring = undefined;
+    });
+    if (get().authEpoch !== epoch) return;
+    const cachedAttendance = started.has('punch/dashboard') && get().attendance ? null : attendanceEntry;
+    const cachedCardGame = started.has('punch/cards') && get().cardGame ? null : cardEntry;
     if (cachedAttendance || cachedCardGame) {
       set({
         ...(cachedAttendance ? { attendance: cachedAttendance.value } : {}),
         ...(cachedCardGame ? { cardGame: cachedCardGame.value } : {}),
       });
-      if (cachedCardGame?.value?.collection) {
+      if (!started.has('punch/cards') && cachedCardGame?.value?.collection) {
         const ownedIds = cachedCardGame.value.collection
           .filter((c) => c.unlocked && c.quantity > 0)
           .map((c) => c.id);
-        punchApi.prefetchCardArt(ownedIds);
+        cachedArt = ownedIds;
       }
     }
-    if (get().auth.authenticated) {
-      void get().refreshPunchData();
-      void get().refreshStudioMembers();
-      void get().refreshMemberBlogs();
-      void get().refreshCardGame({ silent: true });
-      void get().refreshOrbitCenter();
-    }
-  },
+    startInitialReads(get(), started);
+    if (auth.authenticated && accountScope(auth, 0) !== accountScope(authSnapshot, 0)) void get().refreshDocRecents();
+  }),
 
   setActiveTab: (tab) => {
     const prev = get().activeTab;
@@ -376,10 +503,16 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       void getOrbitClient().blog.deactivate();
     }
     if (tab !== 'hub' && prev === 'hub') {
+      hubVisit++;
+      set({ hubLoading: false });
       void getOrbitClient().hub.setWorkspaceBounds({ x: 0, y: 0, width: 0, height: 0 });
     }
     set({ activeTab: tab });
     if (!get().auth.authenticated) return;
+    if (prev !== tab && blogTimer === undefined && (tab === 'blogs' || (restoring && tab === 'punch-studio'))) {
+      void get().refreshMemberBlogs();
+    }
+    runDeferredReads(tab);
     const now = Date.now();
     if (
       (tab === 'punch-today' || tab === 'punch-growth' || tab === 'punch-studio') &&
@@ -393,8 +526,6 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     } else if (tab === 'inbox') {
       if (now - lastOrbitSyncAt >= 15_000) void get().refreshOrbitCenter();
       if (now - lastPunchSyncAt >= 15_000) void get().refreshPunchData();
-    } else if (tab === 'hub') {
-      void get().refreshHubData();
     }
   },
 
@@ -408,12 +539,29 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   },
 
   setAuthState: (auth) => {
+    const previous = get().auth;
+    const changed = accountScope(auth, 0) !== accountScope(previous, 0);
+    const epoch = get().authEpoch + Number(changed);
+    if (changed) {
+      cancelDeferredReads();
+      initializedEpoch = undefined;
+      restoring = undefined;
+      lastPunchSyncAt = lastOrbitSyncAt = lastCardSyncAt = lastPresenceSyncAt = lastCalendarSyncAt = 0;
+      wsConnected = false;
+      wsHasConnected = false;
+      orbitCenterAttemptedEpoch = undefined;
+      pendingCenterUpdates = undefined;
+      repairs.clear();
+      sequences.clear();
+      reconciled.clear();
+      orbitQueries.invalidate();
+    }
     if (!get().ready) {
-      set({ auth });
+      pendingAuth = auth;
+      set({ auth, authEpoch: epoch });
       return;
     }
-    const previous = get().auth;
-    if (auth.authenticated !== previous.authenticated || auth.profile?.subject !== previous.profile?.subject) {
+    if (changed) {
       blogsRequestId++;
       docRecentsRequestId++;
       consecutiveEnvMisses = 0;
@@ -435,16 +583,10 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
         blogsError: null,
       });
     }
-    set({ auth, loginModalOpen: !auth.authenticated });
-    syncOverlayWithMain(get());
-    if (auth.authenticated) {
-      void get().refreshPunchData();
-      void get().refreshStudioMembers();
-      void get().refreshCardGame({ silent: true });
-      void get().refreshOrbitCenter();
-      void get().refreshDocRecents();
-    } else {
+    if (changed || !auth.authenticated) {
       set({
+        punchLoading: false, punchError: null,
+        hubLoading: false, hubError: null, hubCatalog: [], hubPresence: [], hubLeaderboard: [],
         attendance: null,
         networkStatus: null,
         teamActive: [],
@@ -467,16 +609,22 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
         orbitNotifications: [],
       });
     }
+    set({ auth, authEpoch: epoch, loginModalOpen: !auth.authenticated });
+    syncOverlayWithMain(get());
+    startInitialReads(get());
+    if (auth.authenticated) void get().refreshDocRecents();
   },
 
   retryAuthRestore: async () => {
-    const { auth, authRestoreRetrying } = get();
+    const { auth, authEpoch, authRestoreRetrying } = get();
     if (auth.authenticated || authRestoreRetrying ||
         (auth.restoreStatus !== 'unavailable' && auth.restoreStatus !== 'legacy-unreadable')) return;
     set({ authRestoreRetrying: true });
     try {
-      get().setAuthState(await getOrbitClient().auth.retryRestore());
+      const restored = await getOrbitClient().auth.retryRestore();
+      if (authEpoch === get().authEpoch) get().setAuthState(restored);
     } catch (error) {
+      if (authEpoch !== get().authEpoch) return;
       console.error('[orbit:auth] 无法重试恢复登录', error);
       notifyToast({ tone: 'error', title: '无法重试恢复登录，请再试一次。' });
     } finally {
@@ -507,7 +655,9 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
 
   setDocState: (docState) => set({ docState }),
   setBlogState: (blogState) => set({ blogState }),
-  setMyBlog: (myBlog) => set({ myBlog }),
+  setMyBlog: (myBlog, expectedEpoch) => {
+    if (expectedEpoch === undefined || expectedEpoch === get().authEpoch) set({ myBlog });
+  },
 
   openBlogTarget: (userId, url) => {
     const target = parseBlogUrl(url ?? get().memberBlogs.find((blog) => blog.userId === userId)?.blogUrl);
@@ -528,7 +678,9 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     set({ selectedBlogUserId: null, pendingBlogUrl: null });
   },
 
-  refreshMemberBlogs: async () => {
+  refreshMemberBlogs: (options) => readStore(get(), 'blogs/members', async (isCurrent) => {
+    clearTimeout(blogTimer);
+    blogTimer = undefined;
     const id = ++blogsRequestId;
     const { storage } = getOrbitClient();
     const { auth, memberBlogs } = get();
@@ -536,7 +688,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     set({ blogsLoading: true, blogsError: null });
     if (useCache && memberBlogs.length === 0) {
       const cached = await storage.getCache<MemberBlogItem[]>(MEMBER_BLOG_CACHE).catch(() => null);
-      if (id !== blogsRequestId) return;
+      if (!isCurrent() || id !== blogsRequestId) return;
       if (cached) set({ memberBlogs: cached.value });
     }
     try {
@@ -544,7 +696,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
         blogApi.listBlogs(),
         blogApi.getMyBlog().catch(() => undefined),
       ]);
-      if (id !== blogsRequestId) return;
+      if (!isCurrent() || id !== blogsRequestId) return;
       set({
         memberBlogs: items,
         ...(myBlogResult !== undefined ? { myBlog: myBlogResult } : {}),
@@ -552,7 +704,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       });
       if (useCache) void storage.setCache(MEMBER_BLOG_CACHE, items).catch(() => undefined);
     } catch (error) {
-      if (id !== blogsRequestId) return;
+      if (!isCurrent() || id !== blogsRequestId) return;
       const denied = error instanceof BlogApiError && (error.status === 401 || error.status === 403);
       if (denied) {
         const authorId = get().selectedBlogUserId;
@@ -565,7 +717,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
         ...(denied ? { memberBlogs: [] } : {}),
       });
     }
-  },
+  }, undefined, options?.afterWrite),
 
   refreshBlogPublicConfig: async (force = false) => {
     const cached = get().blogPublicConfig;
@@ -587,44 +739,58 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   setHubRuntime: (hubRuntime) => set({ hubRuntime }),
 
   refreshHubLocal: async () => {
+    const request = ++hubLocalRequest;
+    const epoch = get().authEpoch;
+    const visit = hubVisit;
     const orbit = getOrbitClient();
     const [hubBuiltins, hubInstalled, hubRuntime] = await Promise.all([
-      orbit.hub.listBuiltins(),
-      orbit.hub.listInstalled(),
-      orbit.hub.getRuntimeSnapshot(),
+      orbit.hub.listBuiltins(), orbit.hub.listInstalled(), orbit.hub.getRuntimeSnapshot(),
     ]);
-    set({ hubBuiltins, hubInstalled, hubRuntime });
+    if (request === hubLocalRequest && epoch === get().authEpoch && visit === hubVisit) set({ hubBuiltins, hubInstalled, hubRuntime });
   },
 
-  refreshHubData: async () => {
+  refreshHubData: (options) => readStore(get(), 'hub/catalog', async (isCurrent) => {
+    const epoch = get().authEpoch;
+    const visit = hubVisit;
+    // 本地目录失败会结束目录查询，驻留工坊的在线名单和排行仍需独立回退。
+    const stillOnHub = () => epoch === get().authEpoch && visit === hubVisit;
+    const current = () => isCurrent() && stillOnHub();
     set({ hubLoading: true, hubError: null });
-    try {
-      await get().refreshHubLocal();
-      if (get().auth.authenticated) {
-        const [items, presence] = await Promise.all([
-          orbitServerApi.listMiniApps(),
-          orbitServerApi.listMiniAppPresence().catch(() => get().hubPresence),
-        ]);
-        set({ hubCatalog: items, hubPresence: presence, hubLoading: false });
-      } else {
-        set({ hubLoading: false });
-      }
-    } catch (err) {
-      set({
-        hubLoading: false,
-        hubError: err instanceof Error ? err.message : '拉取线上工坊列表失败（本地示例仍可正常运行）',
-      });
+    const local = get().refreshHubLocal();
+    const request = ++hubOverviewRequest;
+    const parts = get().auth.authenticated
+      ? orbitServerApi.fetchHubOverview(read => readPresence(get(), read), current, stillOnHub)
+      : undefined;
+    if (parts) {
+      void parts.leaderboard.then(board => {
+        if (request === hubOverviewRequest && stillOnHub()) set({ hubLeaderboard: board.items });
+      }).catch(() => undefined);
     }
-  },
+    const remote = parts ? Promise.all([parts.catalog, parts.presence.catch(() => undefined)]) : Promise.resolve(null);
+    // 立即接住远端拒绝；目录报错前保留本地入口，IPC 失败则沿用原有即时错误提示。
+    const remoteResult = Promise.allSettled([remote]);
+    try {
+      await local;
+      const [catalog] = await remoteResult;
+      if (!current()) return;
+      if (catalog.status === 'rejected') throw catalog.reason;
+      const result = catalog.value;
+      set({ ...(result && { hubCatalog: result[0] }), hubLoading: false });
+    } catch (error) {
+      if (current()) set({ hubLoading: false, hubError: error instanceof Error ? error.message : '拉取线上工坊列表失败（本地示例仍可正常运行）' });
+    }
+  }, { visit: hubVisit }, options?.afterWrite),
+
+  refreshHubDefaultLeaderboard: () => readStore(get(), 'hub/leaderboard', async current => {
+    const visit = hubVisit;
+    // 与进页聚合共用序号，迟到的旧快照不能覆盖切回综合榜后的排名。
+    const request = ++hubOverviewRequest;
+    const board = await orbitServerApi.getMiniAppLeaderboard({ sort: 'composite', type: 'all' });
+    if (current() && visit === hubVisit && request === hubOverviewRequest) set({ hubLeaderboard: board.items });
+  }, { sort: 'composite', type: 'all', visit: hubVisit }),
 
   refreshHubPresence: async () => {
-    if (!get().auth.authenticated) return;
-    try {
-      const items = await orbitServerApi.listMiniAppPresence();
-      set({ hubPresence: items });
-    } catch {
-      // 忽略偶发刷新失败
-    }
+    if (get().auth.authenticated) await readPresence(get()).catch(() => undefined);
   },
 
   setUpdateInfo: (updateInfo) =>
@@ -690,8 +856,10 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     if (!force && get().studioMembers.length > 0) return;
 
     set({ studioMembersLoading: true, studioMembersError: null });
+    const epoch = get().authEpoch;
     try {
       const res = await getOrbitClient().auth.listStudioMembers();
+      if (epoch !== get().authEpoch) return;
       if (res.ok) {
         set({ studioMembers: res.items, studioMembersLoading: false, studioMembersError: null });
         return;
@@ -701,6 +869,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
         studioMembersError: res.message || '加载工作室成员名片失败。',
       });
     } catch (err) {
+      if (epoch !== get().authEpoch) return;
       set({
         studioMembersLoading: false,
         studioMembersError: err instanceof Error ? err.message : '加载工作室成员名片失败。',
@@ -710,8 +879,10 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
 
   refreshNetworkStatus: async (forceWifiScan = false) => {
     if (!get().auth.authenticated) return null;
+    const epoch = get().authEpoch;
     try {
       const nextNetwork = await punchApi.fetchNetworkStatus(forceWifiScan);
+      if (epoch !== get().authEpoch) return null;
       set({ networkStatus: nextNetwork });
       return nextNetwork;
     } catch {
@@ -719,138 +890,128 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     }
   },
 
-  refreshPunchData: async (options) => {
-    if (!get().auth.authenticated) return;
-    lastPunchSyncAt = Date.now();
-    set({ punchLoading: true, punchError: null });
-    try {
-      const results = await Promise.allSettled([
-        punchApi.fetchAttendance(),
-        punchApi.fetchNetworkStatus(),
-        punchApi.fetchTeamActiveSnapshot(),
-        punchApi.fetchMyWeeklyStats(),
-        punchApi.fetchMyRecords(30),
-        punchApi.fetchPoints(),
-        punchApi.fetchTeamWeeklyRanking(),
-        punchApi.fetchTeamEvents(),
-        punchApi.fetchNotifications('all', 30),
-        punchApi.fetchMyTitles(),
-      ]);
-      const [
-        attendance,
-        networkStatus,
-        teamActive,
-        weeklyStats,
-        records,
-        points,
-        teamRanking,
-        teamEvents,
-        notifications,
-        myTitles,
-      ] = results;
+  refreshPunchData: (options) => {
+    if (!get().auth.authenticated) return Promise.resolve();
+    const task = readStore(get(), 'punch/dashboard', async (isCurrent) => {
+      punchErrorRequested = Boolean(options?.notifyOnError);
+      lastPunchSyncAt = Date.now();
+      set({ punchLoading: true, punchError: null });
+      try {
+        const [dashboard, [networkStatus]] = await Promise.all([
+          punchApi.fetchDashboardToday(undefined, undefined, undefined, isCurrent),
+          Promise.allSettled([punchApi.fetchNetworkStatus()]),
+        ]);
+        if (!isCurrent()) return;
+        const [attendance, teamActive, weeklyStats, records, points, teamRanking, teamEvents, notifications, myTitles] = dashboard;
+        const results = [...dashboard, networkStatus];
 
-      const rejected = results.filter(
-        (r): r is PromiseRejectedResult => r.status === 'rejected',
-      );
-      const authExpiredErr = rejected.find(
-        (r) => r.reason instanceof PunchApiError && r.reason.status === 401,
-      )?.reason as PunchApiError | undefined;
-
-      if (rejected.length > 0) {
-        console.error(
-          '[orbit:punch] refresh failures:',
-          rejected.map((r) =>
-            r.reason instanceof PunchApiError
-              ? `${r.reason.status ?? 'net'}: ${r.reason.message}`
-              : String(r.reason),
-          ),
+        const rejected = results.filter(
+          (r): r is PromiseRejectedResult => r.status === 'rejected',
         );
-      }
+        const authExpiredErr = rejected.find(
+          (r) => r.reason instanceof PunchApiError && r.reason.status === 401,
+        )?.reason as PunchApiError | undefined;
 
-      if (authExpiredErr) {
+        if (rejected.length > 0) {
+          lastPunchSyncAt = 0;
+          console.error(
+            '[orbit:punch] refresh failures:',
+            rejected.map((r) =>
+              r.reason instanceof PunchApiError
+                ? `${r.reason.status ?? 'net'}: ${r.reason.message}`
+                : String(r.reason),
+            ),
+          );
+        }
+
+        if (authExpiredErr) {
+          notifyToast({
+            tone: 'error',
+            title: 'LecPunch 鉴权失败（401）',
+            description: authExpiredErr.message || '请重新登录以同步考勤数据与网络策略。',
+            action: {
+              label: '重新登录',
+              onClick: () => get().setLoginModalOpen(true),
+            },
+          });
+        } else if (punchErrorRequested && rejected.length === results.length) {
+          const firstErr = rejected[0]?.reason;
+          notifyToast({
+            tone: 'error',
+            title: '同步 LecPunch 数据失败',
+            description: firstErr instanceof Error ? firstErr.message : '请检查校园网络连接后重试。',
+          });
+        }
+
+        const nextRecords = records.status === 'fulfilled' ? records.value : get().records;
+        const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+        const todayCompletedSeconds = nextRecords
+          .filter((r) => r.status !== 'active' && r.status !== 'invalidated')
+          .filter((r) => {
+            const d = r.checkInTime ? new Date(r.checkInTime) : null;
+            if (!d || Number.isNaN(d.getTime())) return false;
+            return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(d) === todayKey;
+          })
+          .reduce((sum, r) => sum + (r.durationSeconds || 0), 0);
+
+        const rawAttendance = attendance.status === 'fulfilled' ? attendance.value : get().attendance;
+        const nextAttendance = rawAttendance
+          ? {
+              ...rawAttendance,
+              todayDurationSeconds: rawAttendance.todayDurationSeconds || todayCompletedSeconds,
+            }
+          : null;
+        const nextNetwork =
+          networkStatus.status === 'fulfilled' ? networkStatus.value : get().networkStatus;
+        const nextWeekly =
+          weeklyStats.status === 'fulfilled' ? weeklyStats.value : get().weeklyStats;
+        if (nextAttendance) {
+          void getOrbitClient().storage.setCache('punch:attendance', nextAttendance);
+        }
+        void getOrbitClient().system.updateTrayPunch({
+          checkedIn: Boolean(nextAttendance?.isCheckedIn),
+          elapsedSeconds: nextAttendance?.currentSessionSeconds ?? 0,
+          todaySeconds: nextAttendance?.todayDurationSeconds ?? 0,
+          weekSeconds: nextWeekly?.totalDurationSeconds ?? nextAttendance?.weekDurationSeconds ?? 0,
+          weekTargetSeconds:
+            nextWeekly?.targetDurationSeconds ?? nextAttendance?.weekTargetSeconds ?? 18 * 3600,
+          networkAllowed: nextNetwork ? nextNetwork.allowed : true,
+          authenticated: get().auth.authenticated,
+          statusLabel: nextAttendance?.isCheckedIn ? '专注中' : '未打卡',
+        });
+        set({
+          punchLoading: false,
+          attendance: nextAttendance,
+          networkStatus: nextNetwork,
+          teamActive: teamActive.status === 'fulfilled' ? teamActive.value.items : get().teamActive,
+          feverActive: teamActive.status === 'fulfilled' ? teamActive.value.isFever : get().feverActive,
+          feverThreshold:
+            teamActive.status === 'fulfilled' ? teamActive.value.feverThreshold : get().feverThreshold,
+          weeklyStats: nextWeekly,
+          records: nextRecords,
+          points: points.status === 'fulfilled' ? points.value : get().points,
+          teamRanking: teamRanking.status === 'fulfilled' ? teamRanking.value : get().teamRanking,
+          teamEvents: teamEvents.status === 'fulfilled' ? teamEvents.value : get().teamEvents,
+          notifications: notifications.status === 'fulfilled' ? notifications.value : get().notifications,
+          myTitles: myTitles.status === 'fulfilled' ? myTitles.value : get().myTitles,
+        });
+      } catch (err) {
+        if (!isCurrent()) return;
+        const msg = err instanceof Error ? err.message : '拉取 LecPunch 数据失败。';
+        set({ punchLoading: false, punchError: msg });
         notifyToast({
           tone: 'error',
-          title: 'LecPunch 鉴权失败（401）',
-          description: authExpiredErr.message || '请重新登录以同步考勤数据与网络策略。',
-          action: {
-            label: '重新登录',
-            onClick: () => get().setLoginModalOpen(true),
-          },
-        });
-      } else if (options?.notifyOnError && rejected.length === results.length) {
-        const firstErr = rejected[0]?.reason;
-        notifyToast({
-          tone: 'error',
-          title: '同步 LecPunch 数据失败',
-          description: firstErr instanceof Error ? firstErr.message : '请检查校园网络连接后重试。',
+          title: '拉取 LecPunch 数据失败',
+          description: msg,
         });
       }
-
-      const nextRecords = records.status === 'fulfilled' ? records.value : get().records;
-      const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
-      const todayCompletedSeconds = nextRecords
-        .filter((r) => r.status !== 'active' && r.status !== 'invalidated')
-        .filter((r) => {
-          const d = r.checkInTime ? new Date(r.checkInTime) : null;
-          if (!d || Number.isNaN(d.getTime())) return false;
-          return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(d) === todayKey;
-        })
-        .reduce((sum, r) => sum + (r.durationSeconds || 0), 0);
-
-      const rawAttendance = attendance.status === 'fulfilled' ? attendance.value : get().attendance;
-      const nextAttendance = rawAttendance
-        ? {
-            ...rawAttendance,
-            todayDurationSeconds: rawAttendance.todayDurationSeconds || todayCompletedSeconds,
-          }
-        : null;
-      const nextNetwork =
-        networkStatus.status === 'fulfilled' ? networkStatus.value : get().networkStatus;
-      const nextWeekly =
-        weeklyStats.status === 'fulfilled' ? weeklyStats.value : get().weeklyStats;
-      if (nextAttendance) {
-        void getOrbitClient().storage.setCache('punch:attendance', nextAttendance);
-      }
-      void getOrbitClient().system.updateTrayPunch({
-        checkedIn: Boolean(nextAttendance?.isCheckedIn),
-        elapsedSeconds: nextAttendance?.currentSessionSeconds ?? 0,
-        todaySeconds: nextAttendance?.todayDurationSeconds ?? 0,
-        weekSeconds: nextWeekly?.totalDurationSeconds ?? nextAttendance?.weekDurationSeconds ?? 0,
-        weekTargetSeconds:
-          nextWeekly?.targetDurationSeconds ?? nextAttendance?.weekTargetSeconds ?? 18 * 3600,
-        networkAllowed: nextNetwork ? nextNetwork.allowed : true,
-        authenticated: get().auth.authenticated,
-        statusLabel: nextAttendance?.isCheckedIn ? '专注中' : '未打卡',
-      });
-      set({
-        punchLoading: false,
-        attendance: nextAttendance,
-        networkStatus: nextNetwork,
-        teamActive: teamActive.status === 'fulfilled' ? teamActive.value.items : get().teamActive,
-        feverActive: teamActive.status === 'fulfilled' ? teamActive.value.isFever : get().feverActive,
-        feverThreshold:
-          teamActive.status === 'fulfilled' ? teamActive.value.feverThreshold : get().feverThreshold,
-        weeklyStats: nextWeekly,
-        records: nextRecords,
-        points: points.status === 'fulfilled' ? points.value : get().points,
-        teamRanking: teamRanking.status === 'fulfilled' ? teamRanking.value : get().teamRanking,
-        teamEvents: teamEvents.status === 'fulfilled' ? teamEvents.value : get().teamEvents,
-        notifications: notifications.status === 'fulfilled' ? notifications.value : get().notifications,
-        myTitles: myTitles.status === 'fulfilled' ? myTitles.value : get().myTitles,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '拉取 LecPunch 数据失败。';
-      set({ punchLoading: false, punchError: msg });
-      notifyToast({
-        tone: 'error',
-        title: '拉取 LecPunch 数据失败',
-        description: msg,
-      });
-    }
+    }, { week: getCurrentPunchIsoWeek(), records: 30, notifications: 30 }, options?.afterWrite);
+    punchErrorRequested ||= Boolean(options?.notifyOnError);
+    return task;
   },
 
   checkOut: async () => {
-    const { attendance } = get();
+    const { attendance, authEpoch } = get();
     if (!attendance?.isCheckedIn) {
       return {
         ok: true,
@@ -860,12 +1021,14 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     }
     try {
       const updated = await punchApi.checkOut();
-      consecutiveEnvMisses = 0;
-      lastEnvLeaveNotifiedAt = 0;
-      envLeaveNotifiedCount = 0;
-      set({ attendance: updated });
-      void getOrbitClient().storage.setCache('punch:attendance', updated);
-      void get().refreshPunchData();
+      if (get().authEpoch === authEpoch) {
+        consecutiveEnvMisses = 0;
+        lastEnvLeaveNotifiedAt = 0;
+        envLeaveNotifiedCount = 0;
+        set({ attendance: updated });
+        void getOrbitClient().storage.setCache('punch:attendance', updated);
+        void get().refreshPunchData({ afterWrite: true });
+      }
       const remoteMeta = updated as AttendanceSnapshot & {
         remoteCheckOut?: boolean;
         checkOutNotice?: string;
@@ -878,7 +1041,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
         message: remoteNotice ?? '已签退，本次专注时长已记录。',
       };
     } catch (err) {
-      if (err instanceof PunchApiError && err.status === 403) {
+      if (get().authEpoch === authEpoch && err instanceof PunchApiError && err.status === 403) {
         void get().refreshNetworkStatus(false);
       }
       return {
@@ -890,7 +1053,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   },
 
   toggleCheckInOut: async () => {
-    const { attendance, networkStatus } = get();
+    const { attendance, networkStatus, authEpoch } = get();
     const isCheckedIn = Boolean(attendance?.isCheckedIn);
     if (isCheckedIn) {
       return get().checkOut();
@@ -904,18 +1067,20 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     }
     try {
       const updated = await punchApi.checkIn();
-      consecutiveEnvMisses = 0;
-      lastEnvLeaveNotifiedAt = 0;
-      envLeaveNotifiedCount = 0;
-      set({ attendance: updated });
-      void getOrbitClient().storage.setCache('punch:attendance', updated);
-      void get().refreshPunchData();
+      if (get().authEpoch === authEpoch) {
+        consecutiveEnvMisses = 0;
+        lastEnvLeaveNotifiedAt = 0;
+        envLeaveNotifiedCount = 0;
+        set({ attendance: updated });
+        void getOrbitClient().storage.setCache('punch:attendance', updated);
+        void get().refreshPunchData({ afterWrite: true });
+      }
       return {
         ok: true,
         message: '签到成功，开始今日专注！',
       };
     } catch (err) {
-      if (err instanceof PunchApiError && err.status === 403) {
+      if (get().authEpoch === authEpoch && err instanceof PunchApiError && err.status === 403) {
         void get().refreshNetworkStatus(false);
       }
       return {
@@ -927,46 +1092,82 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   },
 
   setCardGame: (cardGame) => {
+    orbitQueries.invalidate('punch/cards');
     lastCardSyncAt = Date.now();
     set({ cardGame, cardGameError: null });
     void getOrbitClient().storage.setCache('punch:card-game', cardGame);
   },
 
-  refreshCardGame: async (options) => {
-    if (!get().auth.authenticated) return;
-    lastCardSyncAt = Date.now();
-    if (!options?.silent) {
-      set({ cardGameError: null });
+  refreshCardGame: (options) => {
+    if (!get().auth.authenticated) return Promise.resolve();
+    clearTimeout(cardTimer);
+    cardTimer = undefined;
+    if (cachedArt) {
+      punchApi.prefetchCardArt(cachedArt);
+      cachedArt = undefined;
     }
-    try {
-      const data = await punchApi.fetchCardGame();
-      set({ cardGame: data, cardGameError: null });
-      void getOrbitClient().storage.setCache('punch:card-game', data);
-      const ownedOrUnlocked = data.collection
-        .filter((c) => c.unlocked)
-        .sort((a, b) => b.quantity - a.quantity)
-        .map((c) => c.id);
-      punchApi.prefetchCardArt(ownedOrUnlocked);
-    } catch (err) {
-      if (!options?.silent || !get().cardGame) {
-        set({
-          cardGameError: err instanceof Error ? err.message : '加载卡牌工坊失败，请稍后重试。',
-        });
+    if (!options?.silent) set({ cardGameError: null });
+    const task = readStore(get(), 'punch/cards', async (isCurrent) => {
+      cardErrorRequested = !options?.silent;
+      lastCardSyncAt = Date.now();
+
+      try {
+        const data = await punchApi.fetchCardGame();
+        if (!isCurrent()) return;
+        set({ cardGame: data, cardGameError: null });
+        void getOrbitClient().storage.setCache('punch:card-game', data);
+        const ownedOrUnlocked = data.collection
+          .filter((c) => c.unlocked)
+          .sort((a, b) => b.quantity - a.quantity)
+          .map((c) => c.id);
+        punchApi.prefetchCardArt(ownedOrUnlocked);
+      } catch (err) {
+        if (!isCurrent()) return;
+        lastCardSyncAt = 0;
+        if (cardErrorRequested || !get().cardGame) {
+          set({
+            cardGameError: err instanceof Error ? err.message : '加载卡牌工坊失败，请稍后重试。',
+          });
+        }
       }
+    }, undefined, options?.afterWrite);
+    cardErrorRequested ||= !options?.silent;
+    return task;
+  },
+
+  setOrbitWsConnected: (connected) => {
+    if (wsConnected === connected) return;
+    wsConnected = connected;
+    repairs.clear();
+    sequences.clear();
+    reconciled.clear();
+    if (connected && get().auth.authenticated) {
+      // 首连复用启动读取。若读取已在建连前完成，沿用常规轮询，直到连接内成功补齐。
+      if (wsHasConnected) repairRealtimeDomain('orbit/center');
+      else if (orbitCenterAttemptedEpoch !== get().authEpoch) void get().refreshOrbitCenter();
+      wsHasConnected = true;
+      repairRealtimeDomain('hub/presence');
     }
   },
 
-  syncStaleData: (minIntervalMs = 15_000) => {
+  pollHubPresence: async () => {
+    const continuous = (sequences.get('hub/presence') ?? -1) >= 0 && reconciled.has('hub/presence');
+    if (!continuous || Date.now() - lastPresenceSyncAt >= presencePollLimit) await get().refreshHubPresence();
+  },
+
+  syncStaleData: (minIntervalMs = 15_000, resumed = false) => {
     if (!get().auth.authenticated) return;
     const now = Date.now();
-    if (now - lastPunchSyncAt >= minIntervalMs) {
-      void get().refreshPunchData();
-    }
-    if (now - lastCardSyncAt >= minIntervalMs) {
-      void get().refreshCardGame({ silent: true });
-    }
-    if (now - lastOrbitSyncAt >= minIntervalMs) {
-      void get().refreshOrbitCenter();
+    if (get().studioMembersError) void get().refreshStudioMembers();
+    if (get().blogsError && !get().blogsLoading) void get().refreshMemberBlogs();
+    if (now - lastPunchSyncAt >= minIntervalMs) void get().refreshPunchData();
+    if (cardTimer === undefined && now - lastCardSyncAt >= minIntervalMs) void get().refreshCardGame({ silent: true });
+    const continuous = (sequences.get('orbit/center') ?? -1) >= 0 && reconciled.has('orbit/center');
+    const centerInterval = continuous && !resumed ? centerPollLimit : minIntervalMs;
+    if (now - lastOrbitSyncAt >= centerInterval) void get().refreshOrbitCenter();
+    if (resumed && get().activeTab === 'hub' && now - lastPresenceSyncAt >= minIntervalMs) void get().refreshHubPresence();
+    if (now - lastCalendarSyncAt >= minIntervalMs) {
+      lastCalendarSyncAt = now;
       void useCalendarStore.getState().syncStudioEvents({ silent: true });
     }
   },
@@ -979,6 +1180,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       // 默认优先读取系统缓存 BSS 列表（避免每 3 分钟主动 WlanScan 造成 CPU/语音丢包尖峰）；
       // 仅当缓存结果未命中工作室环境时，再升级触发一次 force=true 主动复核，减少误报
       let res = await punchApi.sendAttendanceKeepAlive(false);
+      if (state.authEpoch !== get().authEpoch) return;
       if (res.environment?.wifiFingerprintEnabled && !res.environment.allowed) {
         try {
           res = await punchApi.sendAttendanceKeepAlive(true);
@@ -987,7 +1189,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
         }
       }
       const latest = get();
-      if (!latest.attendance?.isCheckedIn) return;
+      if (state.authEpoch !== latest.authEpoch || !latest.attendance?.isCheckedIn) return;
 
       const nextAttendance: AttendanceSnapshot = {
         ...latest.attendance,
@@ -1070,7 +1272,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       }
     } catch (err) {
       // 若服务端已签退或满 5 小时自动失效（400），立即刷新考勤状态同步托盘与计时器
-      if (err instanceof PunchApiError && err.status === 400) {
+      if (state.authEpoch === get().authEpoch && err instanceof PunchApiError && err.status === 400) {
         consecutiveEnvMisses = 0;
         void get().refreshPunchData();
       }
@@ -1079,23 +1281,42 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     }
   },
 
-  refreshOrbitCenter: async () => {
+  refreshOrbitCenter: (options) => readStore(get(), 'orbit/center', async (isCurrent) => {
     if (!get().auth.authenticated) return;
+    orbitCenterAttemptedEpoch = get().authEpoch;
     lastOrbitSyncAt = Date.now();
+    const updates: CenterUpdate[] = [];
+    pendingCenterUpdates = updates;
     try {
-      const [announcements, notifications] = await Promise.all([
-        orbitServerApi.listAnnouncements(),
-        orbitServerApi.listNotifications(),
-      ]);
-      set({
+      const { announcements, notifications } = await orbitServerApi.fetchInboxOverview(isCurrent);
+      if (!isCurrent()) return;
+      if (announcements.status === 'rejected' || notifications.status === 'rejected') {
+        reconciled.delete('orbit/center');
+        lastOrbitSyncAt = 0;
+      } else if (wsConnected) {
+        reconciled.add('orbit/center');
+      }
+      // 只回填成功的分段。失败段沿用已消费实时增量的当前值，避免重复累计回执。
+      const snapshot: CenterSnapshot = {
+        orbitAnnouncements: announcements.status === 'fulfilled' ? announcements.value : [],
+        orbitNotifications: notifications.status === 'fulfilled' ? notifications.value : [],
         orbitServerOnline: true,
-        orbitAnnouncements: announcements,
-        orbitNotifications: notifications,
+      };
+      for (const update of updates) Object.assign(snapshot, update(snapshot));
+      set({
+        ...(announcements.status === 'fulfilled' && { orbitAnnouncements: snapshot.orbitAnnouncements }),
+        ...(notifications.status === 'fulfilled' && { orbitNotifications: snapshot.orbitNotifications }),
+        orbitServerOnline: announcements.status === 'fulfilled' || notifications.status === 'fulfilled',
       });
     } catch {
+      if (!isCurrent()) return;
+      reconciled.delete('orbit/center');
+      lastOrbitSyncAt = 0;
       set({ orbitServerOnline: false });
+    } finally {
+      if (pendingCenterUpdates === updates) pendingCenterUpdates = undefined;
     }
-  },
+  }, undefined, options?.afterWrite),
 
   acceptHubRoomInvite: async (notif) => {
     const payload = notif.payload ?? {};
@@ -1236,6 +1457,31 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   },
 
   applyOrbitWsEvent: (event) => {
+    if (event.type === 'orbit.ready') {
+      if (wsConnected && Array.isArray(event.payload.domains)) {
+        for (const domain of event.payload.domains) {
+          if (domain === 'orbit/center' || domain === 'hub/presence') sequences.set(domain, 0);
+        }
+      }
+      return;
+    }
+    const domain = event.type === 'hub.presence.updated' ? 'hub/presence'
+      : event.type.startsWith('announcement.') || event.type.startsWith('notification.') ? 'orbit/center' : undefined;
+    if (domain && sequences.has(domain)) {
+      const last = sequences.get(domain)!;
+      const seq = event.seq;
+      const numbered = event.domain === domain && typeof seq === 'number' && Number.isSafeInteger(seq) && seq > 0;
+      if (numbered && seq <= last) return;
+      sequences.set(domain, numbered ? seq : -1);
+      if (!numbered || seq !== last + 1) {
+        repairRealtimeDomain(domain);
+        if (domain === 'hub/presence') return;
+      }
+    }
+    const updateCenter = (update: CenterUpdate) => {
+      pendingCenterUpdates?.push(update);
+      set(update);
+    };
     const mySub = get().auth.profile?.subject;
     if (
       useCalendarStore
@@ -1247,7 +1493,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     if (event.type === 'announcement.created') {
       const ann = event.payload as unknown as OrbitAnnouncement;
       const isAuthor = ann.authorId === mySub;
-      set((s) => ({
+      updateCenter((s) => ({
         orbitServerOnline: true,
         orbitAnnouncements: [
           { ...ann, isReadByMe: isAuthor },
@@ -1267,7 +1513,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     }
     if (event.type === 'announcement.updated') {
       const p = event.payload;
-      set((s) => ({
+      updateCenter((s) => ({
         orbitAnnouncements: s.orbitAnnouncements.map((a) =>
           a.id === String(p.id)
             ? {
@@ -1285,7 +1531,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     }
     if (event.type === 'announcement.deleted') {
       const id = String(event.payload.id ?? '');
-      set((s) => ({
+      updateCenter((s) => ({
         orbitAnnouncements: s.orbitAnnouncements.filter((a) => a.id !== id),
       }));
       return;
@@ -1294,7 +1540,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       const p = event.payload;
       const annId = String(p.announcementId ?? '');
       const readerId = String(p.userId ?? '');
-      set((s) => ({
+      updateCenter((s) => ({
         orbitAnnouncements: s.orbitAnnouncements.map((a) =>
           a.id === annId
             ? {
@@ -1310,7 +1556,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     }
     if (event.type === 'notification.created') {
       const notif = event.payload as unknown as OrbitNotificationItem;
-      set((s) => ({
+      updateCenter((s) => ({
         orbitServerOnline: true,
         orbitNotifications: [notif, ...s.orbitNotifications.filter((n) => n.id !== notif.id)],
       }));
@@ -1335,7 +1581,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
       return;
     }
     if (event.type === 'hub.presence.updated') {
-      void get().refreshHubPresence();
+      repairRealtimeDomain('hub/presence');
       return;
     }
     if (event.type === 'miniapp.realtime') {
@@ -1354,7 +1600,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     if (event.type === 'notification.updated') {
       const p = event.payload;
       const id = String(p.id ?? '');
-      set((s) => ({
+      updateCenter((s) => ({
         orbitNotifications: s.orbitNotifications.map((n) =>
           n.id === id
             ? {
@@ -1371,8 +1617,10 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   },
 
   equipTitle: async (titleId) => {
+    const epoch = get().authEpoch;
     try {
       const updated = await punchApi.equipTitle(titleId);
+      if (epoch !== get().authEpoch) return;
       set({ myTitles: updated });
       const activeName = updated.displayTitles.find((t) => !t.forced)?.name;
       notifyToast({
@@ -1380,8 +1628,9 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
         title: titleId ? `已佩戴「${activeName ?? '新称号'}」` : '已恢复自动佩戴',
         description: '你的工作室在岗卡片与团队周榜已同步更新。',
       });
-      void get().refreshPunchData();
+      void get().refreshPunchData({ afterWrite: true });
     } catch (err) {
+      if (epoch !== get().authEpoch) return;
       notifyToast({
         tone: 'error',
         title: '切换称号失败',
@@ -1391,8 +1640,10 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   },
 
   setTitleVisibility: async (titleId, hidden) => {
+    const epoch = get().authEpoch;
     try {
       const updated = await punchApi.setTitleVisibility(titleId, hidden);
+      if (epoch !== get().authEpoch) return;
       set({ myTitles: updated });
       const targetName = updated.catalog.find((t) => t.id === titleId)?.name ?? '称号';
       notifyToast({
@@ -1400,8 +1651,9 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
         title: hidden ? `已关闭「${targetName}」展示` : `已开启「${targetName}」展示`,
         description: '你的工作室在岗卡片与团队周榜已同步更新。',
       });
-      void get().refreshPunchData();
+      void get().refreshPunchData({ afterWrite: true });
     } catch (err) {
+      if (epoch !== get().authEpoch) return;
       notifyToast({
         tone: 'error',
         title: '更新称号开关失败',
@@ -1411,13 +1663,16 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
   },
 
   ackNotification: async (id) => {
+    const epoch = get().authEpoch;
     try {
       await punchApi.acknowledgeNotification(id);
+      if (epoch !== get().authEpoch) return;
       set((s) => ({
         notifications: s.notifications.map((n) => (n.id === id ? { ...n, status: 'acknowledged' } : n)),
       }));
       notifyToast({ tone: 'success', title: '已标记为已读' });
     } catch (err) {
+      if (epoch !== get().authEpoch) return;
       notifyToast({
         tone: 'error',
         title: '标记已读失败',

@@ -1,3 +1,5 @@
+import { invalidateAdminCache, orbitQueries, queryKey } from '@/services/queryCache';
+import { selectAccountScope, useOrbitStore } from '@/stores/useOrbitStore';
 import { DatePicker } from '@lec-space/ui/date-picker';
 import { formatLocalDate } from '@shared/schedule';
 import { GlassButton } from '@lec-space/ui/button';
@@ -11,7 +13,7 @@ import { Callout } from '@lec-space/ui/callout';
 import { Input, Textarea } from '@lec-space/ui/input';
 import { OrbitModalDialog } from '@/components/ui';
 import { Button } from '@lec-space/ui/plain-button';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { AdminLedgerEntry, CreateAdminLedgerInput, LedgerType } from '@shared/punch';
 import { formatLedgerYuan, yuanToCents } from '@shared/punchAdminPhase2';
@@ -47,7 +49,13 @@ const amountColumns = [
   ...trendSeries.map(({ key, label }) => ({ key, label, numeric: true, format: (value: unknown) => currency.format(Number(value)) })),
 ];
 
+function unwrapLedgerPart<T>(part: PromiseSettledResult<T>): T {
+  if (part.status === 'rejected') throw part.reason;
+  return part.value;
+}
+
 export function LedgerAdminPanel() {
+  const scope = useOrbitStore(selectAccountScope);
   const [section, setSection] = useState('entries');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -66,18 +74,29 @@ export function LedgerAdminPanel() {
   const validRange = !from || !to || from <= to;
   const ledgerType = type === 'income' || type === 'expense' ? type : undefined;
   const ledgerStatus = status === 'active' || status === 'voided' ? status : undefined;
-  const loadEntries = useCallback(() => punchApi.fetchAdminLedgerEntries({
-    from: dateFrom, to: dateTo, type: ledgerType, status: ledgerStatus, category: category.trim() || undefined, limit: 500,
-  }), [dateFrom, dateTo, ledgerType, ledgerStatus, category]);
-  const loadSummary = useCallback(() => punchApi.fetchAdminLedgerSummary({ from: dateFrom, to: dateTo, status: 'active' }), [dateFrom, dateTo]);
-  const loadTrend = useCallback(() => punchApi.fetchAdminLedgerTrend({
-    from: dateFrom, to: dateTo, type: ledgerType, category: category.trim() || undefined, granularity,
-  }), [dateFrom, dateTo, ledgerType, category, granularity]);
-  const entries = useAdminQuery(loadEntries, '加载账本明细失败', validRange && section === 'entries');
-  const summary = useAdminQuery(loadSummary, '加载账本汇总失败', validRange);
-  const trend = useAdminQuery(loadTrend, '加载收支趋势失败', validRange && section === 'trend');
+  const view = section === 'trend' ? 'trend' : 'entries';
+  const filters = [view, dateFrom, dateTo, ledgerType, ledgerStatus, category.trim(), granularity];
+  const batchKey = queryKey(scope, 'admin/ledger/overview', filters);
+  // 共享聚合跟随当前筛选视图，离开后停止各分段的旧接口回退。
+  useEffect(() => {
+    if (validRange) return orbitQueries.retain(batchKey);
+  }, [batchKey, validRange]);
+  const load = useCallback(() => orbitQueries.read(batchKey, current => {
+    const parts = punchApi.fetchLedgerOverview({
+      view, from: dateFrom, to: dateTo, type: ledgerType, status: ledgerStatus,
+      category: category.trim() || undefined, granularity, limit: 500,
+    }, current);
+    return Promise.allSettled([parts.summary, parts.entries, parts.trend] as const);
+  }), [batchKey, view, dateFrom, dateTo, ledgerType, ledgerStatus, category, granularity]);
+  // 三个展示状态共用在途读取，旧服务端单段失败时保留另一段可用数据。
+  const loadSummary = useCallback(async () => unwrapLedgerPart((await load())[0]), [load]);
+  const loadEntries = useCallback(async () => unwrapLedgerPart((await load())[1]) ?? [], [load]);
+  const loadTrend = useCallback(async () => unwrapLedgerPart((await load())[2]) ?? [], [load]);
+  const summary = useAdminQuery(loadSummary, '加载账本汇总失败', validRange, { cacheKey: ['ledger/summary', ...filters] });
+  const entries = useAdminQuery(loadEntries, '加载账本明细失败', validRange && view === 'entries', { cacheKey: ['ledger/entries', ...filters] });
+  const trend = useAdminQuery(loadTrend, '加载收支趋势失败', validRange && view === 'trend', { cacheKey: ['ledger/trend', ...filters] });
   const action = useAdminAction();
-  const refresh = () => { entries.reload(); summary.reload(); trend.reload(); };
+  const refresh = () => { invalidateAdminCache('ledger'); };
   const rows = trend.data ?? [];
   const reversedIds = new Set((entries.data ?? [])
     .filter((entry) => entry.status === 'active' && entry.reversalOfEntryId)

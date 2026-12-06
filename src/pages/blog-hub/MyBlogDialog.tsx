@@ -69,6 +69,7 @@ export function MyBlogDialog({ open, onOpenChange }: {
 
   useEffect(() => {
     if (!open) return;
+    const startEpoch = useOrbitStore.getState().authEpoch;
     const controller = new AbortController();
     setLoading(true);
     setLoadError(null);
@@ -83,8 +84,8 @@ export function MyBlogDialog({ open, onOpenChange }: {
       refreshBlogPublicConfig(),
     ])
       .then(([detail, config]) => {
-        if (controller.signal.aborted) return;
-        setMyBlog(detail);
+        if (controller.signal.aborted || useOrbitStore.getState().authEpoch !== startEpoch) return;
+        setMyBlog(detail, startEpoch);
         if (detail) {
           const currentMode: BlogMode = detail.blogMode === 'HOSTED' ? 'HOSTED' : 'EXTERNAL';
           setMode(currentMode);
@@ -103,12 +104,12 @@ export function MyBlogDialog({ open, onOpenChange }: {
         }
       })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && useOrbitStore.getState().authEpoch === startEpoch) {
           setLoadError(error instanceof Error ? error.message : '无法读取博客配置');
         }
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted && useOrbitStore.getState().authEpoch === startEpoch) setLoading(false);
       });
     return () => controller.abort();
   }, [open, retry, setMyBlog, refreshBlogPublicConfig]);
@@ -129,6 +130,7 @@ export function MyBlogDialog({ open, onOpenChange }: {
   }
 
   async function save(event: FormEvent<HTMLFormElement>): Promise<void> {
+    const startEpoch = useOrbitStore.getState().authEpoch;
     event.preventDefault();
     if (myBlog?.status === 'HIDDEN') return;
     if (!addTag()) return;
@@ -153,7 +155,8 @@ export function MyBlogDialog({ open, onOpenChange }: {
           bio: form.bio,
           tags,
         });
-        setMyBlog(saved);
+        if (useOrbitStore.getState().authEpoch !== startEpoch) return;
+        setMyBlog(saved, startEpoch);
         const writeUrl = resolveBlogWriteUrl(blogPublicConfig?.publicUrl, saved.blogUrl);
         notifyToast({
           tone: 'success',
@@ -164,11 +167,12 @@ export function MyBlogDialog({ open, onOpenChange }: {
             : undefined,
         });
         onOpenChange(false);
-        void refreshMemberBlogs();
+        void refreshMemberBlogs({ afterWrite: true });
       } catch (error) {
+        if (useOrbitStore.getState().authEpoch !== startEpoch) return;
         setError(error instanceof Error ? error.message : '无法开通或保存托管博客');
       } finally {
-        setBusy(null);
+        if (useOrbitStore.getState().authEpoch === startEpoch) setBusy(null);
       }
       return;
     }
@@ -183,59 +187,68 @@ export function MyBlogDialog({ open, onOpenChange }: {
     setError(null);
     setWarning(null);
     try {
-      setMyBlog(await blogApi.upsertMyBlog({
+      const saved = await blogApi.upsertMyBlog({
         blogUrl: blogUrl.href,
         blogTitle: form.blogTitle,
         bio: form.bio,
         tags,
         rssUrl,
         autoDiscoverRss: form.autoDiscoverRss,
-      }));
+      });
+      if (useOrbitStore.getState().authEpoch !== startEpoch) return;
+      setMyBlog(saved, startEpoch);
       notifyToast({ tone: 'success', title: '博客已保存' });
       onOpenChange(false);
-      void refreshMemberBlogs();
+      void refreshMemberBlogs({ afterWrite: true });
     } catch (error) {
+      if (useOrbitStore.getState().authEpoch !== startEpoch) return;
       setError(error instanceof Error ? error.message : '无法保存博客配置');
     } finally {
-      setBusy(null);
+      if (useOrbitStore.getState().authEpoch === startEpoch) setBusy(null);
     }
   }
 
   async function unbind(): Promise<void> {
+    const startEpoch = useOrbitStore.getState().authEpoch;
     if (!myBlog) return;
     setBusy('delete');
     setError(null);
     setWarning(null);
     try {
       await blogApi.deleteMyBlog();
-      setMyBlog(null);
+      if (useOrbitStore.getState().authEpoch !== startEpoch) return;
+      setMyBlog(null, startEpoch);
       clearBlogTarget(myBlog.userId);
       notifyToast({ tone: 'success', title: '博客已解绑' });
       onOpenChange(false);
-      void refreshMemberBlogs();
+      void refreshMemberBlogs({ afterWrite: true });
     } catch (error) {
+      if (useOrbitStore.getState().authEpoch !== startEpoch) return;
       setError(error instanceof Error ? error.message : '无法解绑博客');
     } finally {
-      setBusy(null);
+      if (useOrbitStore.getState().authEpoch === startEpoch) setBusy(null);
     }
   }
 
   async function syncNow(): Promise<void> {
+    const startEpoch = useOrbitStore.getState().authEpoch;
     setBusy('sync');
     setError(null);
     setWarning(null);
     try {
       await blogApi.syncMyBlog();
+      if (useOrbitStore.getState().authEpoch !== startEpoch) return;
       notifyToast({ tone: 'info', title: '已提交文章同步请求' });
-      void blogApi.getMyBlog().then(setMyBlog).catch(() => undefined);
+      void blogApi.getMyBlog().then(detail => setMyBlog(detail, startEpoch)).catch(() => undefined);
     } catch (error) {
+      if (useOrbitStore.getState().authEpoch !== startEpoch) return;
       if (error instanceof BlogApiError && error.status === 429) {
         setWarning(error.message);
       } else {
         setError(error instanceof Error ? error.message : '无法启动文章同步');
       }
     } finally {
-      setBusy(null);
+      if (useOrbitStore.getState().authEpoch === startEpoch) setBusy(null);
     }
   }
 

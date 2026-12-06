@@ -1,3 +1,5 @@
+import { orbitQueries, queryKey } from '@/services/queryCache';
+import { selectAccountScope, useOrbitStore } from '@/stores/useOrbitStore';
 import { Spinner } from '@lec-space/ui/progress';
 import { Skeleton } from '@lec-space/ui/skeleton';
 import { Callout } from '@lec-space/ui/callout';
@@ -8,7 +10,7 @@ import { CalendarDays } from 'lucide-react';
 import { Empty } from '@lec-space/ui/empty';
 import { OrbitAlertDialog } from '@/components/ui';
 import { Button } from '@lec-space/ui/plain-button';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { getCurrentIsoWeek, getCurrentPunchIsoWeek, isoWeekToMondayKey } from '@shared/punch';
 import { notifyToast } from '@/services/orbitToast';
@@ -29,30 +31,49 @@ export function notifyAdminError(title: string, error: unknown): string {
   return description;
 }
 
-export function useAdminQuery<T>(load: () => Promise<T>, errorTitle: string, enabled = true) {
+interface AdminQueryOptions {
+  /** 第一项是可定向失效的业务域，其余项是周次、分页等请求参数。 */
+  cacheKey?: readonly [string, ...unknown[]];
+  /** 省略时只合并在途读取，不保存结果。 */
+  ttlMs?: number;
+}
+
+export function useAdminQuery<T>(
+  load: (isCurrent: () => boolean) => Promise<T>, errorTitle: string, enabled = true, { cacheKey, ttlMs = 0 }: AdminQueryOptions = {},
+) {
+  const scope = useOrbitStore(selectAccountScope);
+  const authorized = useOrbitStore(s => s.auth.authenticated && s.auth.isAdmin);
+  const domain = authorized && cacheKey ? 'admin/' + cacheKey[0] : undefined;
+  const key = domain && cacheKey && queryKey(scope, domain, cacheKey.slice(1));
   const [revision, setRevision] = useState(0);
-  const [result, setResult] = useState<{ load: typeof load; revision: number; data?: T; error?: string }>();
+  const force = useRef(false);
+  const [result, setResult] = useState<{ scope: string; load: typeof load; revision: number; data?: T; error?: string }>();
+  const snapshot = () => enabled && key ? orbitQueries.peek<T>(key) : undefined;
+  const cached = useSyncExternalStore(orbitQueries.subscribe, snapshot, snapshot);
 
   useEffect(() => {
     if (!enabled) return;
-    let active = true;
-    load().then(
-      (data) => {
-        if (active) setResult({ load, revision, data });
-      },
-      (error: unknown) => {
-        if (active) setResult({ load, revision, error: notifyAdminError(errorTitle, error) });
-      },
+    let mounted = true;
+    const release = key ? orbitQueries.retain(key) : undefined;
+    const task = key ? orbitQueries.read(key, load, ttlMs, force.current) : load(() => mounted);
+    force.current = false;
+    task.then(
+      data => { if (mounted) setResult({ scope, load, revision, data }); },
+      error => { if (mounted) setResult({ scope, load, revision, error: notifyAdminError(errorTitle, error) }); },
     );
-    return () => { active = false; };
-  }, [load, revision, errorTitle, enabled]);
+    const unsubscribe = domain && orbitQueries.onInvalidate(domain, () => {
+      mounted = false;
+      setRevision(previous => previous + 1);
+    });
+    return () => { mounted = false; release?.(); if (unsubscribe) unsubscribe(); };
+  }, [scope, domain, key, load, revision, errorTitle, enabled, ttlMs]);
 
-  const current = enabled && result?.load === load && result.revision === revision ? result : undefined;
+  const current = enabled && result?.scope === scope && result.load === load && result.revision === revision ? result : undefined;
   return {
-    data: current?.data,
-    error: current?.error,
-    loading: enabled && !current,
-    reload: () => setRevision((previous) => previous + 1),
+    data: key && ttlMs ? cached?.value : current?.data,
+    error: cached ? undefined : current?.error,
+    loading: enabled && !cached && !current,
+    reload: () => { force.current = true; setRevision(previous => previous + 1); },
   };
 }
 

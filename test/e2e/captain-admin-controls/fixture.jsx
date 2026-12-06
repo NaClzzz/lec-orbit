@@ -7,6 +7,11 @@ import { useOrbitStore } from '../../../src/stores/useOrbitStore';
 import { punchApi } from '../../../src/services/punchApi';
 import { orbitServerApi } from '../../../src/services/orbitServerApi';
 
+import { overviewTransport } from '../../../src/services/overview';
+
+// 此夹具模拟尚未部署聚合路由的服务，继续使用本地散接口数据。
+overviewTransport.read = () => undefined;
+
 // 使用本地角色、成员与业务记录驱动真实主工作台，所有操作仅修改内存。
 const roster = [
   ['林清扬', 'linqingyang', '🌱'], ['唐韵梅', 'tangyunmei.christy', '🌷'],

@@ -31,9 +31,9 @@ import {
 import { getOrbitEndpoints } from '@shared/env';
 import { hasStudioRole } from '@shared/studioRole';
 import { getOrbitClient } from '@/services/orbitClient';
-import { orbitServerApi, type OrbitMailServiceStatus } from '@/services/orbitServerApi';
+import { useMailStatus } from './useMailStatus';
 import {
-  useOrbitStore,
+  selectAccountScope, useOrbitStore,
   type CaptainAdminSection,
   type OrbitNavTab,
 } from '@/stores/useOrbitStore';
@@ -85,7 +85,8 @@ export function CaptainAdminPage(): JSX.Element {
   const setSection = useOrbitStore((s) => s.setCaptainAdminSection);
   const setActiveTab = useOrbitStore((s) => s.setActiveTab);
 
-  const [mailStatus, setMailStatus] = useState<OrbitMailServiceStatus | null>(null);
+  const scope = useOrbitStore(selectAccountScope);
+  const { status: mailStatus, read: readMailStatus } = useMailStatus();
   const [mailImmersive, setMailImmersive] = useState(false);
 
   // 离开邮件工作区时自动退出沉浸态
@@ -106,19 +107,11 @@ export function CaptainAdminPage(): JSX.Element {
       ]),
   );
 
+  const showOverview = section === null;
   useEffect(() => {
-    if (!auth.authenticated || !auth.isAdmin) return;
-    let active = true;
-    orbitServerApi
-      .getMailStatus()
-      .then((data) => {
-        if (active) setMailStatus(data);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [auth.authenticated, auth.isAdmin, section]);
+    if (!showOverview || !auth.authenticated || !auth.isAdmin) return;
+    void readMailStatus().catch(() => undefined);
+  }, [showOverview, auth.authenticated, auth.isAdmin, readMailStatus]);
 
   if (!auth.authenticated || !auth.isAdmin) {
     return (
@@ -367,9 +360,9 @@ export function CaptainAdminPage(): JSX.Element {
             </header>
           )}
 
-          {section === 'mail' && <MailAdminPanel onImmersiveChange={setMailImmersive} />}
+          {section === 'mail' && <MailAdminPanel key={scope} onImmersiveChange={setMailImmersive} />}
           {section !== 'mail' && section !== 'duty' && (
-            <div className={styles.adminViewport} key={auth.profile?.subject}>
+            <div className={styles.adminViewport} key={scope}>
               {section === 'attendance' && <AttendanceAdminPanel />}
               {section === 'weekly-reports' && <WeeklyReportsAdminPanel />}
               {section === 'members' && <MembersAdminPanel />}
@@ -382,7 +375,7 @@ export function CaptainAdminPage(): JSX.Element {
           )}
           {section === 'duty' &&
             (canManageDuty && auth.profile ? (
-              <DutyScheduleCard key={auth.profile.subject} />
+              <DutyScheduleCard key={scope} />
             ) : (
               <Empty
                 title="当前账号未授予 captain 排班角色"

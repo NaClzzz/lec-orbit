@@ -6,6 +6,11 @@ import '../../../src/styles/global.css';
 import { AttendanceAdminPanel } from '../../../src/pages/captain-admin/AttendanceAdminPanel';
 import { punchApi } from '../../../src/services/punchApi';
 
+import { overviewTransport } from '../../../src/services/overview';
+
+// 此夹具模拟尚未部署聚合路由的服务，继续使用本地散接口数据。
+overviewTransport.read = () => undefined;
+
 const members = [
   { id: 'u1', memberKey: 'mk-u1', displayName: '林清扬', realName: '林清扬', username: 'linqy', enrollYear: 2024, status: 'active', avatarUrl: null },
 ];

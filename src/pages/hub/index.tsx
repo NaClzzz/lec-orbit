@@ -68,7 +68,8 @@ import { getOrbitClient, isDesktopRuntime } from '@/services/orbitClient';
 import { orbitServerApi, type MiniAppLeaderboardItem } from '@/services/orbitServerApi';
 import { notifyToast } from '@/services/orbitToast';
 import { useHubLaunchStore } from '@/stores/useHubLaunchStore';
-import { useOrbitStore } from '@/stores/useOrbitStore';
+import { selectAccountScope, useOrbitStore } from '@/stores/useOrbitStore';
+import { orbitQueries, queryKey } from '@/services/queryCache';
 import {
   MiniAppEngagementDialog,
   type MiniAppEngagementTarget,
@@ -306,6 +307,11 @@ function InstallProgress({ progress }: { progress: MiniAppInstallProgress }): JS
 }
 
 export function HubPage(): JSX.Element {
+  const scope = useOrbitStore(selectAccountScope);
+  return <HubWorkspace key={scope} scope={scope} />;
+}
+
+function HubWorkspace({ scope }: { scope: string }): JSX.Element {
   const auth = useOrbitStore((s) => s.auth);
   const hubRuntime = useOrbitStore((s) => s.hubRuntime);
   const hubBuiltins = useOrbitStore((s) => s.hubBuiltins);
@@ -316,6 +322,7 @@ export function HubPage(): JSX.Element {
   const hubError = useOrbitStore((s) => s.hubError);
   const refreshHubData = useOrbitStore((s) => s.refreshHubData);
   const refreshHubLocal = useOrbitStore((s) => s.refreshHubLocal);
+  const pollHubPresence = useOrbitStore(s => s.pollHubPresence);
   const refreshHubPresence = useOrbitStore((s) => s.refreshHubPresence);
   const launchingAppIds = useHubLaunchStore((s) => s.launchingAppIds);
   const installProgressByAppId = useHubLaunchStore((s) => s.installProgressByAppId);
@@ -370,36 +377,53 @@ export function HubPage(): JSX.Element {
   // 排行榜状态
   const [leaderboardSort, setLeaderboardSort] = useState<LeaderboardSort>('composite');
   const [leaderboardType, setLeaderboardType] = useState<LeaderboardTypeFilter>('all');
-  const [leaderboardItems, setLeaderboardItems] = useState<MiniAppLeaderboardItem[]>([]);
+  const defaultItems = useOrbitStore(s => s.hubLeaderboard);
+  const defaultBoard = leaderboardSort === 'composite' && leaderboardType === 'all';
+  const [filteredItems, setLeaderboardItems] = useState<MiniAppLeaderboardItem[]>([]);
+  const leaderboardItems = defaultBoard ? defaultItems : filteredItems;
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const prevRunningCountRef = useRef<number>(hubRuntime.apps.length);
 
+  // 首次默认榜已由进页聚合加载。记录上次筛选也能兼容开发模式重复挂载 effect。
+  const previousBoard = useRef({ sort: leaderboardSort, type: leaderboardType });
+  const leaderboardRequest = useRef(0);
   const loadLeaderboard = async (sort: LeaderboardSort, type: LeaderboardTypeFilter) => {
     if (!auth.authenticated) return;
+    const request = ++leaderboardRequest.current;
     setLeaderboardLoading(true);
     try {
-      const res = await orbitServerApi.getMiniAppLeaderboard({ sort, type });
-      setLeaderboardItems(res.items);
+      if (sort === 'composite' && type === 'all') {
+        await useOrbitStore.getState().refreshHubDefaultLeaderboard();
+        return;
+      }
+      const key = queryKey(scope, 'hub/leaderboard', { sort, type });
+      const res = await orbitQueries.read(key, () => orbitServerApi.getMiniAppLeaderboard({ sort, type }));
+      if (request === leaderboardRequest.current) setLeaderboardItems(res.items);
     } catch {
       // 忽略排行榜偶发错误
     } finally {
-      setLeaderboardLoading(false);
+      if (request === leaderboardRequest.current) setLeaderboardLoading(false);
     }
   };
 
   useEffect(() => {
     void refreshHubData();
-    void refreshHubPresence();
     // 定期同步在线在玩状态，确保「此刻谁在玩」时长与人员实时准确
     const timer = window.setInterval(() => {
-      void refreshHubPresence();
+      if (document.visibilityState === 'visible') void pollHubPresence();
     }, 15_000);
     return () => window.clearInterval(timer);
-  }, [refreshHubData, refreshHubPresence]);
+  }, [refreshHubData, pollHubPresence]);
 
   // 右侧排行榜常驻展示，随排序维度或登录状态自动刷新
   useEffect(() => {
-    void loadLeaderboard(leaderboardSort, leaderboardType);
+    setLeaderboardLoading(false);
+    const previous = previousBoard.current;
+    previousBoard.current = { sort: leaderboardSort, type: leaderboardType };
+    if (previous.sort !== leaderboardSort || previous.type !== leaderboardType) {
+      void loadLeaderboard(leaderboardSort, leaderboardType);
+    }
+    return () => { leaderboardRequest.current++; };
   }, [leaderboardSort, leaderboardType, auth.authenticated]);
 
   // 监测本地运行中作品数变化：当有作品关闭结束一局后，自动刷新目录、在玩动态与右侧排行榜
@@ -409,11 +433,10 @@ export function HubPage(): JSX.Element {
     prevRunningCountRef.current = cur;
     if (cur !== prev) {
       const timer = window.setTimeout(() => {
-        void refreshHubPresence();
         if (cur < prev) {
           void refreshHubData();
           void loadLeaderboard(leaderboardSort, leaderboardType);
-        }
+        } else void refreshHubPresence();
       }, 450);
       return () => window.clearTimeout(timer);
     }
@@ -689,7 +712,7 @@ export function HubPage(): JSX.Element {
       setUploadOpen(false);
       setZipInfo(null);
       setUploadChangelog('');
-      await refreshHubData();
+      await refreshHubData({ afterWrite: true });
       notifyToast({
         tone: 'success',
         title: submission.directPublish ? '作品已直接发布上架' : uploadTarget ? '新版本已提交审核' : '作品上传成功',
@@ -715,13 +738,13 @@ export function HubPage(): JSX.Element {
         'approve',
         '审核通过',
       );
-      await refreshHubData();
+      await refreshHubData({ afterWrite: true });
       notifyToast({
         tone: 'success',
         title: '已批准上架《' + card.name + '》',
       });
     } catch (err) {
-      await refreshHubData();
+      await refreshHubData({ afterWrite: true });
       notifyToast({
         tone: 'error',
         title: '审核操作失败',
@@ -751,14 +774,14 @@ export function HubPage(): JSX.Element {
       } else {
         await orbitServerApi.updateMiniAppStatus(workshopAction.appId, { status: 'suspended' });
       }
-      await refreshHubData();
+      await refreshHubData({ afterWrite: true });
       setWorkshopAction(null);
       notifyToast({
         tone: 'success',
         title: workshopActionLabels[workshopAction.type].success,
       });
     } catch (err) {
-      await refreshHubData();
+      await refreshHubData({ afterWrite: true });
       setWorkshopActionError(err instanceof Error ? err.message : '操作失败，请重试');
       throw err;
     } finally {

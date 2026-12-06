@@ -60,6 +60,12 @@ function viewError(error: unknown): void {
 }
 
 export function BlogHubPage(): JSX.Element {
+  const epoch = useOrbitStore(state => state.authEpoch);
+  // 身份变化时一并关闭上个账号的表单和待确认操作。
+  return <BlogWorkspace key={epoch} />;
+}
+
+function BlogWorkspace(): JSX.Element {
   const auth = useOrbitStore((state) => state.auth);
   const memberBlogs = useOrbitStore((state) => state.memberBlogs);
   const myBlog = useOrbitStore((state) => state.myBlog);
@@ -97,9 +103,9 @@ export function BlogHubPage(): JSX.Element {
 
   useEffect(() => {
     if (!canAccess) return;
-    void refreshMemberBlogs();
+    if (!auth.authenticated) void refreshMemberBlogs();
     void refreshBlogPublicConfig();
-  }, [canAccess, auth.profile?.subject, refreshMemberBlogs, refreshBlogPublicConfig]);
+  }, [canAccess, auth.authenticated, auth.profile?.subject, refreshMemberBlogs, refreshBlogPublicConfig]);
 
   useEffect(() => {
     if (pendingBlogUrl) setMode('browse');
@@ -170,11 +176,13 @@ export function BlogHubPage(): JSX.Element {
 
   async function copyUrl(): Promise<void> {
     if (!current) return;
+    const startEpoch = useOrbitStore.getState().authEpoch;
     try {
       await orbit.system.copyText(current.href);
+      if (useOrbitStore.getState().authEpoch !== startEpoch) return;
       notifyToast({ tone: 'success', title: '已复制博客链接' });
     } catch (error) {
-      viewError(error);
+      if (useOrbitStore.getState().authEpoch === startEpoch) viewError(error);
     }
   }
 
@@ -186,11 +194,18 @@ export function BlogHubPage(): JSX.Element {
 
   async function hideBlog(): Promise<void> {
     if (!hideTarget) return;
-    await blogApi.adminHideBlog(hideTarget.userId);
+    const startEpoch = useOrbitStore.getState().authEpoch;
+    try {
+      await blogApi.adminHideBlog(hideTarget.userId);
+    } catch (error) {
+      if (useOrbitStore.getState().authEpoch !== startEpoch) return;
+      throw error;
+    }
+    if (useOrbitStore.getState().authEpoch !== startEpoch) return;
     clearBlogTarget(hideTarget.userId);
-    if (myBlog?.userId === hideTarget.userId) setMyBlog({ ...myBlog, status: 'HIDDEN' });
+    if (myBlog?.userId === hideTarget.userId) setMyBlog({ ...myBlog, status: 'HIDDEN' }, startEpoch);
     notifyToast({ tone: 'success', title: '博客已下架' });
-    void refreshMemberBlogs();
+    void refreshMemberBlogs({ afterWrite: true });
   }
 
   return (

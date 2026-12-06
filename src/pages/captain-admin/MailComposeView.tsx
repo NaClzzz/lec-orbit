@@ -349,7 +349,10 @@ const currentValues = valuesByTemplate[activeTemplate.code] ?? {};
           templateId: activeTemplate.code,
           recipients: batchRecipients.map(({ lineNumber: _lineNumber, ...recipient }) => recipient),
         });
-        if (!mounted.current) return;
+        if (!mounted.current) {
+          onSentSuccess();
+          return;
+        }
         setConfirmOpen(false);
         activeBatchRef.current = res.batchId;
         setActiveBatchCounts(null);

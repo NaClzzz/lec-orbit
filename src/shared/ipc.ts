@@ -78,6 +78,7 @@ export const AuthUserProfileSchema = z.object({
   avatar: z.string().optional(),
   organizations: z.array(z.string()).default([]),
   organizationRoles: z.array(z.string()).default([]),
+  roles: z.array(z.string()).optional(),
 });
 export type AuthUserProfile = z.infer<typeof AuthUserProfileSchema>;
 
