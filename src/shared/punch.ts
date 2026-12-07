@@ -2,6 +2,12 @@ import { CardActionKind, LedgerDirection, ManagedMemberState, PunchReceiptState 
 import { AttendanceState, LedgerEntryState, NetworkEligibility, PunchMemberState, PunchRole, TeamEventState, WeeklyReportState } from './business-enums';
 /** LecPunch 业务领域契约（独立维护强类型，与旧 LecPunch 仓库锁文件解耦）。 */
 
+/** 单次打卡有效时长上限（5 小时，超过后系统判定无效）。 */
+export const MAX_SESSION_SECONDS = 5 * 3600;
+
+/** 未获取后端按年级下发的周目标时的默认兜底值（28 小时）。 */
+export const DEFAULT_WEEK_TARGET_SECONDS = 28 * 3600;
+
 export interface PunchUser {
   id: string;
   username?: string;

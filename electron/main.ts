@@ -558,6 +558,17 @@ function registerIpcHandlers(): void {
       windowManager.syncFloatingBallEnabled(next.floatingBallEnabled);
       trayManager.setFloatingBallEnabled(next.floatingBallEnabled);
     }
+    if (
+      prev.floatingBallVisual !== next.floatingBallVisual ||
+      prev.floatingBallTheme !== next.floatingBallTheme ||
+      prev.hydrationReminderEnabled !== next.hydrationReminderEnabled ||
+      prev.hydrationReminderMinutes !== next.hydrationReminderMinutes ||
+      prev.hydrationDailyGoalMl !== next.hydrationDailyGoalMl ||
+      prev.sedentaryReminderEnabled !== next.sedentaryReminderEnabled ||
+      prev.sedentaryReminderMinutes !== next.sedentaryReminderMinutes
+    ) {
+      windowManager.syncFloatingConfig();
+    }
     if (prev.autoLaunch !== next.autoLaunch && app.isPackaged) {
       app.setLoginItemSettings({ openAtLogin: next.autoLaunch });
     }
@@ -694,6 +705,18 @@ function registerIpcHandlers(): void {
   ipcMain.handle('orbit:floating:getState', () => windowManager.getFloatingState());
   ipcMain.handle('orbit:floating:setExpanded', (_e, raw) =>
     windowManager.setFloatingBallExpanded(z.boolean().parse(raw)),
+  );
+  ipcMain.handle('orbit:floating:setWindowStage', (_e, raw) =>
+    windowManager.setFloatingWindowStage(z.enum(['compact', 'expanded']).parse(raw)),
+  );
+  ipcMain.handle('orbit:floating:setIgnoreMouseEvents', (_e, raw) =>
+    windowManager.setFloatingIgnoreMouseEvents(z.boolean().parse(raw)),
+  );
+  ipcMain.handle('orbit:floating:completeHealthAction', (_e, raw) =>
+    windowManager.completeFloatingHealthAction(z.enum(['water', 'sit']).parse(raw)),
+  );
+  ipcMain.handle('orbit:floating:dismissAlert', (_e, raw) =>
+    windowManager.dismissFloatingAlert(z.enum(['checkout', 'water', 'sit']).parse(raw)),
   );
   const FloatingPointSchema = z.object({
     x: z.number().finite(),
@@ -1215,6 +1238,7 @@ app.whenReady().then(async () => {
       getSharedSession: () => sharedAuthSession,
       canAutoBridgeDocSignIn: () => authService.canAutoBridgeDocSignIn(),
     },
+    userDataDir,
   );
 
   trayManager = new TrayManager({
@@ -1302,6 +1326,7 @@ app.whenReady().then(async () => {
   trayManager.init(initialCfg.globalShortcut, appIconPath);
   trayManager.setFloatingBallEnabled(initialCfg.floatingBallEnabled);
   windowManager.syncFloatingBallEnabled(initialCfg.floatingBallEnabled);
+  windowManager.startHealthReminderTimer();
   updater.startAutoCheck();
   await authService.restoreSession();
 });

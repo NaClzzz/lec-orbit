@@ -1,0 +1,141 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  HealthReminderTimer,
+  ML_PER_DRINK,
+} from '../electron/reminders/healthReminderTimer';
+import type { HealthReminderDueEvent } from '../src/shared/ipc';
+import { CHECKOUT_URGENT_SECONDS } from '../src/shared/reminders';
+
+describe('HealthReminderTimer', () => {
+  test('仅在打卡期间推进喝水与久坐计时，签退后自动暂停并保留当前进度', () => {
+    let clock = new Date(2026, 11, 7, 10, 0, 0);
+    const dueEvents: HealthReminderDueEvent[] = [];
+    const timer = new HealthReminderTimer(
+      {
+        hydrationReminderEnabled: true,
+        hydrationReminderMinutes: 30,
+        sedentaryReminderEnabled: true,
+        sedentaryReminderMinutes: 45,
+      },
+      {
+        now: () => clock,
+        onReminderDue: (ev) => dueEvents.push(ev),
+      },
+    );
+
+    // 未打卡时不推进计时
+    timer.tick(1000);
+    expect(timer.getSnapshot().waterElapsedSec).toBe(0);
+    expect(timer.getSnapshot().sitElapsedSec).toBe(0);
+
+    // 签到后正常累计
+    timer.updatePunchStatus(true, 0);
+    timer.tick(1200);
+    expect(timer.getSnapshot().waterElapsedSec).toBe(1200);
+    expect(timer.getSnapshot().sitElapsedSec).toBe(1200);
+
+    // 签退后自动暂停并保留已累计进度
+    timer.updatePunchStatus(false, 0);
+    timer.tick(900);
+    expect(timer.getSnapshot().waterElapsedSec).toBe(1200);
+    expect(timer.getSnapshot().sitElapsedSec).toBe(1200);
+    expect(dueEvents).toHaveLength(0);
+
+    // 再次签到继续计时直至喝水到期（1800s）
+    timer.updatePunchStatus(true, 0);
+    timer.tick(600);
+    expect(timer.getSnapshot().waterElapsedSec).toBe(1800);
+    expect(timer.hasActiveAlert()).toBe(true);
+    expect(dueEvents.map((e) => e.kind)).toEqual(['water']);
+
+    // 重复推进不会重复广播到期回调
+    timer.tick(120);
+    expect(dueEvents.map((e) => e.kind)).toEqual(['water']);
+  });
+
+  test('关闭提醒接管层不重置计时，执行喝水/起身动作重置计时并累加当日统计', () => {
+    const clock = new Date(2026, 11, 7, 15, 20, 0);
+    const timer = new HealthReminderTimer(
+      {
+        hydrationReminderEnabled: true,
+        hydrationReminderMinutes: 45,
+        sedentaryReminderEnabled: true,
+        sedentaryReminderMinutes: 60,
+      },
+      { now: () => clock },
+    );
+
+    timer.updatePunchStatus(true, 0);
+    timer.tick(45 * 60);
+    expect(timer.hasActiveAlert()).toBe(true);
+
+    // 点小叉关闭：保持满格计时不归零，但清除活跃接管态
+    timer.dismissAlert('water');
+    expect(timer.getSnapshot().waterElapsedSec).toBe(45 * 60);
+    expect(timer.getSnapshot().waterDismissed).toBe(true);
+    expect(timer.hasActiveAlert()).toBe(false);
+
+    // 主动记录喝水：重置计时、清 dismissed 并累加饮水量
+    timer.completeAction('water');
+    const afterDrink = timer.getSnapshot();
+    expect(afterDrink.waterElapsedSec).toBe(0);
+    expect(afterDrink.waterDismissed).toBe(false);
+    expect(afterDrink.waterMl).toBe(ML_PER_DRINK);
+    expect(afterDrink.lastDrinkText).toBe('15:20');
+
+    // 记录起身
+    timer.completeAction('sit');
+    const afterStand = timer.getSnapshot();
+    expect(afterStand.sitElapsedSec).toBe(0);
+    expect(afterStand.standCount).toBe(1);
+    expect(afterStand.lastStandText).toBe('15:20');
+  });
+
+  test('4h45m 激活即将超时接管提醒，手动关闭后本会话静默，签退后复位', () => {
+    const timer = new HealthReminderTimer(
+      { hydrationReminderEnabled: false, sedentaryReminderEnabled: false },
+      { now: () => new Date(2026, 11, 7, 14, 0, 0) },
+    );
+
+    timer.updatePunchStatus(true, CHECKOUT_URGENT_SECONDS - 10);
+    expect(timer.getSnapshot().checkoutAlertActive).toBe(false);
+
+    timer.tick(10);
+    expect(timer.getSnapshot().checkoutAlertActive).toBe(true);
+    expect(timer.hasActiveAlert()).toBe(true);
+
+    timer.dismissAlert('checkout');
+    expect(timer.getSnapshot().checkoutAlertActive).toBe(false);
+    expect(timer.getSnapshot().checkoutAlertDismissed).toBe(true);
+    expect(timer.hasActiveAlert()).toBe(false);
+
+    // 同一会话内继续计时不重复弹
+    timer.tick(60);
+    expect(timer.getSnapshot().checkoutAlertActive).toBe(false);
+
+    // 签退后复位，下一次新会话到达 4h45m 可再次触发
+    timer.updatePunchStatus(false, 0);
+    expect(timer.getSnapshot().checkoutAlertDismissed).toBe(false);
+    timer.updatePunchStatus(true, CHECKOUT_URGENT_SECONDS);
+    expect(timer.getSnapshot().checkoutAlertActive).toBe(true);
+  });
+
+  test('跨自然日自动清零当日饮水、起身统计与计时', () => {
+    let clock = new Date(2026, 11, 7, 23, 55, 0);
+    const timer = new HealthReminderTimer({}, { now: () => clock });
+    timer.updatePunchStatus(true, 0);
+    timer.completeAction('water');
+    timer.completeAction('sit');
+    timer.tick(300);
+    expect(timer.getSnapshot().waterMl).toBe(ML_PER_DRINK);
+    expect(timer.getSnapshot().standCount).toBe(1);
+
+    clock = new Date(2026, 11, 8, 0, 5, 0);
+    const rolled = timer.getSnapshot();
+    expect(rolled.dateKey).toBe('2026-12-08');
+    expect(rolled.waterMl).toBe(0);
+    expect(rolled.standCount).toBe(0);
+    expect(rolled.waterElapsedSec).toBe(0);
+    expect(rolled.sitElapsedSec).toBe(0);
+  });
+});

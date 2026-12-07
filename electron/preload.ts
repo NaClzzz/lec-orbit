@@ -18,7 +18,12 @@ import type {
   DocBounds,
   DocEditRequestEvent,
   DocViewState,
+  FloatingAlertKind,
   FloatingBallState,
+  FloatingCursorGaze,
+  FloatingHealthKind,
+  FloatingWindowStage,
+  HealthReminderDueEvent,
   MfaVerifyInput,
   OrbitBridge,
   OrbitConfigPatch,
@@ -175,6 +180,12 @@ const bridge: OrbitBridge = {
       ipcRenderer.on('orbit:system:quickPunch', wrapped);
       return () => ipcRenderer.removeListener('orbit:system:quickPunch', wrapped);
     },
+    onHealthReminderDue: (listener) => {
+      const wrapped = (_event: Electron.IpcRendererEvent, payload: HealthReminderDueEvent) =>
+        listener(payload);
+      ipcRenderer.on('orbit:system:healthReminderDue', wrapped);
+      return () => ipcRenderer.removeListener('orbit:system:healthReminderDue', wrapped);
+    },
   },
   approve: {
     getChallenge: (challengeId: string) =>
@@ -193,6 +204,10 @@ const bridge: OrbitBridge = {
   floating: {
     getState: () => ipcRenderer.invoke('orbit:floating:getState'),
     setExpanded: (expanded: boolean) => ipcRenderer.invoke('orbit:floating:setExpanded', expanded),
+    setWindowStage: (stage: FloatingWindowStage) =>
+      ipcRenderer.invoke('orbit:floating:setWindowStage', stage),
+    setIgnoreMouseEvents: (ignore: boolean) =>
+      ipcRenderer.invoke('orbit:floating:setIgnoreMouseEvents', ignore),
     startDrag: (point) => ipcRenderer.invoke('orbit:floating:startDrag', point),
     dragMove: (point) => ipcRenderer.invoke('orbit:floating:dragMove', point),
     endDrag: (commit = true, point) =>
@@ -201,11 +216,21 @@ const bridge: OrbitBridge = {
     snapToEdge: () => ipcRenderer.invoke('orbit:floating:snapToEdge'),
     togglePunch: () => ipcRenderer.invoke('orbit:floating:togglePunch'),
     openMain: () => ipcRenderer.invoke('orbit:floating:openMain'),
+    completeHealthAction: (kind: FloatingHealthKind) =>
+      ipcRenderer.invoke('orbit:floating:completeHealthAction', kind),
+    dismissAlert: (kind: FloatingAlertKind) =>
+      ipcRenderer.invoke('orbit:floating:dismissAlert', kind),
     onStateChanged: (listener) => {
       const wrapped = (_event: Electron.IpcRendererEvent, state: FloatingBallState) =>
         listener(state);
       ipcRenderer.on('orbit:floating:stateChanged', wrapped);
       return () => ipcRenderer.removeListener('orbit:floating:stateChanged', wrapped);
+    },
+    onCursorGaze: (listener) => {
+      const wrapped = (_event: Electron.IpcRendererEvent, delta: FloatingCursorGaze) =>
+        listener(delta);
+      ipcRenderer.on('orbit:floating:cursorGaze', wrapped);
+      return () => ipcRenderer.removeListener('orbit:floating:cursorGaze', wrapped);
     },
   },
   hub: {

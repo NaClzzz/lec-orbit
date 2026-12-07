@@ -2,7 +2,7 @@ import { NotificationSignal, DesktopUpdateStage, PunchReceiptState } from '../sh
 import { ApprovalState, CaptainPanelKey, GrowthPanelKey, NotificationKind, OrbitNavKey } from '../shared/business-enums';
 /** Orbit 全局状态管理（Zustand）：协调身份、配置、弹窗避让与本地缓存。 */
 import { accountScope, orbitQueries, queryKey } from '@/services/queryCache';
-import { getCurrentPunchIsoWeek } from '@shared/punch';
+import { DEFAULT_WEEK_TARGET_SECONDS, getCurrentPunchIsoWeek } from '@shared/punch';
 import { create } from 'zustand';
 import { useScheduleStore } from './useScheduleStore';
 import {
@@ -1048,7 +1048,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
           todaySeconds: nextAttendance?.todayDurationSeconds ?? 0,
           weekSeconds: nextWeekly?.totalDurationSeconds ?? nextAttendance?.weekDurationSeconds ?? 0,
           weekTargetSeconds:
-            nextWeekly?.targetDurationSeconds ?? nextAttendance?.weekTargetSeconds ?? 18 * 3600,
+            nextWeekly?.targetDurationSeconds ?? nextAttendance?.weekTargetSeconds ?? DEFAULT_WEEK_TARGET_SECONDS,
           networkAllowed: nextNetwork ? nextNetwork.allowed : true,
           authenticated: get().auth.authenticated,
           statusLabel: nextAttendance?.isCheckedIn ? '专注中' : '未打卡',
@@ -1282,7 +1282,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
         todaySeconds: nextAttendance.todayDurationSeconds ?? 0,
         weekSeconds: latest.weeklyStats?.totalDurationSeconds ?? nextAttendance.weekDurationSeconds ?? 0,
         weekTargetSeconds:
-          latest.weeklyStats?.targetDurationSeconds ?? nextAttendance.weekTargetSeconds ?? 18 * 3600,
+          latest.weeklyStats?.targetDurationSeconds ?? nextAttendance.weekTargetSeconds ?? DEFAULT_WEEK_TARGET_SECONDS,
         networkAllowed: nextNetwork ? nextNetwork.allowed : true,
         authenticated: true,
         statusLabel: '专注中',

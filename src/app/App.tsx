@@ -38,6 +38,7 @@ import {
 } from '@lec-space/icons';
 import { ChevronDown, PanelLeftClose, PanelLeftOpen, Search, Compass, Gamepad2, GraduationCap, ShieldCheck, Sparkles, Terminal, X } from 'lucide-react';
 import { formatReadableDuration, getCurrentIsoWeek } from '@shared/punch';
+import { DEFAULT_WEEK_TARGET_SECONDS } from '@shared/punch';
 import { evaluateFocusReminder } from '@shared/reminders';
 import { evaluateCalendarReminders } from '@shared/calendar';
 import { evaluateClassReminder } from '@shared/schedule';
@@ -331,6 +332,19 @@ export function App(): JSX.Element {
         });
       });
     });
+    const offHealthReminder = orbit.system.onHealthReminderDue((event) => {
+      notifyToast({
+        tone: 'info',
+        title: event.title,
+        description: event.body,
+        action: {
+          label: event.kind === 'water' ? '已喝水' : '已起身',
+          onClick: () => {
+            void getOrbitClient().floating.completeHealthAction(event.kind);
+          },
+        },
+      });
+    });
     return () => {
       offAuth();
       offDoc();
@@ -341,6 +355,7 @@ export function App(): JSX.Element {
       offScheduleImport();
       offUpdate();
       offQuickPunch();
+      offHealthReminder();
     };
   }, [
     isAuxiliaryWindow,
@@ -443,7 +458,7 @@ export function App(): JSX.Element {
     };
   }, [isAuxiliaryWindow, auth.authenticated, isCheckedIn, sendAttendanceHeartbeat]);
 
-  // 专注提醒真实定时引擎：连续专注 2h 休息、4h15m / 4h45m 防超 5 小时上限签退、周末考核冲刺提醒
+  // 专注提醒真实定时引擎：4h15m / 4h45m 防超 5 小时上限签退、周末考核冲刺提醒
   useEffect(() => {
     if (isAuxiliaryWindow || !auth.authenticated || !config.remindersEnabled) return;
     const STORAGE_KEY = 'orbit:sent-reminders:v1';
@@ -477,7 +492,8 @@ export function App(): JSX.Element {
           elapsedSeconds = Math.max(elapsedSeconds, Math.floor((Date.now() - startedMs) / 1000));
         }
       }
-      const weekTargetSeconds = state.weeklyStats?.targetDurationSeconds ?? att?.weekTargetSeconds ?? 18 * 3600;
+      const weekTargetSeconds =
+        state.weeklyStats?.targetDurationSeconds ?? att?.weekTargetSeconds ?? DEFAULT_WEEK_TARGET_SECONDS;
       const weekTotalSeconds =
         (state.weeklyStats?.totalDurationSeconds ?? att?.weekDurationSeconds ?? 0) +
         (isCheckedIn ? elapsedSeconds : 0);

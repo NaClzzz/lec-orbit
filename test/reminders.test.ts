@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  BREAK_REMINDER_SECONDS,
   CHECKOUT_URGENT_SECONDS,
   CHECKOUT_WARN_SECONDS,
   evaluateFocusReminder,
@@ -28,14 +27,10 @@ describe('evaluateFocusReminder', () => {
     ).toBeNull();
   });
 
-  test('按 2h / 4h15m / 4h45m 阶梯去重触发签退与休息提醒', () => {
+  test('按 4h15m / 4h45m 阶梯去重触发防忘签退提醒，2h 不再触发通用休息提醒', () => {
     const sent = new Set<string>();
     expect(evaluateFocusReminder({ ...base, elapsedSeconds: 3600, sentKeys: sent })).toBeNull();
-
-    const r1 = evaluateFocusReminder({ ...base, elapsedSeconds: BREAK_REMINDER_SECONDS, sentKeys: sent });
-    expect(r1?.key).toBe('session:sess-1:break');
-    sent.add(r1!.key);
-    expect(evaluateFocusReminder({ ...base, elapsedSeconds: BREAK_REMINDER_SECONDS + 300, sentKeys: sent })).toBeNull();
+    expect(evaluateFocusReminder({ ...base, elapsedSeconds: 2 * 3600, sentKeys: sent })).toBeNull();
 
     const r2 = evaluateFocusReminder({ ...base, elapsedSeconds: CHECKOUT_WARN_SECONDS, sentKeys: sent });
     expect(r2?.key).toBe('session:sess-1:warn');

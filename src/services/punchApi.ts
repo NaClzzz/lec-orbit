@@ -4,6 +4,7 @@ import { overviewSection, overviewTransport } from './overview';
 import axios, { AxiosError } from 'axios';
 import { getOrbitEndpoints } from '@shared/env';
 import {
+  DEFAULT_WEEK_TARGET_SECONDS,
   formatMemberDisplayName,
   isoWeekToMondayKey,
   type AdminAdjustDurationInput,
@@ -382,7 +383,7 @@ function adaptAttendance(data: {
       session?.elapsedSeconds ?? session?.creditedSeconds ?? data.currentSessionSeconds ?? 0,
     ),
     weekDurationSeconds: Number(data.weekDurationSeconds ?? 0),
-    weekTargetSeconds: Number(data.weekTargetSeconds ?? 18 * 3600),
+    weekTargetSeconds: Number(data.weekTargetSeconds ?? DEFAULT_WEEK_TARGET_SECONDS),
   };
 }
 
@@ -461,7 +462,7 @@ function adaptWeeklyStats(data: Breakdown & {
   if (Array.isArray(data.items) && data.items.length > 0) {
     const latest = data.items[0]!;
     const total = Number(latest.totalDurationSeconds ?? 0);
-    const target = Number(latest.weeklyGoalSeconds ?? data.weeklyGoalSeconds ?? 18 * 3600);
+    const target = Number(latest.weeklyGoalSeconds ?? data.weeklyGoalSeconds ?? DEFAULT_WEEK_TARGET_SECONDS);
     return {
       week: latest.weekKey ?? '',
       recordedDurationSeconds: latest.recordedDurationSeconds,
@@ -473,7 +474,7 @@ function adaptWeeklyStats(data: Breakdown & {
   }
 
   const total = Number(data.totalDurationSeconds ?? 0);
-  const target = Number(data.targetDurationSeconds ?? data.weeklyGoalSeconds ?? 18 * 3600);
+  const target = Number(data.targetDurationSeconds ?? data.weeklyGoalSeconds ?? DEFAULT_WEEK_TARGET_SECONDS);
   return {
     week: data.week ?? '',
     recordedDurationSeconds: data.recordedDurationSeconds,
@@ -975,7 +976,7 @@ export const punchApi = {
       }>;
       weeklyGoalSeconds?: number;
     }>(PUNCH_ENDPOINTS.myWeeklyStats, { params: { limit } });
-    const fallbackGoal = Number(data.weeklyGoalSeconds ?? 18 * 3600);
+    const fallbackGoal = Number(data.weeklyGoalSeconds ?? DEFAULT_WEEK_TARGET_SECONDS);
     return (data.items ?? []).map((item) => ({
       weekKey: String(item.weekKey ?? ''),
       totalDurationSeconds: Number(item.totalDurationSeconds ?? 0),

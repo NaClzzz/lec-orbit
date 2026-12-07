@@ -28,14 +28,28 @@ export interface FloatingDragOffset {
   offsetY: number;
 }
 
-/** 窗口比可视胶囊四周各预留 16px 透明阴影安全区，防止阴影被窗口边缘裁切。 */
-export const FLOATING_BALL_COLLAPSED_SIZE: Readonly<FloatingSize> = { width: 172, height: 70 };
-export const FLOATING_BALL_EXPANDED_SIZE: Readonly<FloatingSize> = { width: 304, height: 156 };
+/**
+ * 固定透明画布尺寸（DIP）：
+ * - 常态（70px）、Hover/提醒（106px）与展开大圆（236px）全程共用同一 264×264 窗口画布，
+ *   彻底避免 Windows 透明窗口调用 setBounds 改变宽高时 DirectComposition 重建 swapchain 导致的频闪；
+ * - 透明外圈通过 setIgnoreMouseEvents 动态点击穿透，常态时允许透明边距适度越过屏幕边缘以支持贴边摆放。
+ */
+export const FLOATING_BALL_CANVAS_SIZE: Readonly<FloatingSize> = { width: 264, height: 264 };
+/** 常态/紧凑态窗口画布尺寸（与展开态等大，消除切态重绘闪烁）。 */
+export const FLOATING_BALL_COMPACT_SIZE: Readonly<FloatingSize> = FLOATING_BALL_CANVAS_SIZE;
+/** 兼容别名：指向统一画布尺寸。 */
+export const FLOATING_BALL_COLLAPSED_SIZE: Readonly<FloatingSize> = FLOATING_BALL_CANVAS_SIZE;
+/** 展开大圆窗口画布尺寸（DIP）：容纳 236px 双环大圆及四周安全边距。 */
+export const FLOATING_BALL_EXPANDED_SIZE: Readonly<FloatingSize> = FLOATING_BALL_CANVAS_SIZE;
 
-export function getFloatingBallTargetSize(expanded: boolean): FloatingSize {
-  return expanded
-    ? { ...FLOATING_BALL_EXPANDED_SIZE }
-    : { ...FLOATING_BALL_COLLAPSED_SIZE };
+/** 常态 70px 球在 264×264 画布四周各有 97px 透明边距，允许最多 86px 透明区越界以便贴近屏幕边缘。 */
+export const FLOATING_BALL_COMPACT_EDGE_BLEED = 86;
+/** 展开 236px 大圆四周仅留 14px 透明边距，裁剪时限制在工作区内以防大圆被裁切。 */
+export const FLOATING_BALL_EXPANDED_EDGE_BLEED = 4;
+
+/** 返回浮窗窗口画布的目标常量尺寸（全程固定 264×264，零 resize 频闪）。 */
+export function getFloatingBallTargetSize(_expanded: boolean): FloatingSize {
+  return { ...FLOATING_BALL_CANVAS_SIZE };
 }
 
 export function computeFloatingDragOffset(
@@ -72,13 +86,15 @@ export function clampFloatingBoundsToWorkArea(
   origin: FloatingPoint,
   expanded: boolean,
   workArea: FloatingRect,
-  edgeBleed = 10,
+  edgeBleed?: number,
 ): FloatingRect {
   const { width, height } = getFloatingBallTargetSize(expanded);
-  const minX = workArea.x - edgeBleed;
-  const maxX = workArea.x + workArea.width - width + edgeBleed;
-  const minY = workArea.y - edgeBleed;
-  const maxY = workArea.y + workArea.height - height + edgeBleed;
+  const bleed =
+    edgeBleed ?? (expanded ? FLOATING_BALL_EXPANDED_EDGE_BLEED : FLOATING_BALL_COMPACT_EDGE_BLEED);
+  const minX = workArea.x - bleed;
+  const maxX = workArea.x + workArea.width - width + bleed;
+  const minY = workArea.y - bleed;
+  const maxY = workArea.y + workArea.height - height + bleed;
   return {
     x: Math.round(clampAxis(origin.x, minX, maxX)),
     y: Math.round(clampAxis(origin.y, minY, maxY)),
@@ -87,21 +103,16 @@ export function clampFloatingBoundsToWorkArea(
   };
 }
 
-/** 计算悬浮球展开/收起切换后的目标窗口矩形（按贴右/贴左自适应锚定并防越界）。 */
+/** 计算悬浮球展开/收起切换后的目标窗口矩形：保持固定 264×264 尺寸，仅在展开靠边越界时平滑内移坐标。 */
 export function computeFloatingExpandedBounds(
   prevOrigin: FloatingPoint,
   nextExpanded: boolean,
   workArea: FloatingRect,
 ): FloatingRect {
-  const prevSize = getFloatingBallTargetSize(!nextExpanded);
-  const nextSize = getFloatingBallTargetSize(nextExpanded);
-  const dockedRight =
-    prevOrigin.x + prevSize.width / 2 > workArea.x + workArea.width / 2;
-  const rawX = dockedRight
-    ? prevOrigin.x + prevSize.width - nextSize.width
-    : prevOrigin.x;
-  const rawY = prevOrigin.y + Math.round((prevSize.height - nextSize.height) / 2);
-  return clampFloatingBoundsToWorkArea({ x: rawX, y: rawY }, nextExpanded, workArea, 4);
+  if (!nextExpanded) {
+    return clampFloatingBoundsToWorkArea(prevOrigin, false, workArea);
+  }
+  return clampFloatingBoundsToWorkArea(prevOrigin, true, workArea, FLOATING_BALL_EXPANDED_EDGE_BLEED);
 }
 
 function intersectionArea(a: FloatingRect, b: FloatingRect): number {
@@ -199,8 +210,8 @@ export function resolveSavedFloatingBallPosition(
   primaryWorkArea: FloatingRect,
 ): FloatingPoint {
   const defaultOrigin: FloatingPoint = {
-    x: primaryWorkArea.x + primaryWorkArea.width - FLOATING_BALL_COLLAPSED_SIZE.width - 4,
-    y: primaryWorkArea.y + Math.round(primaryWorkArea.height * 0.14),
+    x: primaryWorkArea.x + primaryWorkArea.width - FLOATING_BALL_CANVAS_SIZE.width + 64,
+    y: primaryWorkArea.y + Math.round(primaryWorkArea.height * 0.14) - 64,
   };
   if (!saved || !Number.isFinite(saved.x) || !Number.isFinite(saved.y)) {
     return defaultOrigin;
@@ -209,11 +220,20 @@ export function resolveSavedFloatingBallPosition(
   const candidate: FloatingRect = {
     x: Math.round(saved.x),
     y: Math.round(saved.y),
-    width: FLOATING_BALL_COLLAPSED_SIZE.width,
-    height: FLOATING_BALL_COLLAPSED_SIZE.height,
+    width: FLOATING_BALL_CANVAS_SIZE.width,
+    height: FLOATING_BALL_CANVAS_SIZE.height,
   };
-  const minVisibleArea = candidate.width * candidate.height * MIN_SAVED_VISIBLE_AREA_RATIO;
-  const matched = findBestOverlappingDisplay(candidate, displays);
+  // 以画布中心 106×106 可视核心区作为显示器可见占比判定基准，避免 86px 透明边距误判归属
+  const coreSize = 106;
+  const corePad = Math.round((FLOATING_BALL_CANVAS_SIZE.width - coreSize) / 2);
+  const coreCandidate: FloatingRect = {
+    x: candidate.x + corePad,
+    y: candidate.y + corePad,
+    width: coreSize,
+    height: coreSize,
+  };
+  const minVisibleArea = coreCandidate.width * coreCandidate.height * MIN_SAVED_VISIBLE_AREA_RATIO;
+  const matched = findBestOverlappingDisplay(coreCandidate, displays);
   if (!matched || matched.area < minVisibleArea) {
     return defaultOrigin;
   }
@@ -222,7 +242,6 @@ export function resolveSavedFloatingBallPosition(
     { x: candidate.x, y: candidate.y },
     false,
     matched.display.workArea,
-    2,
   );
   return { x: clamped.x, y: clamped.y };
 }

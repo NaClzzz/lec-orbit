@@ -26,7 +26,11 @@ import {
 } from '@lec-space/icons';
 import { Check, Camera, KeyRound, ShieldCheck, Sparkles } from 'lucide-react';
 import { getOrbitEndpoints } from '@shared/env';
-import type { ThemePreference } from '@shared/ipc';
+import type {
+  FloatingBallTheme,
+  FloatingBallVisual,
+  ThemePreference,
+} from '@shared/ipc';
 import { UpdateChangelogDialog } from '@/components/UpdateChangelogDialog';
 import { getOrbitClient } from '@/services/orbitClient';
 import { notifyToast } from '@/services/orbitToast';
@@ -572,12 +576,95 @@ export function SettingsPage({ theme }: { theme: BackdropTheme }): JSX.Element {
               onCheckedChange={(checked) => void safeUpdateConfig({ frenzyFlamesEnabled: checked })}
             />
 
-            <GlassSwitch className={styles.settingTile} labelSide="left" size="md"
-              label={<span className={styles.settingTitle}>桌面打卡悬浮球</span>}
-              description={<span className={styles.settingDesc}>最小化或隐藏到托盘时浮现，回主窗自动收起</span>}
-              checked={config.floatingBallEnabled}
-              onCheckedChange={(checked) => void safeUpdateConfig({ floatingBallEnabled: checked })}
-            />
+            <div className={styles.floatingBlock} role="group" aria-labelledby="floating-prefs-title">
+              <div className={styles.floatingBlockHeader}>
+                <div className={styles.settingTileInfo}>
+                  <div id="floating-prefs-title" className={styles.settingTitle}>桌面打卡悬浮球</div>
+                  <div className={styles.settingDesc}>最小化或隐藏到托盘时浮现，回主窗自动收起</div>
+                </div>
+                <GlassSwitch
+                  size="md"
+                  aria-label="桌面打卡悬浮球"
+                  checked={config.floatingBallEnabled}
+                  onCheckedChange={(checked) => void safeUpdateConfig({ floatingBallEnabled: checked })}
+                />
+              </div>
+
+              <div className={styles.floatingSubGrid}>
+                <div className={styles.floatingSubRow}>
+                  <span className={styles.floatingSubLabel}>常态样式</span>
+                  <SegmentedControl
+                    aria-label="悬浮球常态样式"
+                    value={config.floatingBallVisual ?? 'companion'}
+                    onValueChange={(v) => void safeUpdateConfig({ floatingBallVisual: v as FloatingBallVisual })}
+                    options={[
+                      { value: 'companion', label: '小精灵' },
+                      { value: 'minimal', label: '极简时间' },
+                    ]}
+                  />
+                </div>
+
+                <div className={styles.floatingSubRow}>
+                  <span className={styles.floatingSubLabel}>球体配色</span>
+                  <SegmentedControl
+                    aria-label="悬浮球球体配色"
+                    value={config.floatingBallTheme ?? 'auto'}
+                    onValueChange={(v) => void safeUpdateConfig({ floatingBallTheme: v as FloatingBallTheme })}
+                    options={[
+                      { value: 'auto', label: '跟随' },
+                      { value: 'dark', label: '深色' },
+                      { value: 'light', label: '浅色' },
+                    ]}
+                  />
+                </div>
+
+                <div className={styles.floatingSubRow}>
+                  <div className={styles.floatingReminderHead}>
+                    <span className={styles.floatingSubLabel}>喝水提醒</span>
+                    <GlassSwitch
+                      size="sm"
+                      aria-label="喝水提醒"
+                      checked={config.hydrationReminderEnabled ?? true}
+                      onCheckedChange={(checked) => void safeUpdateConfig({ hydrationReminderEnabled: checked })}
+                    />
+                  </div>
+                  <SegmentedControl
+                    aria-label="喝水提醒间隔"
+                    value={String(config.hydrationReminderMinutes ?? 45)}
+                    onValueChange={(v) => void safeUpdateConfig({ hydrationReminderMinutes: Number(v) })}
+                    options={[
+                      { value: '30', label: '30分' },
+                      { value: '45', label: '45分' },
+                      { value: '60', label: '60分' },
+                      { value: '90', label: '90分' },
+                    ]}
+                  />
+                </div>
+
+                <div className={styles.floatingSubRow}>
+                  <div className={styles.floatingReminderHead}>
+                    <span className={styles.floatingSubLabel}>久坐提醒</span>
+                    <GlassSwitch
+                      size="sm"
+                      aria-label="久坐提醒"
+                      checked={config.sedentaryReminderEnabled ?? true}
+                      onCheckedChange={(checked) => void safeUpdateConfig({ sedentaryReminderEnabled: checked })}
+                    />
+                  </div>
+                  <SegmentedControl
+                    aria-label="久坐提醒间隔"
+                    value={String(config.sedentaryReminderMinutes ?? 60)}
+                    onValueChange={(v) => void safeUpdateConfig({ sedentaryReminderMinutes: Number(v) })}
+                    options={[
+                      { value: '30', label: '30分' },
+                      { value: '45', label: '45分' },
+                      { value: '60', label: '60分' },
+                      { value: '90', label: '90分' },
+                    ]}
+                  />
+                </div>
+              </div>
+            </div>
 
             <GlassSwitch className={styles.settingTile} labelSide="left" size="md"
               label={<span className={styles.settingTitle}>专注日程提醒</span>}

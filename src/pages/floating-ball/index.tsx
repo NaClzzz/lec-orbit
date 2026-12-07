@@ -1,73 +1,263 @@
 /**
- * Orbit 灵动打卡胶囊（Dynamic Island × Liquid Glass 风格）：
- * - 收起态：黑曜石液态玻璃灵动胶囊，左侧迷你进度环/呼吸灯、中间等宽实时计时、右侧防误触快捷按钮；
- * - 展开态：紧凑灵动卡片，实时专注大表盘、本周流体进度条、一键签到 / 二次确认防误触签退与主窗口直达；
- * - 自由摆放（不强制吸边）+ rAF 拖拽节流 + 拖后 350ms 静默防误触 + 1.5s 打卡冷却节流。
+ * Orbit 打卡伴侣浮窗（70px 常态 / 106px Hover 与提醒接管 / 236px 双环大圆）：
+ * - 常态支持原创 OrbitCompanion 小精灵（含全局鼠标眼神跟随）与极简 HH:MM 双形态；
+ * - 106px 提醒接管层支持 4h45m 即将超时（→ 已下卡）、喝水与久坐提醒，零调窗平滑展开；
+ * - 236px 展开大圆内含单次 5h + 本周个人目标双环、3 扇区同心轮盘、直接签到/签退与喝水/久坐详情页；
+ * - 透明外圈动态点击穿透 + 圆心锚定扩缩 + 防误触拖拽。
  */
-import { useEffect, useRef, useState, type JSX } from 'react';
-import { Check, ExternalLink, Play, Square, X } from 'lucide-react';
-import type { FloatingBallState } from '@shared/ipc';
-import { formatClockDuration, formatReadableDuration } from '@shared/punch';
+import { useEffect, useRef, useState, type JSX, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  AlignLeft,
+  Check,
+  ChevronLeft,
+  GlassWater,
+  Lock,
+  PersonSitting,
+  Play,
+  Square,
+  X,
+} from 'lucide-react';
+import type {
+  FloatingAlertKind,
+  FloatingBallState,
+  FloatingBallTheme,
+  FloatingHealthKind,
+  FloatingHealthSnapshot,
+  ThemePreference,
+} from '@shared/ipc';
+import {
+  DEFAULT_WEEK_TARGET_SECONDS,
+  MAX_SESSION_SECONDS,
+  formatClockDuration,
+} from '@shared/punch';
+import { CHECKOUT_URGENT_SECONDS, CHECKOUT_WARN_SECONDS } from '@shared/reminders';
 import { getOrbitClient } from '@/services/orbitClient';
+import { OrbitCompanion } from './companion/OrbitCompanion';
 import {
   createFloatingDragController,
   type FloatingDragController,
 } from './floatingDragController';
-import { Progress, ProgressIndicator, ProgressTrack } from '@lec-space/ui/progress';
 import { floatingProgress } from './progress';
 import styles from './FloatingBall.module.css';
 
 const DRAG_THRESHOLD_PX = 6;
-const POST_DRAG_GUARD_MS = 350;
-const EXPAND_THROTTLE_MS = 320;
+const POST_DRAG_GUARD_MS = 260;
+const EXPAND_THROTTLE_MS = 240;
 const PUNCH_COOLDOWN_MS = 1500;
-const SIGNOUT_CONFIRM_MS = 2800;
+const ALERT_ACK_DURATION_MS = 950;
+const SUB_TOAST_DURATION_MS = 1500;
+const ML_PER_DRINK = 250;
 
-export function FloatingBallPage(): JSX.Element {
-  const [state, setState] = useState<FloatingBallState>({
+/** 展开态内部视图类型。 */
+type ExpandedView = 'main' | 'detail';
+
+/** 展开详情页签类型。 */
+type DetailTab = 'water' | 'sit';
+
+/** 浮窗当前视觉模式。 */
+type BallVisualMode = 'idle' | 'alert' | 'expanded';
+
+/** 单次打卡外环颜色分级。 */
+type SessionTone = 'normal' | 'warn' | 'limit';
+
+/** 106px 提醒确认后的短暂回执状态。 */
+interface AlertAckState {
+  kind: FloatingAlertKind;
+  text: string;
+}
+
+/** 236px 展开态顶部副指标行短暂回执状态。 */
+interface SubToastState {
+  kind: FloatingHealthKind;
+  text: string;
+}
+
+/** 创建默认健康快照。 */
+function createDefaultHealthSnapshot(): FloatingHealthSnapshot {
+  return {
+    dateKey: '',
+    waterEnabled: true,
+    waterIntervalSec: 45 * 60,
+    waterElapsedSec: 0,
+    waterDismissed: false,
+    waterMl: 0,
+    waterGoalMl: 2000,
+    lastDrinkText: null,
+    sitEnabled: true,
+    sitIntervalSec: 60 * 60,
+    sitElapsedSec: 0,
+    sitDismissed: false,
+    standCount: 0,
+    lastStandText: null,
+    checkoutAlertActive: false,
+    checkoutAlertDismissed: false,
+  };
+}
+
+/** 创建默认浮窗初始状态。 */
+function createInitialFloatingState(): FloatingBallState {
+  return {
     checkedIn: false,
     elapsedSeconds: 0,
     todaySeconds: 0,
     weekSeconds: 0,
-    weekTargetSeconds: 18 * 3600,
+    weekTargetSeconds: DEFAULT_WEEK_TARGET_SECONDS,
     networkAllowed: true,
     authenticated: false,
     statusLabel: '未打卡',
     expanded: false,
     theme: 'system',
-  });
+    visual: 'companion',
+    ballTheme: 'auto',
+    health: createDefaultHealthSnapshot(),
+  };
+}
+
+/** 将秒数格式化为极简 HH:MM 文本。 */
+function formatShortHM(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}
+
+/** 将毫升格式化为简洁升数文本（如 1.25、2）。 */
+function formatLiters(ml: number): string {
+  return (ml / 1000).toFixed(2).replace(/\.?0+$/, '');
+}
+
+/** 将周目标秒数格式化为小时文本（整数省略小数点）。 */
+function formatTargetHours(seconds: number): string {
+  const hours = seconds / 3600;
+  return Number.isInteger(hours) ? `${hours}h` : `${hours.toFixed(1)}h`;
+}
+
+/** 按优先级解析当前应接管 106px 层的提醒类型（即将超时 > 喝水 > 久坐）。 */
+function resolveActiveAlertKind(
+  checkedIn: boolean,
+  liveElapsedSec: number,
+  health: FloatingHealthSnapshot,
+): FloatingAlertKind | null {
+  const checkoutDue =
+    checkedIn &&
+    !health.checkoutAlertDismissed &&
+    (health.checkoutAlertActive || liveElapsedSec >= CHECKOUT_URGENT_SECONDS);
+  if (checkoutDue) return 'checkout';
+
+  const waterDue =
+    health.waterEnabled &&
+    health.waterElapsedSec >= health.waterIntervalSec &&
+    !health.waterDismissed;
+  if (waterDue) return 'water';
+
+  const sitDue =
+    health.sitEnabled &&
+    health.sitElapsedSec >= health.sitIntervalSec &&
+    !health.sitDismissed;
+  if (sitDue) return 'sit';
+
+  return null;
+}
+
+/** 根据单次打卡秒数返回外环颜色分级。 */
+function resolveSessionTone(elapsedSec: number): SessionTone {
+  if (elapsedSec >= CHECKOUT_URGENT_SECONDS) return 'limit';
+  if (elapsedSec >= CHECKOUT_WARN_SECONDS) return 'warn';
+  return 'normal';
+}
+
+/** 解析系统明暗方案（light / dark）。 */
+function resolveSurfaceScheme(theme: ThemePreference, systemDark: boolean): 'light' | 'dark' {
+  if (theme === 'dark') return 'dark';
+  if (theme === 'light') return 'light';
+  return systemDark ? 'dark' : 'light';
+}
+
+/** 解析最终球体本体配色（auto 时与系统明暗反差匹配）。 */
+function resolveEffectiveBallTheme(
+  ballTheme: FloatingBallTheme,
+  surfaceScheme: 'light' | 'dark',
+): 'dark' | 'light' {
+  if (ballTheme === 'dark') return 'dark';
+  if (ballTheme === 'light') return 'light';
+  return surfaceScheme === 'dark' ? 'light' : 'dark';
+}
+
+/** 返回 106px 提醒接管层按钮的提示文案。 */
+function resolveAlertPromptText(kind: FloatingAlertKind): string {
+  if (kind === 'checkout') return '即将超时';
+  if (kind === 'water') return '该喝水了';
+  return '该起身了';
+}
+
+/** 返回 Hover 态底部状态小字文案。 */
+function resolveHoverStatusText(checkedIn: boolean, authenticated?: boolean): string {
+  if (checkedIn) return '打卡中';
+  if (authenticated) return '未打卡';
+  return '未登录';
+}
+
+/** 渲染桌面打卡浮窗主页面。 */
+export function FloatingBallPage(): JSX.Element {
+  const [state, setState] = useState<FloatingBallState>(createInitialFloatingState);
   const [tickDelta, setTickDelta] = useState(0);
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    window.matchMedia('(prefers-color-scheme: dark)').matches,
+  );
+  const [hovered, setHovered] = useState(false);
+  const [visualExpanded, setVisualExpanded] = useState(false);
+  const [expView, setExpView] = useState<ExpandedView>('main');
+  const [detailTab, setDetailTab] = useState<DetailTab>('water');
+  const [alertAck, setAlertAck] = useState<AlertAckState | null>(null);
+  const [subToast, setSubToast] = useState<SubToastState | null>(null);
   const [punchCooling, setPunchCooling] = useState(false);
-  const [confirmingSignOut, setConfirmingSignOut] = useState(false);
 
   const dragControllerRef = useRef<FloatingDragController | null>(null);
-  const toggleExpandedActionRef = useRef<() => void>(() => {});
+  const isDraggingRef = useRef(false);
+  const ignoreMouseRef = useRef<boolean | null>(null);
+  const expandActionRef = useRef<() => void>(() => {});
+  const collapseActionRef = useRef<() => void>(() => {});
+  const modeRef = useRef<BallVisualMode>('idle');
+  const hoveredRef = useRef(false);
+
   const lastDragEndAtRef = useRef(0);
   const lastExpandToggleAtRef = useRef(0);
   const lastPunchAtRef = useRef(0);
-  const confirmTimerRef = useRef<number | null>(null);
+  const alertAckTimerRef = useRef<number | null>(null);
+  const subToastTimerRef = useRef<number | null>(null);
   const coolTimerRef = useRef<number | null>(null);
+
+  /** 向主进程同步透明区点击穿透状态（渲染侧去重）。 */
+  const syncIgnoreMouse = (ignore: boolean) => {
+    if (ignoreMouseRef.current === ignore) return;
+    ignoreMouseRef.current = ignore;
+    void getOrbitClient().floating.setIgnoreMouseEvents(ignore);
+  };
 
   if (!dragControllerRef.current) {
     dragControllerRef.current = createFloatingDragController({
       thresholdPx: DRAG_THRESHOLD_PX,
       startDrag: (point) => {
+        isDraggingRef.current = true;
+        syncIgnoreMouse(false);
         void getOrbitClient().floating.startDrag(point);
       },
       dragMove: (point) => {
         void getOrbitClient().floating.dragMove(point);
       },
       endDrag: (commit, point) => {
+        isDraggingRef.current = false;
         void getOrbitClient().floating.endDrag(commit, point);
       },
       snapToEdge: () => {
         void getOrbitClient().floating.snapToEdge();
       },
       onDragEnd: () => {
+        isDraggingRef.current = false;
         lastDragEndAtRef.current = Date.now();
       },
       onToggleExpand: () => {
-        toggleExpandedActionRef.current();
+        expandActionRef.current();
       },
     });
   }
@@ -75,22 +265,34 @@ export function FloatingBallPage(): JSX.Element {
   useEffect(() => {
     document.documentElement.classList.add('orbit-floating-transparent');
     document.body.classList.add('orbit-floating-transparent');
+
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const onThemeMedia = (ev: MediaQueryListEvent) => setSystemDark(ev.matches);
+    media.addEventListener('change', onThemeMedia);
+
     const orbit = getOrbitClient();
-    void orbit.floating.getState().then((s) => {
-      setState(s);
+    void orbit.floating.getState().then((initial) => {
+      setState(initial);
       setTickDelta(0);
+      setVisualExpanded(initial.expanded);
     });
-    const off = orbit.floating.onStateChanged((next) => {
+    const offState = orbit.floating.onStateChanged((next) => {
       setState(next);
       setTickDelta(0);
-      if (!next.checkedIn) {
-        setConfirmingSignOut(false);
+      setVisualExpanded(next.expanded);
+      if (!next.expanded) {
+        setExpView('main');
+        setHovered(false);
+        hoveredRef.current = false;
+        syncIgnoreMouse(true);
       }
     });
     return () => {
-      off();
+      media.removeEventListener('change', onThemeMedia);
+      offState();
       dragControllerRef.current?.dispose();
-      if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current);
+      if (alertAckTimerRef.current !== null) window.clearTimeout(alertAckTimerRef.current);
+      if (subToastTimerRef.current !== null) window.clearTimeout(subToastTimerRef.current);
       if (coolTimerRef.current !== null) window.clearTimeout(coolTimerRef.current);
       document.documentElement.classList.remove('orbit-floating-transparent');
       document.body.classList.remove('orbit-floating-transparent');
@@ -99,277 +301,684 @@ export function FloatingBallPage(): JSX.Element {
 
   useEffect(() => {
     if (!state.checkedIn) return;
-    const timer = setInterval(() => setTickDelta((d) => d + 1), 1000);
-    return () => clearInterval(timer);
+    const timer = window.setInterval(() => setTickDelta((d) => d + 1), 1000);
+    return () => window.clearInterval(timer);
   }, [state.checkedIn]);
+
+  // 动态圆形点击穿透与 Hover 判定
+  useEffect(() => {
+    const evaluatePointer = (clientX: number, clientY: number) => {
+      if (isDraggingRef.current) {
+        syncIgnoreMouse(false);
+        return;
+      }
+      const cx = window.innerWidth / 2;
+      const cy = window.innerHeight / 2;
+      const dist = Math.hypot(clientX - cx, clientY - cy);
+      const currentMode = modeRef.current;
+
+      let hitRadius = 32;
+      if (currentMode === 'expanded') {
+        hitRadius = 122;
+      } else if (currentMode === 'alert' || hoveredRef.current) {
+        hitRadius = 56;
+      }
+
+      const inside = dist <= hitRadius;
+      syncIgnoreMouse(!inside);
+      if (currentMode === 'idle') {
+        if (hoveredRef.current !== inside) {
+          hoveredRef.current = inside;
+          setHovered(inside);
+        }
+      } else if (hoveredRef.current) {
+        hoveredRef.current = false;
+        setHovered(false);
+      }
+    };
+
+    const onPointerMoveWindow = (ev: PointerEvent) => {
+      evaluatePointer(ev.clientX, ev.clientY);
+    };
+    const onMouseMoveWindow = (ev: MouseEvent) => {
+      evaluatePointer(ev.clientX, ev.clientY);
+    };
+    const onDocLeave = () => {
+      if (isDraggingRef.current) return;
+      if (hoveredRef.current) {
+        hoveredRef.current = false;
+        setHovered(false);
+      }
+      syncIgnoreMouse(true);
+    };
+
+    window.addEventListener('pointermove', onPointerMoveWindow);
+    window.addEventListener('mousemove', onMouseMoveWindow);
+    document.documentElement.addEventListener('mouseleave', onDocLeave);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMoveWindow);
+      window.removeEventListener('mousemove', onMouseMoveWindow);
+      document.documentElement.removeEventListener('mouseleave', onDocLeave);
+    };
+  }, []);
+
+  // Esc 快捷键：详情态先返回主视图，主视图再平滑收起
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape' || !visualExpanded) return;
+      if (expView === 'detail') {
+        setExpView('main');
+      } else {
+        collapseActionRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [visualExpanded, expView]);
 
   const liveElapsed = state.checkedIn ? state.elapsedSeconds + tickDelta : state.elapsedSeconds;
   const liveWeek = (state.weekSeconds ?? 0) + (state.checkedIn ? tickDelta : 0);
-  const target = state.weekTargetSeconds || 18 * 3600;
-  const progress = floatingProgress(liveWeek, target);
-  const progressPct = Math.round(progress * 100);
+  const weekTarget = state.weekTargetSeconds || DEFAULT_WEEK_TARGET_SECONDS;
+  const sessionRatio = floatingProgress(liveElapsed, MAX_SESSION_SECONDS);
+  const weekRatio = floatingProgress(liveWeek, weekTarget);
+  const sessionTone = resolveSessionTone(liveElapsed);
+  const weekDone = weekRatio >= 1;
+
+  const health = state.health;
+  const waterDue = health.waterEnabled && health.waterElapsedSec >= health.waterIntervalSec;
+  const sitDue = health.sitEnabled && health.sitElapsedSec >= health.sitIntervalSec;
+  const checkoutDue =
+    state.checkedIn &&
+    !health.checkoutAlertDismissed &&
+    (health.checkoutAlertActive || liveElapsed >= CHECKOUT_URGENT_SECONDS);
+
+  const activeAlert = resolveActiveAlertKind(state.checkedIn, liveElapsed, health);
+  const hasAlertSurface = Boolean(alertAck || activeAlert);
+
+  let mode: BallVisualMode = 'idle';
+  if (visualExpanded) {
+    mode = 'expanded';
+  } else if (hasAlertSurface) {
+    mode = 'alert';
+  }
+  modeRef.current = mode;
+
+  const currentAlertKind: FloatingAlertKind = alertAck?.kind ?? activeAlert ?? 'water';
+  const surfaceScheme = resolveSurfaceScheme(state.theme, systemDark);
+  const effectiveBallTheme = resolveEffectiveBallTheme(state.ballTheme, surfaceScheme);
+  const companionActive = mode === 'idle' && !hovered && state.visual === 'companion';
 
   const isWithinPostDragGuard = () => Date.now() - lastDragEndAtRef.current < POST_DRAG_GUARD_MS;
 
-  const safeToggleExpanded = (next: boolean) => {
+  /** 直接在固定 264×264 画布内平滑展开至 236px 大圆（零窗口 resize 频闪）。 */
+  const requestExpand = () => {
     const now = Date.now();
     if (isWithinPostDragGuard()) return;
     if (now - lastExpandToggleAtRef.current < EXPAND_THROTTLE_MS) return;
+    if (visualExpanded) return;
     lastExpandToggleAtRef.current = now;
-    setConfirmingSignOut(false);
-    void getOrbitClient().floating.setExpanded(next);
+    setExpView('main');
+    setVisualExpanded(true);
+    void getOrbitClient().floating.setExpanded(true);
   };
 
-  /** 防误触打卡：1.5s 冷却节流 + 签退需 2.8s 内二次确认，防止误碰结束专注。 */
-  const safeTriggerPunch = () => {
+  /** 直接在固定 264×264 画布内平滑收起大圆（零窗口 resize 频闪）。 */
+  const requestCollapse = () => {
+    if (!visualExpanded) return;
+    setExpView('main');
+    setVisualExpanded(false);
+    setHovered(false);
+    hoveredRef.current = false;
+    syncIgnoreMouse(true);
+    void getOrbitClient().floating.setExpanded(false);
+  };
+
+  expandActionRef.current = requestExpand;
+  collapseActionRef.current = requestCollapse;
+
+  /** 在 236px 大圆顶部副指标行短暂闪现喝水/起身操作回执。 */
+  const flashSubToast = (kind: FloatingHealthKind, text: string) => {
+    if (subToastTimerRef.current !== null) {
+      window.clearTimeout(subToastTimerRef.current);
+    }
+    setSubToast({ kind, text });
+    subToastTimerRef.current = window.setTimeout(() => {
+      subToastTimerRef.current = null;
+      setSubToast(null);
+    }, SUB_TOAST_DURATION_MS);
+  };
+
+  /** 直接执行签到或签退（签退无需二次确认，仅保留 1.5s 冷却防连点）。 */
+  const triggerPunchDirect = () => {
     const now = Date.now();
     if (isWithinPostDragGuard()) return;
+    if (!state.authenticated) return;
     if (punchCooling || now - lastPunchAtRef.current < PUNCH_COOLDOWN_MS) return;
-
-    // 已在专注计时中：首次点击进入二次确认态，避免手滑误点签退
-    if (state.checkedIn && !confirmingSignOut) {
-      setConfirmingSignOut(true);
-      if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current);
-      confirmTimerRef.current = window.setTimeout(() => {
-        setConfirmingSignOut(false);
-      }, SIGNOUT_CONFIRM_MS);
-      return;
-    }
-
-    if (confirmTimerRef.current !== null) {
-      window.clearTimeout(confirmTimerRef.current);
-      confirmTimerRef.current = null;
-    }
-    setConfirmingSignOut(false);
     lastPunchAtRef.current = now;
     setPunchCooling(true);
     if (coolTimerRef.current !== null) window.clearTimeout(coolTimerRef.current);
     coolTimerRef.current = window.setTimeout(() => {
+      coolTimerRef.current = null;
       setPunchCooling(false);
     }, PUNCH_COOLDOWN_MS);
     void getOrbitClient().floating.togglePunch();
   };
 
-  toggleExpandedActionRef.current = () => {
-    safeToggleExpanded(!state.expanded);
+  /** 响应 106px 提醒接管层主按钮：记录喝水/起身或一键下卡，并展示 950ms 绿色对钩回执。 */
+  const handleConfirmAlert = () => {
+    if (alertAck || !activeAlert) return;
+    const kind = activeAlert;
+    let ackText = '已起身';
+    if (kind === 'checkout') {
+      ackText = '已下卡';
+      triggerPunchDirect();
+      void getOrbitClient().floating.dismissAlert('checkout');
+    } else if (kind === 'water') {
+      ackText = '已喝水';
+      void getOrbitClient().floating.completeHealthAction('water');
+    } else {
+      void getOrbitClient().floating.completeHealthAction('sit');
+    }
+    setAlertAck({ kind, text: ackText });
+    if (alertAckTimerRef.current !== null) {
+      window.clearTimeout(alertAckTimerRef.current);
+    }
+    alertAckTimerRef.current = window.setTimeout(() => {
+      alertAckTimerRef.current = null;
+      setAlertAck(null);
+    }, ALERT_ACK_DURATION_MS);
   };
 
-  const dragController = dragControllerRef.current;
-  const onPointerDown = dragController.onPointerDown;
-  const onPointerMove = dragController.onPointerMove;
-  const onPointerUp = dragController.onPointerUp;
-  const onPointerInterrupted = dragController.onPointerInterrupted;
+  /** 关闭当前 106px 提醒接管层（喝水/久坐不重置计时，即将超时本会话静默）。 */
+  const handleDismissAlert = () => {
+    if (alertAck || !activeAlert) return;
+    void getOrbitClient().floating.dismissAlert(activeAlert);
+  };
 
-  // 收起态：Dynamic Island 风格黑曜石液态玻璃灵动胶囊
-  if (!state.expanded) {
-    const r = 8.5;
-    const circumference = 2 * Math.PI * r;
-    const dashOffset = circumference * (1 - progress);
+  /** 展开主视图左上扇形：手动记录喝一口并闪现回执。 */
+  const handleDrinkSector = () => {
+    const nextMl = health.waterMl + ML_PER_DRINK;
+    void getOrbitClient().floating.completeHealthAction('water');
+    flashSubToast('water', `已喝水 · ${formatLiters(nextMl)}/${formatLiters(health.waterGoalMl)}L`);
+  };
 
-    const renderCompactPunchIcon = () => {
-      if (confirmingSignOut) {
-        return <Check size={11} />;
-      }
-      if (state.checkedIn) {
-        return <Square size={9} fill="currentColor" />;
-      }
-      return <Play size={10} fill="currentColor" />;
-    };
-    const resolveButtonTitle = () => {
-      if (confirmingSignOut) {
-        return '再次点击确认签退';
-      }
-      if (state.checkedIn) {
-        return '点击进入签退确认（防误触）';
-      }
-      return '一键签到';
-    };
-    const resolveButtonClassName = () => {
-      if (confirmingSignOut) {
-        return styles.pillQuickConfirm;
-      }
-      if (state.checkedIn) {
-        return styles.pillQuickOut;
-      }
-      return styles.pillQuickIn;
-    };
-    const resolveFloatingBallPage = () => {
-      if (confirmingSignOut) {
-        return '再点签退';
-      }
-      if (state.checkedIn) {
-        return formatClockDuration(liveElapsed);
-      }
-      if (state.authenticated) {
-        return '开始专注';
-      }
-      return '未登录';
-    };
-    return (
-      <div className={styles.root}>
+  /** 展开主视图左下扇形：手动记录起身了并闪现回执。 */
+  const handleStandSector = () => {
+    const nextCount = health.standCount + 1;
+    void getOrbitClient().floating.completeHealthAction('sit');
+    flashSubToast('sit', `已起身 · 今日第 ${nextCount} 次`);
+  };
+
+  /** 阻止内部按钮 pointerdown 触发容器拖拽。 */
+  const stopPointerPropagation = (ev: ReactPointerEvent) => {
+    ev.stopPropagation();
+  };
+
+  const outerProgressRatio = mode === 'alert' ? 1 : sessionRatio;
+  const outerOffset = (100 * (1 - outerProgressRatio)).toFixed(3);
+  const innerOffset = (100 * (1 - weekRatio)).toFixed(3);
+  const hmsText = formatClockDuration(liveElapsed);
+  const hmText = formatShortHM(liveElapsed);
+
+  /** 渲染 236px 主视图顶部副指标行（回执 > 即将超时 > 待办 > 默认双环指标）。 */
+  const renderExpMetrics = (): JSX.Element => {
+    if (subToast) {
+      const toneClass = subToast.kind === 'water' ? styles.expMetricsWater : styles.expMetricsSit;
+      const dotClass = subToast.kind === 'water' ? styles.dotWater : styles.dotSit;
+      return (
         <div
-          role="button"
-          tabIndex={0}
-          className={`${styles.pill} ${state.checkedIn ? styles.pillActive : ''}`}
-          title={
-            state.checkedIn
-              ? `专注计时中 ${formatClockDuration(liveElapsed)} · 单击展开 / 拖拽任意摆放`
-              : '单击展开打卡胶囊 · 拖拽任意摆放'
-          }
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={(e) => onPointerUp(e, true)}
-          onPointerCancel={onPointerInterrupted}
-          onLostPointerCapture={onPointerInterrupted}
+          key={`toast:${subToast.kind}:${subToast.text}`}
+          className={`${styles.expMetrics} ${toneClass} ${styles.expMetricsAnim}`}
         >
-          <span className={styles.ringBadge} aria-hidden="true">
-            <svg className={styles.miniRingSvg} viewBox="0 0 22 22">
-              <circle className={styles.miniRingTrack} cx="11" cy="11" r={r} />
-              {progress > 0 && <circle
-                className={`${styles.miniRingProg} ${state.checkedIn ? styles.miniRingProgOn : ''}`}
-                cx="11"
-                cy="11"
-                r={r}
-                strokeDasharray={circumference}
-                strokeDashoffset={dashOffset}
-              />}
-            </svg>
-            <span className={`${styles.coreDot} ${state.checkedIn ? styles.coreDotOn : ''}`} />
+          <span className={styles.metricChip}>
+            <span className={`${styles.metricDot} ${dotClass}`} />
+            <span>{subToast.text}</span>
           </span>
+        </div>
+      );
+    }
 
-          <span className={styles.pillText}>
-            {resolveFloatingBallPage()}
+    if (checkoutDue) {
+      return (
+        <div
+          key="due:checkout"
+          className={`${styles.expMetrics} ${styles.expMetricsCheckout} ${styles.expMetricsAnim}`}
+        >
+          <span className={styles.metricChip}>
+            <span className={`${styles.metricDot} ${styles.dotCheckout}`} />
+            <span>即将超时 · 请尽快下卡</span>
           </span>
+        </div>
+      );
+    }
 
-          <button
-            type="button"
-            disabled={punchCooling}
-            className={`${styles.pillQuickBtn} ${
-              resolveButtonClassName()
-            }`}
-            title={
-              resolveButtonTitle()
-            }
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              safeTriggerPunch();
-            }}
-          >
-            {renderCompactPunchIcon()}
-          </button>
+    if (waterDue && sitDue) {
+      return (
+        <div key="due:both" className={`${styles.expMetrics} ${styles.expMetricsAnim}`}>
+          <span className={`${styles.metricChip} ${styles.expMetricsWater}`}>
+            <span className={`${styles.metricDot} ${styles.dotWater}`} />
+            <span>待喝水</span>
+          </span>
+          <span className={`${styles.metricChip} ${styles.expMetricsSit}`}>
+            <span className={`${styles.metricDot} ${styles.dotSit}`} />
+            <span>待起身</span>
+          </span>
+        </div>
+      );
+    }
+
+    if (waterDue) {
+      return (
+        <div
+          key="due:water"
+          className={`${styles.expMetrics} ${styles.expMetricsWater} ${styles.expMetricsAnim}`}
+        >
+          <span className={styles.metricChip}>
+            <span className={`${styles.metricDot} ${styles.dotWater}`} />
+            <span>待喝水</span>
+          </span>
+        </div>
+      );
+    }
+
+    if (sitDue) {
+      return (
+        <div
+          key="due:sit"
+          className={`${styles.expMetrics} ${styles.expMetricsSit} ${styles.expMetricsAnim}`}
+        >
+          <span className={styles.metricChip}>
+            <span className={`${styles.metricDot} ${styles.dotSit}`} />
+            <span>待起身</span>
+          </span>
+        </div>
+      );
+    }
+
+    const sessionPct = `${Math.round(sessionRatio * 100)}%`;
+    const weekHours = `${(liveWeek / 3600).toFixed(1)}/${formatTargetHours(weekTarget)}`;
+    return (
+      <div key="normal" className={styles.expMetrics}>
+        <span className={styles.metricChip} title="单次打卡 / 5h">
+          <span className={`${styles.metricDot} ${styles.dotSession}`} />
+          <span>{sessionPct}</span>
+        </span>
+        <span className={styles.metricChip} title={`本周总时长 / ${formatTargetHours(weekTarget)}`}>
+          <span className={`${styles.metricDot} ${styles.dotWeek}`} />
+          <span>{weekHours}</span>
+        </span>
+      </div>
+    );
+  };
+
+  /** 渲染 236px 详情视图中部左右滑动双面板（喝水 / 久坐）。 */
+  const renderDetailBody = (): JSX.Element => {
+    const currentL = formatLiters(health.waterMl);
+    const goalL = formatLiters(health.waterGoalMl);
+    const ratio = health.waterGoalMl > 0 ? Math.max(0, health.waterMl / health.waterGoalMl) : 0;
+    const pct = Math.round(ratio * 100);
+    const filledPips = Math.min(8, Math.round(ratio * 8));
+    const remainWaterMin = Math.ceil(Math.max(0, health.waterIntervalSec - health.waterElapsedSec) / 60);
+
+    let remindWaterText = `${remainWaterMin}m 后提醒`;
+    if (!health.waterEnabled) {
+      remindWaterText = '喝水提醒已关闭';
+    } else if (waterDue) {
+      remindWaterText = '已到喝水时间';
+    } else if (!state.checkedIn) {
+      remindWaterText = `已暂停 · 剩 ${remainWaterMin}m`;
+    }
+
+    const remainSitMin = Math.ceil(Math.max(0, health.sitIntervalSec - health.sitElapsedSec) / 60);
+    let remindSitText = `${remainSitMin}m 后提醒`;
+    if (!health.sitEnabled) {
+      remindSitText = '久坐提醒已关闭';
+    } else if (sitDue) {
+      remindSitText = '已久坐超时';
+    } else if (!state.checkedIn) {
+      remindSitText = `已暂停 · 剩 ${remainSitMin}m`;
+    }
+
+    const lastStandLabel = health.lastStandText ? `上次起身 ${health.lastStandText}` : '今日尚未记录';
+
+    return (
+      <div className={styles.detailStage} data-tab={detailTab}>
+        <div
+          className={`${styles.detailPanel} ${styles.detailPanelWater}`}
+          role="tabpanel"
+          aria-hidden={detailTab !== 'water'}
+        >
+          <div className={styles.detailWaterHead}>
+            <div className={styles.detailMainStat}>
+              {currentL}
+              <small>/{goalL}L</small>
+            </div>
+            <span className={styles.detailPct}>{pct}%</span>
+          </div>
+          <div className={styles.cupsRow} aria-hidden="true">
+            {Array.from({ length: 8 }, (_, idx) => (
+              <span
+                key={idx}
+                className={`${styles.cupPip} ${idx < filledPips ? styles.cupPipFilled : ''}`}
+              />
+            ))}
+          </div>
+          <div className={styles.detailSub}>{remindWaterText}</div>
+        </div>
+
+        <div
+          className={`${styles.detailPanel} ${styles.detailPanelSit}`}
+          role="tabpanel"
+          aria-hidden={detailTab !== 'sit'}
+        >
+          <div className={styles.detailMainStat}>
+            {health.standCount}
+            <small>次</small>
+          </div>
+          <div className={styles.detailSub}>{lastStandLabel}</div>
+          <div className={styles.detailSub}>{remindSitText}</div>
         </div>
       </div>
     );
+  };
+
+  /** 渲染正中心签到 / 签退按钮图标。 */
+  const renderToggleIcon = (): JSX.Element => {
+    if (!state.authenticated) {
+      return <Lock size={19} />;
+    }
+    if (state.checkedIn) {
+      return <Square size={18} fill="currentColor" />;
+    }
+    return <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />;
+  };
+
+  let toggleAriaLabel = '请先在主窗登录';
+  if (state.authenticated) {
+    toggleAriaLabel = state.checkedIn ? '签退' : '签到';
   }
 
-  // 展开态：灵动岛展开控制卡
-  const getPunchActionLabel = () => {
-    if (confirmingSignOut) {
-      return '确认签退';
-    }
-    if (state.checkedIn) {
-      return '签退';
-    }
-    return '签到';
-  };
-  const renderPunchIcon = () => {
-    if (confirmingSignOut) {
-      return <Check size={12} />;
-    }
-    if (state.checkedIn) {
-      return <Square size={11} fill="currentColor" />;
-    }
-    return <Play size={11} fill="currentColor" />;
-  };
-  const getPunchButtonClass = () => {
-    if (confirmingSignOut) {
-      return styles.actionConfirm;
-    }
-    if (state.checkedIn) {
-      return styles.actionOut;
-    }
-    return styles.actionIn;
-  };
-  const getPunchStateLabel = () => {
-    if (state.checkedIn) {
-      return '专注计时中';
-    }
-    if (state.authenticated) {
-      return '准备就绪';
-    }
-    return '请先登录';
-  };
+  const alertButtonText = alertAck ? alertAck.text : resolveAlertPromptText(currentAlertKind);
+  const dragController = dragControllerRef.current;
+
   return (
-    <div className={styles.root}>
+    <div
+      className={styles.root}
+      data-surface-scheme={surfaceScheme}
+      data-ball-theme={effectiveBallTheme}
+      onPointerDown={(ev) => {
+        if (visualExpanded && ev.target === ev.currentTarget) {
+          requestCollapse();
+        }
+      }}
+    >
       <div
-        className={`${styles.island} ${state.checkedIn ? styles.islandActive : ''}`}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={(e) => onPointerUp(e, false)}
-        onPointerCancel={onPointerInterrupted}
-        onLostPointerCapture={onPointerInterrupted}
+        className={styles.ball}
+        data-mode={mode}
+        data-hovered={String(hovered)}
+        data-visual={state.visual}
+        data-exp-view={expView}
+        data-alert-kind={currentAlertKind}
+        data-running={String(state.checkedIn)}
+        data-session-tone={sessionTone}
+        data-week-done={String(weekDone)}
+        role="button"
+        tabIndex={0}
+        aria-label="Orbit 打卡浮窗"
+        onPointerDown={dragController.onPointerDown}
+        onPointerMove={dragController.onPointerMove}
+        onPointerUp={(ev) => dragController.onPointerUp(ev, mode !== 'expanded')}
+        onPointerCancel={dragController.onPointerInterrupted}
+        onLostPointerCapture={dragController.onPointerInterrupted}
       >
-        <div className={styles.islandTop}>
-          <div className={styles.statusCluster}>
-            <span className={`${styles.pulseDot} ${state.checkedIn ? styles.pulseDotOn : ''}`} />
-            <span className={styles.statusText}>
-              {getPunchStateLabel()}
-            </span>
-            <span className={styles.pctBadge}>本周 {progressPct}%</span>
+        {/* 主进度双环（外环：单次 5h；内环：展开态个人周目标） */}
+        <svg className={styles.ringsSvg} viewBox="0 0 240 240" aria-hidden="true">
+          <circle className={`${styles.ringTrack} ${styles.ringTrackOuter}`} cx="120" cy="120" r="111" />
+          <circle
+            className={`${styles.ringProg} ${styles.ringProgOuter}`}
+            cx="120"
+            cy="120"
+            r="111"
+            pathLength={100}
+            strokeDasharray={100}
+            strokeDashoffset={outerOffset}
+            style={{ opacity: outerProgressRatio > 0.0001 ? 1 : 0 }}
+          />
+          <g className={styles.ringInnerGroup}>
+            <circle className={`${styles.ringTrack} ${styles.ringTrackInner}`} cx="120" cy="120" r="104" />
+            <circle
+              className={`${styles.ringProg} ${styles.ringProgInner}`}
+              cx="120"
+              cy="120"
+              r="104"
+              pathLength={100}
+              strokeDasharray={100}
+              strokeDashoffset={innerOffset}
+              style={{ opacity: weekRatio > 0.0001 ? 1 : 0 }}
+            />
+          </g>
+        </svg>
+
+        {/* 球体内核 */}
+        <div className={styles.orbCore}>
+          {/* 层 1A：常态小精灵 */}
+          <div className={styles.layerBot} aria-hidden={state.visual === 'minimal'}>
+            <OrbitCompanion active={companionActive} />
           </div>
 
-          <div className={styles.topTools} onPointerDown={(e) => e.stopPropagation()}>
+          {/* 层 1B：极简常态 HH:MM */}
+          <div className={styles.layerMinimal} aria-hidden={state.visual !== 'minimal'}>
+            <span className={styles.minimalTime}>{hmText}</span>
+          </div>
+
+          {/* 层 2：Hover 106px 时分秒 + 状态小字 */}
+          <div className={styles.layerHover} aria-hidden="true">
+            <span className={styles.hoverTime}>{hmsText}</span>
+            <span className={styles.hoverStatus}>
+              {resolveHoverStatusText(state.checkedIn, state.authenticated)}
+            </span>
+          </div>
+
+          {/* 层 3：106px 提醒接管层 */}
+          <div className={styles.layerAlert}>
             <button
               type="button"
-              className={styles.toolBtn}
-              title="打开 Orbit 主窗口"
-              onClick={() => {
-                if (!isWithinPostDragGuard()) {
-                  void getOrbitClient().floating.openMain();
-                }
+              className={`${styles.alertConfirmBtn} ${alertAck ? styles.alertConfirmBtnDone : ''}`}
+              onPointerDown={stopPointerPropagation}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                handleConfirmAlert();
               }}
             >
-              <ExternalLink size={12} />
+              <span>{alertButtonText}</span>
             </button>
             <button
               type="button"
-              className={styles.toolBtn}
-              title="收起为灵动胶囊"
-              onClick={() => safeToggleExpanded(false)}
+              className={`${styles.alertDismissBtn} ${alertAck ? styles.alertDismissBtnCheck : ''}`}
+              aria-label={alertAck ? '已完成' : '关闭提醒'}
+              title={alertAck ? '已完成' : '关闭提醒'}
+              onPointerDown={stopPointerPropagation}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                handleDismissAlert();
+              }}
             >
-              <X size={12} />
+              {alertAck ? <Check size={13} strokeWidth={2.8} /> : <X size={12} strokeWidth={2.6} />}
             </button>
           </div>
-        </div>
 
-        <div className={styles.islandMiddle}>
-          <div className={styles.clockBlock}>
-            <div className={styles.clockDigits}>
-              {state.checkedIn ? formatClockDuration(liveElapsed) : '00:00:00'}
+          {/* 层 4：236px 展开大圆 */}
+          <div className={styles.layerExpanded}>
+            {/* 主视图 */}
+            <div className={`${styles.expView} ${styles.expMain}`}>
+              <div className={styles.expTop}>
+                <div className={styles.expTime}>{hmsText}</div>
+                {renderExpMetrics()}
+              </div>
+
+              <svg className={styles.sectorWheel} viewBox="0 0 200 200" aria-label="快捷扇形按钮">
+                {/* 左上扇形：喝一口 */}
+                <g
+                  className={`${styles.sectorBtn} ${styles.sectorWater} ${waterDue ? styles.sectorDue : ''}`}
+                  role="button"
+                  tabIndex={0}
+                  aria-label="喝一口"
+                  onPointerDown={stopPointerPropagation}
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    handleDrinkSector();
+                  }}
+                >
+                  <title>喝一口（重置喝水计时）</title>
+                  <path
+                    className={styles.sectorShape}
+                    d="M 18.20 94.28 Q 12.21 93.86 12.84 87.89 A 88 88 0 0 1 25.45 53.25 Q 28.81 48.27 33.66 51.80 L 66.83 75.90 Q 71.68 79.43 68.59 84.56 A 35 35 0 0 0 66.01 91.64 Q 65.09 97.56 59.10 97.14 Z"
+                  />
+                  <GlassWater
+                    className={styles.sectorIcon}
+                    x={34.2}
+                    y={70.6}
+                    width={16.32}
+                    height={16.32}
+                    strokeWidth={2.3}
+                  />
+                </g>
+
+                {/* 左下扇形：起身了 */}
+                <g
+                  className={`${styles.sectorBtn} ${styles.sectorSit} ${sitDue ? styles.sectorDue : ''}`}
+                  role="button"
+                  tabIndex={0}
+                  aria-label="起身了"
+                  onPointerDown={stopPointerPropagation}
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    handleStandSector();
+                  }}
+                >
+                  <title>起身了（重置久坐计时）</title>
+                  <path
+                    className={styles.sectorShape}
+                    d="M 33.66 148.20 Q 28.81 151.73 25.45 146.75 A 88 88 0 0 1 12.84 112.11 Q 12.21 106.14 18.20 105.72 L 59.10 102.86 Q 65.09 102.44 66.01 108.36 A 35 35 0 0 0 68.59 115.44 Q 71.68 120.57 66.83 124.10 Z"
+                  />
+                  <PersonSitting
+                    className={styles.sectorIcon}
+                    x={34.2}
+                    y={113.0}
+                    width={16.32}
+                    height={16.32}
+                    strokeWidth={2.3}
+                  />
+                </g>
+
+                {/* 右侧扇形：详情 */}
+                <g
+                  className={`${styles.sectorBtn} ${styles.sectorDetail}`}
+                  role="button"
+                  tabIndex={0}
+                  aria-label="喝水与久坐详情"
+                  onPointerDown={stopPointerPropagation}
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    setExpView('detail');
+                  }}
+                >
+                  <title>喝水与久坐详情</title>
+                  <path
+                    className={styles.sectorShape}
+                    d="M 166.34 51.80 Q 171.19 48.27 174.55 53.25 A 88 88 0 0 1 174.55 146.75 Q 171.19 151.73 166.34 148.20 L 133.17 124.10 Q 128.32 120.57 131.41 115.44 A 35 35 0 0 0 131.41 84.56 Q 128.32 79.43 133.17 75.90 Z"
+                  />
+                  <AlignLeft
+                    className={styles.sectorIcon}
+                    x={152.5}
+                    y={91.5}
+                    width={17.28}
+                    height={17.28}
+                    strokeWidth={2.3}
+                  />
+                </g>
+              </svg>
+
+              <button
+                type="button"
+                className={styles.btnToggle}
+                disabled={punchCooling || !state.authenticated}
+                aria-label={toggleAriaLabel}
+                title={toggleAriaLabel}
+                onPointerDown={stopPointerPropagation}
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  triggerPunchDirect();
+                }}
+              >
+                {renderToggleIcon()}
+              </button>
+
+              <button
+                type="button"
+                className={styles.btnRoundBottom}
+                aria-label="收起浮窗"
+                title="收起"
+                onPointerDown={stopPointerPropagation}
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  requestCollapse();
+                }}
+              >
+                <X size={14} strokeWidth={2.4} />
+              </button>
             </div>
-            <div className={styles.weekSub}>
-              本周 {formatReadableDuration(liveWeek)} / {formatReadableDuration(target)}
+
+            {/* 详情视图 */}
+            <div className={`${styles.expView} ${styles.expDetail}`}>
+              <div className={styles.detailTabs} data-tab={detailTab} role="tablist" aria-label="健康提醒详情">
+                <span className={styles.detailTabSlider} aria-hidden="true" />
+                <button
+                  type="button"
+                  className={styles.detailTab}
+                  role="tab"
+                  aria-selected={detailTab === 'water'}
+                  onPointerDown={stopPointerPropagation}
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    setDetailTab('water');
+                  }}
+                >
+                  喝水
+                </button>
+                <button
+                  type="button"
+                  className={styles.detailTab}
+                  role="tab"
+                  aria-selected={detailTab === 'sit'}
+                  onPointerDown={stopPointerPropagation}
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    setDetailTab('sit');
+                  }}
+                >
+                  久坐
+                </button>
+              </div>
+
+              {renderDetailBody()}
+
+              <button
+                type="button"
+                className={styles.btnRoundBottom}
+                aria-label="返回"
+                title="返回"
+                onPointerDown={stopPointerPropagation}
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  setExpView('main');
+                }}
+              >
+                <ChevronLeft size={14} strokeWidth={2.4} />
+              </button>
             </div>
           </div>
-
-          <button
-            type="button"
-            disabled={punchCooling}
-            className={`${styles.actionBtn} ${
-              getPunchButtonClass()
-            }`}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={safeTriggerPunch}
-          >
-            {renderPunchIcon()}
-            <span>{getPunchActionLabel()}</span>
-          </button>
         </div>
-
-        <Progress value={progress * 100} tone={state.checkedIn ? 'success' : 'brand'} aria-label="本周目标进度">
-          <ProgressTrack><ProgressIndicator /></ProgressTrack>
-        </Progress>
       </div>
     </div>
   );
