@@ -87,7 +87,7 @@ export type AuthUserProfile = z.infer<typeof AuthUserProfileSchema>;
 export const BackdropPresetSchema = z.enum(['glacier', 'grid', 'sunset', 'sage', 'prism', 'pure']);
 export type BackdropPreset = z.infer<typeof BackdropPresetSchema>;
 
-/** 浮窗常态视觉样式：小精灵或极简时间。 */
+/** 浮窗常态视觉样式：精灵或极简时间。 */
 export const FloatingBallVisualSchema = z.enum(['companion', 'minimal']);
 export type FloatingBallVisual = z.infer<typeof FloatingBallVisualSchema>;
 
@@ -110,7 +110,7 @@ export const OrbitConfigSchema = z.object({
   frenzyFlamesEnabled: z.boolean().default(true),
   floatingBallEnabled: z.boolean().default(true),
   floatingBallPosition: FloatingPositionSchema.optional(),
-  /** 浮窗常态样式：小精灵或极简时间。 */
+  /** 浮窗常态样式：精灵或极简时间。 */
   floatingBallVisual: FloatingBallVisualSchema.default('companion'),
   /** 浮窗球体配色：跟随系统、深色黑曜石或浅色。 */
   floatingBallTheme: FloatingBallThemeSchema.default('auto'),
@@ -120,6 +120,8 @@ export const OrbitConfigSchema = z.object({
   hydrationReminderMinutes: z.number().int().min(15).max(180).default(45),
   /** 每日饮水目标（毫升）。 */
   hydrationDailyGoalMl: z.number().int().min(500).max(5000).default(2000),
+  /** 单次饮水记录量（毫升）。 */
+  hydrationCupMl: z.number().int().min(50).max(1000).default(250),
   /** 久坐纯计时提醒开关（仅打卡期间计时）。 */
   sedentaryReminderEnabled: z.boolean().default(true),
   /** 久坐提醒间隔（分钟）。 */
@@ -441,9 +443,6 @@ export interface WifiScanResult {
   permissionDenied?: boolean;
 }
 
-/** 浮窗窗口画布阶段：紧凑画布（常态/Hover/提醒）或展开大圆画布。 */
-export type FloatingWindowStage = 'compact' | 'expanded';
-
 /** 健康提醒操作类别：喝水或久坐起身。 */
 export type FloatingHealthKind = 'water' | 'sit';
 
@@ -465,6 +464,7 @@ export interface FloatingHealthSnapshot {
   waterDismissed: boolean;
   waterMl: number;
   waterGoalMl: number;
+  waterCupMl: number;
   lastDrinkText: string | null;
   sitEnabled: boolean;
   sitIntervalSec: number;
@@ -582,7 +582,6 @@ export interface OrbitBridge {
   floating: {
     getState: () => Promise<FloatingBallState>;
     setExpanded: (expanded: boolean) => Promise<void>;
-    setWindowStage: (stage: FloatingWindowStage) => Promise<void>;
     setIgnoreMouseEvents: (ignore: boolean) => Promise<void>;
     startDrag: (point?: { x: number; y: number }) => Promise<void>;
     dragMove: (point?: { x: number; y: number }) => Promise<void>;

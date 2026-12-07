@@ -2,7 +2,7 @@
  * 轻量级健康与超时提醒纯计时引擎（主进程）：
  * - 喝水提醒与久坐提醒仅在已打卡（checkedIn）期间累计计时，签退后自动暂停；
  * - 4h45m 临近 5h 上限时激活浮窗红色「即将超时」接管提醒，签退后自动复位；
- * - 当日饮水量（每次 +250ml）与起身次数按自然日 YYYY-MM-DD 原子持久化到本地 JSON，跨日自动清零。
+ * - 当日饮水量（默认每次 +250ml，支持自定义单次饮水量与每日目标）与起身次数按自然日 YYYY-MM-DD 原子持久化到本地 JSON，跨日自动清零。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +14,7 @@ import type {
 } from '../../src/shared/ipc';
 import { CHECKOUT_URGENT_SECONDS } from '../../src/shared/reminders';
 
-/** 每次记录喝水累加的毫升数。 */
+/** 默认每次记录喝水累加的毫升数。 */
 export const ML_PER_DRINK = 250;
 
 /** 健康提醒计时器配置项。 */
@@ -22,6 +22,7 @@ export interface HealthReminderTimerConfig {
   hydrationReminderEnabled: boolean;
   hydrationReminderMinutes: number;
   hydrationDailyGoalMl: number;
+  hydrationCupMl: number;
   sedentaryReminderEnabled: boolean;
   sedentaryReminderMinutes: number;
 }
@@ -75,6 +76,7 @@ function mergeHealthTimerConfig(
     hydrationReminderEnabled: patch.hydrationReminderEnabled ?? base.hydrationReminderEnabled,
     hydrationReminderMinutes: patch.hydrationReminderMinutes ?? base.hydrationReminderMinutes,
     hydrationDailyGoalMl: patch.hydrationDailyGoalMl ?? base.hydrationDailyGoalMl,
+    hydrationCupMl: patch.hydrationCupMl ?? base.hydrationCupMl,
     sedentaryReminderEnabled: patch.sedentaryReminderEnabled ?? base.sedentaryReminderEnabled,
     sedentaryReminderMinutes: patch.sedentaryReminderMinutes ?? base.sedentaryReminderMinutes,
   };
@@ -86,6 +88,7 @@ export function getDefaultHealthTimerConfig(): HealthReminderTimerConfig {
     hydrationReminderEnabled: true,
     hydrationReminderMinutes: 45,
     hydrationDailyGoalMl: 2000,
+    hydrationCupMl: ML_PER_DRINK,
     sedentaryReminderEnabled: true,
     sedentaryReminderMinutes: 60,
   };
@@ -171,6 +174,7 @@ export class HealthReminderTimer {
       waterDismissed: this.waterDismissed,
       waterMl: this.waterMl,
       waterGoalMl: this.config.hydrationDailyGoalMl,
+      waterCupMl: this.config.hydrationCupMl,
       lastDrinkText: this.lastDrinkText,
       sitEnabled: this.config.sedentaryReminderEnabled,
       sitIntervalSec: this.config.sedentaryReminderMinutes * 60,
@@ -335,7 +339,7 @@ export class HealthReminderTimer {
       this.waterElapsedSec = 0;
       this.waterDismissed = false;
       this.waterDueEmitted = false;
-      this.waterMl += ML_PER_DRINK;
+      this.waterMl += this.config.hydrationCupMl;
       this.lastDrinkText = clock;
     } else {
       this.sitElapsedSec = 0;

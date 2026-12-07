@@ -138,4 +138,26 @@ describe('HealthReminderTimer', () => {
     expect(rolled.waterElapsedSec).toBe(0);
     expect(rolled.sitElapsedSec).toBe(0);
   });
+
+  test('支持自定义每日饮水目标与单次饮水量档位并实时生效', () => {
+    const timer = new HealthReminderTimer(
+      {
+        hydrationDailyGoalMl: 2500,
+        hydrationCupMl: 350,
+      },
+      { now: () => new Date(2026, 11, 7, 11, 0, 0) },
+    );
+
+    expect(timer.getSnapshot().waterGoalMl).toBe(2500);
+    expect(timer.getSnapshot().waterCupMl).toBe(350);
+
+    timer.completeAction('water');
+    expect(timer.getSnapshot().waterMl).toBe(350);
+
+    timer.updateConfig({ hydrationDailyGoalMl: 1500, hydrationCupMl: 150 });
+    timer.completeAction('water');
+    expect(timer.getSnapshot().waterGoalMl).toBe(1500);
+    expect(timer.getSnapshot().waterCupMl).toBe(150);
+    expect(timer.getSnapshot().waterMl).toBe(500);
+  });
 });

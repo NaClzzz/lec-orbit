@@ -1,6 +1,6 @@
 /**
  * Orbit 打卡伴侣浮窗（70px 常态 / 106px Hover 与提醒接管 / 236px 双环大圆）：
- * - 常态支持原创 OrbitCompanion 小精灵（含全局鼠标眼神跟随）与极简 HH:MM 双形态；
+ * - 常态支持原创 OrbitCompanion 精灵（含全局鼠标眼神跟随）与极简 HH:MM 双形态；
  * - 106px 提醒接管层支持 4h45m 即将超时（→ 已下卡）、喝水与久坐提醒，零调窗平滑展开；
  * - 236px 展开大圆内含单次 5h + 本周个人目标双环、3 扇区同心轮盘、直接签到/签退与喝水/久坐详情页；
  * - 透明外圈动态点击穿透 + 圆心锚定扩缩 + 防误触拖拽。
@@ -46,7 +46,6 @@ const EXPAND_THROTTLE_MS = 240;
 const PUNCH_COOLDOWN_MS = 1500;
 const ALERT_ACK_DURATION_MS = 950;
 const SUB_TOAST_DURATION_MS = 1500;
-const ML_PER_DRINK = 250;
 
 /** 展开态内部视图类型。 */
 type ExpandedView = 'main' | 'detail';
@@ -82,6 +81,7 @@ function createDefaultHealthSnapshot(): FloatingHealthSnapshot {
     waterDismissed: false,
     waterMl: 0,
     waterGoalMl: 2000,
+    waterCupMl: 250,
     lastDrinkText: null,
     sitEnabled: true,
     sitIntervalSec: 60 * 60,
@@ -497,7 +497,7 @@ export function FloatingBallPage(): JSX.Element {
 
   /** 展开主视图左上扇形：手动记录喝一口并闪现回执。 */
   const handleDrinkSector = () => {
-    const nextMl = health.waterMl + ML_PER_DRINK;
+    const nextMl = health.waterMl + health.waterCupMl;
     void getOrbitClient().floating.completeHealthAction('water');
     flashSubToast('water', `已喝水 · ${formatLiters(nextMl)}/${formatLiters(health.waterGoalMl)}L`);
   };
@@ -761,7 +761,7 @@ export function FloatingBallPage(): JSX.Element {
 
         {/* 球体内核 */}
         <div className={styles.orbCore}>
-          {/* 层 1A：常态小精灵 */}
+          {/* 层 1A：常态精灵 */}
           <div className={styles.layerBot} aria-hidden={state.visual === 'minimal'}>
             <OrbitCompanion active={companionActive} />
           </div>

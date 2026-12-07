@@ -598,7 +598,7 @@ export function SettingsPage({ theme }: { theme: BackdropTheme }): JSX.Element {
                     value={config.floatingBallVisual ?? 'companion'}
                     onValueChange={(v) => void safeUpdateConfig({ floatingBallVisual: v as FloatingBallVisual })}
                     options={[
-                      { value: 'companion', label: '小精灵' },
+                      { value: 'companion', label: '动态桌宠' },
                       { value: 'minimal', label: '极简时间' },
                     ]}
                   />
@@ -660,6 +660,36 @@ export function SettingsPage({ theme }: { theme: BackdropTheme }): JSX.Element {
                       { value: '45', label: '45分' },
                       { value: '60', label: '60分' },
                       { value: '90', label: '90分' },
+                    ]}
+                  />
+                </div>
+
+                <div className={styles.floatingSubRow}>
+                  <span className={styles.floatingSubLabel}>每日饮水目标</span>
+                  <SegmentedControl
+                    aria-label="每日饮水目标"
+                    value={String(config.hydrationDailyGoalMl ?? 2000)}
+                    onValueChange={(v) => void safeUpdateConfig({ hydrationDailyGoalMl: Number(v) })}
+                    options={[
+                      { value: '1500', label: '1.5L' },
+                      { value: '2000', label: '2.0L' },
+                      { value: '2500', label: '2.5L' },
+                      { value: '3000', label: '3.0L' },
+                    ]}
+                  />
+                </div>
+
+                <div className={styles.floatingSubRow}>
+                  <span className={styles.floatingSubLabel}>单次饮水量 (ml)</span>
+                  <SegmentedControl
+                    aria-label="单次饮水量"
+                    value={String(config.hydrationCupMl ?? 250)}
+                    onValueChange={(v) => void safeUpdateConfig({ hydrationCupMl: Number(v) })}
+                    options={[
+                      { value: '150', label: '150' },
+                      { value: '200', label: '200' },
+                      { value: '250', label: '250' },
+                      { value: '350', label: '350' },
                     ]}
                   />
                 </div>

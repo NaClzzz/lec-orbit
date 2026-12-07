@@ -564,6 +564,7 @@ function registerIpcHandlers(): void {
       prev.hydrationReminderEnabled !== next.hydrationReminderEnabled ||
       prev.hydrationReminderMinutes !== next.hydrationReminderMinutes ||
       prev.hydrationDailyGoalMl !== next.hydrationDailyGoalMl ||
+      prev.hydrationCupMl !== next.hydrationCupMl ||
       prev.sedentaryReminderEnabled !== next.sedentaryReminderEnabled ||
       prev.sedentaryReminderMinutes !== next.sedentaryReminderMinutes
     ) {
@@ -705,9 +706,6 @@ function registerIpcHandlers(): void {
   ipcMain.handle('orbit:floating:getState', () => windowManager.getFloatingState());
   ipcMain.handle('orbit:floating:setExpanded', (_e, raw) =>
     windowManager.setFloatingBallExpanded(z.boolean().parse(raw)),
-  );
-  ipcMain.handle('orbit:floating:setWindowStage', (_e, raw) =>
-    windowManager.setFloatingWindowStage(z.enum(['compact', 'expanded']).parse(raw)),
   );
   ipcMain.handle('orbit:floating:setIgnoreMouseEvents', (_e, raw) =>
     windowManager.setFloatingIgnoreMouseEvents(z.boolean().parse(raw)),

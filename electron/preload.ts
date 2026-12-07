@@ -22,7 +22,6 @@ import type {
   FloatingBallState,
   FloatingCursorGaze,
   FloatingHealthKind,
-  FloatingWindowStage,
   HealthReminderDueEvent,
   MfaVerifyInput,
   OrbitBridge,
@@ -204,8 +203,6 @@ const bridge: OrbitBridge = {
   floating: {
     getState: () => ipcRenderer.invoke('orbit:floating:getState'),
     setExpanded: (expanded: boolean) => ipcRenderer.invoke('orbit:floating:setExpanded', expanded),
-    setWindowStage: (stage: FloatingWindowStage) =>
-      ipcRenderer.invoke('orbit:floating:setWindowStage', stage),
     setIgnoreMouseEvents: (ignore: boolean) =>
       ipcRenderer.invoke('orbit:floating:setIgnoreMouseEvents', ignore),
     startDrag: (point) => ipcRenderer.invoke('orbit:floating:startDrag', point),

@@ -208,7 +208,7 @@
   stroke: var(--ring-week-done);
 }
 
-/* 层 1A：常态小精灵 */
+/* 层 1A：常态精灵 */
 .layerBot {
   position: absolute;
   inset: 0;

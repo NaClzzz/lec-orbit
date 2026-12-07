@@ -17,7 +17,6 @@ import type {
   FloatingAlertKind,
   FloatingBallState,
   FloatingHealthKind,
-  FloatingWindowStage,
   HealthReminderDueEvent,
   ThemePreference,
   TrayPunchSummary,
@@ -126,6 +125,7 @@ export class WindowManager {
         hydrationReminderEnabled: cfg?.hydrationReminderEnabled,
         hydrationReminderMinutes: cfg?.hydrationReminderMinutes,
         hydrationDailyGoalMl: cfg?.hydrationDailyGoalMl,
+        hydrationCupMl: cfg?.hydrationCupMl,
         sedentaryReminderEnabled: cfg?.sedentaryReminderEnabled,
         sedentaryReminderMinutes: cfg?.sedentaryReminderMinutes,
       },
@@ -940,6 +940,7 @@ export class WindowManager {
       hydrationReminderEnabled: cfg.hydrationReminderEnabled,
       hydrationReminderMinutes: cfg.hydrationReminderMinutes,
       hydrationDailyGoalMl: cfg.hydrationDailyGoalMl,
+      hydrationCupMl: cfg.hydrationCupMl,
       sedentaryReminderEnabled: cfg.sedentaryReminderEnabled,
       sedentaryReminderMinutes: cfg.sedentaryReminderMinutes,
     });
@@ -975,11 +976,6 @@ export class WindowManager {
     }
   }
 
-  /** 按窗口阶段显式同步画布尺寸（与 setFloatingBallExpanded 保持一致）。 */
-  setFloatingWindowStage(stage: FloatingWindowStage): void {
-    this.setFloatingBallExpanded(stage === 'expanded');
-  }
-
   /** 停止主进程全局光标眼神采样定时器。 */
   private stopFloatingCursorGaze(): void {
     if (this.cursorGazeTimer) {
@@ -989,7 +985,7 @@ export class WindowManager {
     this.lastGazeDelta = null;
   }
 
-  /** 仅在浮窗可见且处于小精灵常态时，以 30Hz 采样全局光标并按变化推送相对球心偏移。 */
+  /** 仅在浮窗可见且处于精灵常态时，以 30Hz 采样全局光标并按变化推送相对球心偏移。 */
   private syncFloatingCursorGaze(): void {
     const win = this.floatingWindow;
     const cfg = this.configStore.get();
