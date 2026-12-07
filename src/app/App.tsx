@@ -319,18 +319,37 @@ export function App(): JSX.Element {
         });
       }
     });
-    const offQuickPunch = orbit.system.onQuickPunchRequested(() => {
-      void toggleCheckInOut().then((res) => {
-        notifyToast({
-          tone: res.ok ? 'success' : 'error',
-          title: res.ok ? '考勤操作完成' : '考勤操作失败',
-          description: res.message,
-          action:
-            res.status === 401
-              ? { label: '重新登录', onClick: () => setLoginModalOpen(true) }
-              : undefined,
+    const offQuickPunch = orbit.system.onQuickPunchRequested((requestId) => {
+      void toggleCheckInOut()
+        .then((res) => {
+          if (requestId) {
+            orbit.system.reportQuickPunchResult({
+              requestId,
+              ok: res.ok,
+              checkedIn: Boolean(useOrbitStore.getState().attendance?.isCheckedIn),
+              message: res.message,
+            });
+          }
+          notifyToast({
+            tone: res.ok ? 'success' : 'error',
+            title: res.ok ? '考勤操作完成' : '考勤操作失败',
+            description: res.message,
+            action:
+              res.status === 401
+                ? { label: '重新登录', onClick: () => setLoginModalOpen(true) }
+                : undefined,
+          });
+        })
+        .catch((err) => {
+          if (requestId) {
+            orbit.system.reportQuickPunchResult({
+              requestId,
+              ok: false,
+              checkedIn: Boolean(useOrbitStore.getState().attendance?.isCheckedIn),
+              message: err instanceof Error ? err.message : '考勤操作失败',
+            });
+          }
         });
-      });
     });
     const offHealthReminder = orbit.system.onHealthReminderDue((event) => {
       notifyToast({

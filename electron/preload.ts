@@ -27,6 +27,7 @@ import type {
   OrbitBridge,
   OrbitConfigPatch,
   PasswordSignInInput,
+  QuickPunchResultPayload,
   TrayPunchSummary,
   UpdateAvatarUrlInput,
   UpdateCheckResult,
@@ -175,9 +176,13 @@ const bridge: OrbitBridge = {
       return () => ipcRenderer.removeListener('orbit:system:commandPalette', wrapped);
     },
     onQuickPunchRequested: (listener) => {
-      const wrapped = () => listener();
+      const wrapped = (_event: Electron.IpcRendererEvent, requestId?: string) =>
+        listener(typeof requestId === 'string' ? requestId : undefined);
       ipcRenderer.on('orbit:system:quickPunch', wrapped);
       return () => ipcRenderer.removeListener('orbit:system:quickPunch', wrapped);
+    },
+    reportQuickPunchResult: (payload: QuickPunchResultPayload) => {
+      ipcRenderer.send('orbit:system:quickPunchResult', payload);
     },
     onHealthReminderDue: (listener) => {
       const wrapped = (_event: Electron.IpcRendererEvent, payload: HealthReminderDueEvent) =>

@@ -366,11 +366,16 @@
   cursor: default;
 }
 
-.alertConfirmBtn:not(.alertConfirmBtnDone):hover {
+.alertConfirmBtn:disabled {
+  opacity: 0.78;
+  cursor: default;
+}
+
+.alertConfirmBtn:not(.alertConfirmBtnDone):not(:disabled):hover {
   transform: scale(1.05);
 }
 
-.alertConfirmBtn:not(.alertConfirmBtnDone):active {
+.alertConfirmBtn:not(.alertConfirmBtnDone):not(:disabled):active {
   transform: scale(0.94);
 }
 
@@ -861,6 +866,11 @@
   font-size: 11px;
   color: var(--orb-fg-muted);
   line-height: 1.25;
+}
+
+.detailSubSit {
+  color: var(--ring-sit);
+  font-weight: 560;
 }
 
 @media (prefers-reduced-motion: reduce) {

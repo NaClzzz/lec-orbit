@@ -160,4 +160,50 @@ describe('HealthReminderTimer', () => {
     expect(timer.getSnapshot().waterCupMl).toBe(150);
     expect(timer.getSnapshot().waterMl).toBe(500);
   });
+
+  test('关闭提醒后调大间隔，重新累计到新阈值时会再次弹出提醒', () => {
+    const dueEvents: HealthReminderDueEvent[] = [];
+    const timer = new HealthReminderTimer(
+      {
+        hydrationReminderEnabled: true,
+        hydrationReminderMinutes: 30,
+        sedentaryReminderEnabled: true,
+        sedentaryReminderMinutes: 30,
+      },
+      {
+        now: () => new Date(2026, 11, 7, 10, 0, 0),
+        onReminderDue: (ev) => dueEvents.push(ev),
+      },
+    );
+
+    timer.updatePunchStatus(true, 0);
+    timer.tick(30 * 60);
+    expect(timer.hasActiveAlert()).toBe(true);
+    expect(dueEvents.map((e) => e.kind)).toEqual(['water', 'sit']);
+
+    // 用户关闭两项提醒
+    timer.dismissAlert('water');
+    timer.dismissAlert('sit');
+    expect(timer.getSnapshot().waterDismissed).toBe(true);
+    expect(timer.getSnapshot().sitDismissed).toBe(true);
+    expect(timer.hasActiveAlert()).toBe(false);
+
+    // 调大间隔至 60 分钟，同步重置 dismissed 与 dueEmitted
+    timer.updateConfig({
+      hydrationReminderMinutes: 60,
+      sedentaryReminderMinutes: 60,
+    });
+    expect(timer.getSnapshot().waterDismissed).toBe(false);
+    expect(timer.getSnapshot().sitDismissed).toBe(false);
+    expect(timer.hasActiveAlert()).toBe(false);
+
+    // 继续累计满 60 分钟，两项提醒再次触发且悬浮球接管层重新激活
+    timer.tick(30 * 60);
+    expect(timer.getSnapshot().waterElapsedSec).toBe(60 * 60);
+    expect(timer.getSnapshot().sitElapsedSec).toBe(60 * 60);
+    expect(timer.getSnapshot().waterDismissed).toBe(false);
+    expect(timer.getSnapshot().sitDismissed).toBe(false);
+    expect(timer.hasActiveAlert()).toBe(true);
+    expect(dueEvents.map((e) => e.kind)).toEqual(['water', 'sit', 'water', 'sit']);
+  });
 });

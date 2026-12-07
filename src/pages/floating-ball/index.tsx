@@ -23,6 +23,7 @@ import type {
   FloatingBallTheme,
   FloatingHealthKind,
   FloatingHealthSnapshot,
+  FloatingPunchResult,
   ThemePreference,
 } from '@shared/ipc';
 import {
@@ -190,6 +191,21 @@ function resolveAlertPromptText(kind: FloatingAlertKind): string {
   return '该起身了';
 }
 
+/** 解析 106px 提醒接管层主按钮当前文案（含签退中与失败重试状态）。 */
+function resolveAlertButtonText(
+  alertAck: AlertAckState | null,
+  kind: FloatingAlertKind,
+  checkoutPending: boolean,
+  checkoutError: string | null,
+): string {
+  if (alertAck) return alertAck.text;
+  if (kind === 'checkout') {
+    if (checkoutPending) return '下卡中…';
+    if (checkoutError) return '重试下卡';
+  }
+  return resolveAlertPromptText(kind);
+}
+
 /** 返回 Hover 态底部状态小字文案。 */
 function resolveHoverStatusText(checkedIn: boolean, authenticated?: boolean): string {
   if (checkedIn) return '打卡中';
@@ -211,6 +227,8 @@ export function FloatingBallPage(): JSX.Element {
   const [alertAck, setAlertAck] = useState<AlertAckState | null>(null);
   const [subToast, setSubToast] = useState<SubToastState | null>(null);
   const [punchCooling, setPunchCooling] = useState(false);
+  const [checkoutPending, setCheckoutPending] = useState(false);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
   const dragControllerRef = useRef<FloatingDragController | null>(null);
   const isDraggingRef = useRef(false);
@@ -219,6 +237,12 @@ export function FloatingBallPage(): JSX.Element {
   const collapseActionRef = useRef<() => void>(() => {});
   const modeRef = useRef<BallVisualMode>('idle');
   const hoveredRef = useRef(false);
+  const prevExpandedRef = useRef(false);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const evaluatePointerRef = useRef<(clientX: number, clientY: number) => void>(() => {});
+  const liveStateRef = useRef({ checkedIn: false, liveElapsed: 0 });
+  const punchPendingRef = useRef(false);
+  const mountedRef = useRef(true);
 
   const lastDragEndAtRef = useRef(0);
   const lastExpandToggleAtRef = useRef(0);
@@ -263,6 +287,7 @@ export function FloatingBallPage(): JSX.Element {
   }
 
   useEffect(() => {
+    mountedRef.current = true;
     document.documentElement.classList.add('orbit-floating-transparent');
     document.body.classList.add('orbit-floating-transparent');
 
@@ -272,22 +297,47 @@ export function FloatingBallPage(): JSX.Element {
 
     const orbit = getOrbitClient();
     void orbit.floating.getState().then((initial) => {
+      prevExpandedRef.current = initial.expanded;
       setState(initial);
       setTickDelta(0);
       setVisualExpanded(initial.expanded);
     });
     const offState = orbit.floating.onStateChanged((next) => {
+      const wasExpanded = prevExpandedRef.current;
+      prevExpandedRef.current = next.expanded;
+      const prevLive = liveStateRef.current;
+      const nextTickDelta =
+        next.checkedIn && prevLive.checkedIn && prevLive.liveElapsed - next.elapsedSeconds === 1
+          ? 1
+          : 0;
       setState(next);
-      setTickDelta(0);
+      setTickDelta(nextTickDelta);
       setVisualExpanded(next.expanded);
-      if (!next.expanded) {
+      // 仅在真正从展开态收起时重置视图与悬停；常规状态推送（如每分钟健康计时同步）保留当前悬停与可点击态
+      if (wasExpanded && !next.expanded) {
         setExpView('main');
         setHovered(false);
         hoveredRef.current = false;
-        syncIgnoreMouse(true);
+        if (!isDraggingRef.current) {
+          const lastPtr = lastPointerRef.current;
+          if (lastPtr) {
+            const cx = window.innerWidth / 2;
+            const cy = window.innerHeight / 2;
+            const dist = Math.hypot(lastPtr.x - cx, lastPtr.y - cy);
+            const nextLive = next.checkedIn
+              ? next.elapsedSeconds + nextTickDelta
+              : next.elapsedSeconds;
+            const nextAlert = resolveActiveAlertKind(next.checkedIn, nextLive, next.health);
+            const compactRadius = nextAlert ? 56 : 32;
+            syncIgnoreMouse(dist > compactRadius);
+          } else {
+            syncIgnoreMouse(true);
+          }
+        }
       }
     });
     return () => {
+      mountedRef.current = false;
       media.removeEventListener('change', onThemeMedia);
       offState();
       dragControllerRef.current?.dispose();
@@ -308,6 +358,7 @@ export function FloatingBallPage(): JSX.Element {
   // 动态圆形点击穿透与 Hover 判定
   useEffect(() => {
     const evaluatePointer = (clientX: number, clientY: number) => {
+      lastPointerRef.current = { x: clientX, y: clientY };
       if (isDraggingRef.current) {
         syncIgnoreMouse(false);
         return;
@@ -336,6 +387,7 @@ export function FloatingBallPage(): JSX.Element {
         setHovered(false);
       }
     };
+    evaluatePointerRef.current = evaluatePointer;
 
     const onPointerMoveWindow = (ev: PointerEvent) => {
       evaluatePointer(ev.clientX, ev.clientY);
@@ -344,6 +396,7 @@ export function FloatingBallPage(): JSX.Element {
       evaluatePointer(ev.clientX, ev.clientY);
     };
     const onDocLeave = () => {
+      lastPointerRef.current = null;
       if (isDraggingRef.current) return;
       if (hoveredRef.current) {
         hoveredRef.current = false;
@@ -377,6 +430,7 @@ export function FloatingBallPage(): JSX.Element {
   }, [visualExpanded, expView]);
 
   const liveElapsed = state.checkedIn ? state.elapsedSeconds + tickDelta : state.elapsedSeconds;
+  liveStateRef.current = { checkedIn: state.checkedIn, liveElapsed };
   const liveWeek = (state.weekSeconds ?? 0) + (state.checkedIn ? tickDelta : 0);
   const weekTarget = state.weekTargetSeconds || DEFAULT_WEEK_TARGET_SECONDS;
   const sessionRatio = floatingProgress(liveElapsed, MAX_SESSION_SECONDS);
@@ -403,6 +457,22 @@ export function FloatingBallPage(): JSX.Element {
   }
   modeRef.current = mode;
 
+  // 视觉模式切换（如提醒弹出/消失或展开收起）时按当前指针坐标复评命中圆半径，避免静止鼠标点击穿透
+  useEffect(() => {
+    if (isDraggingRef.current) return;
+    const lastPtr = lastPointerRef.current;
+    if (lastPtr) {
+      evaluatePointerRef.current(lastPtr.x, lastPtr.y);
+    }
+  }, [mode]);
+
+  // 退出超时提醒态时清除失败重试提示
+  useEffect(() => {
+    if (activeAlert !== 'checkout') {
+      setCheckoutError(null);
+    }
+  }, [activeAlert]);
+
   const currentAlertKind: FloatingAlertKind = alertAck?.kind ?? activeAlert ?? 'water';
   const surfaceScheme = resolveSurfaceScheme(state.theme, systemDark);
   const effectiveBallTheme = resolveEffectiveBallTheme(state.ballTheme, surfaceScheme);
@@ -417,6 +487,7 @@ export function FloatingBallPage(): JSX.Element {
     if (now - lastExpandToggleAtRef.current < EXPAND_THROTTLE_MS) return;
     if (visualExpanded) return;
     lastExpandToggleAtRef.current = now;
+    prevExpandedRef.current = true;
     setExpView('main');
     setVisualExpanded(true);
     void getOrbitClient().floating.setExpanded(true);
@@ -425,6 +496,7 @@ export function FloatingBallPage(): JSX.Element {
   /** 直接在固定 264×264 画布内平滑收起大圆（零窗口 resize 频闪）。 */
   const requestCollapse = () => {
     if (!visualExpanded) return;
+    prevExpandedRef.current = false;
     setExpView('main');
     setVisualExpanded(false);
     setHovered(false);
@@ -448,38 +520,9 @@ export function FloatingBallPage(): JSX.Element {
     }, SUB_TOAST_DURATION_MS);
   };
 
-  /** 直接执行签到或签退（签退无需二次确认，仅保留 1.5s 冷却防连点）。 */
-  const triggerPunchDirect = () => {
-    const now = Date.now();
-    if (isWithinPostDragGuard()) return;
-    if (!state.authenticated) return;
-    if (punchCooling || now - lastPunchAtRef.current < PUNCH_COOLDOWN_MS) return;
-    lastPunchAtRef.current = now;
-    setPunchCooling(true);
-    if (coolTimerRef.current !== null) window.clearTimeout(coolTimerRef.current);
-    coolTimerRef.current = window.setTimeout(() => {
-      coolTimerRef.current = null;
-      setPunchCooling(false);
-    }, PUNCH_COOLDOWN_MS);
-    void getOrbitClient().floating.togglePunch();
-  };
-
-  /** 响应 106px 提醒接管层主按钮：记录喝水/起身或一键下卡，并展示 950ms 绿色对钩回执。 */
-  const handleConfirmAlert = () => {
-    if (alertAck || !activeAlert) return;
-    const kind = activeAlert;
-    let ackText = '已起身';
-    if (kind === 'checkout') {
-      ackText = '已下卡';
-      triggerPunchDirect();
-      void getOrbitClient().floating.dismissAlert('checkout');
-    } else if (kind === 'water') {
-      ackText = '已喝水';
-      void getOrbitClient().floating.completeHealthAction('water');
-    } else {
-      void getOrbitClient().floating.completeHealthAction('sit');
-    }
-    setAlertAck({ kind, text: ackText });
+  /** 展示 106px 提醒接管层短暂绿色对钩回执。 */
+  const showAlertAck = (kind: FloatingAlertKind, text: string) => {
+    setAlertAck({ kind, text });
     if (alertAckTimerRef.current !== null) {
       window.clearTimeout(alertAckTimerRef.current);
     }
@@ -489,9 +532,91 @@ export function FloatingBallPage(): JSX.Element {
     }, ALERT_ACK_DURATION_MS);
   };
 
+  /** 直接执行签到或签退（签退无需二次确认，仅保留 1.5s 冷却防连点；未实际触发时返回 null）。 */
+  const triggerPunchDirect = (): Promise<FloatingPunchResult> | null => {
+    const now = Date.now();
+    if (isWithinPostDragGuard()) return null;
+    if (!state.authenticated) return null;
+    if (punchPendingRef.current || punchCooling || now - lastPunchAtRef.current < PUNCH_COOLDOWN_MS) {
+      return null;
+    }
+    lastPunchAtRef.current = now;
+    punchPendingRef.current = true;
+    setPunchCooling(true);
+    if (coolTimerRef.current !== null) window.clearTimeout(coolTimerRef.current);
+    coolTimerRef.current = window.setTimeout(() => {
+      coolTimerRef.current = null;
+      if (mountedRef.current && !punchPendingRef.current) {
+        setPunchCooling(false);
+      }
+    }, PUNCH_COOLDOWN_MS);
+
+    return getOrbitClient()
+      .floating.togglePunch()
+      .then((result) => {
+        punchPendingRef.current = false;
+        if (!mountedRef.current) return result;
+        if (!result.ok) {
+          if (coolTimerRef.current !== null) {
+            window.clearTimeout(coolTimerRef.current);
+            coolTimerRef.current = null;
+          }
+          lastPunchAtRef.current = 0;
+          setPunchCooling(false);
+        } else if (coolTimerRef.current === null) {
+          setPunchCooling(false);
+        }
+        return result;
+      })
+      .catch((err): FloatingPunchResult => {
+        punchPendingRef.current = false;
+        if (mountedRef.current) {
+          if (coolTimerRef.current !== null) {
+            window.clearTimeout(coolTimerRef.current);
+            coolTimerRef.current = null;
+          }
+          lastPunchAtRef.current = 0;
+          setPunchCooling(false);
+        }
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : '考勤操作失败，请重试。',
+        };
+      });
+  };
+
+  /** 响应 106px 提醒接管层主按钮：喝水/起身立即记录；即将超时等待实际签退成功后再回执并静默，失败保留重试。 */
+  const handleConfirmAlert = async () => {
+    if (alertAck || !activeAlert || checkoutPending) return;
+    const kind = activeAlert;
+    if (kind === 'checkout') {
+      const request = triggerPunchDirect();
+      if (!request) return;
+      setCheckoutError(null);
+      setCheckoutPending(true);
+      const result = await request;
+      if (!mountedRef.current) return;
+      setCheckoutPending(false);
+      if (result.ok && result.checkedIn !== true) {
+        void getOrbitClient().floating.dismissAlert('checkout');
+        showAlertAck('checkout', '已下卡');
+      } else {
+        setCheckoutError(result.message || '签退失败，请检查网络后点击重试');
+      }
+      return;
+    }
+    if (kind === 'water') {
+      void getOrbitClient().floating.completeHealthAction('water');
+      showAlertAck('water', '已喝水');
+    } else {
+      void getOrbitClient().floating.completeHealthAction('sit');
+      showAlertAck('sit', '已起身');
+    }
+  };
+
   /** 关闭当前 106px 提醒接管层（喝水/久坐不重置计时，即将超时本会话静默）。 */
   const handleDismissAlert = () => {
-    if (alertAck || !activeAlert) return;
+    if (alertAck || !activeAlert || checkoutPending) return;
     void getOrbitClient().floating.dismissAlert(activeAlert);
   };
 
@@ -675,7 +800,9 @@ export function FloatingBallPage(): JSX.Element {
             {health.standCount}
             <small>次</small>
           </div>
-          <div className={styles.detailSub}>{lastStandLabel}</div>
+          <div className={`${styles.detailSub} ${health.lastStandText ? styles.detailSubSit : ''}`}>
+            {lastStandLabel}
+          </div>
           <div className={styles.detailSub}>{remindSitText}</div>
         </div>
       </div>
@@ -698,7 +825,14 @@ export function FloatingBallPage(): JSX.Element {
     toggleAriaLabel = state.checkedIn ? '签退' : '签到';
   }
 
-  const alertButtonText = alertAck ? alertAck.text : resolveAlertPromptText(currentAlertKind);
+  const alertButtonText = resolveAlertButtonText(
+    alertAck,
+    currentAlertKind,
+    checkoutPending,
+    checkoutError,
+  );
+  const alertButtonTitle =
+    currentAlertKind === 'checkout' && checkoutError ? checkoutError : undefined;
   const dragController = dragControllerRef.current;
 
   return (
@@ -784,10 +918,12 @@ export function FloatingBallPage(): JSX.Element {
             <button
               type="button"
               className={`${styles.alertConfirmBtn} ${alertAck ? styles.alertConfirmBtnDone : ''}`}
+              disabled={checkoutPending}
+              title={alertButtonTitle}
               onPointerDown={stopPointerPropagation}
               onClick={(ev) => {
                 ev.stopPropagation();
-                handleConfirmAlert();
+                void handleConfirmAlert();
               }}
             >
               <span>{alertButtonText}</span>
@@ -795,6 +931,7 @@ export function FloatingBallPage(): JSX.Element {
             <button
               type="button"
               className={`${styles.alertDismissBtn} ${alertAck ? styles.alertDismissBtnCheck : ''}`}
+              disabled={checkoutPending}
               aria-label={alertAck ? '已完成' : '关闭提醒'}
               title={alertAck ? '已完成' : '关闭提醒'}
               onPointerDown={stopPointerPropagation}
@@ -908,7 +1045,7 @@ export function FloatingBallPage(): JSX.Element {
                 onPointerDown={stopPointerPropagation}
                 onClick={(ev) => {
                   ev.stopPropagation();
-                  triggerPunchDirect();
+                  void triggerPunchDirect();
                 }}
               >
                 {renderToggleIcon()}

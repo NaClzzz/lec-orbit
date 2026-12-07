@@ -64,11 +64,13 @@ export class WindowManager {
   private floatingWindow: BrowserWindow | null = null;
   private floatingExpanded = false;
   private floatingExpandedAt = 0;
+  private floatingPreExpandOrigin: FloatingPoint | null = null;
   private floatingIgnoreMouse = false;
   private floatingDragOffset: FloatingDragOffset | null = null;
   private cursorGazeTimer: NodeJS.Timeout | null = null;
   private lastGazeDelta: { dx: number; dy: number } | null = null;
   private readonly healthTimer: HealthReminderTimer;
+  private floatingSummarySyncedAt = 0;
   private floatingSummary: TrayPunchSummary = {
     checkedIn: false,
     elapsedSeconds: 0,
@@ -907,8 +909,23 @@ export class WindowManager {
 
   getFloatingState(): FloatingBallState {
     const cfg = this.configStore.get();
+    const extraSec =
+      this.floatingSummary.checkedIn && this.floatingSummarySyncedAt > 0
+        ? Math.max(0, Math.floor((Date.now() - this.floatingSummarySyncedAt) / 1000))
+        : 0;
+    const todaySeconds =
+      this.floatingSummary.todaySeconds !== undefined
+        ? this.floatingSummary.todaySeconds + extraSec
+        : undefined;
+    const weekSeconds =
+      this.floatingSummary.weekSeconds !== undefined
+        ? this.floatingSummary.weekSeconds + extraSec
+        : undefined;
     return {
       ...this.floatingSummary,
+      elapsedSeconds: this.floatingSummary.elapsedSeconds + extraSec,
+      todaySeconds,
+      weekSeconds,
       expanded: this.floatingExpanded,
       theme: this.currentTheme,
       visual: cfg.floatingBallVisual ?? 'companion',
@@ -960,6 +977,7 @@ export class WindowManager {
 
   updateFloatingPunchSummary(summary: TrayPunchSummary): void {
     this.floatingSummary = { ...this.floatingSummary, ...summary };
+    this.floatingSummarySyncedAt = summary.checkedIn ? Date.now() : 0;
     this.healthTimer.updatePunchStatus(summary.checkedIn, summary.elapsedSeconds);
     this.emitFloatingState();
     this.syncFloatingCursorGaze();
@@ -974,6 +992,7 @@ export class WindowManager {
     if (typeof win.setIgnoreMouseEvents === 'function') {
       win.setIgnoreMouseEvents(ignore, { forward: true });
     }
+    this.syncFloatingCursorGaze();
   }
 
   /** 停止主进程全局光标眼神采样定时器。 */
@@ -999,6 +1018,7 @@ export class WindowManager {
       !this.isQuitting &&
       winVisible &&
       !this.floatingExpanded &&
+      this.floatingIgnoreMouse &&
       (cfg.floatingBallVisual ?? 'companion') === 'companion' &&
       !this.healthTimer.hasActiveAlert();
 
@@ -1154,6 +1174,7 @@ export class WindowManager {
       this.floatingWindow = null;
       this.floatingExpanded = false;
       this.floatingExpandedAt = 0;
+      this.floatingPreExpandOrigin = null;
       this.floatingIgnoreMouse = false;
       this.floatingDragOffset = null;
     });
@@ -1162,6 +1183,7 @@ export class WindowManager {
   destroyFloatingBallWindow(): void {
     this.stopFloatingCursorGaze();
     this.floatingDragOffset = null;
+    this.floatingPreExpandOrigin = null;
     this.floatingIgnoreMouse = false;
     if (this.floatingWindow && !this.floatingWindow.isDestroyed()) {
       this.floatingWindow.destroy();
@@ -1194,13 +1216,20 @@ export class WindowManager {
     this.floatingDragOffset = null;
     const prev = win.getBounds();
     const prevSize = getFloatingBallTargetSize(this.floatingExpanded);
+    const targetOrigin = expanded ? prev : (this.floatingPreExpandOrigin ?? prev);
     const display = this.getFloatingDisplayWorkArea({
-      x: prev.x,
-      y: prev.y,
+      x: targetOrigin.x,
+      y: targetOrigin.y,
       width: prevSize.width,
       height: prevSize.height,
     });
-    const nextBounds = computeFloatingExpandedBounds(prev, expanded, display);
+    const nextBounds = computeFloatingExpandedBounds(targetOrigin, expanded, display);
+    if (expanded) {
+      this.floatingPreExpandOrigin =
+        nextBounds.x !== prev.x || nextBounds.y !== prev.y ? { x: prev.x, y: prev.y } : null;
+    } else {
+      this.floatingPreExpandOrigin = null;
+    }
     this.floatingExpanded = expanded;
     // 画布尺寸全程恒定为 264×264，仅当展开靠边需要内移坐标时才调用 setBounds，彻底杜绝无谓重绘闪烁
     if (
@@ -1237,6 +1266,7 @@ export class WindowManager {
   startFloatingBallDrag(point?: FloatingPoint): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
+    this.floatingPreExpandOrigin = null;
     const pointer = point ?? screen.getCursorScreenPoint();
     this.floatingDragOffset = computeFloatingDragOffset(pointer, win.getBounds());
   }
@@ -1245,6 +1275,7 @@ export class WindowManager {
   dragFloatingBall(point?: FloatingPoint): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
+    this.floatingPreExpandOrigin = null;
     const pointer = point ?? screen.getCursorScreenPoint();
     if (!this.floatingDragOffset) {
       this.floatingDragOffset = computeFloatingDragOffset(pointer, win.getBounds());
@@ -1269,6 +1300,7 @@ export class WindowManager {
   moveFloatingBall(x: number, y: number): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
+    this.floatingPreExpandOrigin = null;
     const { width, height } = getFloatingBallTargetSize(this.floatingExpanded);
     this.applyFloatingBounds(win, { x: Math.round(x), y: Math.round(y), width, height });
   }
@@ -1277,6 +1309,7 @@ export class WindowManager {
   snapFloatingBallToEdge(originOverride?: { x: number; y: number }): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
+    this.floatingPreExpandOrigin = null;
     const cur = win.getBounds();
     const origin = originOverride ?? cur;
     const targetSize = getFloatingBallTargetSize(this.floatingExpanded);

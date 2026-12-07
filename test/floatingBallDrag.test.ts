@@ -962,4 +962,75 @@ describe('createFloatingDragController 渲染层行为回归', () => {
       'end:true:330,350',
     ]);
   });
+
+  it('贴边悬浮球展开内移后，直接收起时还原到原贴边位置', () => {
+    const dockedPos = { x: -FLOATING_BALL_COMPACT_EDGE_BLEED, y: 240 };
+    const { wm, win } = createFloatingWindowManager(dockedPos);
+
+    expect(win.getBounds().x).toBe(-FLOATING_BALL_COMPACT_EDGE_BLEED);
+    expect(win.getBounds().y).toBe(240);
+
+    wm.setFloatingBallExpanded(true);
+    expect(win.getBounds().x).toBe(-FLOATING_BALL_EXPANDED_EDGE_BLEED);
+    expect(win.getBounds().y).toBe(240);
+
+    wm.setFloatingBallExpanded(false);
+    expect(win.getBounds().x).toBe(-FLOATING_BALL_COMPACT_EDGE_BLEED);
+    expect(win.getBounds().y).toBe(240);
+  });
+
+  it('贴边悬浮球展开后若发生手动拖拽，收起时保留拖拽后的新位置', () => {
+    const dockedPos = { x: -FLOATING_BALL_COMPACT_EDGE_BLEED, y: 240 };
+    const { wm, win } = createFloatingWindowManager(dockedPos);
+
+    wm.setFloatingBallExpanded(true);
+    expect(win.getBounds().x).toBe(-FLOATING_BALL_EXPANDED_EDGE_BLEED);
+
+    wm.startFloatingBallDrag({ x: 100, y: 340 });
+    wm.dragFloatingBall({ x: 600, y: 400 });
+    wm.endFloatingBallDrag(true, { x: 600, y: 400 });
+    const draggedBounds = win.getBounds();
+    expect(draggedBounds.x).toBeGreaterThan(400);
+
+    wm.setFloatingBallExpanded(false);
+    expect(win.getBounds().x).toBe(draggedBounds.x);
+    expect(win.getBounds().y).toBe(draggedBounds.y);
+  });
+
+  it('打卡中 getFloatingState 按经过时间动态推进本次/今日/本周时长，避免健康同步回退旧值', () => {
+    const { wm } = createFloatingWindowManager({ x: 300, y: 200 });
+    const realNow = Date.now;
+    let fakeNow = 1_700_000_000_000;
+    Date.now = () => fakeNow;
+    try {
+      wm.updateFloatingPunchSummary({
+        checkedIn: true,
+        elapsedSeconds: 100,
+        todaySeconds: 200,
+        weekSeconds: 1000,
+        statusLabel: '专注中',
+      });
+
+      fakeNow += 65_000;
+      const mid = wm.getFloatingState();
+      expect(mid.elapsedSeconds).toBe(165);
+      expect(mid.todaySeconds).toBe(265);
+      expect(mid.weekSeconds).toBe(1065);
+
+      wm.updateFloatingPunchSummary({
+        checkedIn: false,
+        elapsedSeconds: 0,
+        todaySeconds: 265,
+        weekSeconds: 1065,
+        statusLabel: '未打卡',
+      });
+      fakeNow += 60_000;
+      const stopped = wm.getFloatingState();
+      expect(stopped.elapsedSeconds).toBe(0);
+      expect(stopped.todaySeconds).toBe(265);
+      expect(stopped.weekSeconds).toBe(1065);
+    } finally {
+      Date.now = realNow;
+    }
+  });
 });

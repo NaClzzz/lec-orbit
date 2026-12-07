@@ -455,6 +455,18 @@ export interface FloatingCursorGaze {
   dy: number;
 }
 
+/** 浮窗快捷签到/签退执行结果。 */
+export interface FloatingPunchResult {
+  ok: boolean;
+  checkedIn?: boolean;
+  message?: string;
+}
+
+/** 主窗回传主进程的快捷打卡执行结果载荷。 */
+export interface QuickPunchResultPayload extends FloatingPunchResult {
+  requestId: string;
+}
+
 /** 浮窗健康提醒与当日轻量统计快照。 */
 export interface FloatingHealthSnapshot {
   dateKey: string;
@@ -569,7 +581,8 @@ export interface OrbitBridge {
     getVersionChangelog: (version?: string) => Promise<UpdateChangelog | null>;
     onUpdateStateChanged: (listener: (state: UpdateCheckResult) => void) => () => void;
     onCommandPaletteRequested: (listener: () => void) => () => void;
-    onQuickPunchRequested: (listener: () => void) => () => void;
+    onQuickPunchRequested: (listener: (requestId?: string) => void) => () => void;
+    reportQuickPunchResult: (payload: QuickPunchResultPayload) => void;
     onHealthReminderDue: (listener: (event: HealthReminderDueEvent) => void) => () => void;
   };
   approve: {
@@ -588,7 +601,7 @@ export interface OrbitBridge {
     endDrag: (commit?: boolean, point?: { x: number; y: number }) => Promise<void>;
     moveTo: (x: number, y: number) => Promise<void>;
     snapToEdge: () => Promise<void>;
-    togglePunch: () => Promise<void>;
+    togglePunch: () => Promise<FloatingPunchResult>;
     openMain: () => Promise<void>;
     completeHealthAction: (kind: FloatingHealthKind) => Promise<void>;
     dismissAlert: (kind: FloatingAlertKind) => Promise<void>;

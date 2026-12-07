@@ -211,6 +211,7 @@ export class HealthReminderTimer {
       this.waterDismissed = false;
       this.waterDueEmitted = false;
     } else if (this.waterElapsedSec < waterIntervalSec) {
+      this.waterDismissed = false;
       this.waterDueEmitted = false;
     }
 
@@ -218,6 +219,7 @@ export class HealthReminderTimer {
       this.sitDismissed = false;
       this.sitDueEmitted = false;
     } else if (this.sitElapsedSec < sitIntervalSec) {
+      this.sitDismissed = false;
       this.sitDueEmitted = false;
     }
 
@@ -406,8 +408,12 @@ export class HealthReminderTimer {
       this.sitDismissed = Boolean(raw.sitDismissed);
       this.standCount = Math.max(0, Math.floor(Number(raw.standCount) || 0));
       this.lastStandText = typeof raw.lastStandText === 'string' ? raw.lastStandText : null;
-      this.waterDueEmitted = this.waterElapsedSec >= this.config.hydrationReminderMinutes * 60;
-      this.sitDueEmitted = this.sitElapsedSec >= this.config.sedentaryReminderMinutes * 60;
+      const waterLimit = this.config.hydrationReminderMinutes * 60;
+      const sitLimit = this.config.sedentaryReminderMinutes * 60;
+      this.waterDueEmitted = this.waterElapsedSec >= waterLimit;
+      this.sitDueEmitted = this.sitElapsedSec >= sitLimit;
+      if (this.waterElapsedSec < waterLimit) this.waterDismissed = false;
+      if (this.sitElapsedSec < sitLimit) this.sitDismissed = false;
     } catch {
       // 忽略损坏的本地缓存文件
     }
@@ -427,12 +433,20 @@ export class HealthReminderTimer {
       standCount: this.standCount,
       lastStandText: this.lastStandText,
     };
+    let tmp: string | null = null;
     try {
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-      const tmp = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
+      tmp = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
       fs.writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
       fs.renameSync(tmp, this.filePath);
     } catch {
+      if (tmp) {
+        try {
+          fs.unlinkSync(tmp);
+        } catch {
+          // 忽略临时文件清理失败
+        }
+      }
       // 忽略磁盘写入失败，避免阻塞主进程计时
     }
   }

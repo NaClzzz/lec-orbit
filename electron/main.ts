@@ -15,6 +15,7 @@ import {
   OrbitConfigPatchSchema,
   PasswordSignInInputSchema,
   UpdateAvatarUrlInputSchema,
+  type FloatingPunchResult,
 } from '../src/shared/ipc';
 import {
   MiniAppBoundsSchema,
@@ -113,6 +114,31 @@ let updater: OrbitUpdater;
 let miniAppPackageManager: MiniAppPackageManager;
 let miniAppContainerManager: MiniAppContainerManager;
 let swpuScheduleImporter: SwpuScheduleImporter;
+let quickPunchSeq = 0;
+
+/** 挂起中的浮窗快捷打卡请求表（等待主窗口完成考勤 API 并回传结果）。 */
+const pendingQuickPunchRequests = new Map<
+  string,
+  { resolve: (result: FloatingPunchResult) => void; timer: NodeJS.Timeout }
+>();
+
+/** 结算并清理挂起中的快捷打卡请求。 */
+function settlePendingQuickPunch(requestId: string, result: FloatingPunchResult): void {
+  const entry = pendingQuickPunchRequests.get(requestId);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  pendingQuickPunchRequests.delete(requestId);
+  entry.resolve(result);
+}
+
+/** 清理所有未完成的快捷打卡等待项（应用退出时兜底）。 */
+function clearAllPendingQuickPunch(): void {
+  for (const [id, entry] of pendingQuickPunchRequests) {
+    clearTimeout(entry.timer);
+    pendingQuickPunchRequests.delete(id);
+    entry.resolve({ ok: false, message: '应用正在退出' });
+  }
+}
 
 const restoreCommandSourceFocus = bindNativeCommandPalette(() => windowManager?.getMainWindow());
 
@@ -751,8 +777,43 @@ function registerIpcHandlers(): void {
     windowManager.moveFloatingBall(pos.x, pos.y);
   });
   ipcMain.handle('orbit:floating:snapToEdge', () => windowManager.snapFloatingBallToEdge());
+  const QuickPunchResultSchema = z.object({
+    requestId: z.string().min(1).max(64),
+    ok: z.boolean(),
+    checkedIn: z.boolean().optional(),
+    message: z.string().max(400).optional(),
+  });
+  ipcMain.on('orbit:system:quickPunchResult', (event, raw) => {
+    const mainWin = windowManager.getMainWindow();
+    if (!mainWin || event.sender !== mainWin.webContents) return;
+    const parsed = QuickPunchResultSchema.safeParse(raw);
+    if (!parsed.success) return;
+    settlePendingQuickPunch(parsed.data.requestId, {
+      ok: parsed.data.ok,
+      checkedIn: parsed.data.checkedIn,
+      message: parsed.data.message,
+    });
+  });
+
   ipcMain.handle('orbit:floating:togglePunch', () => {
-    sendToMainWindow('orbit:system:quickPunch');
+    const mainWin = windowManager.getMainWindow();
+    if (!mainWin || mainWin.webContents.isDestroyed()) {
+      return Promise.resolve<FloatingPunchResult>({
+        ok: false,
+        message: '主窗口未就绪，请打开主窗口重试。',
+      });
+    }
+    const requestId = `qp-${Date.now()}-${++quickPunchSeq}`;
+    return new Promise<FloatingPunchResult>((resolve) => {
+      const timer = setTimeout(() => {
+        settlePendingQuickPunch(requestId, {
+          ok: false,
+          message: '考勤操作超时，请检查网络后重试。',
+        });
+      }, 15_000);
+      pendingQuickPunchRequests.set(requestId, { resolve, timer });
+      safeSendToWindow(mainWin, 'orbit:system:quickPunch', requestId);
+    });
   });
   ipcMain.handle('orbit:floating:openMain', () => {
     windowManager.setFloatingBallExpanded(false);
@@ -999,6 +1060,7 @@ function cleanupBeforeQuit(): void {
       // 退出阶段忽略单步清理异常，避免 Electron 弹出未捕获异常框
     }
   };
+  safe(() => clearAllPendingQuickPunch());
   safe(() => windowManager?.markQuitting());
   safe(() => windowManager?.blog.destroy());
   safe(() => swpuScheduleImporter?.destroy());
