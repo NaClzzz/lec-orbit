@@ -547,6 +547,7 @@
 }
 
 .presenceName {
+  overflow-wrap: anywhere;
   font-weight: 650;
   color: var(--lg-fg);
 }
