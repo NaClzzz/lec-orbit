@@ -261,6 +261,22 @@ export class HealthReminderTimer {
     }
   }
 
+  /** 清除旧身份的会话和待提醒状态，保留当日喝水量与起身统计。 */
+  resetPunchSession(): void {
+    this.checkedIn = false;
+    this.sessionElapsedSec = 0;
+    this.checkoutAlertActive = false;
+    this.checkoutAlertDismissed = false;
+    this.waterElapsedSec = 0;
+    this.waterDismissed = false;
+    this.waterDueEmitted = false;
+    this.sitElapsedSec = 0;
+    this.sitDismissed = false;
+    this.sitDueEmitted = false;
+    this.savePersisted();
+    this.emitChange();
+  }
+
   /** 推进计时（单位：秒）；仅在已打卡期间推进喝水、久坐与临近 5h 超时判定。 */
   tick(deltaSec: number): void {
     if (deltaSec <= 0) return;

@@ -56,6 +56,18 @@ interface WindowManagerDocAuthOptions {
   canAutoBridgeDocSignIn: () => boolean;
 }
 
+/** 浮窗尚未收到当前登录账号的考勤快照时使用的状态。 */
+const EMPTY_FLOATING_PUNCH_SUMMARY: Readonly<TrayPunchSummary> = {
+  checkedIn: false,
+  elapsedSeconds: 0,
+  todaySeconds: 0,
+  weekSeconds: 0,
+  weekTargetSeconds: DEFAULT_WEEK_TARGET_SECONDS,
+  networkAllowed: true,
+  authenticated: false,
+  statusLabel: '未打卡',
+};
+
 export class WindowManager {
   readonly blog: BlogBrowserView;
   private mainWindow: BrowserWindow | null = null;
@@ -71,16 +83,7 @@ export class WindowManager {
   private lastGazeDelta: { dx: number; dy: number } | null = null;
   private readonly healthTimer: HealthReminderTimer;
   private floatingSummarySyncedAt = 0;
-  private floatingSummary: TrayPunchSummary = {
-    checkedIn: false,
-    elapsedSeconds: 0,
-    todaySeconds: 0,
-    weekSeconds: 0,
-    weekTargetSeconds: DEFAULT_WEEK_TARGET_SECONDS,
-    networkAllowed: true,
-    authenticated: false,
-    statusLabel: '未打卡',
-  };
+  private floatingSummary: TrayPunchSummary = { ...EMPTY_FLOATING_PUNCH_SUMMARY };
   private docView: WebContentsView | null = null;
   private docActive = false;
   private docOverlayHidden = false;
@@ -975,6 +978,19 @@ export class WindowManager {
     this.healthTimer.dismissAlert(kind);
   }
 
+  /** 切换登录身份时移除旧会话数据，并暂停健康计时。 */
+  resetFloatingPunchSummary(authenticated: boolean, clearHealthProgress: boolean): TrayPunchSummary {
+    this.floatingSummary = { ...EMPTY_FLOATING_PUNCH_SUMMARY, authenticated };
+    this.floatingSummarySyncedAt = 0;
+    if (clearHealthProgress) {
+      this.healthTimer.resetPunchSession();
+    } else {
+      this.emitFloatingState();
+    }
+    return this.floatingSummary;
+  }
+
+  /** 同步当前账号的考勤快照与健康计时。 */
   updateFloatingPunchSummary(summary: TrayPunchSummary): void {
     this.floatingSummary = { ...this.floatingSummary, ...summary };
     this.floatingSummarySyncedAt = summary.checkedIn ? Date.now() : 0;
@@ -1106,6 +1122,7 @@ export class WindowManager {
       y,
       width: CANVAS.width,
       height: CANVAS.height,
+      type: process.platform === 'win32' ? 'toolbar' : undefined,
       frame: false,
       transparent: true,
       hasShadow: false,
@@ -1163,6 +1180,11 @@ export class WindowManager {
       }
       this.emitFloatingState();
       this.syncFloatingCursorGaze();
+    });
+    win.on('focus', () => {
+      if (typeof win.setSkipTaskbar === 'function') {
+        win.setSkipTaskbar(true);
+      }
     });
     win.on('blur', () => {
       if (!this.floatingExpanded || this.floatingDragOffset) return;
@@ -1241,10 +1263,14 @@ export class WindowManager {
       this.applyFloatingBounds(win, nextBounds);
     }
     if (expanded) {
-      // 展开态临时允许聚焦，便于监听点击大圆外任意桌面/应用区域触发 blur 自动收起，同时支持 Esc 收起
+      // 展开态临时允许聚焦，便于监听点击大圆外任意桌面/应用区域触发 blur 自动收起，同时支持 Esc 收起；
+      // Windows 下 Electron 的 setFocusable(true) 内部会调用 SetSkipTaskbar(false)，需紧随重设 skipTaskbar 避免任务栏冒出标签页
       this.floatingExpandedAt = Date.now();
       if (typeof win.setFocusable === 'function') {
         win.setFocusable(true);
+      }
+      if (typeof win.setSkipTaskbar === 'function') {
+        win.setSkipTaskbar(true);
       }
       if (typeof win.focus === 'function') {
         win.focus();
@@ -1256,6 +1282,9 @@ export class WindowManager {
       }
       if (typeof win.setFocusable === 'function') {
         win.setFocusable(false);
+      }
+      if (typeof win.setSkipTaskbar === 'function') {
+        win.setSkipTaskbar(true);
       }
     }
     this.emitFloatingState();

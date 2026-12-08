@@ -62,10 +62,14 @@ class FakeBrowserWindow extends EventEmitter {
   destroyed = false;
   focusable = false;
   focused = false;
+  skipTaskbar = true;
+  windowType: string | undefined;
   webContents = new FakeWebContents();
 
-  constructor(options: { x?: number; y?: number; width?: number; height?: number }) {
+  constructor(options: { x?: number; y?: number; width?: number; height?: number; skipTaskbar?: boolean; type?: string }) {
     super();
+    this.skipTaskbar = options.skipTaskbar ?? false;
+    this.windowType = options.type;
     const requested: MockBounds = {
       x: options.x ?? 0,
       y: options.y ?? 0,
@@ -84,8 +88,13 @@ class FakeBrowserWindow extends EventEmitter {
   showInactive() {}
   setAlwaysOnTop() {}
   setVisibleOnAllWorkspaces() {}
-  setFocusable(flag: boolean) { this.focusable = flag; }
-  focus() { this.focused = true; }
+  setFocusable(flag: boolean) {
+    this.focusable = flag;
+    // 模拟 Electron Windows 端 SetFocusable 内部调用 SetSkipTaskbar(!flag) 的副作用
+    this.skipTaskbar = !flag;
+  }
+  setSkipTaskbar(flag: boolean) { this.skipTaskbar = flag; }
+  focus() { this.focused = true; this.emit('focus'); }
   blur() { this.focused = false; }
   async loadURL() {}
   async loadFile() {}
@@ -973,10 +982,12 @@ describe('createFloatingDragController 渲染层行为回归', () => {
     wm.setFloatingBallExpanded(true);
     expect(win.getBounds().x).toBe(-FLOATING_BALL_EXPANDED_EDGE_BLEED);
     expect(win.getBounds().y).toBe(240);
+    expect(win.skipTaskbar).toBe(true);
 
     wm.setFloatingBallExpanded(false);
     expect(win.getBounds().x).toBe(-FLOATING_BALL_COMPACT_EDGE_BLEED);
     expect(win.getBounds().y).toBe(240);
+    expect(win.skipTaskbar).toBe(true);
   });
 
   it('贴边悬浮球展开后若发生手动拖拽，收起时保留拖拽后的新位置', () => {
@@ -995,6 +1006,23 @@ describe('createFloatingDragController 渲染层行为回归', () => {
     wm.setFloatingBallExpanded(false);
     expect(win.getBounds().x).toBe(draggedBounds.x);
     expect(win.getBounds().y).toBe(draggedBounds.y);
+  });
+
+  it('换号清除旧考勤和健康计时，保留当日统计并等待新快照', () => {
+    const { wm } = createFloatingWindowManager({ x: 300, y: 200 });
+    wm.updateFloatingPunchSummary({
+      checkedIn: true, authenticated: true, elapsedSeconds: 17_200, weekSeconds: 20_000,
+      statusLabel: '专注中',
+    });
+    wm.completeFloatingHealthAction('water');
+    expect(wm.getFloatingState().health.checkoutAlertActive).toBe(true);
+    wm.resetFloatingPunchSummary(false, true);
+    expect(wm.getFloatingState()).toMatchObject({
+      authenticated: false, checkedIn: false, elapsedSeconds: 0, weekSeconds: 0,
+      health: { checkoutAlertActive: false, waterElapsedSec: 0, sitElapsedSec: 0, waterMl: 250 },
+    });
+    wm.resetFloatingPunchSummary(true, false);
+    expect(wm.getFloatingState()).toMatchObject({ authenticated: true, checkedIn: false });
   });
 
   it('打卡中 getFloatingState 按经过时间动态推进本次/今日/本周时长，避免健康同步回退旧值', () => {

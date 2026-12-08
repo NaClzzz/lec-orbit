@@ -16,6 +16,7 @@ import {
   PasswordSignInInputSchema,
   UpdateAvatarUrlInputSchema,
   type FloatingPunchResult,
+  type QuickPunchRequest,
 } from '../src/shared/ipc';
 import {
   MiniAppBoundsSchema,
@@ -115,6 +116,8 @@ let miniAppPackageManager: MiniAppPackageManager;
 let miniAppContainerManager: MiniAppContainerManager;
 let swpuScheduleImporter: SwpuScheduleImporter;
 let quickPunchSeq = 0;
+// 兜底覆盖状态预核对、Wi-Fi 扫描、考勤提交和必要的结果核对。
+const QUICK_PUNCH_REPLY_TIMEOUT_MS = 90_000;
 
 /** 挂起中的浮窗快捷打卡请求表（等待主窗口完成考勤 API 并回传结果）。 */
 const pendingQuickPunchRequests = new Map<
@@ -131,12 +134,12 @@ function settlePendingQuickPunch(requestId: string, result: FloatingPunchResult)
   entry.resolve(result);
 }
 
-/** 清理所有未完成的快捷打卡等待项（应用退出时兜底）。 */
-function clearAllPendingQuickPunch(): void {
+/** 在应用退出或登录身份变化时清理尚未回执的考勤请求。 */
+function clearAllPendingQuickPunch(message = '应用正在退出'): void {
   for (const [id, entry] of pendingQuickPunchRequests) {
     clearTimeout(entry.timer);
     pendingQuickPunchRequests.delete(id);
-    entry.resolve({ ok: false, message: '应用正在退出' });
+    entry.resolve({ ok: false, message });
   }
 }
 
@@ -621,7 +624,10 @@ function registerIpcHandlers(): void {
       notif.show();
     }
   });
-  ipcMain.handle('orbit:system:updateTrayPunch', (_e, raw) => {
+  ipcMain.handle('orbit:system:updateTrayPunch', (event, raw, subject) => {
+    const auth = authService.getState();
+    if (event.sender !== windowManager.getMainWindow()?.webContents || !auth.authenticated ||
+        (auth.profile?.subject ?? null) !== subject) return;
     const summary = z
       .object({
         checkedIn: z.boolean(),
@@ -781,7 +787,7 @@ function registerIpcHandlers(): void {
     requestId: z.string().min(1).max(64),
     ok: z.boolean(),
     checkedIn: z.boolean().optional(),
-    message: z.string().max(400).optional(),
+    message: z.string().transform((message) => message.slice(0, 400)).optional(),
   });
   ipcMain.on('orbit:system:quickPunchResult', (event, raw) => {
     const mainWin = windowManager.getMainWindow();
@@ -795,24 +801,27 @@ function registerIpcHandlers(): void {
     });
   });
 
-  ipcMain.handle('orbit:floating:togglePunch', () => {
+  const FloatingPunchActionSchema = z.enum(['checkIn', 'checkOut']);
+  ipcMain.handle('orbit:floating:submitPunch', (_event, raw): FloatingPunchResult | Promise<FloatingPunchResult> => {
+    const action = FloatingPunchActionSchema.parse(raw);
+    const auth = authService.getState();
+    if (!auth.authenticated) return { ok: false, message: '请先在主窗口登录。' };
+    if (pendingQuickPunchRequests.size) return { ok: false, message: '考勤正在处理中。' };
     const mainWin = windowManager.getMainWindow();
     if (!mainWin || mainWin.webContents.isDestroyed()) {
-      return Promise.resolve<FloatingPunchResult>({
-        ok: false,
-        message: '主窗口未就绪，请打开主窗口重试。',
-      });
+      return { ok: false, message: '主窗口未就绪，请打开主窗口重试。' };
     }
     const requestId = `qp-${Date.now()}-${++quickPunchSeq}`;
+    const request: QuickPunchRequest = { requestId, action, subject: auth.profile?.subject ?? null };
     return new Promise<FloatingPunchResult>((resolve) => {
       const timer = setTimeout(() => {
         settlePendingQuickPunch(requestId, {
           ok: false,
-          message: '考勤操作超时，请检查网络后重试。',
+          message: '暂未确认考勤结果，再操作时会先核对状态。',
         });
-      }, 15_000);
+      }, QUICK_PUNCH_REPLY_TIMEOUT_MS);
       pendingQuickPunchRequests.set(requestId, { resolve, timer });
-      safeSendToWindow(mainWin, 'orbit:system:quickPunch', requestId);
+      safeSendToWindow(mainWin, 'orbit:system:quickPunch', request);
     });
   });
   ipcMain.handle('orbit:floating:openMain', () => {
@@ -1350,19 +1359,21 @@ app.whenReady().then(async () => {
 
   registerIpcHandlers();
 
-  let lastAuthSubject = authService.getState().profile?.subject ?? null;
+  let lastAuth = authService.getState();
   authService.onStateChanged((state) => {
-    const nextSubject = state.authenticated ? (state.profile?.subject ?? null) : null;
-    if (!state.authenticated || (lastAuthSubject && nextSubject && lastAuthSubject !== nextSubject)) {
+    const identityChanged = lastAuth.authenticated !== state.authenticated ||
+      lastAuth.profile?.subject !== state.profile?.subject;
+    if (!state.authenticated || (lastAuth.authenticated && identityChanged)) {
       approvedSwpuTlsCerts.clear();
       void swpuScheduleImporter?.resetForSignOut();
     }
-    lastAuthSubject = nextSubject;
     windowManager.onAuthSessionUpdated(state.authenticated);
-    windowManager.updateFloatingPunchSummary({
-      ...windowManager.getFloatingState(),
-      authenticated: state.authenticated,
-    });
+    if (identityChanged) {
+      const summary = windowManager.resetFloatingPunchSummary(state.authenticated, lastAuth.authenticated);
+      trayManager.updatePunchSummary(summary);
+      clearAllPendingQuickPunch('登录状态已变更，请确认当前账号。');
+    }
+    lastAuth = state;
     sendToMainWindow('orbit:auth:stateChanged', state);
   });
   windowManager.onDocStateChanged((state) => {

@@ -509,6 +509,10 @@
   color: var(--ring-sit);
 }
 
+.expMetricsSuccess {
+  color: var(--ring-session);
+}
+
 .expMetricsCheckout {
   color: var(--ring-checkout);
 }
@@ -532,6 +536,12 @@
   display: inline-flex;
   align-items: center;
   gap: 3.5px;
+}
+
+.metricReceipt {
+  max-width: 154px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .metricDot {

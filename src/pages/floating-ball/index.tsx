@@ -23,7 +23,6 @@ import type {
   FloatingBallTheme,
   FloatingHealthKind,
   FloatingHealthSnapshot,
-  FloatingPunchResult,
   ThemePreference,
 } from '@shared/ipc';
 import {
@@ -78,7 +77,7 @@ interface AlertAckState {
 
 /** 236px 展开态顶部副指标行短暂回执状态。 */
 interface SubToastState {
-  kind: FloatingHealthKind;
+  kind: FloatingHealthKind | 'success' | 'error';
   text: string;
 }
 
@@ -203,21 +202,6 @@ function resolveAlertPromptText(kind: FloatingAlertKind): string {
   return '该起身了';
 }
 
-/** 解析 106px 提醒接管层主按钮当前文案（含签退中与失败重试状态）。 */
-function resolveAlertButtonText(
-  alertAck: AlertAckState | null,
-  kind: FloatingAlertKind,
-  checkoutPending: boolean,
-  checkoutError: string | null,
-): string {
-  if (alertAck) return alertAck.text;
-  if (kind === 'checkout') {
-    if (checkoutPending) return '下卡中…';
-    if (checkoutError) return '重试下卡';
-  }
-  return resolveAlertPromptText(kind);
-}
-
 /** 返回 Hover 态底部状态小字文案。 */
 function resolveHoverStatusText(checkedIn: boolean, authenticated?: boolean): string {
   if (checkedIn) return '打卡中';
@@ -239,8 +223,6 @@ export function FloatingBallPage(): JSX.Element {
   const [alertAck, setAlertAck] = useState<AlertAckState | null>(null);
   const [subToast, setSubToast] = useState<SubToastState | null>(null);
   const [punchCooling, setPunchCooling] = useState(false);
-  const [checkoutPending, setCheckoutPending] = useState(false);
-  const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
   const dragControllerRef = useRef<FloatingDragController | null>(null);
   const isDraggingRef = useRef(false);
@@ -491,13 +473,6 @@ export function FloatingBallPage(): JSX.Element {
     }
   }, [mode]);
 
-  // 退出超时提醒态时清除失败重试提示
-  useEffect(() => {
-    if (activeAlert !== 'checkout') {
-      setCheckoutError(null);
-    }
-  }, [activeAlert]);
-
   // 饮水/久坐开关变动时自动收敛详情视图与当前激活页签
   useEffect(() => {
     if (!showDetail) {
@@ -544,8 +519,8 @@ export function FloatingBallPage(): JSX.Element {
   expandActionRef.current = requestExpand;
   collapseActionRef.current = requestCollapse;
 
-  /** 在 236px 大圆顶部副指标行短暂闪现喝水/起身操作回执。 */
-  const flashSubToast = (kind: FloatingHealthKind, text: string) => {
+  /** 在 236px 大圆顶部副指标行短暂显示健康或打卡操作回执。 */
+  const flashSubToast = (kind: SubToastState['kind'], text: string) => {
     if (subToastTimerRef.current !== null) {
       window.clearTimeout(subToastTimerRef.current);
     }
@@ -553,7 +528,7 @@ export function FloatingBallPage(): JSX.Element {
     subToastTimerRef.current = window.setTimeout(() => {
       subToastTimerRef.current = null;
       setSubToast(null);
-    }, SUB_TOAST_DURATION_MS);
+    }, kind === 'error' ? 5000 : kind === 'success' ? 3000 : SUB_TOAST_DURATION_MS);
   };
 
   /** 展示 106px 提醒接管层短暂绿色对钩回执。 */
@@ -568,91 +543,50 @@ export function FloatingBallPage(): JSX.Element {
     }, ALERT_ACK_DURATION_MS);
   };
 
-  /** 直接执行签到或签退（签退无需二次确认，仅保留 1.5s 冷却防连点；未实际触发时返回 null）。 */
-  const triggerPunchDirect = (): Promise<FloatingPunchResult> | null => {
+  /** 提交按钮显示的签到或签退动作，并在展开态副标题显示回执。 */
+  const triggerPunch = async () => {
     const now = Date.now();
-    if (isWithinPostDragGuard()) return null;
-    if (!state.authenticated) return null;
-    if (punchPendingRef.current || punchCooling || now - lastPunchAtRef.current < PUNCH_COOLDOWN_MS) {
-      return null;
-    }
+    if (isWithinPostDragGuard() || !state.authenticated || punchPendingRef.current ||
+        now - lastPunchAtRef.current < PUNCH_COOLDOWN_MS) return;
+
+    const action = state.checkedIn ? 'checkOut' : 'checkIn';
     lastPunchAtRef.current = now;
     punchPendingRef.current = true;
     setPunchCooling(true);
-    if (coolTimerRef.current !== null) window.clearTimeout(coolTimerRef.current);
     coolTimerRef.current = window.setTimeout(() => {
       coolTimerRef.current = null;
-      if (mountedRef.current && !punchPendingRef.current) {
-        setPunchCooling(false);
-      }
+      if (!punchPendingRef.current) setPunchCooling(false);
     }, PUNCH_COOLDOWN_MS);
 
-    return getOrbitClient()
-      .floating.togglePunch()
-      .then((result) => {
-        punchPendingRef.current = false;
-        if (!mountedRef.current) return result;
-        if (!result.ok) {
-          if (coolTimerRef.current !== null) {
-            window.clearTimeout(coolTimerRef.current);
-            coolTimerRef.current = null;
-          }
-          lastPunchAtRef.current = 0;
-          setPunchCooling(false);
-        } else if (coolTimerRef.current === null) {
-          setPunchCooling(false);
-        }
-        return result;
-      })
-      .catch((err): FloatingPunchResult => {
-        punchPendingRef.current = false;
-        if (mountedRef.current) {
-          if (coolTimerRef.current !== null) {
-            window.clearTimeout(coolTimerRef.current);
-            coolTimerRef.current = null;
-          }
-          lastPunchAtRef.current = 0;
-          setPunchCooling(false);
-        }
-        return {
-          ok: false,
-          message: err instanceof Error ? err.message : '考勤操作失败，请重试。',
-        };
-      });
+    const result = await getOrbitClient().floating.submitPunch(action).catch(() => ({
+      ok: false,
+      message: '暂未确认考勤结果，再操作时会先核对状态。',
+    }));
+    punchPendingRef.current = false;
+    if (!mountedRef.current) return;
+    if (!result.ok && coolTimerRef.current !== null) {
+      window.clearTimeout(coolTimerRef.current);
+      coolTimerRef.current = null;
+      lastPunchAtRef.current = 0;
+    }
+    if (coolTimerRef.current === null) setPunchCooling(false);
+    flashSubToast(result.ok ? 'success' : 'error', result.message ?? (result.ok ? '考勤操作完成' : '考勤操作失败'));
   };
 
-  /** 响应 106px 提醒接管层主按钮：喝水/起身立即记录；即将超时等待实际签退成功后再回执并静默，失败保留重试。 */
-  const handleConfirmAlert = async () => {
-    if (alertAck || !activeAlert || checkoutPending) return;
-    const kind = activeAlert;
-    if (kind === 'checkout') {
-      const request = triggerPunchDirect();
-      if (!request) return;
-      setCheckoutError(null);
-      setCheckoutPending(true);
-      const result = await request;
-      if (!mountedRef.current) return;
-      setCheckoutPending(false);
-      if (result.ok && result.checkedIn !== true) {
-        void getOrbitClient().floating.dismissAlert('checkout');
-        showAlertAck('checkout', '已下卡');
-      } else {
-        setCheckoutError(result.message || '签退失败，请检查网络后点击重试');
-      }
+  /** 超时提醒打开大圆，饮水与久坐提醒确认后记录并显示回执。 */
+  const handleConfirmAlert = () => {
+    if (alertAck || !activeAlert) return;
+    if (activeAlert === 'checkout') {
+      requestExpand();
       return;
     }
-    if (kind === 'water') {
-      void getOrbitClient().floating.completeHealthAction('water');
-      showAlertAck('water', '已喝水');
-    } else {
-      void getOrbitClient().floating.completeHealthAction('sit');
-      showAlertAck('sit', '已起身');
-    }
+    void getOrbitClient().floating.completeHealthAction(activeAlert);
+    showAlertAck(activeAlert, activeAlert === 'water' ? '已喝水' : '已起身');
   };
 
   /** 关闭当前 106px 提醒接管层（喝水/久坐不重置计时，即将超时本会话静默）。 */
   const handleDismissAlert = () => {
-    if (alertAck || !activeAlert || checkoutPending) return;
+    if (alertAck || !activeAlert) return;
     void getOrbitClient().floating.dismissAlert(activeAlert);
   };
 
@@ -684,16 +618,21 @@ export function FloatingBallPage(): JSX.Element {
   /** 渲染 236px 主视图顶部副指标行（回执 > 即将超时 > 待办 > 默认双环指标）。 */
   const renderExpMetrics = (): JSX.Element => {
     if (subToast) {
-      const toneClass = subToast.kind === 'water' ? styles.expMetricsWater : styles.expMetricsSit;
-      const dotClass = subToast.kind === 'water' ? styles.dotWater : styles.dotSit;
+      const [toneClass, dotClass] = {
+        water: [styles.expMetricsWater, styles.dotWater],
+        sit: [styles.expMetricsSit, styles.dotSit],
+        success: [styles.expMetricsSuccess, styles.dotSession],
+        error: [styles.expMetricsCheckout, styles.dotCheckout],
+      }[subToast.kind];
       return (
         <div
           key={`toast:${subToast.kind}:${subToast.text}`}
+          role="status"
           className={`${styles.expMetrics} ${toneClass} ${styles.expMetricsAnim}`}
         >
           <span className={styles.metricChip}>
             <span className={`${styles.metricDot} ${dotClass}`} />
-            <span>{subToast.text}</span>
+            <span className={styles.metricReceipt} title={subToast.text}>{subToast.text}</span>
           </span>
         </div>
       );
@@ -870,15 +809,6 @@ export function FloatingBallPage(): JSX.Element {
     toggleAriaLabel = state.checkedIn ? '签退' : '签到';
   }
 
-  const alertButtonText = resolveAlertButtonText(
-    alertAck,
-    currentAlertKind,
-    checkoutPending,
-    checkoutError,
-  );
-  const alertButtonTitle =
-    currentAlertKind === 'checkout' && checkoutError ? checkoutError : undefined;
-
   const singleDetailTitle = showWater ? '饮水' : '久坐';
   const dragController = dragControllerRef.current;
 
@@ -965,20 +895,18 @@ export function FloatingBallPage(): JSX.Element {
             <button
               type="button"
               className={`${styles.alertConfirmBtn} ${alertAck ? styles.alertConfirmBtnDone : ''}`}
-              disabled={checkoutPending}
-              title={alertButtonTitle}
+              aria-label={currentAlertKind === 'checkout' ? '即将超时，展开浮窗' : undefined}
               onPointerDown={stopPointerPropagation}
               onClick={(ev) => {
                 ev.stopPropagation();
-                void handleConfirmAlert();
+                handleConfirmAlert();
               }}
             >
-              <span>{alertButtonText}</span>
+              <span>{alertAck?.text ?? resolveAlertPromptText(currentAlertKind)}</span>
             </button>
             <button
               type="button"
               className={`${styles.alertDismissBtn} ${alertAck ? styles.alertDismissBtnCheck : ''}`}
-              disabled={checkoutPending}
               aria-label={alertAck ? '已完成' : '关闭提醒'}
               title={alertAck ? '已完成' : '关闭提醒'}
               onPointerDown={stopPointerPropagation}
@@ -1095,7 +1023,7 @@ export function FloatingBallPage(): JSX.Element {
                 onPointerDown={stopPointerPropagation}
                 onClick={(ev) => {
                   ev.stopPropagation();
-                  void triggerPunchDirect();
+                  void triggerPunch();
                 }}
               >
                 {renderToggleIcon()}

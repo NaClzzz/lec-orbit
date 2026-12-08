@@ -27,6 +27,8 @@ import type {
   OrbitBridge,
   OrbitConfigPatch,
   PasswordSignInInput,
+  FloatingPunchAction,
+  QuickPunchRequest,
   QuickPunchResultPayload,
   TrayPunchSummary,
   UpdateAvatarUrlInput,
@@ -153,8 +155,8 @@ const bridge: OrbitBridge = {
     copyText: (text: string) => ipcRenderer.invoke('orbit:system:copyText', text),
     notify: (title: string, body: string) =>
       ipcRenderer.invoke('orbit:system:notify', { title, body }),
-    updateTrayPunch: (summary: TrayPunchSummary) =>
-      ipcRenderer.invoke('orbit:system:updateTrayPunch', summary),
+    updateTrayPunch: (summary: TrayPunchSummary, subject: string | null) =>
+      ipcRenderer.invoke('orbit:system:updateTrayPunch', summary, subject),
     scanWifi: (options?: WifiScanOptions) =>
       ipcRenderer.invoke('orbit:system:scanWifi', options ?? {}),
     openLocationSettings: () => ipcRenderer.invoke('orbit:system:openLocationSettings'),
@@ -176,8 +178,8 @@ const bridge: OrbitBridge = {
       return () => ipcRenderer.removeListener('orbit:system:commandPalette', wrapped);
     },
     onQuickPunchRequested: (listener) => {
-      const wrapped = (_event: Electron.IpcRendererEvent, requestId?: string) =>
-        listener(typeof requestId === 'string' ? requestId : undefined);
+      const wrapped = (_event: Electron.IpcRendererEvent, request?: QuickPunchRequest) =>
+        listener(request);
       ipcRenderer.on('orbit:system:quickPunch', wrapped);
       return () => ipcRenderer.removeListener('orbit:system:quickPunch', wrapped);
     },
@@ -216,7 +218,7 @@ const bridge: OrbitBridge = {
       ipcRenderer.invoke('orbit:floating:endDrag', { commit, point }),
     moveTo: (x: number, y: number) => ipcRenderer.invoke('orbit:floating:moveTo', { x, y }),
     snapToEdge: () => ipcRenderer.invoke('orbit:floating:snapToEdge'),
-    togglePunch: () => ipcRenderer.invoke('orbit:floating:togglePunch'),
+    submitPunch: (action: FloatingPunchAction) => ipcRenderer.invoke('orbit:floating:submitPunch', action),
     openMain: () => ipcRenderer.invoke('orbit:floating:openMain'),
     completeHealthAction: (kind: FloatingHealthKind) =>
       ipcRenderer.invoke('orbit:floating:completeHealthAction', kind),

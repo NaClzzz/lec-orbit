@@ -16,6 +16,8 @@ import {
   type OrbitConfigPatch,
   type StudioMemberCard,
   type UpdateCheckResult,
+  type FloatingPunchResult,
+  type QuickPunchRequest,
 } from '@shared/ipc';
 import { parseBlogUrl } from '@shared/blogUrl';
 import type {
@@ -247,6 +249,8 @@ interface OrbitStoreState {
   sendAttendanceHeartbeat: () => Promise<void>;
   applyOrbitWsEvent: (event: OrbitWsEvent) => void;
   toggleCheckInOut: () => Promise<{ ok: boolean; message: string; status?: number }>;
+  /** 以浮窗选择的方向提交考勤并回传已核实的结果。 */
+  submitFloatingPunch: (request: QuickPunchRequest) => Promise<FloatingPunchResult>;
   checkOut: () => Promise<{ ok: boolean; message: string; skipped?: boolean; status?: number }>;
   equipTitle: (titleId: string | null) => Promise<void>;
   setTitleVisibility: (titleId: string, hidden: boolean) => Promise<void>;
@@ -294,6 +298,7 @@ let consecutiveEnvMisses = 0;
 let lastEnvLeaveNotifiedAt = 0;
 let envLeaveNotifiedCount = 0;
 let heartbeatInFlight = false;
+let floatingPunchInFlight = false;
 let blogsRequestId = 0;
 /** 仅最新账号、最新查询能回填命令面板中的最近文档。 */
 let docRecentsRequestId = 0;
@@ -1052,7 +1057,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
           networkAllowed: nextNetwork ? nextNetwork.allowed : true,
           authenticated: get().auth.authenticated,
           statusLabel: nextAttendance?.isCheckedIn ? '专注中' : '未打卡',
-        });
+        }, get().auth.profile?.subject ?? null);
         set({
           punchLoading: false,
           attendance: nextAttendance,
@@ -1082,6 +1087,80 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
     }, { week: getCurrentPunchIsoWeek(), records: 30, notifications: 30 }, options?.afterWrite);
     punchErrorRequested ||= Boolean(options?.notifyOnError);
     return task;
+  },
+
+  // 浮窗传入明确操作，每次提交前核对服务端状态，写入失败时核实是否已生效。
+  submitFloatingPunch: async ({ action, subject }) => {
+    const { authEpoch } = get();
+    // 扫描与请求跨异步边界，身份变更后禁止提交或回填旧结果。
+    const isCurrent = () => {
+      const { auth, authEpoch: currentEpoch } = get();
+      return currentEpoch === authEpoch && auth.authenticated && (auth.profile?.subject ?? null) === subject;
+    };
+    const identityChanged = { ok: false, message: '登录状态已变更，请确认当前账号。' };
+    if (!isCurrent()) return identityChanged;
+    if (floatingPunchInFlight) return { ok: false, message: '考勤正在处理中。' };
+
+    floatingPunchInFlight = true;
+    const checkedIn = action === 'checkIn';
+    let snapshot: AttendanceSnapshot | undefined;
+    let result: FloatingPunchResult;
+    try {
+      snapshot = await punchApi.fetchAttendance();
+      if (!isCurrent()) return identityChanged;
+      if (snapshot.isCheckedIn === checkedIn) {
+        result = { ok: true, checkedIn, message: checkedIn ? '当前已签到' : '当前已签退' };
+      } else {
+        const receipt = await punchApi.commitAttendance(action, isCurrent);
+        snapshot = {
+          ...snapshot,
+          isCheckedIn: checkedIn,
+          checkedInAt: checkedIn ? new Date().toISOString() : null,
+          activeSessionId: null,
+          currentSessionSeconds: 0,
+        };
+        result = {
+          ok: true,
+          checkedIn,
+          message: checkedIn ? '签到成功' : (receipt.checkOutNotice || '签退成功'),
+        };
+      }
+    } catch (error) {
+      if (!isCurrent()) return identityChanged;
+      const status = error instanceof PunchApiError ? error.status : undefined;
+      result = { ok: false, message: error instanceof Error ? error.message : '考勤操作失败。' };
+      // 连接中断或状态冲突时，写入可能已生效。确认后才发送考勤回执。
+      if (snapshot && (!status || status === 400 || status === 409 || status >= 500)) {
+        snapshot = await punchApi.fetchAttendance().catch(() => undefined);
+        if (snapshot?.isCheckedIn === checkedIn) {
+          result = { ok: true, checkedIn, message: checkedIn ? '已确认签到' : '已确认签退' };
+        } else if (!snapshot) {
+          result = { ok: false, message: '暂未确认考勤结果，再操作时会先核对状态。' };
+        }
+      }
+    } finally {
+      floatingPunchInFlight = false;
+    }
+
+    if (!isCurrent()) return identityChanged;
+    if (snapshot) {
+      const { weeklyStats, networkStatus } = get();
+      set({ attendance: snapshot });
+      const orbit = getOrbitClient();
+      void orbit.storage.setCache('punch:attendance', snapshot);
+      void orbit.system.updateTrayPunch({
+        checkedIn: snapshot.isCheckedIn,
+        elapsedSeconds: snapshot.currentSessionSeconds ?? 0,
+        todaySeconds: snapshot.todayDurationSeconds,
+        weekSeconds: weeklyStats?.totalDurationSeconds ?? snapshot.weekDurationSeconds ?? 0,
+        weekTargetSeconds: weeklyStats?.targetDurationSeconds ?? snapshot.weekTargetSeconds ?? DEFAULT_WEEK_TARGET_SECONDS,
+        networkAllowed: networkStatus?.allowed ?? true,
+        authenticated: true,
+        statusLabel: snapshot.isCheckedIn ? '专注中' : '未打卡',
+      }, subject);
+      void get().refreshPunchData({ afterWrite: true });
+    }
+    return result;
   },
 
   checkOut: async () => {
@@ -1286,7 +1365,7 @@ export const useOrbitStore = create<OrbitStoreState>((set, get) => ({
         networkAllowed: nextNetwork ? nextNetwork.allowed : true,
         authenticated: true,
         statusLabel: '专注中',
-      });
+      }, latest.auth.profile?.subject ?? null);
 
       if (res.environment?.wifiFingerprintEnabled) {
         if (res.environment.allowed) {

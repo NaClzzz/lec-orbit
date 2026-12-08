@@ -462,6 +462,16 @@ export interface FloatingPunchResult {
   message?: string;
 }
 
+/** 悬浮球按钮明确选择的考勤操作。 */
+export type FloatingPunchAction = 'checkIn' | 'checkOut';
+
+/** 主窗执行的浮窗考勤请求，绑定发起时的登录身份。 */
+export interface QuickPunchRequest {
+  requestId: string;
+  action: FloatingPunchAction;
+  subject: string | null;
+}
+
 /** 主窗回传主进程的快捷打卡执行结果载荷。 */
 export interface QuickPunchResultPayload extends FloatingPunchResult {
   requestId: string;
@@ -571,7 +581,7 @@ export interface OrbitBridge {
     openExternal: (url: string) => Promise<void>;
     copyText: (text: string) => Promise<void>;
     notify: (title: string, body: string) => Promise<void>;
-    updateTrayPunch: (summary: TrayPunchSummary) => Promise<void>;
+    updateTrayPunch: (summary: TrayPunchSummary, subject: string | null) => Promise<void>;
     scanWifi: (options?: WifiScanOptions) => Promise<WifiScanResult>;
     openLocationSettings: () => Promise<boolean>;
     getUpdateState: () => Promise<UpdateCheckResult>;
@@ -581,7 +591,7 @@ export interface OrbitBridge {
     getVersionChangelog: (version?: string) => Promise<UpdateChangelog | null>;
     onUpdateStateChanged: (listener: (state: UpdateCheckResult) => void) => () => void;
     onCommandPaletteRequested: (listener: () => void) => () => void;
-    onQuickPunchRequested: (listener: (requestId?: string) => void) => () => void;
+    onQuickPunchRequested: (listener: (request?: QuickPunchRequest) => void) => () => void;
     reportQuickPunchResult: (payload: QuickPunchResultPayload) => void;
     onHealthReminderDue: (listener: (event: HealthReminderDueEvent) => void) => () => void;
   };
@@ -601,7 +611,7 @@ export interface OrbitBridge {
     endDrag: (commit?: boolean, point?: { x: number; y: number }) => Promise<void>;
     moveTo: (x: number, y: number) => Promise<void>;
     snapToEdge: () => Promise<void>;
-    togglePunch: () => Promise<FloatingPunchResult>;
+    submitPunch: (action: FloatingPunchAction) => Promise<FloatingPunchResult>;
     openMain: () => Promise<void>;
     completeHealthAction: (kind: FloatingHealthKind) => Promise<void>;
     dismissAlert: (kind: FloatingAlertKind) => Promise<void>;

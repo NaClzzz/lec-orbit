@@ -1,3 +1,4 @@
+import type { FloatingPunchAction } from '@shared/ipc';
 import { WeeklyReportState } from '../shared/business-enums';
 import { overviewSection, overviewTransport } from './overview';
 /** LecPunch 后端接口统一 Axios 客户端：集中维护接口路径、鉴权拦截与响应适配。 */
@@ -824,51 +825,41 @@ export const punchApi = {
     return adaptAttendance(data);
   },
 
-  async checkIn(): Promise<AttendanceSnapshot> {
+  /** 提交明确的考勤操作，返回服务端写入回执，不等待考勤快照刷新。 */
+  async commitAttendance(action: FloatingPunchAction, isCurrent?: () => boolean): Promise<{
+    remoteCheckOut?: boolean;
+    checkOutNotice?: string;
+  }> {
     const scan = await collectWifiScanForApi(true);
+    if (isCurrent && !isCurrent()) throw new PunchApiError('登录状态已变更，请确认当前账号。', 401);
     try {
-      await client.post(
-        PUNCH_ENDPOINTS.checkIn,
+      const { data } = await client.post<{ remoteCheckOut?: boolean; checkOutNotice?: string }>(
+        PUNCH_ENDPOINTS[action],
         scan.samples.length > 0 ? { wifiScan: scan.samples } : {},
       );
+      if (action === 'checkIn' || !data?.remoteCheckOut) return {};
+      return {
+        remoteCheckOut: true,
+        checkOutNotice: typeof data.checkOutNotice === 'string' ? data.checkOutNotice.trim() || undefined : undefined,
+      };
     } catch (err) {
       if (err instanceof PunchApiError && err.status === 403 && scan.samples.length === 0 && scan.error) {
         throw new PunchApiError(`${err.message}（${scan.error}）`, 403);
       }
       throw err;
     }
+  },
+
+  /** 主窗签到后读取完整考勤快照。 */
+  async checkIn(): Promise<AttendanceSnapshot> {
+    await this.commitAttendance('checkIn');
     return this.fetchAttendance();
   },
 
-  async checkOut(): Promise<
-    AttendanceSnapshot & { remoteCheckOut?: boolean; checkOutNotice?: string }
-  > {
-    const scan = await collectWifiScanForApi(true);
-    let remoteCheckOut = false;
-    let checkOutNotice: string | undefined;
-    try {
-      const { data } = await client.post<{
-        remoteCheckOut?: boolean;
-        checkOutNotice?: string;
-      }>(
-        PUNCH_ENDPOINTS.checkOut,
-        scan.samples.length > 0 ? { wifiScan: scan.samples } : {},
-      );
-      remoteCheckOut = Boolean(data?.remoteCheckOut);
-      if (typeof data?.checkOutNotice === 'string' && data.checkOutNotice.trim()) {
-        checkOutNotice = data.checkOutNotice.trim();
-      }
-    } catch (err) {
-      if (err instanceof PunchApiError && err.status === 403 && scan.samples.length === 0 && scan.error) {
-        throw new PunchApiError(`${err.message}（${scan.error}）`, 403);
-      }
-      throw err;
-    }
-    const snapshot = await this.fetchAttendance();
-    return {
-      ...snapshot,
-      ...(remoteCheckOut ? { remoteCheckOut, checkOutNotice } : {}),
-    };
+  /** 主窗签退后读取完整考勤快照，并附上远程签退回执。 */
+  async checkOut(): Promise<AttendanceSnapshot & { remoteCheckOut?: boolean; checkOutNotice?: string }> {
+    const receipt = await this.commitAttendance('checkOut');
+    return { ...await this.fetchAttendance(), ...receipt };
   },
 
   async sendAttendanceKeepAlive(forceWifiScan = true): Promise<{
