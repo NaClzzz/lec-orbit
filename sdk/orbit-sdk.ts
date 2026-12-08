@@ -265,6 +265,26 @@ declare global {
 }
 
 const FALLBACK_PREFIX = 'orbit-sdk-dev-kv:';
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function generateFallbackUuid(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 function createBrowserFallbackSDK(): OrbitSDK {
   let devCoinBalance = 1000;
@@ -445,7 +465,14 @@ function createBrowserFallbackSDK(): OrbitSDK {
         if (input.itemId !== undefined && (!expectedMatchId || expectedMatchId.length > 64)) {
           throw new Error('itemId 需为 1~64 个非空字符');
         }
-        const key = input.idempotencyKey?.toLowerCase();
+        let key: string | undefined;
+        if (input.idempotencyKey !== undefined) {
+          const trimmedKey = input.idempotencyKey.trim();
+          if (!UUID_REGEX.test(trimmedKey)) {
+            throw new Error('无效的幂等键');
+          }
+          key = trimmedKey.toLowerCase();
+        }
         if (key && devSpendOrders.has(key)) {
           const cached = devSpendOrders.get(key)!;
           if (
@@ -463,7 +490,7 @@ function createBrowserFallbackSDK(): OrbitSDK {
         devCoinBalance -= input.amount;
         const now = Date.now();
         const ticket: OrbitOrderTicket = {
-          orderId: key ?? `dev-spend-${now.toString(36)}`,
+          orderId: key ?? generateFallbackUuid(),
           appId: 'browser-dev',
           orderType: 'miniapp_spend',
           matchId: expectedMatchId,

@@ -284,8 +284,11 @@ describe('EconomyGatewayService.spendCoin 工坊应用内乐币消费销毁', ()
     const lockKeys: string[] = [];
     const pushedEvents: Array<{ userId: string; event: unknown }> = [];
     const ledgerSpendCalls: Array<Record<string, unknown>> = [];
+    const ledgerTransferCalls: Array<Record<string, unknown>> = [];
+    let saveCalls = 0;
+    let insertCalls = 0;
     let balance = options?.initialBalance ?? 2000;
-    const scopes = options?.appScopes ?? ['user.profile', 'economy.spend'];
+    const scopes = options?.appScopes ?? ['user.profile', 'economy.spend', 'economy.tip'];
     const versionId = '00000000-0000-4000-8000-000000000010';
 
     const fakeManager = {
@@ -333,16 +336,30 @@ describe('EconomyGatewayService.spendCoin 工坊应用内乐币消费销毁', ()
         return [];
       },
       create: <T>(_entity: new () => T, data: Partial<T>): T => ({ ...(data as T) }),
-      save: async (entity: unknown, obj: unknown) => {
+      insert: async (entity: unknown, obj: unknown) => {
+        insertCalls += 1;
         if (entity === EconomyOrderEntity) {
           const order = obj as EconomyOrderEntity;
+          if (orders.has(order.id)) {
+            throw new Error(`duplicate key value violates unique constraint on economy_orders(${order.id})`);
+          }
           orders.set(order.id, order);
         } else if (entity === EconomyOrderParticipantEntity) {
-          const part = obj as EconomyOrderParticipantEntity;
-          const list = participantsByOrder.get(part.orderId) ?? [];
-          list.push(part);
-          participantsByOrder.set(part.orderId, list);
+          const items = Array.isArray(obj) ? obj : [obj];
+          for (const raw of items) {
+            const part = raw as EconomyOrderParticipantEntity;
+            const list = participantsByOrder.get(part.orderId) ?? [];
+            if (list.some((p) => p.userId === part.userId)) {
+              throw new Error(`duplicate key value violates unique constraint on economy_order_participants`);
+            }
+            list.push(part);
+            participantsByOrder.set(part.orderId, list);
+          }
         }
+        return obj;
+      },
+      save: async (_entity: unknown, obj: unknown) => {
+        saveCalls += 1;
         return obj;
       },
     };
@@ -359,6 +376,22 @@ describe('EconomyGatewayService.spendCoin 工坊应用内乐币消费销毁', ()
         }
         balance -= input.amount;
         return { alreadyProcessed: false, coinBalance: balance };
+      },
+      getUserRiskMetrics: async () => ({
+        account: { coinBalance: balance },
+        weeklyRecordedMinutes: 180,
+        dailyCoinAbsVolume: 0,
+        weeklyCoinGain: 0,
+        weeklyPunchNetMinutes: 0,
+        activeOrdersCount: 0,
+      }),
+      transferCoinTx: async (_mgr: unknown, input: { amount: number; [k: string]: unknown }) => {
+        ledgerTransferCalls.push({ ...input });
+        if (balance < input.amount) {
+          throw new BadRequestException(`当前可用乐币不足（需要 ${input.amount}，可用 ${balance}）`);
+        }
+        balance -= input.amount;
+        return { netReceived: input.amount, burnAmount: 0 };
       },
     };
 
@@ -381,6 +414,9 @@ describe('EconomyGatewayService.spendCoin 工坊应用内乐币消费销毁', ()
       lockKeys,
       pushedEvents,
       ledgerSpendCalls,
+      ledgerTransferCalls,
+      getSaveCalls: () => saveCalls,
+      getInsertCalls: () => insertCalls,
       getBalance: () => balance,
     };
   }
@@ -414,7 +450,9 @@ describe('EconomyGatewayService.spendCoin 工坊应用内乐币消费销毁', ()
     });
 
     expect(h.getBalance()).toBe(352);
-    expect(h.lockKeys).toEqual([`economy-spend:${key}`]);
+    expect(h.lockKeys).toEqual([`economy-order:${key}`]);
+    expect(h.getInsertCalls()).toBe(2);
+    expect(h.getSaveCalls()).toBe(0);
     expect(h.ledgerSpendCalls).toHaveLength(1);
     expect(h.ledgerSpendCalls[0]).toMatchObject({
       userId: FORMAL_USER.userId,
@@ -470,21 +508,17 @@ describe('EconomyGatewayService.spendCoin 工坊应用内乐币消费销毁', ()
     ).rejects.toThrow(ConflictException);
 
     const tipKey = '33333333-3333-4333-8333-333333333333';
-    h.orders.set(
-      tipKey,
-      Object.assign(new EconomyOrderEntity(), {
-        id: tipKey,
-        appId: 'lec-vs-lec',
-        orderType: 'p2p_tip' as const,
-        externalMatchId: '',
-        title: '打赏',
-        asset: 'coin' as const,
-        amount: 10,
-        creatorUserId: FORMAL_USER.userId,
-        acceptExpiresAt: new Date(),
-        createdAt: new Date(),
-      }),
+    const tipOrder = await h.gateway.tipCoin(
+      FORMAL_USER,
+      'lec-vs-lec',
+      { toUserId: 'sub-recipient', amount: 10, note: '打赏', idempotencyKey: tipKey },
+      true,
     );
+    expect(tipOrder.orderType).toBe('p2p_tip');
+    expect(h.getSaveCalls()).toBe(0);
+    expect(h.lockKeys.filter((k) => k === `economy-order:${tipKey}`)).toHaveLength(1);
+
+    // 同一 UUID 跨 tipCoin -> spendCoin 使用同一订单级咨询锁并拦截冲突，绝不二次扣款或覆盖原订单
     await expect(
       h.gateway.spendCoin(FORMAL_USER, 'lec-vs-lec', {
         amount: 10,
@@ -492,6 +526,22 @@ describe('EconomyGatewayService.spendCoin 工坊应用内乐币消费销毁', ()
         idempotencyKey: tipKey,
       }),
     ).rejects.toThrow(ConflictException);
+    expect(h.lockKeys.filter((k) => k === `economy-order:${tipKey}`)).toHaveLength(2);
+    expect(h.orders.get(tipKey)?.orderType).toBe('p2p_tip');
+    expect(h.ledgerSpendCalls).toHaveLength(1);
+    expect(h.ledgerTransferCalls).toHaveLength(1);
+
+    // 反向：同一 UUID 先 spendCoin 再 tipCoin 同样命中同一把锁并抛 409
+    await expect(
+      h.gateway.tipCoin(
+        FORMAL_USER,
+        'lec-vs-lec',
+        { toUserId: 'sub-recipient', amount: 20, note: '冲突打赏', idempotencyKey: key },
+        true,
+      ),
+    ).rejects.toThrow(ConflictException);
+    expect(h.orders.get(key)?.orderType).toBe('miniapp_spend');
+    expect(h.ledgerTransferCalls).toHaveLength(1);
   });
 
   it('测试号、未声明 economy.spend、凭证被吊销抛 403；余额不足抛 400；Schema 校验防溢出', async () => {

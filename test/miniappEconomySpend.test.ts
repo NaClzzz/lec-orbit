@@ -376,7 +376,25 @@ describe('工坊 economy.spend Electron 宿主代理与本地降级 SDK 集成�
       }),
     ).rejects.toThrow('幂等键已用于不同的消费请求');
 
-    // 剩余 352 乐币尝试再买 400 -> 报余额不足
+    // 非法 idempotencyKey 必须与线上 UuidSchema 一致被拦截
+    await expect(
+      sdk.economy!.spend({
+        amount: 10,
+        title: '非法幂等键测试',
+        idempotencyKey: 'not-a-valid-uuid',
+      }),
+    ).rejects.toThrow('无效的幂等键');
+
+    // 未传 idempotencyKey 时生成标准 UUID（可通过云函数 UuidSchema 校验）且连续调用不碰撞
+    const auto1 = await sdk.economy!.spend({ amount: 10, title: '连续购买 1' });
+    const auto2 = await sdk.economy!.spend({ amount: 10, title: '连续购买 2' });
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    expect(auto1.orderId).toMatch(uuidRe);
+    expect(auto2.orderId).toMatch(uuidRe);
+    expect(auto2.orderId).not.toBe(auto1.orderId);
+    expect((await sdk.economy!.getWallet()).coinBalance).toBe(332);
+
+    // 剩余 332 乐币尝试再买 400 -> 报余额不足
     await expect(
       sdk.economy!.spend({ amount: 400, title: '进阶礼包' }),
     ).rejects.toThrow('当前可用乐币不足');

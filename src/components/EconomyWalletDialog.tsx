@@ -19,8 +19,15 @@ import styles from '@/components/AdminSurface.module.css';
 
 const assets = { coin: '乐币', punch_minutes: '打卡分钟' };
 const sections = [
-  { value: 'ledger', label: '钱包账单' }, { value: 'orders', label: '托管订单' }, { value: 'tip', label: '打赏成员' },
+  { value: 'ledger', label: '钱包账单' }, { value: 'orders', label: '交易订单' }, { value: 'tip', label: '打赏成员' },
 ];
+const orderTypeLabels: Record<string, string> = {
+  miniapp_spend: '应用消费',
+  p2p_tip: '乐币打赏',
+  escrow_wager: '托管赌约',
+  bounty_escrow: '悬赏托管',
+  pool_escrow: '多人奖池',
+};
 const statusLabels: Record<string, string> = {
   pending_accept: '待接受', expired: '已过期', locked: '托管中', disputed: '争议中', settled: '已结算', refunded: '已退款', cancelled: '已取消',
 };
@@ -50,7 +57,7 @@ function WalletView({ onClose }: { onClose: () => void }) {
     asset: asset === 'all' ? undefined : asset as EconomyAsset, limit: 100,
   }), [asset]);
   const ledger = useAdminQuery(loadLedger, '加载钱包账单失败', section === 'ledger');
-  const orders = useAdminQuery(loadWalletOrders, '加载托管订单失败', section === 'orders');
+  const orders = useAdminQuery(loadWalletOrders, '加载交易订单失败', section === 'orders');
   const refreshCardGame = useOrbitStore((state) => state.refreshCardGame);
   const info = wallet.data;
   const tipLimit = info ? Math.min(info.coinBalance, info.quotas.maxCoinPerOrder, info.quotas.dailyCoinRemaining) : 0;
@@ -84,12 +91,15 @@ function WalletView({ onClose }: { onClose: () => void }) {
         <WalletQueryState {...ledger}>{resolveWalletView()}</WalletQueryState>
       </div>}
       {section === 'orders' && <WalletQueryState {...orders}>{orders.data?.length ? <ul className={styles.adminDetailList}>
-        {orders.data.map((order) => <li className={styles.phase2WalletRow} key={order.orderId}>
-          <div><strong>{order.title}</strong><p className={styles.adminHint}>{order.appId} · {formatAdminTime(new Date(order.createdAt).toISOString())}</p>
-            <p className={styles.adminHint}>{order.orderId}{order.summary && ` · ${order.summary}`}</p></div>
-          <Tag tone="neutral">{statusLabels[order.status] ?? order.status} · {order.amount} {assets[order.asset]}</Tag>
-        </li>)}
-      </ul> : <Empty title="暂无托管订单" />}</WalletQueryState>}
+        {orders.data.map((order) => {
+          const typePrefix = order.orderType ? `${orderTypeLabels[order.orderType] ?? order.orderType} · ` : '';
+          return <li className={styles.phase2WalletRow} key={order.orderId}>
+            <div><strong>{order.title}</strong><p className={styles.adminHint}>{typePrefix}{order.appId} · {formatAdminTime(new Date(order.createdAt).toISOString())}</p>
+              <p className={styles.adminHint}>{order.orderId}{order.summary && ` · ${order.summary}`}</p></div>
+            <Tag tone="neutral">{statusLabels[order.status] ?? order.status} · {order.amount} {assets[order.asset]}</Tag>
+          </li>;
+        })}
+      </ul> : <Empty title="暂无交易订单" />}</WalletQueryState>}
       {section === 'tip' && <WalletQueryState {...wallet}>{info && (tipLimit === 0
         ? <Callout tone="info">当前可用打赏额度为 0 乐币。</Callout>
         : <EconomyTransferForm mode="tip" max={tipLimit}

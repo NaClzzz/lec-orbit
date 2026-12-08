@@ -574,8 +574,10 @@ export class EconomyGatewayService {
       await this.assertTradingCounterparty(input.toUserId, manager);
       const orderId = input.idempotencyKey?.toLowerCase() ?? randomUUID();
       if (input.idempotencyKey) {
-        // 同一幂等键在事务提交前只能由一个请求扣款。
-        await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`economy-tip:${orderId}`]);
+        // 统一使用订单级咨询锁，避免同一 UUID 并发打到 tipCoin 与 spendCoin 时互相穿透并双扣款。
+        await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+          `economy-order:${orderId}`,
+        ]);
         const existing = await manager.findOne(EconomyOrderEntity, { where: { id: orderId } });
         if (existing) {
           if (existing.creatorUserId !== user.userId || existing.appId !== appId || existing.orderType !== 'p2p_tip') {
@@ -652,7 +654,7 @@ export class EconomyGatewayService {
         createdAt: now,
         updatedAt: now,
       });
-      await manager.save(EconomyOrderEntity, newOrder);
+      await manager.insert(EconomyOrderEntity, newOrder);
 
       const parts = [
         manager.create(EconomyOrderParticipantEntity, {
@@ -676,7 +678,7 @@ export class EconomyGatewayService {
           acceptedAt: now,
         }),
       ];
-      await manager.save(EconomyOrderParticipantEntity, parts);
+      await manager.insert(EconomyOrderParticipantEntity, parts);
 
       return { order: newOrder, participants: parts, duplicated: false };
     });
@@ -705,9 +707,9 @@ export class EconomyGatewayService {
     const { order, participants, duplicated } = await this.dataSource.transaction(async (manager) => {
       const orderId = input.idempotencyKey?.toLowerCase() ?? randomUUID();
       if (input.idempotencyKey) {
-        // 同一幂等键在事务提交前只能由一个请求扣款，防止弱网重试重复扣减。
+        // 与 tipCoin 共用订单级咨询锁，避免同一 UUID 并发跨接口扣款。
         await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-          `economy-spend:${orderId}`,
+          `economy-order:${orderId}`,
         ]);
         const existing = await manager.findOne(EconomyOrderEntity, { where: { id: orderId } });
         if (existing) {
@@ -768,7 +770,7 @@ export class EconomyGatewayService {
         createdAt: now,
         updatedAt: now,
       });
-      await manager.save(EconomyOrderEntity, newOrder);
+      await manager.insert(EconomyOrderEntity, newOrder);
 
       const participant = manager.create(EconomyOrderParticipantEntity, {
         orderId,
@@ -780,7 +782,7 @@ export class EconomyGatewayService {
         payoutDelta: -input.amount,
         acceptedAt: now,
       });
-      await manager.save(EconomyOrderParticipantEntity, participant);
+      await manager.insert(EconomyOrderParticipantEntity, participant);
 
       return { order: newOrder, participants: [participant], duplicated: false };
     });
