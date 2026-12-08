@@ -622,6 +622,11 @@
   fill: var(--btn-soft-hover);
 }
 
+.sectorBtn:focus-visible .sectorShape {
+  stroke: var(--orb-fg);
+  stroke-width: 1.5px;
+}
+
 .sectorWater .sectorIcon {
   color: var(--ring-water);
 }

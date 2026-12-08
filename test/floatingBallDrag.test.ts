@@ -990,6 +990,47 @@ describe('createFloatingDragController 渲染层行为回归', () => {
     expect(win.skipTaskbar).toBe(true);
   });
 
+  it('贴边悬浮球展开后只点击圆内空白，收起时还原到原贴边位置', () => {
+    const dockedPos = { x: -FLOATING_BALL_COMPACT_EDGE_BLEED, y: 240 };
+    const { wm, win } = createFloatingWindowManager(dockedPos);
+
+    wm.setFloatingBallExpanded(true);
+    expect(win.getBounds().x).toBe(-FLOATING_BALL_EXPANDED_EDGE_BLEED);
+
+    wm.startFloatingBallDrag({ x: 100, y: 340 });
+    wm.endFloatingBallDrag(false);
+    wm.setFloatingBallExpanded(false);
+
+    expect(win.getBounds()).toMatchObject(dockedPos);
+  });
+
+  it('拖拽在首帧移动前被打断，收起时仍还原原贴边位置', () => {
+    const dockedPos = { x: -FLOATING_BALL_COMPACT_EDGE_BLEED, y: 240 };
+    const { wm, win, savedConfigs } = createFloatingWindowManager(dockedPos);
+    wm.setFloatingBallExpanded(true);
+
+    wm.startFloatingBallDrag({ x: 100, y: 340 });
+    wm.endFloatingBallDrag(false);
+    wm.snapFloatingBallToEdge();
+    wm.setFloatingBallExpanded(false);
+
+    expect(win.getBounds()).toMatchObject(dockedPos);
+    expect(savedConfigs).toHaveLength(0);
+  });
+
+  it('松手时才跨过拖拽阈值，收起时也保留拖拽后的新位置', () => {
+    const { wm, win } = createFloatingWindowManager({ x: -FLOATING_BALL_COMPACT_EDGE_BLEED, y: 240 });
+    wm.setFloatingBallExpanded(true);
+
+    wm.startFloatingBallDrag({ x: 100, y: 340 });
+    wm.endFloatingBallDrag(true, { x: 600, y: 400 });
+    const draggedBounds = win.getBounds();
+    expect(draggedBounds.x).toBeGreaterThan(400);
+
+    wm.setFloatingBallExpanded(false);
+    expect(win.getBounds()).toMatchObject(draggedBounds);
+  });
+
   it('贴边悬浮球展开后若发生手动拖拽，收起时保留拖拽后的新位置', () => {
     const dockedPos = { x: -FLOATING_BALL_COMPACT_EDGE_BLEED, y: 240 };
     const { wm, win } = createFloatingWindowManager(dockedPos);

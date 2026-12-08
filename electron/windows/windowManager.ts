@@ -1291,11 +1291,10 @@ export class WindowManager {
     this.syncFloatingCursorGaze();
   }
 
-  /** 开始拖拽：以按下事件的 DIP 坐标（未传时兜底系统光标）与窗口原点记录偏移，避免异步 IPC 延迟丢失起始位移。 */
+  /** 按下时记录指针偏移，以便真正拖动时保留起始位移和原贴边位置。 */
   startFloatingBallDrag(point?: FloatingPoint): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
-    this.floatingPreExpandOrigin = null;
     const pointer = point ?? screen.getCursorScreenPoint();
     this.floatingDragOffset = computeFloatingDragOffset(pointer, win.getBounds());
   }
@@ -1304,12 +1303,14 @@ export class WindowManager {
   dragFloatingBall(point?: FloatingPoint): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
-    this.floatingPreExpandOrigin = null;
     const pointer = point ?? screen.getCursorScreenPoint();
-    if (!this.floatingDragOffset) {
-      this.floatingDragOffset = computeFloatingDragOffset(pointer, win.getBounds());
-    }
+    this.floatingDragOffset ??= computeFloatingDragOffset(pointer, win.getBounds());
     const next = computeFloatingDragBounds(pointer, this.floatingDragOffset, this.floatingExpanded);
+    if (this.floatingPreExpandOrigin) {
+      const { x, y } = win.getBounds();
+      if (next.x === x && next.y === y) return;
+      this.floatingPreExpandOrigin = null;
+    }
     this.applyFloatingBounds(win, next);
   }
 
@@ -1338,7 +1339,6 @@ export class WindowManager {
   snapFloatingBallToEdge(originOverride?: { x: number; y: number }): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
-    this.floatingPreExpandOrigin = null;
     const cur = win.getBounds();
     const origin = originOverride ?? cur;
     const targetSize = getFloatingBallTargetSize(this.floatingExpanded);
@@ -1349,6 +1349,9 @@ export class WindowManager {
       height: targetSize.height,
     });
     const clamped = clampFloatingBoundsToWorkArea(origin, this.floatingExpanded, display);
+    // 拖拽达到阈值后可能在首帧移动前被打断，此时仍保留原贴边位置。
+    if (this.floatingPreExpandOrigin && clamped.x === cur.x && clamped.y === cur.y) return;
+    this.floatingPreExpandOrigin = null;
     if (
       originOverride !== undefined ||
       clamped.x !== cur.x ||

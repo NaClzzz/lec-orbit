@@ -1,11 +1,18 @@
 /**
  * Orbit 打卡伴侣浮窗（70px 常态 / 106px Hover 与提醒接管 / 236px 双环大圆）：
  * - 常态支持原创 OrbitCompanion 精灵（含全局鼠标眼神跟随）与极简 HH:MM 双形态；
- * - 106px 提醒接管层支持 4h45m 即将超时（→ 已下卡）、喝水与久坐提醒，零调窗平滑展开；
+ * - 106px 提醒接管层支持 4h45m 即将超时（点击展开大圆）、喝水与久坐提醒，零调窗平滑展开；
  * - 236px 展开大圆内含单次 5h + 本周个人目标双环、3 扇区同心轮盘、直接签到/签退与喝水/久坐详情页；
  * - 透明外圈动态点击穿透 + 圆心锚定扩缩 + 防误触拖拽。
  */
-import { useEffect, useRef, useState, type JSX, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type JSX,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   AlignLeft,
   Check,
@@ -79,6 +86,13 @@ interface AlertAckState {
 interface SubToastState {
   kind: FloatingHealthKind | 'success' | 'error';
   text: string;
+}
+
+/** 让 SVG 扇区响应 Enter 和空格，每次按住只执行一次。 */
+function activateSectorByKey(event: ReactKeyboardEvent<SVGGElement>, activate: () => void): void {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  event.preventDefault();
+  if (!event.repeat) activate();
 }
 
 /** 创建默认健康快照。 */
@@ -937,6 +951,7 @@ export function FloatingBallPage(): JSX.Element {
                       role="button"
                       tabIndex={0}
                       aria-label="喝一口"
+                      onKeyDown={(ev) => activateSectorByKey(ev, handleDrinkSector)}
                       onPointerDown={stopPointerPropagation}
                       onClick={(ev) => {
                         ev.stopPropagation();
@@ -966,6 +981,7 @@ export function FloatingBallPage(): JSX.Element {
                       role="button"
                       tabIndex={0}
                       aria-label="起身了"
+                      onKeyDown={(ev) => activateSectorByKey(ev, handleStandSector)}
                       onPointerDown={stopPointerPropagation}
                       onClick={(ev) => {
                         ev.stopPropagation();
@@ -994,6 +1010,7 @@ export function FloatingBallPage(): JSX.Element {
                     role="button"
                     tabIndex={0}
                     aria-label="详情"
+                    onKeyDown={(ev) => activateSectorByKey(ev, () => setExpView('detail'))}
                     onPointerDown={stopPointerPropagation}
                     onClick={(ev) => {
                       ev.stopPropagation();
