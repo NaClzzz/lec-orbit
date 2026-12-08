@@ -285,9 +285,9 @@ const offJoin = window.orbitSDK.multiplayer?.onRoomJoin?.((payload) => {
 
 ---
 
-## `economy` — 通用乐币与受控对赌 / 打赏
+## `economy` — 通用乐币与受控对赌 / 打赏 / 消费
 
-> 需按需在 `orbit.manifest.json` 的 `permissions.scopes` 中声明 `economy.read`、`economy.wager.coin`、`economy.wager.punch` 或 `economy.tip`。涉及扣款与结算的操作均由 Orbit 桌面主进程弹出原生二次确认框并由服务端强校验限额。
+> 需按需在 `orbit.manifest.json` 的 `permissions.scopes` 中声明 `economy.read`、`economy.wager.coin`、`economy.wager.punch`、`economy.tip` 或 `economy.spend`。涉及扣款与结算的操作均由 Orbit 桌面主进程弹出原生二次确认框并由服务端强校验权限与余额。
 
 ### 方法列表
 
@@ -299,10 +299,20 @@ const offJoin = window.orbitSDK.multiplayer?.onRoomJoin?.((payload) => {
 | `economy.wager.cancel(orderId)` | `economy.wager.coin` / `economy.wager.punch` | 取消尚未被接受的待确认对赌单 |
 | `economy.wager.get(orderId)` | `economy.read` / `economy.wager.*` | 查询单笔对赌单当前状态与结果 |
 | `economy.tip(input)` | `economy.tip` | 向指定工作室成员发起点对点乐币打赏 |
+| `economy.spend(input)` | `economy.spend` | 应用内乐币消费销毁（纯扣减不铸币，支持传 `itemId` 与 UUID `idempotencyKey` 防重扣，可配合云函数 `ctx.economy.getOrder(orderId)` 权威验单发货） |
 
 ```ts
 const wallet = await window.orbitSDK.economy!.getWallet();
 console.log('当前可用乐币:', wallet.coinBalance, '本周可交易打卡分钟:', wallet.weeklyTradeMinutes);
+
+// 应用内消费（强烈建议传入唯一 UUID idempotencyKey 防弱网重复扣款）
+const order = await window.orbitSDK.economy!.spend({
+  amount: 648,
+  title: '星海礼盒（6480 星萃）',
+  itemId: 'pack_648',
+  idempotencyKey: crypto.randomUUID(),
+});
+console.log('已结算消费订单:', order.orderId, order.matchId);
 ```
 
 ---

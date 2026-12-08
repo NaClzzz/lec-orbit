@@ -23,6 +23,7 @@ export const MiniAppPermissionScopeSchema = z.enum([
   'economy.wager.coin',
   'economy.wager.punch',
   'economy.tip',
+  'economy.spend',
   'cloud.functions',
   'realtime.room',
 ]);
@@ -53,6 +54,15 @@ export const MiniAppTipInputSchema = z.object({
   note: z.string().trim().min(1).max(120),
 });
 export type MiniAppTipInput = z.infer<typeof MiniAppTipInputSchema>;
+
+/** 工坊应用内乐币消费销毁输入（纯销毁不涉及 P2P 互转，仅做防 PG INT 溢出边界校验，余额与权限由服务端仲裁）。 */
+export const MiniAppSpendInputSchema = z.object({
+  amount: z.number().int().min(1).max(100_000),
+  title: z.string().trim().min(1).max(120),
+  itemId: z.string().trim().min(1).max(64).optional(),
+  idempotencyKey: z.string().uuid().optional(),
+});
+export type MiniAppSpendInput = z.infer<typeof MiniAppSpendInputSchema>;
 
 export const MiniAppIdSchema = z
   .string()

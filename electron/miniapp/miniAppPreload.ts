@@ -65,6 +65,13 @@ export interface OrbitSdkTipInput {
   note: string;
 }
 
+export interface OrbitSdkSpendInput {
+  amount: number;
+  title: string;
+  itemId?: string;
+  idempotencyKey?: string;
+}
+
 export interface OrbitSdkOrderTicket {
   orderId: string;
   appId: string;
@@ -245,6 +252,8 @@ const orbitSDK = {
     },
     tip: (input: OrbitSdkTipInput): Promise<OrbitSdkOrderTicket> =>
       ipcRenderer.invoke('orbit:sdk:economy:tip', input),
+    spend: (input: OrbitSdkSpendInput): Promise<OrbitSdkOrderTicket> =>
+      ipcRenderer.invoke('orbit:sdk:economy:spend', input),
   },
 
   multiplayer: {

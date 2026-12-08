@@ -42,6 +42,14 @@ export interface OrbitTipInput {
   note: string;
 }
 
+export interface OrbitSpendInput {
+  amount: number;
+  title: string;
+  itemId?: string;
+  idempotencyKey?: string;
+}
+export type OrbitSdkSpendInput = OrbitSpendInput;
+
 export interface OrbitOrderTicket {
   orderId: string;
   appId: string;
@@ -73,6 +81,7 @@ export interface OrbitEconomyAPI {
     get: (orderId: string) => Promise<OrbitOrderTicket>;
   };
   tip: (input: OrbitTipInput) => Promise<OrbitOrderTicket>;
+  spend: (input: OrbitSpendInput) => Promise<OrbitOrderTicket>;
 }
 
 export interface OrbitNakamaSession {
@@ -256,8 +265,30 @@ declare global {
 }
 
 const FALLBACK_PREFIX = 'orbit-sdk-dev-kv:';
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function generateFallbackUuid(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 function createBrowserFallbackSDK(): OrbitSDK {
+  let devCoinBalance = 1000;
+  const devSpendOrders = new Map<string, OrbitOrderTicket>();
   const prefersDark = () =>
     typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-color-scheme: dark)').matches
@@ -341,9 +372,9 @@ function createBrowserFallbackSDK(): OrbitSDK {
     economy: {
       isNative: false,
       getWallet: async () => ({
-        coinBalance: 500,
+        coinBalance: devCoinBalance,
         frozenCoins: 0,
-        lifetimeEarnedCoins: 500,
+        lifetimeEarnedCoins: 1000,
         weeklyRecordedMinutes: 180,
         weeklyTradeMinutes: 0,
         punchAffectsAssessment: true,
@@ -422,6 +453,64 @@ function createBrowserFallbackSDK(): OrbitSDK {
         settledAt: Date.now(),
         createdAt: Date.now(),
       }),
+      spend: async (input) => {
+        if (!Number.isInteger(input.amount) || input.amount < 1 || input.amount > 100_000) {
+          throw new Error('消费数额必须为 1~100000 之间的正整数');
+        }
+        const trimmedTitle = input.title.trim();
+        if (!trimmedTitle || trimmedTitle.length > 120) {
+          throw new Error('商品名称需为 1~120 字');
+        }
+        const expectedMatchId = input.itemId === undefined ? '' : input.itemId.trim();
+        if (input.itemId !== undefined && (!expectedMatchId || expectedMatchId.length > 64)) {
+          throw new Error('itemId 需为 1~64 个非空字符');
+        }
+        let key: string | undefined;
+        if (input.idempotencyKey !== undefined) {
+          const trimmedKey = input.idempotencyKey.trim();
+          if (!UUID_REGEX.test(trimmedKey)) {
+            throw new Error('无效的幂等键');
+          }
+          key = trimmedKey.toLowerCase();
+        }
+        if (key && devSpendOrders.has(key)) {
+          const cached = devSpendOrders.get(key)!;
+          if (
+            cached.amount !== input.amount ||
+            cached.title !== trimmedTitle ||
+            cached.matchId !== expectedMatchId
+          ) {
+            throw new Error('幂等键已用于不同的消费请求');
+          }
+          return cached;
+        }
+        if (devCoinBalance < input.amount) {
+          throw new Error(`当前可用乐币不足（需要 ${input.amount}，可用 ${devCoinBalance}）`);
+        }
+        devCoinBalance -= input.amount;
+        const now = Date.now();
+        const ticket: OrbitOrderTicket = {
+          orderId: key ?? generateFallbackUuid(),
+          appId: 'browser-dev',
+          orderType: 'miniapp_spend',
+          matchId: expectedMatchId,
+          title: trimmedTitle,
+          asset: 'coin',
+          amount: input.amount,
+          weekKey: '2026-11-23',
+          status: 'settled',
+          creatorUserId: 'dev-local-user',
+          summary: trimmedTitle,
+          acceptExpiresAt: now,
+          settleExpiresAt: now,
+          settledAt: now,
+          createdAt: now,
+        };
+        if (key) {
+          devSpendOrders.set(key, ticket);
+        }
+        return ticket;
+      },
     },
     multiplayer: {
       getNakamaSession: async () => {

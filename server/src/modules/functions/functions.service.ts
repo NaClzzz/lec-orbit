@@ -663,6 +663,24 @@ export class FunctionsService implements OnModuleInit, OnModuleDestroy {
     return order;
   }
 
+  async bridgeEconomyGetOrder(claims: FnContextClaims, orderId: string) {
+    if (claims.isTestAccount) throw new ForbiddenException('受控测试账号不可通过云函数访问经济订单');
+    const hasEconomyScope =
+      claims.scopes.includes('economy.spend') ||
+      claims.scopes.includes('economy.read') ||
+      claims.scopes.includes('economy.wager.coin') ||
+      claims.scopes.includes('economy.wager.punch') ||
+      claims.scopes.includes('economy.tip');
+    if (!hasEconomyScope) {
+      throw new ForbiddenException('应用未获批 economy.* 权限，禁止云函数查询经济订单');
+    }
+    const order = await this.economyGateway.getOrderInternal(orderId);
+    if (order.appId !== claims.appId) {
+      throw new ForbiddenException('云函数禁止访问其他应用的经济订单');
+    }
+    return order;
+  }
+
   async bridgeEconomySettleWager(
     claims: FnContextClaims,
     orderId: string,

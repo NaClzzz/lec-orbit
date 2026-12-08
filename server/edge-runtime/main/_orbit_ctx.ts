@@ -47,6 +47,7 @@ export interface OrbitFnContext {
     keys: () => Promise<string[]>;
   };
   economy: {
+    getOrder: (orderId: string) => Promise<Record<string, unknown>>;
     getWager: (orderId: string) => Promise<Record<string, unknown>>;
     settleWager: (
       orderId: string,
@@ -282,6 +283,8 @@ export function serveOrbitFunction(handler: UserHandler): void {
       },
 
       economy: {
+        getOrder: (orderId: string) =>
+          bridgeCall<Record<string, unknown>>('GET', `/economy/orders/${encodeURIComponent(orderId)}`),
         getWager: (orderId: string) =>
           bridgeCall<Record<string, unknown>>('GET', `/economy/wagers/${encodeURIComponent(orderId)}`),
         settleWager: (orderId, input) =>
