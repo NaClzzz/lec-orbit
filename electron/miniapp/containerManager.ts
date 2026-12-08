@@ -29,6 +29,7 @@ import type { AuthState, ThemePreference } from '../../src/shared/ipc';
 import {
   MINIAPP_ECONOMY_LIMITS,
   MiniAppDisplayModeSchema,
+  MiniAppSpendInputSchema,
   MiniAppTipInputSchema,
   MiniAppWagerCreateInputSchema,
   OrbitAppManifestSchema,
@@ -586,7 +587,8 @@ export class MiniAppContainerManager {
         !scopes.includes('economy.read') &&
         !scopes.includes('economy.wager.coin') &&
         !scopes.includes('economy.wager.punch') &&
-        !scopes.includes('economy.tip')
+        !scopes.includes('economy.tip') &&
+        !scopes.includes('economy.spend')
       ) {
         throw new Error('应用未在 manifest 中声明 economy.* 权限');
       }
@@ -806,6 +808,54 @@ export class MiniAppContainerManager {
       if (!resp.ok) {
         const errBody = (await resp.json().catch(() => ({}))) as { error?: string };
         throw new Error(errBody.error || `打赏失败（HTTP ${resp.status}）`);
+      }
+      return resp.json();
+    });
+
+    ipcMain.handle('orbit:sdk:economy:spend', async (event, rawInput) => {
+      const inst = resolveCaller(event.sender.id);
+      if (!inst.manifest.permissions.scopes.includes('economy.spend')) {
+        throw new Error('应用未在 manifest 中声明 economy.spend 权限');
+      }
+      const input = MiniAppSpendInputSchema.parse(rawInput);
+      const detailLines = [`商品名称：${input.title}`];
+      if (input.itemId) {
+        detailLines.push(`商品标识：${input.itemId}`);
+      }
+      detailLines.push('', '确认后将从你的乐币余额实时扣除并销毁，支付完成后不可撤销。');
+
+      const parentWin = inst.standaloneWindow ?? this.deps.getMainWindow() ?? undefined;
+      const confirm = await showConfirmDialog(parentWin, {
+        type: 'question',
+        buttons: ['取消', '确认支付'],
+        defaultId: 1,
+        cancelId: 0,
+        title: 'Orbit 乐币消费确认',
+        message: `应用「${inst.manifest.name}」请求消费 ${input.amount} 乐币`,
+        detail: detailLines.join('\n'),
+      });
+      if (confirm.response !== 1) {
+        throw new Error('用户取消了消费支付');
+      }
+
+      const token = await this.deps.getOrbitApiToken();
+      if (!token) throw new Error('尚未登录 Orbit，无法发起乐币消费');
+      const base = getOrbitEndpoints().orbitApiBase;
+      const resp = await fetch(
+        `${base}/api/v1/apps/${encodeURIComponent(inst.appId)}/economy/spend`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify(input),
+        },
+      );
+      if (!resp.ok) {
+        const errBody = (await resp.json().catch(() => ({}))) as { error?: string; message?: string };
+        throw new Error(errBody.message || errBody.error || `乐币消费失败（HTTP ${resp.status}）`);
       }
       return resp.json();
     });

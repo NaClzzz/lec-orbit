@@ -19,7 +19,12 @@ import { SsoAuthGuard } from '../../common/guards/sso-auth.guard.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import { EconomyGatewayService } from './economy-gateway.service.js';
 import { EconomyLedgerService } from './economy-ledger.service.js';
-import { CreateWagerSchema, EconomyAssetSchema, TipCoinSchema } from './economy.types.js';
+import {
+  CreateWagerSchema,
+  EconomyAssetSchema,
+  SpendCoinSchema,
+  TipCoinSchema,
+} from './economy.types.js';
 
 const UuidSchema = z.string().uuid('无效的订单 ID');
 
@@ -130,5 +135,18 @@ export class EconomyController {
     if (!cleanAppId) throw new BadRequestException('缺少应用 ID');
     const input = TipCoinSchema.parse(rawBody);
     return this.gateway.tipCoin(user, cleanAppId, input, true);
+  }
+
+  @Post('apps/:id/economy/spend')
+  @HttpCode(HttpStatus.CREATED)
+  spendFromMiniApp(
+    @CurrentUser() user: AuthUser,
+    @Param('id') appId: string,
+    @Body() rawBody: unknown,
+  ) {
+    const cleanAppId = appId.trim();
+    if (!cleanAppId) throw new BadRequestException('缺少应用 ID');
+    const input = SpendCoinSchema.parse(rawBody);
+    return this.gateway.spendCoin(user, cleanAppId, input);
   }
 }

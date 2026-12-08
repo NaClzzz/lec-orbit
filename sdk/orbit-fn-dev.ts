@@ -282,6 +282,18 @@ const server = Bun.serve({
         keys: async () => [...kvStore.keys()].sort(),
       },
       economy: {
+        getOrder: async (orderId: string) => ({
+          orderId,
+          appId: manifest.id,
+          orderType: 'miniapp_spend',
+          matchId: '',
+          title: '本地调试消费订单',
+          asset: 'coin',
+          amount: 10,
+          status: 'settled',
+          creatorUserId: user.userId,
+          mock: true,
+        }),
         getWager: async (orderId: string) => ({
           orderId,
           appId: manifest.id,

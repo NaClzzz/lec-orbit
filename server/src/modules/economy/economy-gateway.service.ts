@@ -44,6 +44,7 @@ import {
   type InternalSettleWagerInput,
   type IssueCredentialInput,
   type SettleWagerS2SInput,
+  type SpendCoinInput,
   type TipCoinInput,
 } from './economy.types.js';
 
@@ -689,6 +690,111 @@ export class EconomyGatewayService {
     return this.toOrderDTO(order, participants);
   }
 
+  // ── 工坊应用内乐币消费销毁（miniapp_spend，纯销毁不涉及 P2P 互转） ──
+
+  async spendCoin(
+    user: AuthUser,
+    appId: string,
+    input: SpendCoinInput,
+  ): Promise<EconomyOrderDTO> {
+    this.assertTradingAccount(user);
+    const now = new Date();
+    const weekKey = getShanghaiWeekKey(now);
+    const expectedMatchId = input.itemId ?? '';
+
+    const { order, participants, duplicated } = await this.dataSource.transaction(async (manager) => {
+      const orderId = input.idempotencyKey?.toLowerCase() ?? randomUUID();
+      if (input.idempotencyKey) {
+        // 同一幂等键在事务提交前只能由一个请求扣款，防止弱网重试重复扣减。
+        await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+          `economy-spend:${orderId}`,
+        ]);
+        const existing = await manager.findOne(EconomyOrderEntity, { where: { id: orderId } });
+        if (existing) {
+          if (
+            existing.creatorUserId !== user.userId ||
+            existing.appId !== appId ||
+            existing.orderType !== 'miniapp_spend'
+          ) {
+            throw new ConflictException('幂等键已被其他订单占用');
+          }
+          if (
+            existing.amount !== input.amount ||
+            existing.title !== input.title ||
+            existing.externalMatchId !== expectedMatchId
+          ) {
+            throw new ConflictException('幂等键已用于不同的消费请求');
+          }
+          const existingParts = await manager.find(EconomyOrderParticipantEntity, {
+            where: { orderId },
+          });
+          return { order: existing, participants: existingParts, duplicated: true };
+        }
+      }
+
+      // 工坊应用内消费为纯销毁（无对手方划转、不铸币、不计入 lifetimeEarnedCoins），
+      // 仅校验应用已上架、生效版本已获批 economy.spend 且未被吊销；不沿用 P2P 赌约/打赏的 50/200 限额。
+      await this.assertAppAuthorizedForEconomy(manager, appId, 'economy.spend', 'coin', false);
+
+      await this.ledger.spendCoinsTx(
+        manager,
+        {
+          userId: user.userId,
+          amount: input.amount,
+          reason: 'miniapp_spend',
+          title: input.title,
+          idempotencyKey: `spend:${orderId}:${user.userId}`,
+          appId,
+          orderId,
+        },
+        now,
+      );
+
+      const newOrder = manager.create(EconomyOrderEntity, {
+        id: orderId,
+        appId,
+        orderType: 'miniapp_spend',
+        externalMatchId: expectedMatchId,
+        title: input.title,
+        asset: 'coin',
+        amount: input.amount,
+        weekKey,
+        status: OrderState.Settled,
+        creatorUserId: user.userId,
+        summary: input.title,
+        acceptExpiresAt: now,
+        settleExpiresAt: now,
+        settledAt: now,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await manager.save(EconomyOrderEntity, newOrder);
+
+      const participant = manager.create(EconomyOrderParticipantEntity, {
+        orderId,
+        userId: user.userId,
+        role: OrderParticipantRole.Creator,
+        stakeAmount: input.amount,
+        holdId: null,
+        outcome: 'loss',
+        payoutDelta: -input.amount,
+        acceptedAt: now,
+      });
+      await manager.save(EconomyOrderParticipantEntity, participant);
+
+      return { order: newOrder, participants: [participant], duplicated: false };
+    });
+
+    const dto = this.toOrderDTO(order, participants);
+    if (!duplicated) {
+      void this.hub.pushToUser(user.userId, {
+        type: 'economy.order.settled',
+        payload: dto,
+      });
+    }
+    return dto;
+  }
+
   // ── 第三方小游戏后端 S2S 全要素验签结算 ──
 
   async settleWagerS2S(params: {
@@ -760,6 +866,20 @@ export class EconomyGatewayService {
     });
     if (!order) {
       throw new NotFoundException('托管赌约单不存在');
+    }
+    const participants = await this.dataSource
+      .getRepository(EconomyOrderParticipantEntity)
+      .find({ where: { orderId: order.id } });
+    return this.toOrderDTO(order, participants);
+  }
+
+  /** 内部服务（如 Orbit FaaS 云函数权威验单）读取单笔经济订单详情。 */
+  async getOrderInternal(orderId: string): Promise<EconomyOrderDTO> {
+    const order = await this.dataSource.getRepository(EconomyOrderEntity).findOne({
+      where: { id: orderId },
+    });
+    if (!order) {
+      throw new NotFoundException('经济订单不存在');
     }
     const participants = await this.dataSource
       .getRepository(EconomyOrderParticipantEntity)

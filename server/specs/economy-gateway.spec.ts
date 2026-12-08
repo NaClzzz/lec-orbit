@@ -1,11 +1,15 @@
 import 'reflect-metadata';
 import { describe, expect, it } from 'bun:test';
-import { ForbiddenException, GoneException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, GoneException } from '@nestjs/common';
 import { loadAppConfig } from '../src/config/env.config.js';
 import type { AuthUser } from '../src/modules/auth/auth.types.js';
 import { EconomyGatewayService } from '../src/modules/economy/economy-gateway.service.js';
+import { SpendCoinSchema } from '../src/modules/economy/economy.types.js';
+import { MiniAppCredentialEntity } from '../src/modules/economy/entities/mini-app-credential.entity.js';
 import { EconomyOrderParticipantEntity } from '../src/modules/economy/entities/economy-order-participant.entity.js';
 import { EconomyOrderEntity } from '../src/modules/economy/entities/economy-order.entity.js';
+import { MiniAppVersionEntity } from '../src/modules/miniapps/entities/mini-app-version.entity.js';
+import { MiniAppEntity } from '../src/modules/miniapps/entities/mini-app.entity.js';
 import { PunchUserEntity } from '../src/modules/punch/entities/punch-core.entities.js';
 import { OrbitMemberEntity } from '../src/modules/roster/entities/orbit-member.entity.js';
 import { getShanghaiWeekKey } from '../src/common/utils/week-key.js';
@@ -266,5 +270,255 @@ describe('EconomyGatewayService 交易隔离、过期退款提交与定时回收
     expect(latestLocked.status).toBe('locked');
     expect(genuinelyExpired.status).toBe('expired');
     expect(releasedHolds).toEqual(['hold-order-really-expired']);
+  });
+});
+
+describe('EconomyGatewayService.spendCoin 工坊应用内乐币消费销毁', () => {
+  function createSpendHarness(options?: {
+    appScopes?: string[];
+    credentialStatus?: 'active' | 'revoked' | null;
+    initialBalance?: number;
+  }) {
+    const orders = new Map<string, EconomyOrderEntity>();
+    const participantsByOrder = new Map<string, EconomyOrderParticipantEntity[]>();
+    const lockKeys: string[] = [];
+    const pushedEvents: Array<{ userId: string; event: unknown }> = [];
+    const ledgerSpendCalls: Array<Record<string, unknown>> = [];
+    let balance = options?.initialBalance ?? 2000;
+    const scopes = options?.appScopes ?? ['user.profile', 'economy.spend'];
+    const versionId = '00000000-0000-4000-8000-000000000010';
+
+    const fakeManager = {
+      query: async (sql: string, params?: unknown[]) => {
+        if (sql.includes('pg_advisory_xact_lock') && Array.isArray(params)) {
+          lockKeys.push(String(params[0]));
+        }
+        return [];
+      },
+      findOne: async (entity: unknown, opts?: { where?: Record<string, unknown> }) => {
+        if (entity === EconomyOrderEntity) {
+          const id = String(opts?.where?.id ?? '');
+          return orders.get(id) ?? null;
+        }
+        if (entity === MiniAppEntity) {
+          return {
+            id: String(opts?.where?.id ?? 'lec-vs-lec'),
+            status: 'published',
+            activeVersionId: versionId,
+          };
+        }
+        if (entity === MiniAppVersionEntity) {
+          return {
+            id: versionId,
+            appId: String(opts?.where?.appId ?? 'lec-vs-lec'),
+            status: 'approved',
+            manifestJson: { permissions: { scopes } },
+          };
+        }
+        if (entity === MiniAppCredentialEntity) {
+          if (!options?.credentialStatus) return null;
+          return {
+            appId: String(opts?.where?.appId ?? 'lec-vs-lec'),
+            status: options.credentialStatus,
+            allowedAssets: ['coin'],
+            maxCoinPerOrder: 50,
+          };
+        }
+        return null;
+      },
+      find: async (entity: unknown, opts?: { where?: { orderId?: string } }) => {
+        if (entity === EconomyOrderParticipantEntity) {
+          return participantsByOrder.get(String(opts?.where?.orderId ?? '')) ?? [];
+        }
+        return [];
+      },
+      create: <T>(_entity: new () => T, data: Partial<T>): T => ({ ...(data as T) }),
+      save: async (entity: unknown, obj: unknown) => {
+        if (entity === EconomyOrderEntity) {
+          const order = obj as EconomyOrderEntity;
+          orders.set(order.id, order);
+        } else if (entity === EconomyOrderParticipantEntity) {
+          const part = obj as EconomyOrderParticipantEntity;
+          const list = participantsByOrder.get(part.orderId) ?? [];
+          list.push(part);
+          participantsByOrder.set(part.orderId, list);
+        }
+        return obj;
+      },
+    };
+
+    const fakeDataSource = {
+      transaction: async <T>(fn: (mgr: typeof fakeManager) => Promise<T>) => fn(fakeManager),
+    };
+
+    const fakeLedger = {
+      spendCoinsTx: async (_mgr: unknown, input: { amount: number; [k: string]: unknown }) => {
+        ledgerSpendCalls.push({ ...input });
+        if (balance < input.amount) {
+          throw new BadRequestException(`当前可用乐币不足（需要 ${input.amount}，可用 ${balance}）`);
+        }
+        balance -= input.amount;
+        return { alreadyProcessed: false, coinBalance: balance };
+      },
+    };
+
+    const fakeHub = {
+      pushToUser: async (userId: string, event: unknown) => {
+        pushedEvents.push({ userId, event });
+      },
+    };
+
+    const gateway = new EconomyGatewayService(
+      fakeDataSource as never,
+      cfg,
+      fakeLedger as never,
+      fakeHub as never,
+    );
+
+    return {
+      gateway,
+      orders,
+      lockKeys,
+      pushedEvents,
+      ledgerSpendCalls,
+      getBalance: () => balance,
+    };
+  }
+
+  it('正常 648 档位消费：不受 50/200 P2P 限额拦截，原子落单、写入 orderId 账本并推送已结算事件', async () => {
+    const h = createSpendHarness({ initialBalance: 1000 });
+    const key = '11111111-1111-4111-8111-111111111111';
+
+    const dto = await h.gateway.spendCoin(FORMAL_USER, 'lec-vs-lec', {
+      amount: 648,
+      title: '星海礼盒（6480 星萃）',
+      itemId: 'pack_648',
+      idempotencyKey: key,
+    });
+
+    expect(dto.orderId).toBe(key);
+    expect(dto.appId).toBe('lec-vs-lec');
+    expect(dto.orderType).toBe('miniapp_spend');
+    expect(dto.matchId).toBe('pack_648');
+    expect(dto.asset).toBe('coin');
+    expect(dto.amount).toBe(648);
+    expect(dto.status).toBe('settled');
+    expect(dto.creatorUserId).toBe(FORMAL_USER.userId);
+    expect(dto.participants).toHaveLength(1);
+    expect(dto.participants[0]).toMatchObject({
+      userId: FORMAL_USER.userId,
+      role: 'creator',
+      stakeAmount: 648,
+      outcome: 'loss',
+      payoutDelta: -648,
+    });
+
+    expect(h.getBalance()).toBe(352);
+    expect(h.lockKeys).toEqual([`economy-spend:${key}`]);
+    expect(h.ledgerSpendCalls).toHaveLength(1);
+    expect(h.ledgerSpendCalls[0]).toMatchObject({
+      userId: FORMAL_USER.userId,
+      amount: 648,
+      reason: 'miniapp_spend',
+      title: '星海礼盒（6480 星萃）',
+      idempotencyKey: `spend:${key}:${FORMAL_USER.userId}`,
+      appId: 'lec-vs-lec',
+      orderId: key,
+    });
+    expect(h.pushedEvents).toHaveLength(1);
+    expect(h.pushedEvents[0]).toMatchObject({
+      userId: FORMAL_USER.userId,
+      event: { type: 'economy.order.settled', payload: { orderId: key, orderType: 'miniapp_spend' } },
+    });
+  });
+
+  it('相同 idempotencyKey 重试幂等返回原订单且不重扣；同 key 异参或被他单占用抛 409', async () => {
+    const h = createSpendHarness({ initialBalance: 1000 });
+    const key = '22222222-2222-4222-8222-222222222222';
+    const payload = {
+      amount: 328,
+      title: '凝辉星萃包（3280 星萃）',
+      itemId: 'pack_328',
+      idempotencyKey: key,
+    };
+
+    const first = await h.gateway.spendCoin(FORMAL_USER, 'lec-vs-lec', payload);
+    const second = await h.gateway.spendCoin(FORMAL_USER, 'lec-vs-lec', {
+      ...payload,
+      idempotencyKey: key.toUpperCase(),
+    });
+
+    expect(second).toEqual(first);
+    expect(h.getBalance()).toBe(672);
+    expect(h.ledgerSpendCalls).toHaveLength(1);
+    expect(h.pushedEvents).toHaveLength(1);
+
+    // 同 key 但 amount / title / itemId 任一变化 -> 409 ConflictException
+    await expect(
+      h.gateway.spendCoin(FORMAL_USER, 'lec-vs-lec', { ...payload, amount: 648 }),
+    ).rejects.toThrow(ConflictException);
+    await expect(
+      h.gateway.spendCoin(FORMAL_USER, 'lec-vs-lec', { ...payload, title: '篡改商品名' }),
+    ).rejects.toThrow(ConflictException);
+    await expect(
+      h.gateway.spendCoin(FORMAL_USER, 'lec-vs-lec', { ...payload, itemId: 'pack_648' }),
+    ).rejects.toThrow(ConflictException);
+
+    // 同 key 被其他应用或非 miniapp_spend 订单占用 -> 409 ConflictException
+    await expect(
+      h.gateway.spendCoin(FORMAL_USER, 'other-app', payload),
+    ).rejects.toThrow(ConflictException);
+
+    const tipKey = '33333333-3333-4333-8333-333333333333';
+    h.orders.set(
+      tipKey,
+      Object.assign(new EconomyOrderEntity(), {
+        id: tipKey,
+        appId: 'lec-vs-lec',
+        orderType: 'p2p_tip' as const,
+        externalMatchId: '',
+        title: '打赏',
+        asset: 'coin' as const,
+        amount: 10,
+        creatorUserId: FORMAL_USER.userId,
+        acceptExpiresAt: new Date(),
+        createdAt: new Date(),
+      }),
+    );
+    await expect(
+      h.gateway.spendCoin(FORMAL_USER, 'lec-vs-lec', {
+        amount: 10,
+        title: '打赏',
+        idempotencyKey: tipKey,
+      }),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('测试号、未声明 economy.spend、凭证被吊销抛 403；余额不足抛 400；Schema 校验防溢出', async () => {
+    const testUser: AuthUser = { ...FORMAL_USER, isTestAccount: true };
+    const h1 = createSpendHarness();
+    await expect(
+      h1.gateway.spendCoin(testUser, 'lec-vs-lec', { amount: 60, title: '月卡' }),
+    ).rejects.toThrow(ForbiddenException);
+
+    const hNoScope = createSpendHarness({ appScopes: ['user.profile', 'economy.read'] });
+    await expect(
+      hNoScope.gateway.spendCoin(FORMAL_USER, 'lec-vs-lec', { amount: 60, title: '月卡' }),
+    ).rejects.toThrow(ForbiddenException);
+
+    const hRevoked = createSpendHarness({ credentialStatus: 'revoked' });
+    await expect(
+      hRevoked.gateway.spendCoin(FORMAL_USER, 'lec-vs-lec', { amount: 60, title: '月卡' }),
+    ).rejects.toThrow(ForbiddenException);
+
+    const hPoor = createSpendHarness({ initialBalance: 100 });
+    await expect(
+      hPoor.gateway.spendCoin(FORMAL_USER, 'lec-vs-lec', { amount: 648, title: '大礼包' }),
+    ).rejects.toThrow(BadRequestException);
+
+    expect(SpendCoinSchema.safeParse({ amount: 648, title: '星海礼盒' }).success).toBe(true);
+    expect(SpendCoinSchema.safeParse({ amount: 0, title: '非法零元' }).success).toBe(false);
+    expect(SpendCoinSchema.safeParse({ amount: 100_001, title: '超防溢出上限' }).success).toBe(false);
+    expect(SpendCoinSchema.safeParse({ amount: 10, title: '坏键', idempotencyKey: 'not-uuid' }).success).toBe(false);
   });
 });
