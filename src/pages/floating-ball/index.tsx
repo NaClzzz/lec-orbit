@@ -48,6 +48,16 @@ const PUNCH_COOLDOWN_MS = 1500;
 const ALERT_ACK_DURATION_MS = 950;
 const SUB_TOAST_DURATION_MS = 1500;
 
+/** 236px 大圆扇形按钮 SVG 路径（左上 / 左下 / 左侧整弧 / 右侧整弧）。 */
+const SECTOR_PATH_TOP_LEFT =
+  'M 18.20 94.28 Q 12.21 93.86 12.84 87.89 A 88 88 0 0 1 25.45 53.25 Q 28.81 48.27 33.66 51.80 L 66.83 75.90 Q 71.68 79.43 68.59 84.56 A 35 35 0 0 0 66.01 91.64 Q 65.09 97.56 59.10 97.14 Z';
+const SECTOR_PATH_BOTTOM_LEFT =
+  'M 33.66 148.20 Q 28.81 151.73 25.45 146.75 A 88 88 0 0 1 12.84 112.11 Q 12.21 106.14 18.20 105.72 L 59.10 102.86 Q 65.09 102.44 66.01 108.36 A 35 35 0 0 0 68.59 115.44 Q 71.68 120.57 66.83 124.10 Z';
+const SECTOR_PATH_LEFT_FULL =
+  'M 33.66 51.80 Q 28.81 48.27 25.45 53.25 A 88 88 0 0 0 25.45 146.75 Q 28.81 151.73 33.66 148.20 L 66.83 124.10 Q 71.68 120.57 68.59 115.44 A 35 35 0 0 1 68.59 84.56 Q 71.68 79.43 66.83 75.90 Z';
+const SECTOR_PATH_RIGHT_FULL =
+  'M 166.34 51.80 Q 171.19 48.27 174.55 53.25 A 88 88 0 0 1 174.55 146.75 Q 171.19 151.73 166.34 148.20 L 133.17 124.10 Q 128.32 120.57 131.41 115.44 A 35 35 0 0 0 131.41 84.56 Q 128.32 79.43 133.17 75.90 Z';
+
 /** 展开态内部视图类型。 */
 type ExpandedView = 'main' | 'detail';
 
@@ -441,10 +451,21 @@ export function FloatingBallPage(): JSX.Element {
   const weekDone = weekRatio >= 1;
 
   const health = state.health;
+  const showWater = health.waterEnabled;
+  const showSit = health.sitEnabled;
+  const showDetail = showWater || showSit;
+  const showBothDetails = showWater && showSit;
+  let effectiveDetailTab: DetailTab = detailTab;
+  if (showWater && !showSit) {
+    effectiveDetailTab = 'water';
+  } else if (!showWater && showSit) {
+    effectiveDetailTab = 'sit';
+  }
+
   const waterGoalReached = health.waterGoalMl > 0 && health.waterMl >= health.waterGoalMl;
   const waterDue =
-    health.waterEnabled && !waterGoalReached && health.waterElapsedSec >= health.waterIntervalSec;
-  const sitDue = health.sitEnabled && health.sitElapsedSec >= health.sitIntervalSec;
+    showWater && !waterGoalReached && health.waterElapsedSec >= health.waterIntervalSec;
+  const sitDue = showSit && health.sitElapsedSec >= health.sitIntervalSec;
   const checkoutDue =
     state.checkedIn &&
     !health.checkoutAlertDismissed &&
@@ -476,6 +497,17 @@ export function FloatingBallPage(): JSX.Element {
       setCheckoutError(null);
     }
   }, [activeAlert]);
+
+  // 饮水/久坐开关变动时自动收敛详情视图与当前激活页签
+  useEffect(() => {
+    if (!showDetail) {
+      setExpView('main');
+    } else if (!showWater && detailTab === 'water') {
+      setDetailTab('sit');
+    } else if (!showSit && detailTab === 'sit') {
+      setDetailTab('water');
+    }
+  }, [showDetail, showWater, showSit, detailTab]);
 
   const currentAlertKind: FloatingAlertKind = alertAck?.kind ?? activeAlert ?? 'water';
   const surfaceScheme = resolveSurfaceScheme(state.theme, systemDark);
@@ -774,46 +806,50 @@ export function FloatingBallPage(): JSX.Element {
     const sitElapsedLabel = `已经${sitElapsedMin}m没有起身`;
 
     return (
-      <div className={styles.detailStage} data-tab={detailTab}>
-        <div
-          className={`${styles.detailPanel} ${styles.detailPanelWater}`}
-          role="tabpanel"
-          aria-hidden={detailTab !== 'water'}
-        >
-          <div className={styles.detailWaterHead}>
-            <div className={styles.detailMainStat}>
-              {currentL}
-              <small>/{goalL}L</small>
+      <div className={styles.detailStage} data-tab={effectiveDetailTab}>
+        {showWater && (
+          <div
+            className={`${styles.detailPanel} ${styles.detailPanelWater}`}
+            role="tabpanel"
+            aria-hidden={effectiveDetailTab !== 'water'}
+          >
+            <div className={styles.detailWaterHead}>
+              <div className={styles.detailMainStat}>
+                {currentL}
+                <small>/{goalL}L</small>
+              </div>
+              <span className={styles.detailPct}>{pct}%</span>
             </div>
-            <span className={styles.detailPct}>{pct}%</span>
+            <div className={styles.cupsRow} aria-hidden="true">
+              {Array.from({ length: 8 }, (_, idx) => (
+                <span
+                  key={idx}
+                  className={`${styles.cupPip} ${idx < filledPips ? styles.cupPipFilled : ''}`}
+                />
+              ))}
+            </div>
+            <div className={`${styles.detailSub} ${waterGoalReached ? styles.detailSubWater : ''}`}>
+              {remindWaterText}
+            </div>
           </div>
-          <div className={styles.cupsRow} aria-hidden="true">
-            {Array.from({ length: 8 }, (_, idx) => (
-              <span
-                key={idx}
-                className={`${styles.cupPip} ${idx < filledPips ? styles.cupPipFilled : ''}`}
-              />
-            ))}
-          </div>
-          <div className={`${styles.detailSub} ${waterGoalReached ? styles.detailSubWater : ''}`}>
-            {remindWaterText}
-          </div>
-        </div>
+        )}
 
-        <div
-          className={`${styles.detailPanel} ${styles.detailPanelSit}`}
-          role="tabpanel"
-          aria-hidden={detailTab !== 'sit'}
-        >
-          <div className={styles.detailMainStat}>
-            {health.standCount}
-            <small>次</small>
+        {showSit && (
+          <div
+            className={`${styles.detailPanel} ${styles.detailPanelSit}`}
+            role="tabpanel"
+            aria-hidden={effectiveDetailTab !== 'sit'}
+          >
+            <div className={styles.detailMainStat}>
+              {health.standCount}
+              <small>次</small>
+            </div>
+            <div className={`${styles.detailSub} ${styles.detailSubSit}`}>
+              {sitElapsedLabel}
+            </div>
+            <div className={styles.detailSub}>{remindSitText}</div>
           </div>
-          <div className={`${styles.detailSub} ${styles.detailSubSit}`}>
-            {sitElapsedLabel}
-          </div>
-          <div className={styles.detailSub}>{remindSitText}</div>
-        </div>
+        )}
       </div>
     );
   };
@@ -842,6 +878,8 @@ export function FloatingBallPage(): JSX.Element {
   );
   const alertButtonTitle =
     currentAlertKind === 'checkout' && checkoutError ? checkoutError : undefined;
+
+  const singleDetailTitle = showWater ? '饮水' : '久坐';
   const dragController = dragControllerRef.current;
 
   return (
@@ -860,7 +898,7 @@ export function FloatingBallPage(): JSX.Element {
         data-mode={mode}
         data-hovered={String(hovered)}
         data-visual={state.visual}
-        data-exp-view={expView}
+        data-exp-view={showDetail ? expView : 'main'}
         data-alert-kind={currentAlertKind}
         data-running={String(state.checkedIn)}
         data-session-tone={sessionTone}
@@ -962,88 +1000,91 @@ export function FloatingBallPage(): JSX.Element {
                 {renderExpMetrics()}
               </div>
 
-              <svg className={styles.sectorWheel} viewBox="0 0 200 200" aria-label="快捷扇形按钮">
-                {/* 左上扇形：喝一口 */}
-                <g
-                  className={`${styles.sectorBtn} ${styles.sectorWater} ${waterDue ? styles.sectorDue : ''}`}
-                  role="button"
-                  tabIndex={0}
-                  aria-label="喝一口"
-                  onPointerDown={stopPointerPropagation}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    handleDrinkSector();
-                  }}
-                >
-                  <title>喝一口（重置喝水计时）</title>
-                  <path
-                    className={styles.sectorShape}
-                    d="M 18.20 94.28 Q 12.21 93.86 12.84 87.89 A 88 88 0 0 1 25.45 53.25 Q 28.81 48.27 33.66 51.80 L 66.83 75.90 Q 71.68 79.43 68.59 84.56 A 35 35 0 0 0 66.01 91.64 Q 65.09 97.56 59.10 97.14 Z"
-                  />
-                  <GlassWater
-                    className={styles.sectorIcon}
-                    x={34.2}
-                    y={70.6}
-                    width={16.32}
-                    height={16.32}
-                    strokeWidth={2.8}
-                  />
-                </g>
+              {showDetail && (
+                <svg className={styles.sectorWheel} viewBox="0 0 200 200" aria-label="快捷扇形按钮">
+                  {/* 左侧扇形：喝一口（仅启用饮水提醒时显示；单独启用时占满左侧整弧） */}
+                  {showWater && (
+                    <g
+                      className={`${styles.sectorBtn} ${styles.sectorWater} ${waterDue ? styles.sectorDue : ''}`}
+                      role="button"
+                      tabIndex={0}
+                      aria-label="喝一口"
+                      onPointerDown={stopPointerPropagation}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        handleDrinkSector();
+                      }}
+                    >
+                      <title>喝一口</title>
+                      <path
+                        className={styles.sectorShape}
+                        d={showSit ? SECTOR_PATH_TOP_LEFT : SECTOR_PATH_LEFT_FULL}
+                      />
+                      <GlassWater
+                        className={styles.sectorIcon}
+                        x={showSit ? 34.2 : 30.22}
+                        y={showSit ? 70.6 : 91.5}
+                        width={showSit ? 16.32 : 17.28}
+                        height={showSit ? 16.32 : 17.28}
+                        strokeWidth={2.8}
+                      />
+                    </g>
+                  )}
 
-                {/* 左下扇形：起身了 */}
-                <g
-                  className={`${styles.sectorBtn} ${styles.sectorSit} ${sitDue ? styles.sectorDue : ''}`}
-                  role="button"
-                  tabIndex={0}
-                  aria-label="起身了"
-                  onPointerDown={stopPointerPropagation}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    handleStandSector();
-                  }}
-                >
-                  <title>起身了（重置久坐计时）</title>
-                  <path
-                    className={styles.sectorShape}
-                    d="M 33.66 148.20 Q 28.81 151.73 25.45 146.75 A 88 88 0 0 1 12.84 112.11 Q 12.21 106.14 18.20 105.72 L 59.10 102.86 Q 65.09 102.44 66.01 108.36 A 35 35 0 0 0 68.59 115.44 Q 71.68 120.57 66.83 124.10 Z"
-                  />
-                  <PersonSitting
-                    className={styles.sectorIcon}
-                    x={34.2}
-                    y={113.0}
-                    width={16.32}
-                    height={16.32}
-                    strokeWidth={2.8}
-                  />
-                </g>
+                  {/* 左侧扇形：起身了（仅启用久坐提醒时显示；单独启用时占满左侧整弧） */}
+                  {showSit && (
+                    <g
+                      className={`${styles.sectorBtn} ${styles.sectorSit} ${sitDue ? styles.sectorDue : ''}`}
+                      role="button"
+                      tabIndex={0}
+                      aria-label="起身了"
+                      onPointerDown={stopPointerPropagation}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        handleStandSector();
+                      }}
+                    >
+                      <title>起身了</title>
+                      <path
+                        className={styles.sectorShape}
+                        d={showWater ? SECTOR_PATH_BOTTOM_LEFT : SECTOR_PATH_LEFT_FULL}
+                      />
+                      <PersonSitting
+                        className={styles.sectorIcon}
+                        x={showWater ? 34.2 : 30.22}
+                        y={showWater ? 113.0 : 91.5}
+                        width={showWater ? 16.32 : 17.28}
+                        height={showWater ? 16.32 : 17.28}
+                        strokeWidth={2.8}
+                      />
+                    </g>
+                  )}
 
-                {/* 右侧扇形：详情 */}
-                <g
-                  className={`${styles.sectorBtn} ${styles.sectorDetail}`}
-                  role="button"
-                  tabIndex={0}
-                  aria-label="喝水与久坐详情"
-                  onPointerDown={stopPointerPropagation}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    setExpView('detail');
-                  }}
-                >
-                  <title>喝水与久坐详情</title>
-                  <path
-                    className={styles.sectorShape}
-                    d="M 166.34 51.80 Q 171.19 48.27 174.55 53.25 A 88 88 0 0 1 174.55 146.75 Q 171.19 151.73 166.34 148.20 L 133.17 124.10 Q 128.32 120.57 131.41 115.44 A 35 35 0 0 0 131.41 84.56 Q 128.32 79.43 133.17 75.90 Z"
-                  />
-                  <AlignLeft
-                    className={styles.sectorIcon}
-                    x={152.5}
-                    y={91.5}
-                    width={17.28}
-                    height={17.28}
-                    strokeWidth={2.8}
-                  />
-                </g>
-              </svg>
+                  {/* 右侧扇形：详情（饮水或久坐至少开启一项时显示） */}
+                  <g
+                    className={`${styles.sectorBtn} ${styles.sectorDetail}`}
+                    role="button"
+                    tabIndex={0}
+                    aria-label="详情"
+                    onPointerDown={stopPointerPropagation}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      setExpView('detail');
+                    }}
+                  >
+                    <title>详情</title>
+                    <path className={styles.sectorShape} d={SECTOR_PATH_RIGHT_FULL} />
+                    <AlignLeft
+                      className={styles.sectorIcon}
+                      x={152.5}
+                      y={91.5}
+                      width={17.28}
+                      height={17.28}
+                      strokeWidth={2.8}
+                    />
+                  </g>
+                </svg>
+              )}
 
               <button
                 type="button"
@@ -1076,53 +1117,64 @@ export function FloatingBallPage(): JSX.Element {
             </div>
 
             {/* 详情视图 */}
-            <div className={`${styles.expView} ${styles.expDetail}`}>
-              <div className={styles.detailTabs} data-tab={detailTab} role="tablist" aria-label="健康提醒详情">
-                <span className={styles.detailTabSlider} aria-hidden="true" />
+            {showDetail && (
+              <div className={`${styles.expView} ${styles.expDetail}`}>
+                {showBothDetails ? (
+                  <div
+                    className={styles.detailTabs}
+                    data-tab={effectiveDetailTab}
+                    role="tablist"
+                    aria-label="健康提醒详情"
+                  >
+                    <span className={styles.detailTabSlider} aria-hidden="true" />
+                    <button
+                      type="button"
+                      className={styles.detailTab}
+                      role="tab"
+                      aria-selected={effectiveDetailTab === 'water'}
+                      onPointerDown={stopPointerPropagation}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        setDetailTab('water');
+                      }}
+                    >
+                      饮水
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.detailTab}
+                      role="tab"
+                      aria-selected={effectiveDetailTab === 'sit'}
+                      onPointerDown={stopPointerPropagation}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        setDetailTab('sit');
+                      }}
+                    >
+                      久坐
+                    </button>
+                  </div>
+                ) : (
+                  <div className={styles.detailSingleTitle}>{singleDetailTitle}</div>
+                )}
+
+                {renderDetailBody()}
+
                 <button
                   type="button"
-                  className={styles.detailTab}
-                  role="tab"
-                  aria-selected={detailTab === 'water'}
+                  className={styles.btnRoundBottom}
+                  aria-label="返回"
+                  title="返回"
                   onPointerDown={stopPointerPropagation}
                   onClick={(ev) => {
                     ev.stopPropagation();
-                    setDetailTab('water');
+                    setExpView('main');
                   }}
                 >
-                  喝水
-                </button>
-                <button
-                  type="button"
-                  className={styles.detailTab}
-                  role="tab"
-                  aria-selected={detailTab === 'sit'}
-                  onPointerDown={stopPointerPropagation}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    setDetailTab('sit');
-                  }}
-                >
-                  久坐
+                  <ChevronLeft size={14} strokeWidth={2.4} />
                 </button>
               </div>
-
-              {renderDetailBody()}
-
-              <button
-                type="button"
-                className={styles.btnRoundBottom}
-                aria-label="返回"
-                title="返回"
-                onPointerDown={stopPointerPropagation}
-                onClick={(ev) => {
-                  ev.stopPropagation();
-                  setExpView('main');
-                }}
-              >
-                <ChevronLeft size={14} strokeWidth={2.4} />
-              </button>
-            </div>
+            )}
           </div>
         </div>
       </div>
