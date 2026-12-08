@@ -605,6 +605,12 @@
   border-radius: 10px;
   background: var(--lg-well);
 }
+.floatingSubCol {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
 .floatingSubRow {
   display: flex;
   align-items: center;

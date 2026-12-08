@@ -868,6 +868,11 @@
   line-height: 1.25;
 }
 
+.detailSubWater {
+  color: var(--ring-water);
+  font-weight: 560;
+}
+
 .detailSubSit {
   color: var(--ring-sit);
   font-weight: 560;

@@ -187,11 +187,21 @@ export class HealthReminderTimer {
     };
   }
 
+  /** 判断当日饮水量是否已达到目标（达标后当日不再计时提醒）。 */
+  private isWaterGoalReached(goalMl = this.config.hydrationDailyGoalMl): boolean {
+    return goalMl > 0 && this.waterMl >= goalMl;
+  }
+
   /** 判断当前是否存在待展示的 106px 提醒接管态。 */
   hasActiveAlert(): boolean {
     if (this.checkoutAlertActive && !this.checkoutAlertDismissed) return true;
     const waterInterval = this.config.hydrationReminderMinutes * 60;
-    if (this.config.hydrationReminderEnabled && this.waterElapsedSec >= waterInterval && !this.waterDismissed) {
+    if (
+      this.config.hydrationReminderEnabled &&
+      !this.isWaterGoalReached() &&
+      this.waterElapsedSec >= waterInterval &&
+      !this.waterDismissed
+    ) {
       return true;
     }
     const sitInterval = this.config.sedentaryReminderMinutes * 60;
@@ -207,7 +217,7 @@ export class HealthReminderTimer {
     const waterIntervalSec = merged.hydrationReminderMinutes * 60;
     const sitIntervalSec = merged.sedentaryReminderMinutes * 60;
 
-    if (!merged.hydrationReminderEnabled) {
+    if (!merged.hydrationReminderEnabled || this.isWaterGoalReached(merged.hydrationDailyGoalMl)) {
       this.waterDismissed = false;
       this.waterDueEmitted = false;
     } else if (this.waterElapsedSec < waterIntervalSec) {
@@ -277,7 +287,7 @@ export class HealthReminderTimer {
       changed = true;
     }
 
-    if (this.config.hydrationReminderEnabled) {
+    if (this.config.hydrationReminderEnabled && !this.isWaterGoalReached()) {
       const wasDue = this.waterElapsedSec >= waterLimit;
       if (!wasDue) {
         this.waterElapsedSec = Math.min(waterLimit, this.waterElapsedSec + deltaSec);

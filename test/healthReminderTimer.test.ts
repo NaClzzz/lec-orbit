@@ -206,4 +206,53 @@ describe('HealthReminderTimer', () => {
     expect(timer.hasActiveAlert()).toBe(true);
     expect(dueEvents.map((e) => e.kind)).toEqual(['water', 'sit', 'water', 'sit']);
   });
+
+  test('当日饮水量达标后停止喝水计时与提醒，调高目标或跨日后恢复', () => {
+    let clock = new Date(2026, 11, 7, 10, 0, 0);
+    const dueEvents: HealthReminderDueEvent[] = [];
+    const timer = new HealthReminderTimer(
+      {
+        hydrationReminderEnabled: true,
+        hydrationReminderMinutes: 30,
+        hydrationDailyGoalMl: 500,
+        hydrationCupMl: 250,
+        sedentaryReminderEnabled: true,
+        sedentaryReminderMinutes: 30,
+      },
+      {
+        now: () => clock,
+        onReminderDue: (ev) => dueEvents.push(ev),
+      },
+    );
+
+    timer.updatePunchStatus(true, 0);
+    timer.completeAction('water');
+    timer.completeAction('water');
+    expect(timer.getSnapshot().waterMl).toBe(500);
+
+    // 达标后推进计时：喝水不再计时也不触发提醒，久坐照常提醒
+    timer.tick(30 * 60);
+    expect(timer.getSnapshot().waterElapsedSec).toBe(0);
+    expect(timer.getSnapshot().sitElapsedSec).toBe(30 * 60);
+    expect(dueEvents.map((e) => e.kind)).toEqual(['sit']);
+
+    // 调高每日目标后恢复喝水计时与提醒
+    timer.updateConfig({ hydrationDailyGoalMl: 1000 });
+    timer.tick(30 * 60);
+    expect(timer.getSnapshot().waterElapsedSec).toBe(30 * 60);
+    expect(dueEvents.map((e) => e.kind)).toEqual(['sit', 'water']);
+
+    // 调低目标使其重新达标时立即关闭喝水活跃提醒（先关闭久坐以便只测喝水）
+    timer.dismissAlert('sit');
+    expect(timer.hasActiveAlert()).toBe(true);
+    timer.updateConfig({ hydrationDailyGoalMl: 500 });
+    expect(timer.hasActiveAlert()).toBe(false);
+
+    // 跨日后当日饮水量清零，喝水计时重新恢复
+    clock = new Date(2026, 11, 8, 9, 0, 0);
+    timer.tick(30 * 60);
+    expect(timer.getSnapshot().waterMl).toBe(0);
+    expect(timer.getSnapshot().waterElapsedSec).toBe(30 * 60);
+    expect(dueEvents.map((e) => e.kind)).toEqual(['sit', 'water', 'water', 'sit']);
+  });
 });

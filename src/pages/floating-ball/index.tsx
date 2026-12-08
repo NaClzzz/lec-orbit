@@ -145,8 +145,10 @@ function resolveActiveAlertKind(
     (health.checkoutAlertActive || liveElapsedSec >= CHECKOUT_URGENT_SECONDS);
   if (checkoutDue) return 'checkout';
 
+  const waterGoalReached = health.waterGoalMl > 0 && health.waterMl >= health.waterGoalMl;
   const waterDue =
     health.waterEnabled &&
+    !waterGoalReached &&
     health.waterElapsedSec >= health.waterIntervalSec &&
     !health.waterDismissed;
   if (waterDue) return 'water';
@@ -439,7 +441,9 @@ export function FloatingBallPage(): JSX.Element {
   const weekDone = weekRatio >= 1;
 
   const health = state.health;
-  const waterDue = health.waterEnabled && health.waterElapsedSec >= health.waterIntervalSec;
+  const waterGoalReached = health.waterGoalMl > 0 && health.waterMl >= health.waterGoalMl;
+  const waterDue =
+    health.waterEnabled && !waterGoalReached && health.waterElapsedSec >= health.waterIntervalSec;
   const sitDue = health.sitEnabled && health.sitElapsedSec >= health.sitIntervalSec;
   const checkoutDue =
     state.checkedIn &&
@@ -746,7 +750,9 @@ export function FloatingBallPage(): JSX.Element {
     const remainWaterMin = Math.ceil(Math.max(0, health.waterIntervalSec - health.waterElapsedSec) / 60);
 
     let remindWaterText = `${remainWaterMin}m 后提醒`;
-    if (!health.waterEnabled) {
+    if (waterGoalReached) {
+      remindWaterText = '今日饮水量已达标';
+    } else if (!health.waterEnabled) {
       remindWaterText = '喝水提醒已关闭';
     } else if (waterDue) {
       remindWaterText = '已到喝水时间';
@@ -764,7 +770,8 @@ export function FloatingBallPage(): JSX.Element {
       remindSitText = `已暂停 · 剩 ${remainSitMin}m`;
     }
 
-    const lastStandLabel = health.lastStandText ? `上次起身 ${health.lastStandText}` : '今日尚未记录';
+    const sitElapsedMin = Math.floor(Math.max(0, health.sitElapsedSec) / 60);
+    const sitElapsedLabel = `已经${sitElapsedMin}m没有起身`;
 
     return (
       <div className={styles.detailStage} data-tab={detailTab}>
@@ -788,7 +795,9 @@ export function FloatingBallPage(): JSX.Element {
               />
             ))}
           </div>
-          <div className={styles.detailSub}>{remindWaterText}</div>
+          <div className={`${styles.detailSub} ${waterGoalReached ? styles.detailSubWater : ''}`}>
+            {remindWaterText}
+          </div>
         </div>
 
         <div
@@ -800,8 +809,8 @@ export function FloatingBallPage(): JSX.Element {
             {health.standCount}
             <small>次</small>
           </div>
-          <div className={`${styles.detailSub} ${health.lastStandText ? styles.detailSubSit : ''}`}>
-            {lastStandLabel}
+          <div className={`${styles.detailSub} ${styles.detailSubSit}`}>
+            {sitElapsedLabel}
           </div>
           <div className={styles.detailSub}>{remindSitText}</div>
         </div>
@@ -977,7 +986,7 @@ export function FloatingBallPage(): JSX.Element {
                     y={70.6}
                     width={16.32}
                     height={16.32}
-                    strokeWidth={2.3}
+                    strokeWidth={2.8}
                   />
                 </g>
 
@@ -1004,7 +1013,7 @@ export function FloatingBallPage(): JSX.Element {
                     y={113.0}
                     width={16.32}
                     height={16.32}
-                    strokeWidth={2.3}
+                    strokeWidth={2.8}
                   />
                 </g>
 
@@ -1031,7 +1040,7 @@ export function FloatingBallPage(): JSX.Element {
                     y={91.5}
                     width={17.28}
                     height={17.28}
-                    strokeWidth={2.3}
+                    strokeWidth={2.8}
                   />
                 </g>
               </svg>
