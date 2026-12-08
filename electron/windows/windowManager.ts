@@ -14,18 +14,23 @@ import type {
   DocBounds,
   DocPageContext,
   DocViewState,
+  FloatingAlertKind,
   FloatingBallState,
+  FloatingHealthKind,
+  HealthReminderDueEvent,
   ThemePreference,
   TrayPunchSummary,
 } from '../../src/shared/ipc';
+import { DEFAULT_WEEK_TARGET_SECONDS } from '../../src/shared/punch';
 import { ORBIT_SHARED_PARTITION } from '../auth/authService';
 import { buildDocThemeSyncScript, isDocPageRoute } from '../doc/docRoute';
 import type { LocalDocHost } from '../doc/localDocHost';
+import { HealthReminderTimer } from '../reminders/healthReminderTimer';
 import type { ConfigStore } from '../storage/configStore';
 import type { LocalDB } from '../storage/localDb';
 import { BlogBrowserView } from './blogView';
 import {
-  FLOATING_BALL_COLLAPSED_SIZE,
+  FLOATING_BALL_CANVAS_SIZE,
   clampFloatingBoundsToWorkArea,
   computeFloatingDragBounds,
   computeFloatingDragOffset,
@@ -51,6 +56,18 @@ interface WindowManagerDocAuthOptions {
   canAutoBridgeDocSignIn: () => boolean;
 }
 
+/** 浮窗尚未收到当前登录账号的考勤快照时使用的状态。 */
+const EMPTY_FLOATING_PUNCH_SUMMARY: Readonly<TrayPunchSummary> = {
+  checkedIn: false,
+  elapsedSeconds: 0,
+  todaySeconds: 0,
+  weekSeconds: 0,
+  weekTargetSeconds: DEFAULT_WEEK_TARGET_SECONDS,
+  networkAllowed: true,
+  authenticated: false,
+  statusLabel: '未打卡',
+};
+
 export class WindowManager {
   readonly blog: BlogBrowserView;
   private mainWindow: BrowserWindow | null = null;
@@ -58,17 +75,15 @@ export class WindowManager {
   private approveWindow: BrowserWindow | null = null;
   private floatingWindow: BrowserWindow | null = null;
   private floatingExpanded = false;
+  private floatingExpandedAt = 0;
+  private floatingPreExpandOrigin: FloatingPoint | null = null;
+  private floatingIgnoreMouse = false;
   private floatingDragOffset: FloatingDragOffset | null = null;
-  private floatingSummary: TrayPunchSummary = {
-    checkedIn: false,
-    elapsedSeconds: 0,
-    todaySeconds: 0,
-    weekSeconds: 0,
-    weekTargetSeconds: 18 * 3600,
-    networkAllowed: true,
-    authenticated: false,
-    statusLabel: '未打卡',
-  };
+  private cursorGazeTimer: NodeJS.Timeout | null = null;
+  private lastGazeDelta: { dx: number; dy: number } | null = null;
+  private readonly healthTimer: HealthReminderTimer;
+  private floatingSummarySyncedAt = 0;
+  private floatingSummary: TrayPunchSummary = { ...EMPTY_FLOATING_PUNCH_SUMMARY };
   private docView: WebContentsView | null = null;
   private docActive = false;
   private docOverlayHidden = false;
@@ -101,12 +116,32 @@ export class WindowManager {
     private readonly rendererEntry: { devUrl?: string; htmlPath: string; iconPath?: string },
     private readonly approveInternalDocSignIn?: (challengeId: string) => Promise<boolean>,
     private readonly docAuthOptions?: WindowManagerDocAuthOptions,
+    healthStorageDir?: string,
   ) {
     this.docLastUrl = getOrbitEndpoints().docWebUrl;
     this.blog = new BlogBrowserView(
       () => this.getMainWindow(),
       () => this.configStore.get().docHibernateMinutes,
       (state) => safeSendToWindow(this.mainWindow, 'orbit:blog:stateChanged', state),
+    );
+    const cfg = typeof this.configStore?.get === 'function' ? this.configStore.get() : undefined;
+    this.healthTimer = new HealthReminderTimer(
+      {
+        hydrationReminderEnabled: cfg?.hydrationReminderEnabled,
+        hydrationReminderMinutes: cfg?.hydrationReminderMinutes,
+        hydrationDailyGoalMl: cfg?.hydrationDailyGoalMl,
+        hydrationCupMl: cfg?.hydrationCupMl,
+        sedentaryReminderEnabled: cfg?.sedentaryReminderEnabled,
+        sedentaryReminderMinutes: cfg?.sedentaryReminderMinutes,
+      },
+      {
+        storageDir: healthStorageDir,
+        onChange: () => {
+          this.emitFloatingState();
+          this.syncFloatingCursorGaze();
+        },
+        onReminderDue: (event) => this.handleHealthReminderDue(event),
+      },
     );
   }
 
@@ -299,6 +334,18 @@ export class WindowManager {
 
   markQuitting(): void {
     this.isQuitting = true;
+    this.stopFloatingCursorGaze();
+    this.healthTimer.stop();
+  }
+
+  /** 启动主进程健康提醒纯计时器（应用就绪后调用）。 */
+  startHealthReminderTimer(): void {
+    this.healthTimer.start();
+  }
+
+  /** 停止主进程健康提醒纯计时器。 */
+  stopHealthReminderTimer(): void {
+    this.healthTimer.stop();
   }
 
   onDocStateChanged(listener: (state: DocViewState) => void): () => void {
@@ -864,10 +911,29 @@ export class WindowManager {
   }
 
   getFloatingState(): FloatingBallState {
+    const cfg = this.configStore.get();
+    const extraSec =
+      this.floatingSummary.checkedIn && this.floatingSummarySyncedAt > 0
+        ? Math.max(0, Math.floor((Date.now() - this.floatingSummarySyncedAt) / 1000))
+        : 0;
+    const todaySeconds =
+      this.floatingSummary.todaySeconds !== undefined
+        ? this.floatingSummary.todaySeconds + extraSec
+        : undefined;
+    const weekSeconds =
+      this.floatingSummary.weekSeconds !== undefined
+        ? this.floatingSummary.weekSeconds + extraSec
+        : undefined;
     return {
       ...this.floatingSummary,
+      elapsedSeconds: this.floatingSummary.elapsedSeconds + extraSec,
+      todaySeconds,
+      weekSeconds,
       expanded: this.floatingExpanded,
       theme: this.currentTheme,
+      visual: cfg.floatingBallVisual ?? 'companion',
+      ballTheme: cfg.floatingBallTheme ?? 'auto',
+      health: this.healthTimer.getSnapshot(),
     };
   }
 
@@ -875,9 +941,127 @@ export class WindowManager {
     safeSendToWindow(this.floatingWindow, 'orbit:floating:stateChanged', this.getFloatingState());
   }
 
+  /** 当浮窗隐藏且主窗可见时，将到期的喝水/久坐提醒转发给主窗轻 Toast。 */
+  private handleHealthReminderDue(event: HealthReminderDueEvent): void {
+    const floatingVisible = Boolean(
+      this.floatingWindow &&
+        !this.floatingWindow.isDestroyed() &&
+        typeof this.floatingWindow.isVisible === 'function' &&
+        this.floatingWindow.isVisible(),
+    );
+    if (floatingVisible) return;
+    safeSendToWindow(this.mainWindow, 'orbit:system:healthReminderDue', event);
+  }
+
+  /** 同步设置页修改后的浮窗样式、配色与健康提醒配置。 */
+  syncFloatingConfig(): void {
+    const cfg = this.configStore.get();
+    this.healthTimer.updateConfig({
+      hydrationReminderEnabled: cfg.hydrationReminderEnabled,
+      hydrationReminderMinutes: cfg.hydrationReminderMinutes,
+      hydrationDailyGoalMl: cfg.hydrationDailyGoalMl,
+      hydrationCupMl: cfg.hydrationCupMl,
+      sedentaryReminderEnabled: cfg.sedentaryReminderEnabled,
+      sedentaryReminderMinutes: cfg.sedentaryReminderMinutes,
+    });
+    this.emitFloatingState();
+    this.syncFloatingCursorGaze();
+  }
+
+  /** 记录浮窗喝一口或起身了操作，重置对应纯计时器并累加当日统计。 */
+  completeFloatingHealthAction(kind: FloatingHealthKind): void {
+    this.healthTimer.completeAction(kind);
+  }
+
+  /** 关闭浮窗 106px 提醒接管层（喝水/久坐不重置计时，即将超时本会话静默）。 */
+  dismissFloatingAlert(kind: FloatingAlertKind): void {
+    this.healthTimer.dismissAlert(kind);
+  }
+
+  /** 切换登录身份时移除旧会话数据，并暂停健康计时。 */
+  resetFloatingPunchSummary(authenticated: boolean, clearHealthProgress: boolean): TrayPunchSummary {
+    this.floatingSummary = { ...EMPTY_FLOATING_PUNCH_SUMMARY, authenticated };
+    this.floatingSummarySyncedAt = 0;
+    if (clearHealthProgress) {
+      this.healthTimer.resetPunchSession();
+    } else {
+      this.emitFloatingState();
+    }
+    return this.floatingSummary;
+  }
+
+  /** 同步当前账号的考勤快照与健康计时。 */
   updateFloatingPunchSummary(summary: TrayPunchSummary): void {
     this.floatingSummary = { ...this.floatingSummary, ...summary };
+    this.floatingSummarySyncedAt = summary.checkedIn ? Date.now() : 0;
+    this.healthTimer.updatePunchStatus(summary.checkedIn, summary.elapsedSeconds);
     this.emitFloatingState();
+    this.syncFloatingCursorGaze();
+  }
+
+  /** 切换浮窗透明外圈的点击穿透状态（带去重防频繁调用系统 API）。 */
+  setFloatingIgnoreMouseEvents(ignore: boolean): void {
+    const win = this.floatingWindow;
+    if (!win || win.isDestroyed()) return;
+    if (this.floatingIgnoreMouse === ignore) return;
+    this.floatingIgnoreMouse = ignore;
+    if (typeof win.setIgnoreMouseEvents === 'function') {
+      win.setIgnoreMouseEvents(ignore, { forward: true });
+    }
+    this.syncFloatingCursorGaze();
+  }
+
+  /** 停止主进程全局光标眼神采样定时器。 */
+  private stopFloatingCursorGaze(): void {
+    if (this.cursorGazeTimer) {
+      clearInterval(this.cursorGazeTimer);
+      this.cursorGazeTimer = null;
+    }
+    this.lastGazeDelta = null;
+  }
+
+  /** 仅在浮窗可见且处于精灵常态时，以 30Hz 采样全局光标并按变化推送相对球心偏移。 */
+  private syncFloatingCursorGaze(): void {
+    const win = this.floatingWindow;
+    const cfg = this.configStore.get();
+    const winVisible = Boolean(
+      win &&
+        !win.isDestroyed() &&
+        typeof win.isVisible === 'function' &&
+        win.isVisible(),
+    );
+    const shouldPoll =
+      !this.isQuitting &&
+      winVisible &&
+      !this.floatingExpanded &&
+      this.floatingIgnoreMouse &&
+      (cfg.floatingBallVisual ?? 'companion') === 'companion' &&
+      !this.healthTimer.hasActiveAlert();
+
+    if (!shouldPoll) {
+      this.stopFloatingCursorGaze();
+      return;
+    }
+    if (this.cursorGazeTimer) return;
+
+    this.cursorGazeTimer = setInterval(() => {
+      const targetWin = this.floatingWindow;
+      if (!targetWin || targetWin.isDestroyed()) {
+        this.stopFloatingCursorGaze();
+        return;
+      }
+      if (typeof screen.getCursorScreenPoint !== 'function') return;
+      const cursor = screen.getCursorScreenPoint();
+      const bounds = targetWin.getBounds();
+      const dx = Math.round(cursor.x - (bounds.x + bounds.width / 2));
+      const dy = Math.round(cursor.y - (bounds.y + bounds.height / 2));
+      const prev = this.lastGazeDelta;
+      if (prev && Math.abs(dx - prev.dx) < 1 && Math.abs(dy - prev.dy) < 1) {
+        return;
+      }
+      this.lastGazeDelta = { dx, dy };
+      safeSendToWindow(targetWin, 'orbit:floating:cursorGaze', { dx, dy });
+    }, 33);
   }
 
   private shouldShowFloatingBall(): boolean {
@@ -906,6 +1090,7 @@ export class WindowManager {
         this.setFloatingBallExpanded(false);
       }
       this.floatingWindow.hide();
+      this.stopFloatingCursorGaze();
     }
   }
 
@@ -920,20 +1105,24 @@ export class WindowManager {
   ensureFloatingBallWindow(): void {
     if (this.floatingWindow && !this.floatingWindow.isDestroyed()) {
       this.floatingWindow.showInactive();
+      this.emitFloatingState();
+      this.syncFloatingCursorGaze();
       return;
     }
-    // 窗口比可视胶囊四周各多留 16px 透明阴影安全区，彻底消除阴影被窗口边界裁出黑边/灰框
-    const COLLAPSED = FLOATING_BALL_COLLAPSED_SIZE;
+    // 全程使用固定 264×264 DIP 透明画布，消除展开/收起改窗尺寸导致的 Windows DirectComposition 频闪
+    const CANVAS = FLOATING_BALL_CANVAS_SIZE;
     const primary = screen.getPrimaryDisplay().workArea;
     const saved = this.configStore.get().floatingBallPosition;
     const { x, y } = resolveSavedFloatingBallPosition(saved, screen.getAllDisplays(), primary);
 
     this.floatingExpanded = false;
+    this.floatingIgnoreMouse = true;
     const win = new BrowserWindow({
       x,
       y,
-      width: COLLAPSED.width,
-      height: COLLAPSED.height,
+      width: CANVAS.width,
+      height: CANVAS.height,
+      type: process.platform === 'win32' ? 'toolbar' : undefined,
       frame: false,
       transparent: true,
       hasShadow: false,
@@ -955,12 +1144,16 @@ export class WindowManager {
       },
     });
 
+    if (typeof win.setIgnoreMouseEvents === 'function') {
+      win.setIgnoreMouseEvents(true, { forward: true });
+    }
+
     if (process.platform === 'win32') {
       const initialTarget: FloatingRect = {
         x,
         y,
-        width: COLLAPSED.width,
-        height: COLLAPSED.height,
+        width: CANVAS.width,
+        height: CANVAS.height,
       };
       if (hasFloatingBoundsDrift(win.getBounds(), initialTarget)) {
         win.setBounds(initialTarget, false);
@@ -986,16 +1179,34 @@ export class WindowManager {
         win.showInactive();
       }
       this.emitFloatingState();
+      this.syncFloatingCursorGaze();
+    });
+    win.on('focus', () => {
+      if (typeof win.setSkipTaskbar === 'function') {
+        win.setSkipTaskbar(true);
+      }
+    });
+    win.on('blur', () => {
+      if (!this.floatingExpanded || this.floatingDragOffset) return;
+      if (Date.now() - this.floatingExpandedAt < 120) return;
+      this.setFloatingBallExpanded(false);
     });
     win.on('closed', () => {
+      this.stopFloatingCursorGaze();
       this.floatingWindow = null;
       this.floatingExpanded = false;
+      this.floatingExpandedAt = 0;
+      this.floatingPreExpandOrigin = null;
+      this.floatingIgnoreMouse = false;
       this.floatingDragOffset = null;
     });
   }
 
   destroyFloatingBallWindow(): void {
+    this.stopFloatingCursorGaze();
     this.floatingDragOffset = null;
+    this.floatingPreExpandOrigin = null;
+    this.floatingIgnoreMouse = false;
     if (this.floatingWindow && !this.floatingWindow.isDestroyed()) {
       this.floatingWindow.destroy();
       this.floatingWindow = null;
@@ -1027,19 +1238,60 @@ export class WindowManager {
     this.floatingDragOffset = null;
     const prev = win.getBounds();
     const prevSize = getFloatingBallTargetSize(this.floatingExpanded);
+    const targetOrigin = expanded ? prev : (this.floatingPreExpandOrigin ?? prev);
     const display = this.getFloatingDisplayWorkArea({
-      x: prev.x,
-      y: prev.y,
+      x: targetOrigin.x,
+      y: targetOrigin.y,
       width: prevSize.width,
       height: prevSize.height,
     });
-    const nextBounds = computeFloatingExpandedBounds(prev, expanded, display);
+    const nextBounds = computeFloatingExpandedBounds(targetOrigin, expanded, display);
+    if (expanded) {
+      this.floatingPreExpandOrigin =
+        nextBounds.x !== prev.x || nextBounds.y !== prev.y ? { x: prev.x, y: prev.y } : null;
+    } else {
+      this.floatingPreExpandOrigin = null;
+    }
     this.floatingExpanded = expanded;
-    this.applyFloatingBounds(win, nextBounds);
+    // 画布尺寸全程恒定为 264×264，仅当展开靠边需要内移坐标时才调用 setBounds，彻底杜绝无谓重绘闪烁
+    if (
+      nextBounds.x !== prev.x ||
+      nextBounds.y !== prev.y ||
+      Math.abs(prev.width - nextBounds.width) > 2 ||
+      Math.abs(prev.height - nextBounds.height) > 2
+    ) {
+      this.applyFloatingBounds(win, nextBounds);
+    }
+    if (expanded) {
+      // 展开态临时允许聚焦，便于监听点击大圆外任意桌面/应用区域触发 blur 自动收起，同时支持 Esc 收起；
+      // Windows 下 Electron 的 setFocusable(true) 内部会调用 SetSkipTaskbar(false)，需紧随重设 skipTaskbar 避免任务栏冒出标签页
+      this.floatingExpandedAt = Date.now();
+      if (typeof win.setFocusable === 'function') {
+        win.setFocusable(true);
+      }
+      if (typeof win.setSkipTaskbar === 'function') {
+        win.setSkipTaskbar(true);
+      }
+      if (typeof win.focus === 'function') {
+        win.focus();
+      }
+    } else {
+      this.floatingExpandedAt = 0;
+      if (typeof win.blur === 'function') {
+        win.blur();
+      }
+      if (typeof win.setFocusable === 'function') {
+        win.setFocusable(false);
+      }
+      if (typeof win.setSkipTaskbar === 'function') {
+        win.setSkipTaskbar(true);
+      }
+    }
     this.emitFloatingState();
+    this.syncFloatingCursorGaze();
   }
 
-  /** 开始拖拽：以按下事件的 DIP 坐标（未传时兜底系统光标）与窗口原点记录偏移，避免异步 IPC 延迟丢失起始位移。 */
+  /** 按下时记录指针偏移，以便真正拖动时保留起始位移和原贴边位置。 */
   startFloatingBallDrag(point?: FloatingPoint): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
@@ -1052,10 +1304,13 @@ export class WindowManager {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
     const pointer = point ?? screen.getCursorScreenPoint();
-    if (!this.floatingDragOffset) {
-      this.floatingDragOffset = computeFloatingDragOffset(pointer, win.getBounds());
-    }
+    this.floatingDragOffset ??= computeFloatingDragOffset(pointer, win.getBounds());
     const next = computeFloatingDragBounds(pointer, this.floatingDragOffset, this.floatingExpanded);
+    if (this.floatingPreExpandOrigin) {
+      const { x, y } = win.getBounds();
+      if (next.x === x && next.y === y) return;
+      this.floatingPreExpandOrigin = null;
+    }
     this.applyFloatingBounds(win, next);
   }
 
@@ -1075,6 +1330,7 @@ export class WindowManager {
   moveFloatingBall(x: number, y: number): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
+    this.floatingPreExpandOrigin = null;
     const { width, height } = getFloatingBallTargetSize(this.floatingExpanded);
     this.applyFloatingBounds(win, { x: Math.round(x), y: Math.round(y), width, height });
   }
@@ -1092,7 +1348,10 @@ export class WindowManager {
       width: targetSize.width,
       height: targetSize.height,
     });
-    const clamped = clampFloatingBoundsToWorkArea(origin, this.floatingExpanded, display, 10);
+    const clamped = clampFloatingBoundsToWorkArea(origin, this.floatingExpanded, display);
+    // 拖拽达到阈值后可能在首帧移动前被打断，此时仍保留原贴边位置。
+    if (this.floatingPreExpandOrigin && clamped.x === cur.x && clamped.y === cur.y) return;
+    this.floatingPreExpandOrigin = null;
     if (
       originOverride !== undefined ||
       clamped.x !== cur.x ||

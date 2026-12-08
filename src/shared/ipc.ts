@@ -87,6 +87,14 @@ export type AuthUserProfile = z.infer<typeof AuthUserProfileSchema>;
 export const BackdropPresetSchema = z.enum(['glacier', 'grid', 'sunset', 'sage', 'prism', 'pure']);
 export type BackdropPreset = z.infer<typeof BackdropPresetSchema>;
 
+/** 浮窗常态视觉样式：精灵或极简时间。 */
+export const FloatingBallVisualSchema = z.enum(['companion', 'minimal']);
+export type FloatingBallVisual = z.infer<typeof FloatingBallVisualSchema>;
+
+/** 浮窗球体本体配色：跟随系统、深色黑曜石或浅色。 */
+export const FloatingBallThemeSchema = z.enum(['auto', 'dark', 'light']);
+export type FloatingBallTheme = z.infer<typeof FloatingBallThemeSchema>;
+
 export const OrbitConfigSchema = z.object({
   schemaVersion: z.number().int().default(1),
   theme: ThemePreferenceSchema.default('system'),
@@ -102,6 +110,22 @@ export const OrbitConfigSchema = z.object({
   frenzyFlamesEnabled: z.boolean().default(true),
   floatingBallEnabled: z.boolean().default(true),
   floatingBallPosition: FloatingPositionSchema.optional(),
+  /** 浮窗常态样式：精灵或极简时间。 */
+  floatingBallVisual: FloatingBallVisualSchema.default('companion'),
+  /** 浮窗球体配色：跟随系统、深色黑曜石或浅色。 */
+  floatingBallTheme: FloatingBallThemeSchema.default('auto'),
+  /** 喝水纯计时提醒开关（仅打卡期间计时）。 */
+  hydrationReminderEnabled: z.boolean().default(true),
+  /** 喝水提醒间隔（分钟）。 */
+  hydrationReminderMinutes: z.number().int().min(15).max(180).default(45),
+  /** 每日饮水目标（毫升）。 */
+  hydrationDailyGoalMl: z.number().int().min(500).max(5000).default(2000),
+  /** 单次饮水记录量（毫升）。 */
+  hydrationCupMl: z.number().int().min(50).max(1000).default(250),
+  /** 久坐纯计时提醒开关（仅打卡期间计时）。 */
+  sedentaryReminderEnabled: z.boolean().default(true),
+  /** 久坐提醒间隔（分钟）。 */
+  sedentaryReminderMinutes: z.number().int().min(15).max(180).default(60),
   lastLoginHandle: z.string().optional(),
   lastSeenAppVersion: z.string().optional(),
   cachedProfile: AuthUserProfileSchema.nullable().optional(),
@@ -419,9 +443,75 @@ export interface WifiScanResult {
   permissionDenied?: boolean;
 }
 
+/** 健康提醒操作类别：喝水或久坐起身。 */
+export type FloatingHealthKind = 'water' | 'sit';
+
+/** 浮窗 106px 提醒接管层类型。 */
+export type FloatingAlertKind = 'checkout' | 'water' | 'sit';
+
+/** 主进程推送给浮窗的相对球心光标偏移量（DIP）。 */
+export interface FloatingCursorGaze {
+  dx: number;
+  dy: number;
+}
+
+/** 浮窗快捷签到/签退执行结果。 */
+export interface FloatingPunchResult {
+  ok: boolean;
+  checkedIn?: boolean;
+  message?: string;
+}
+
+/** 悬浮球按钮明确选择的考勤操作。 */
+export type FloatingPunchAction = 'checkIn' | 'checkOut';
+
+/** 主窗执行的浮窗考勤请求，绑定发起时的登录身份。 */
+export interface QuickPunchRequest {
+  requestId: string;
+  action: FloatingPunchAction;
+  subject: string | null;
+}
+
+/** 主窗回传主进程的快捷打卡执行结果载荷。 */
+export interface QuickPunchResultPayload extends FloatingPunchResult {
+  requestId: string;
+}
+
+/** 浮窗健康提醒与当日轻量统计快照。 */
+export interface FloatingHealthSnapshot {
+  dateKey: string;
+  waterEnabled: boolean;
+  waterIntervalSec: number;
+  waterElapsedSec: number;
+  waterDismissed: boolean;
+  waterMl: number;
+  waterGoalMl: number;
+  waterCupMl: number;
+  lastDrinkText: string | null;
+  sitEnabled: boolean;
+  sitIntervalSec: number;
+  sitElapsedSec: number;
+  sitDismissed: boolean;
+  standCount: number;
+  lastStandText: string | null;
+  checkoutAlertActive: boolean;
+  checkoutAlertDismissed: boolean;
+}
+
+/** 主窗可见时由主进程下发的轻量化健康提醒事件。 */
+export interface HealthReminderDueEvent {
+  kind: FloatingHealthKind;
+  title: string;
+  body: string;
+}
+
+/** 推送给浮窗渲染层的完整状态对象。 */
 export interface FloatingBallState extends TrayPunchSummary {
   expanded: boolean;
   theme: ThemePreference;
+  visual: FloatingBallVisual;
+  ballTheme: FloatingBallTheme;
+  health: FloatingHealthSnapshot;
 }
 
 /** Preload 暴露给渲染进程的严格类型化桥接接口。 */
@@ -491,7 +581,7 @@ export interface OrbitBridge {
     openExternal: (url: string) => Promise<void>;
     copyText: (text: string) => Promise<void>;
     notify: (title: string, body: string) => Promise<void>;
-    updateTrayPunch: (summary: TrayPunchSummary) => Promise<void>;
+    updateTrayPunch: (summary: TrayPunchSummary, subject: string | null) => Promise<void>;
     scanWifi: (options?: WifiScanOptions) => Promise<WifiScanResult>;
     openLocationSettings: () => Promise<boolean>;
     getUpdateState: () => Promise<UpdateCheckResult>;
@@ -501,7 +591,9 @@ export interface OrbitBridge {
     getVersionChangelog: (version?: string) => Promise<UpdateChangelog | null>;
     onUpdateStateChanged: (listener: (state: UpdateCheckResult) => void) => () => void;
     onCommandPaletteRequested: (listener: () => void) => () => void;
-    onQuickPunchRequested: (listener: () => void) => () => void;
+    onQuickPunchRequested: (listener: (request?: QuickPunchRequest) => void) => () => void;
+    reportQuickPunchResult: (payload: QuickPunchResultPayload) => void;
+    onHealthReminderDue: (listener: (event: HealthReminderDueEvent) => void) => () => void;
   };
   approve: {
     getChallenge: (challengeId: string) => Promise<OrbitChallengeDetail>;
@@ -513,14 +605,18 @@ export interface OrbitBridge {
   floating: {
     getState: () => Promise<FloatingBallState>;
     setExpanded: (expanded: boolean) => Promise<void>;
+    setIgnoreMouseEvents: (ignore: boolean) => Promise<void>;
     startDrag: (point?: { x: number; y: number }) => Promise<void>;
     dragMove: (point?: { x: number; y: number }) => Promise<void>;
     endDrag: (commit?: boolean, point?: { x: number; y: number }) => Promise<void>;
     moveTo: (x: number, y: number) => Promise<void>;
     snapToEdge: () => Promise<void>;
-    togglePunch: () => Promise<void>;
+    submitPunch: (action: FloatingPunchAction) => Promise<FloatingPunchResult>;
     openMain: () => Promise<void>;
+    completeHealthAction: (kind: FloatingHealthKind) => Promise<void>;
+    dismissAlert: (kind: FloatingAlertKind) => Promise<void>;
     onStateChanged: (listener: (state: FloatingBallState) => void) => () => void;
+    onCursorGaze: (listener: (delta: FloatingCursorGaze) => void) => () => void;
   };
   hub: {
     listBuiltins: () => Promise<MiniAppBuiltinItem[]>;

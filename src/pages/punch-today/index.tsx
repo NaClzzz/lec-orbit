@@ -473,14 +473,16 @@ export function PunchTodayPage(): JSX.Element {
     Math.floor(((weekTotalSeconds ?? 0) / Math.max(1, weekTargetSeconds)) * 100),
   );
 
-  // 同步系统托盘实时计时
+  // 同步当前账号的托盘实时计时，账号切换后旧快照会由主进程丢弃。
+  const subject = auth.profile?.subject ?? null;
   useEffect(() => {
+    if (!auth.authenticated) return;
     void getOrbitClient().system.updateTrayPunch({
       checkedIn: Boolean(attendance?.isCheckedIn),
       elapsedSeconds: liveSessionSeconds,
-      statusLabel: auth.authenticated ? '未在打卡' : '未登录',
-    });
-  }, [attendance?.isCheckedIn, liveSessionSeconds, auth.authenticated]);
+      statusLabel: '未在打卡',
+    }, subject);
+  }, [attendance?.isCheckedIn, liveSessionSeconds, auth.authenticated, subject]);
 
   const handleRecheckEnvironment = async () => {
     if (!auth.authenticated || recheckingEnv) return;

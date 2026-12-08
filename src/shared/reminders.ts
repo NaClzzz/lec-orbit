@@ -1,16 +1,17 @@
 /**
  * 轻柔专注提醒引擎（纯函数决策器，方便单测与跨平台复用）：
- * 1. 连续专注满 2 小时 -> 轻柔久坐/饮水提醒；
- * 2. 连续专注满 4 小时 15 分 -> 防忘签退提醒（LecPunch 单次超过 5 小时将判定无效）；
- * 3. 连续专注满 4 小时 45 分 -> 临近 5 小时上限紧急提醒；
- * 4. 周六/周日 10:00~22:00 未在岗且本周未达标 -> 周末考核冲刺提醒（每周一次）。
+ * 1. 连续专注满 4 小时 15 分 -> 防忘签退提醒（LecPunch 单次超过 5 小时将判定无效）；
+ * 2. 连续专注满 4 小时 45 分 -> 临近 5 小时上限紧急提醒；
+ * 3. 周六/周日 10:00~22:00 未在岗且本周未达标 -> 周末考核冲刺提醒（每周一次）。
  */
 import { formatReadableDuration } from './punch';
 
-export const BREAK_REMINDER_SECONDS = 2 * 3600;
+/** 单次打卡防忘签退预警阈值（4 小时 15 分）。 */
 export const CHECKOUT_WARN_SECONDS = 4 * 3600 + 15 * 60;
+/** 单次打卡临近 5 小时上限紧急阈值（4 小时 45 分）。 */
 export const CHECKOUT_URGENT_SECONDS = 4 * 3600 + 45 * 60;
 
+/** 专注提醒评估输入参数。 */
 export interface FocusReminderInput {
   now: Date;
   authenticated: boolean;
@@ -24,6 +25,7 @@ export interface FocusReminderInput {
   sentKeys: ReadonlySet<string>;
 }
 
+/** 专注提醒命中结果载荷。 */
 export interface FocusReminderNotice {
   key: string;
   title: string;
@@ -31,6 +33,7 @@ export interface FocusReminderNotice {
   tone: 'info' | 'warning';
 }
 
+/** 根据当前打卡与周考核状态评估是否需要触发专注安全提醒。 */
 export function evaluateFocusReminder(input: FocusReminderInput): FocusReminderNotice | null {
   if (!input.authenticated || !input.remindersEnabled) return null;
 
@@ -59,19 +62,6 @@ export function evaluateFocusReminder(input: FocusReminderInput): FocusReminderN
           title: '记得适时签退保存时长',
           body: '本次专注已满 4 小时 15 分，单次超过 5 小时将无法计入考核，建议近期签退休息。',
           tone: 'warning',
-        };
-      }
-      return null;
-    }
-
-    if (elapsed >= BREAK_REMINDER_SECONDS) {
-      const key = `session:${sid}:break`;
-      if (!input.sentKeys.has(key)) {
-        return {
-          key,
-          title: '已连续专注 2 小时',
-          body: '起身活动一下、眺望远处或喝口水，保持好状态再继续吧。',
-          tone: 'info',
         };
       }
       return null;

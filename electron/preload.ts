@@ -18,11 +18,18 @@ import type {
   DocBounds,
   DocEditRequestEvent,
   DocViewState,
+  FloatingAlertKind,
   FloatingBallState,
+  FloatingCursorGaze,
+  FloatingHealthKind,
+  HealthReminderDueEvent,
   MfaVerifyInput,
   OrbitBridge,
   OrbitConfigPatch,
   PasswordSignInInput,
+  FloatingPunchAction,
+  QuickPunchRequest,
+  QuickPunchResultPayload,
   TrayPunchSummary,
   UpdateAvatarUrlInput,
   UpdateCheckResult,
@@ -148,8 +155,8 @@ const bridge: OrbitBridge = {
     copyText: (text: string) => ipcRenderer.invoke('orbit:system:copyText', text),
     notify: (title: string, body: string) =>
       ipcRenderer.invoke('orbit:system:notify', { title, body }),
-    updateTrayPunch: (summary: TrayPunchSummary) =>
-      ipcRenderer.invoke('orbit:system:updateTrayPunch', summary),
+    updateTrayPunch: (summary: TrayPunchSummary, subject: string | null) =>
+      ipcRenderer.invoke('orbit:system:updateTrayPunch', summary, subject),
     scanWifi: (options?: WifiScanOptions) =>
       ipcRenderer.invoke('orbit:system:scanWifi', options ?? {}),
     openLocationSettings: () => ipcRenderer.invoke('orbit:system:openLocationSettings'),
@@ -171,9 +178,19 @@ const bridge: OrbitBridge = {
       return () => ipcRenderer.removeListener('orbit:system:commandPalette', wrapped);
     },
     onQuickPunchRequested: (listener) => {
-      const wrapped = () => listener();
+      const wrapped = (_event: Electron.IpcRendererEvent, request?: QuickPunchRequest) =>
+        listener(request);
       ipcRenderer.on('orbit:system:quickPunch', wrapped);
       return () => ipcRenderer.removeListener('orbit:system:quickPunch', wrapped);
+    },
+    reportQuickPunchResult: (payload: QuickPunchResultPayload) => {
+      ipcRenderer.send('orbit:system:quickPunchResult', payload);
+    },
+    onHealthReminderDue: (listener) => {
+      const wrapped = (_event: Electron.IpcRendererEvent, payload: HealthReminderDueEvent) =>
+        listener(payload);
+      ipcRenderer.on('orbit:system:healthReminderDue', wrapped);
+      return () => ipcRenderer.removeListener('orbit:system:healthReminderDue', wrapped);
     },
   },
   approve: {
@@ -193,19 +210,31 @@ const bridge: OrbitBridge = {
   floating: {
     getState: () => ipcRenderer.invoke('orbit:floating:getState'),
     setExpanded: (expanded: boolean) => ipcRenderer.invoke('orbit:floating:setExpanded', expanded),
+    setIgnoreMouseEvents: (ignore: boolean) =>
+      ipcRenderer.invoke('orbit:floating:setIgnoreMouseEvents', ignore),
     startDrag: (point) => ipcRenderer.invoke('orbit:floating:startDrag', point),
     dragMove: (point) => ipcRenderer.invoke('orbit:floating:dragMove', point),
     endDrag: (commit = true, point) =>
       ipcRenderer.invoke('orbit:floating:endDrag', { commit, point }),
     moveTo: (x: number, y: number) => ipcRenderer.invoke('orbit:floating:moveTo', { x, y }),
     snapToEdge: () => ipcRenderer.invoke('orbit:floating:snapToEdge'),
-    togglePunch: () => ipcRenderer.invoke('orbit:floating:togglePunch'),
+    submitPunch: (action: FloatingPunchAction) => ipcRenderer.invoke('orbit:floating:submitPunch', action),
     openMain: () => ipcRenderer.invoke('orbit:floating:openMain'),
+    completeHealthAction: (kind: FloatingHealthKind) =>
+      ipcRenderer.invoke('orbit:floating:completeHealthAction', kind),
+    dismissAlert: (kind: FloatingAlertKind) =>
+      ipcRenderer.invoke('orbit:floating:dismissAlert', kind),
     onStateChanged: (listener) => {
       const wrapped = (_event: Electron.IpcRendererEvent, state: FloatingBallState) =>
         listener(state);
       ipcRenderer.on('orbit:floating:stateChanged', wrapped);
       return () => ipcRenderer.removeListener('orbit:floating:stateChanged', wrapped);
+    },
+    onCursorGaze: (listener) => {
+      const wrapped = (_event: Electron.IpcRendererEvent, delta: FloatingCursorGaze) =>
+        listener(delta);
+      ipcRenderer.on('orbit:floating:cursorGaze', wrapped);
+      return () => ipcRenderer.removeListener('orbit:floating:cursorGaze', wrapped);
     },
   },
   hub: {

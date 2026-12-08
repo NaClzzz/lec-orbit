@@ -39,7 +39,7 @@ for (const warm of [true, false]) {
     });
     expect(f.bridge.system.updateTrayPunch.mock.calls).toEqual([[{ checkedIn: true, elapsedSeconds: 7,
       todaySeconds: 11, weekSeconds: 28, weekTargetSeconds: 35, networkAllowed: false,
-      authenticated: true, statusLabel: '专注中' }]]);
+      authenticated: true, statusLabel: '专注中' }, '甲']]);
     expect(f.bridge.storage.setCache).toHaveBeenCalledWith('punch:attendance', state().attendance);
   });
 }
@@ -372,3 +372,60 @@ test('SQLite 恢复失败保留原错误，下一次同身份事件可以重新�
   expect(state().attendance?.todayDurationSeconds).toBe(11);
 });
 
+
+
+test('浮窗收到已签退状态时确认签退，无论本地快照如何都不再次写入', async () => {
+  const snapshot = { isCheckedIn: false, todayDurationSeconds: 100 };
+  useOrbitStore.setState({ auth: member(), attendance: { ...snapshot, isCheckedIn: true } });
+  spyOn(punchApi, 'fetchAttendance').mockResolvedValue(snapshot);
+  const write = spyOn(punchApi, 'commitAttendance').mockResolvedValue({});
+  expect(await state().submitFloatingPunch({ requestId: 'qp-test', action: 'checkOut', subject: '甲' }))
+    .toEqual({ ok: true, checkedIn: false, message: '当前已签退' });
+  expect(write).not.toHaveBeenCalled();
+  await flush();
+});
+
+test('签退成功回执不等待慢速快照刷新，并在写入进行中拦截重复请求', async () => {
+  useOrbitStore.setState({ auth: member() });
+  const refresh = Promise.withResolvers<{ isCheckedIn: boolean; todayDurationSeconds: number }>();
+  const commit = Promise.withResolvers<{ checkOutNotice?: string }>();
+  spyOn(punchApi, 'fetchAttendance')
+    .mockResolvedValueOnce({ isCheckedIn: true, todayDurationSeconds: 100 })
+    .mockReturnValueOnce(refresh.promise);
+  const write = spyOn(punchApi, 'commitAttendance').mockReturnValueOnce(commit.promise);
+  const request = { requestId: 'qp-test', action: 'checkOut', subject: '甲' } as const;
+  const result = state().submitFloatingPunch(request);
+  await flush();
+  expect(await state().submitFloatingPunch(request)).toMatchObject({ ok: false });
+  commit.resolve({});
+  expect(await result).toEqual({ ok: true, checkedIn: false, message: '签退成功' });
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(state().attendance?.isCheckedIn).toBe(false);
+  refresh.resolve({ isCheckedIn: false, todayDurationSeconds: 120 });
+  await flush();
+});
+
+test('签退请求超时后先核实结果，已经签退时回传成功', async () => {
+  useOrbitStore.setState({ auth: member() });
+  spyOn(punchApi, 'fetchAttendance')
+    .mockResolvedValueOnce({ isCheckedIn: true, todayDurationSeconds: 100 })
+    .mockResolvedValue({ isCheckedIn: false, todayDurationSeconds: 120 });
+  const write = spyOn(punchApi, 'commitAttendance').mockRejectedValueOnce(new Error('请求超时'));
+  expect(await state().submitFloatingPunch({ requestId: 'qp-test', action: 'checkOut', subject: '甲' }))
+    .toEqual({ ok: true, checkedIn: false, message: '已确认签退' });
+  expect(write).toHaveBeenCalledTimes(1);
+  await flush();
+});
+
+test('换号后旧请求无法写入或覆盖新账号考勤', async () => {
+  useOrbitStore.setState({ auth: member() });
+  const preflight = Promise.withResolvers<{ isCheckedIn: boolean; todayDurationSeconds: number }>();
+  spyOn(punchApi, 'fetchAttendance').mockReturnValueOnce(preflight.promise);
+  const write = spyOn(punchApi, 'commitAttendance').mockResolvedValue({});
+  const result = state().submitFloatingPunch({ requestId: 'qp-test', action: 'checkOut', subject: '甲' });
+  state().setAuthState(member('乙'));
+  preflight.resolve({ isCheckedIn: true, todayDurationSeconds: 100 });
+  expect(await result).toMatchObject({ ok: false, message: '登录状态已变更，请确认当前账号。' });
+  expect(write).not.toHaveBeenCalled();
+  await flush();
+});

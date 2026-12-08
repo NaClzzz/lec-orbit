@@ -15,6 +15,8 @@ import {
   OrbitConfigPatchSchema,
   PasswordSignInInputSchema,
   UpdateAvatarUrlInputSchema,
+  type FloatingPunchResult,
+  type QuickPunchRequest,
 } from '../src/shared/ipc';
 import {
   MiniAppBoundsSchema,
@@ -113,6 +115,33 @@ let updater: OrbitUpdater;
 let miniAppPackageManager: MiniAppPackageManager;
 let miniAppContainerManager: MiniAppContainerManager;
 let swpuScheduleImporter: SwpuScheduleImporter;
+let quickPunchSeq = 0;
+// 兜底覆盖状态预核对、Wi-Fi 扫描、考勤提交和必要的结果核对。
+const QUICK_PUNCH_REPLY_TIMEOUT_MS = 90_000;
+
+/** 挂起中的浮窗快捷打卡请求表（等待主窗口完成考勤 API 并回传结果）。 */
+const pendingQuickPunchRequests = new Map<
+  string,
+  { resolve: (result: FloatingPunchResult) => void; timer: NodeJS.Timeout }
+>();
+
+/** 结算并清理挂起中的快捷打卡请求。 */
+function settlePendingQuickPunch(requestId: string, result: FloatingPunchResult): void {
+  const entry = pendingQuickPunchRequests.get(requestId);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  pendingQuickPunchRequests.delete(requestId);
+  entry.resolve(result);
+}
+
+/** 在应用退出或登录身份变化时清理尚未回执的考勤请求。 */
+function clearAllPendingQuickPunch(message = '应用正在退出'): void {
+  for (const [id, entry] of pendingQuickPunchRequests) {
+    clearTimeout(entry.timer);
+    pendingQuickPunchRequests.delete(id);
+    entry.resolve({ ok: false, message });
+  }
+}
 
 const restoreCommandSourceFocus = bindNativeCommandPalette(() => windowManager?.getMainWindow());
 
@@ -558,6 +587,18 @@ function registerIpcHandlers(): void {
       windowManager.syncFloatingBallEnabled(next.floatingBallEnabled);
       trayManager.setFloatingBallEnabled(next.floatingBallEnabled);
     }
+    if (
+      prev.floatingBallVisual !== next.floatingBallVisual ||
+      prev.floatingBallTheme !== next.floatingBallTheme ||
+      prev.hydrationReminderEnabled !== next.hydrationReminderEnabled ||
+      prev.hydrationReminderMinutes !== next.hydrationReminderMinutes ||
+      prev.hydrationDailyGoalMl !== next.hydrationDailyGoalMl ||
+      prev.hydrationCupMl !== next.hydrationCupMl ||
+      prev.sedentaryReminderEnabled !== next.sedentaryReminderEnabled ||
+      prev.sedentaryReminderMinutes !== next.sedentaryReminderMinutes
+    ) {
+      windowManager.syncFloatingConfig();
+    }
     if (prev.autoLaunch !== next.autoLaunch && app.isPackaged) {
       app.setLoginItemSettings({ openAtLogin: next.autoLaunch });
     }
@@ -583,7 +624,10 @@ function registerIpcHandlers(): void {
       notif.show();
     }
   });
-  ipcMain.handle('orbit:system:updateTrayPunch', (_e, raw) => {
+  ipcMain.handle('orbit:system:updateTrayPunch', (event, raw, subject) => {
+    const auth = authService.getState();
+    if (event.sender !== windowManager.getMainWindow()?.webContents || !auth.authenticated ||
+        (auth.profile?.subject ?? null) !== subject) return;
     const summary = z
       .object({
         checkedIn: z.boolean(),
@@ -695,6 +739,15 @@ function registerIpcHandlers(): void {
   ipcMain.handle('orbit:floating:setExpanded', (_e, raw) =>
     windowManager.setFloatingBallExpanded(z.boolean().parse(raw)),
   );
+  ipcMain.handle('orbit:floating:setIgnoreMouseEvents', (_e, raw) =>
+    windowManager.setFloatingIgnoreMouseEvents(z.boolean().parse(raw)),
+  );
+  ipcMain.handle('orbit:floating:completeHealthAction', (_e, raw) =>
+    windowManager.completeFloatingHealthAction(z.enum(['water', 'sit']).parse(raw)),
+  );
+  ipcMain.handle('orbit:floating:dismissAlert', (_e, raw) =>
+    windowManager.dismissFloatingAlert(z.enum(['checkout', 'water', 'sit']).parse(raw)),
+  );
   const FloatingPointSchema = z.object({
     x: z.number().finite(),
     y: z.number().finite(),
@@ -730,8 +783,46 @@ function registerIpcHandlers(): void {
     windowManager.moveFloatingBall(pos.x, pos.y);
   });
   ipcMain.handle('orbit:floating:snapToEdge', () => windowManager.snapFloatingBallToEdge());
-  ipcMain.handle('orbit:floating:togglePunch', () => {
-    sendToMainWindow('orbit:system:quickPunch');
+  const QuickPunchResultSchema = z.object({
+    requestId: z.string().min(1).max(64),
+    ok: z.boolean(),
+    checkedIn: z.boolean().optional(),
+    message: z.string().transform((message) => message.slice(0, 400)).optional(),
+  });
+  ipcMain.on('orbit:system:quickPunchResult', (event, raw) => {
+    const mainWin = windowManager.getMainWindow();
+    if (!mainWin || event.sender !== mainWin.webContents) return;
+    const parsed = QuickPunchResultSchema.safeParse(raw);
+    if (!parsed.success) return;
+    settlePendingQuickPunch(parsed.data.requestId, {
+      ok: parsed.data.ok,
+      checkedIn: parsed.data.checkedIn,
+      message: parsed.data.message,
+    });
+  });
+
+  const FloatingPunchActionSchema = z.enum(['checkIn', 'checkOut']);
+  ipcMain.handle('orbit:floating:submitPunch', (_event, raw): FloatingPunchResult | Promise<FloatingPunchResult> => {
+    const action = FloatingPunchActionSchema.parse(raw);
+    const auth = authService.getState();
+    if (!auth.authenticated) return { ok: false, message: '请先在主窗口登录。' };
+    if (pendingQuickPunchRequests.size) return { ok: false, message: '考勤正在处理中。' };
+    const mainWin = windowManager.getMainWindow();
+    if (!mainWin || mainWin.webContents.isDestroyed()) {
+      return { ok: false, message: '主窗口未就绪，请打开主窗口重试。' };
+    }
+    const requestId = `qp-${Date.now()}-${++quickPunchSeq}`;
+    const request: QuickPunchRequest = { requestId, action, subject: auth.profile?.subject ?? null };
+    return new Promise<FloatingPunchResult>((resolve) => {
+      const timer = setTimeout(() => {
+        settlePendingQuickPunch(requestId, {
+          ok: false,
+          message: '暂未确认考勤结果，再操作时会先核对状态。',
+        });
+      }, QUICK_PUNCH_REPLY_TIMEOUT_MS);
+      pendingQuickPunchRequests.set(requestId, { resolve, timer });
+      safeSendToWindow(mainWin, 'orbit:system:quickPunch', request);
+    });
   });
   ipcMain.handle('orbit:floating:openMain', () => {
     windowManager.setFloatingBallExpanded(false);
@@ -978,6 +1069,7 @@ function cleanupBeforeQuit(): void {
       // 退出阶段忽略单步清理异常，避免 Electron 弹出未捕获异常框
     }
   };
+  safe(() => clearAllPendingQuickPunch());
   safe(() => windowManager?.markQuitting());
   safe(() => windowManager?.blog.destroy());
   safe(() => swpuScheduleImporter?.destroy());
@@ -1215,6 +1307,7 @@ app.whenReady().then(async () => {
       getSharedSession: () => sharedAuthSession,
       canAutoBridgeDocSignIn: () => authService.canAutoBridgeDocSignIn(),
     },
+    userDataDir,
   );
 
   trayManager = new TrayManager({
@@ -1266,19 +1359,21 @@ app.whenReady().then(async () => {
 
   registerIpcHandlers();
 
-  let lastAuthSubject = authService.getState().profile?.subject ?? null;
+  let lastAuth = authService.getState();
   authService.onStateChanged((state) => {
-    const nextSubject = state.authenticated ? (state.profile?.subject ?? null) : null;
-    if (!state.authenticated || (lastAuthSubject && nextSubject && lastAuthSubject !== nextSubject)) {
+    const identityChanged = lastAuth.authenticated !== state.authenticated ||
+      lastAuth.profile?.subject !== state.profile?.subject;
+    if (!state.authenticated || (lastAuth.authenticated && identityChanged)) {
       approvedSwpuTlsCerts.clear();
       void swpuScheduleImporter?.resetForSignOut();
     }
-    lastAuthSubject = nextSubject;
     windowManager.onAuthSessionUpdated(state.authenticated);
-    windowManager.updateFloatingPunchSummary({
-      ...windowManager.getFloatingState(),
-      authenticated: state.authenticated,
-    });
+    if (identityChanged) {
+      const summary = windowManager.resetFloatingPunchSummary(state.authenticated, lastAuth.authenticated);
+      trayManager.updatePunchSummary(summary);
+      clearAllPendingQuickPunch('登录状态已变更，请确认当前账号。');
+    }
+    lastAuth = state;
     sendToMainWindow('orbit:auth:stateChanged', state);
   });
   windowManager.onDocStateChanged((state) => {
@@ -1302,6 +1397,7 @@ app.whenReady().then(async () => {
   trayManager.init(initialCfg.globalShortcut, appIconPath);
   trayManager.setFloatingBallEnabled(initialCfg.floatingBallEnabled);
   windowManager.syncFloatingBallEnabled(initialCfg.floatingBallEnabled);
+  windowManager.startHealthReminderTimer();
   updater.startAutoCheck();
   await authService.restoreSession();
 });

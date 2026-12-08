@@ -584,17 +584,51 @@
   :is(.page, .settingList, .wifiSettings) * { animation-duration: 0.01ms; transition-duration: 0.01ms; }
 }
 
-.themeTile, .backdropBlock, .motionTile, .dockBlock { grid-column: 1 / -1; }
-.backdropBlock, .dockBlock {
+.themeTile, .backdropBlock, .motionTile, .dockBlock, .floatingBlock { grid-column: 1 / -1; }
+.backdropBlock, .dockBlock, .floatingBlock {
   padding-block: var(--lg-space-3);
   border-top: 1px solid var(--lg-border);
 }
-.dockBlockHeader {
+.dockBlockHeader,
+.floatingBlockHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 12px;
+}
+.floatingSubGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--lg-well);
+}
+.floatingSubCol {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.floatingSubRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.floatingReminderHead {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.floatingSubLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lg-fg);
+  white-space: nowrap;
 }
 .dockSliderGrid {
   display: grid;
@@ -651,7 +685,8 @@
 }
 .dockScaleTicksThree span:last-child { text-align: end; }
 @media (max-width: 680px) {
-  .dockSliderGrid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .dockSliderGrid,
+  .floatingSubGrid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 }
 .presetGrid {
   display: grid;
