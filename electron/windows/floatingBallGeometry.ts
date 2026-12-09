@@ -46,6 +46,10 @@ export const FLOATING_BALL_EXPANDED_SIZE: Readonly<FloatingSize> = FLOATING_BALL
 export const FLOATING_BALL_COMPACT_EDGE_BLEED = 86;
 /** 展开 236px 大圆四周仅留 14px 透明边距，裁剪时限制在工作区内以防大圆被裁切。 */
 export const FLOATING_BALL_EXPANDED_EDGE_BLEED = 4;
+/** 贴边展开/收起窗口缓动平移时长（ms），与渲染层 `.ball` 的 320ms 过渡同步。 */
+export const FLOATING_BALL_EXPAND_ANIMATION_MS = 320;
+/** 窗口缓动平移采样步进（ms），兼顾 60Hz/120Hz 屏幕并在整数坐标未变化时跳过冗余 setBounds。 */
+export const FLOATING_BALL_ANIMATION_TICK_MS = 8;
 
 /** 返回浮窗窗口画布的目标常量尺寸（全程固定 264×264，零 resize 频闪）。 */
 export function getFloatingBallTargetSize(_expanded: boolean): FloatingSize {
@@ -257,4 +261,53 @@ export function hasFloatingBoundsDrift(actual: FloatingRect, target: FloatingRec
     Math.abs(actual.width - target.width) > 3 ||
     Math.abs(actual.height - target.height) > 3
   );
+}
+
+const EASE_X1 = 0.22;
+const EASE_Y1 = 1;
+const EASE_X2 = 0.36;
+const EASE_Y2 = 1;
+const EASE_CX = 3 * EASE_X1;
+const EASE_BX = 3 * (EASE_X2 - EASE_X1) - EASE_CX;
+const EASE_AX = 1 - EASE_CX - EASE_BX;
+const EASE_CY = 3 * EASE_Y1;
+const EASE_BY = 3 * (EASE_Y2 - EASE_Y1) - EASE_CY;
+const EASE_AY = 1 - EASE_CY - EASE_BY;
+
+/** 求值与 CSS `cubic-bezier(0.22, 1, 0.36, 1)` 一致的缓动进度（输入与输出均在 [0, 1]）。 */
+export function evaluateFloatingExpandEase(t: number): number {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  let lo = 0;
+  let hi = 1;
+  let u = t;
+  for (let i = 0; i < 6; i++) {
+    const x = ((EASE_AX * u + EASE_BX) * u + EASE_CX) * u;
+    const err = x - t;
+    if (Math.abs(err) < 1e-6) break;
+    if (err > 0) {
+      hi = u;
+    } else {
+      lo = u;
+    }
+    const dx = (3 * EASE_AX * u + 2 * EASE_BX) * u + EASE_CX;
+    const candidate = dx > 1e-6 ? u - err / dx : (lo + hi) / 2;
+    u = candidate > lo && candidate < hi ? candidate : (lo + hi) / 2;
+  }
+  return ((EASE_AY * u + EASE_BY) * u + EASE_CY) * u;
+}
+
+/** 按给定缓动进度在起点与目标矩形间线性插值，并始终锁定目标常量宽高。 */
+export function interpolateFloatingBounds(
+  from: FloatingPoint,
+  to: FloatingRect,
+  easedProgress: number,
+): FloatingRect {
+  const p = Math.max(0, Math.min(1, easedProgress));
+  return {
+    x: Math.round(from.x + (to.x - from.x) * p),
+    y: Math.round(from.y + (to.y - from.y) * p),
+    width: to.width,
+    height: to.height,
+  };
 }

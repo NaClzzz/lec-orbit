@@ -4,14 +4,17 @@ import {
   FLOATING_BALL_CANVAS_SIZE,
   FLOATING_BALL_COLLAPSED_SIZE,
   FLOATING_BALL_COMPACT_EDGE_BLEED,
+  FLOATING_BALL_EXPAND_ANIMATION_MS,
   FLOATING_BALL_EXPANDED_EDGE_BLEED,
   FLOATING_BALL_EXPANDED_SIZE,
   clampFloatingBoundsToWorkArea,
   computeFloatingDragBounds,
   computeFloatingDragOffset,
   computeFloatingExpandedBounds,
+  evaluateFloatingExpandEase,
   getFloatingBallTargetSize,
   hasFloatingBoundsDrift,
+  interpolateFloatingBounds,
   resolveFloatingDisplayWorkArea,
   resolveSavedFloatingBallPosition,
   type FloatingDisplayInfo,
@@ -594,7 +597,7 @@ describe('WindowManager 悬浮窗真实行为测试（延迟 IPC、多屏异 DPI
 
     // 紧贴扩展屏底边（y=840）展开时平移收敛到扩展屏底边 1040 - 264 + 4 = 780
     wm.moveFloatingBall(1800, 840);
-    wm.setFloatingBallExpanded(true);
+    wm.setFloatingBallExpanded(true, { immediate: true });
     expect(win.bounds).toEqual({
       x: 1800,
       y: 1040 - expandedSize.height + FLOATING_BALL_EXPANDED_EDGE_BLEED,
@@ -972,34 +975,95 @@ describe('createFloatingDragController 渲染层行为回归', () => {
     ]);
   });
 
-  it('贴边悬浮球展开内移后，直接收起时还原到原贴边位置', () => {
+  it('贴边缓动曲线与矩形插值保持单调平滑且锁定常量画布尺寸', () => {
+    expect(evaluateFloatingExpandEase(-0.5)).toBe(0);
+    expect(evaluateFloatingExpandEase(0)).toBe(0);
+    expect(evaluateFloatingExpandEase(1)).toBe(1);
+    expect(evaluateFloatingExpandEase(1.5)).toBe(1);
+
+    let prev = 0;
+    for (let i = 1; i <= 20; i++) {
+      const next = evaluateFloatingExpandEase(i / 20);
+      expect(next).toBeGreaterThanOrEqual(prev);
+      prev = next;
+    }
+    // ease-out 曲线在半程已走过大部分距离
+    expect(evaluateFloatingExpandEase(0.5)).toBeGreaterThan(0.8);
+
+    const target = { x: -4, y: 240, ...FLOATING_BALL_CANVAS_SIZE };
+    const mid = interpolateFloatingBounds({ x: -86, y: 240 }, target, 0.5);
+    expect(mid).toEqual({ x: -45, y: 240, ...FLOATING_BALL_CANVAS_SIZE });
+  });
+
+  it('贴边悬浮球展开与收起时缓动平移而非瞬移，且全程保持固定画布尺寸与 skipTaskbar', async () => {
     const dockedPos = { x: -FLOATING_BALL_COMPACT_EDGE_BLEED, y: 240 };
     const { wm, win } = createFloatingWindowManager(dockedPos);
 
     expect(win.getBounds().x).toBe(-FLOATING_BALL_COMPACT_EDGE_BLEED);
     expect(win.getBounds().y).toBe(240);
 
+    // 展开：调用瞬间不瞬移，经多帧单调缓动平移至 -4
+    win.setBoundsHistory.length = 0;
     wm.setFloatingBallExpanded(true);
-    expect(win.getBounds().x).toBe(-FLOATING_BALL_EXPANDED_EDGE_BLEED);
-    expect(win.getBounds().y).toBe(240);
+    expect(win.getBounds().x).toBe(-FLOATING_BALL_COMPACT_EDGE_BLEED);
     expect(win.skipTaskbar).toBe(true);
 
+    await new Promise((r) => setTimeout(r, FLOATING_BALL_EXPAND_ANIMATION_MS + 60));
+    expect(win.getBounds().x).toBe(-FLOATING_BALL_EXPANDED_EDGE_BLEED);
+    expect(win.getBounds().y).toBe(240);
+    expect(win.setBoundsHistory.length).toBeGreaterThan(3);
+    for (let i = 1; i < win.setBoundsHistory.length; i++) {
+      expect(win.setBoundsHistory[i]!.x).toBeGreaterThanOrEqual(win.setBoundsHistory[i - 1]!.x);
+      expect(win.setBoundsHistory[i]!.width).toBe(FLOATING_BALL_CANVAS_SIZE.width);
+      expect(win.setBoundsHistory[i]!.height).toBe(FLOATING_BALL_CANVAS_SIZE.height);
+    }
+
+    // 收起：调用瞬间不瞬移，经多帧单调缓动回到原贴边位置 -86
+    win.setBoundsHistory.length = 0;
     wm.setFloatingBallExpanded(false);
+    expect(win.getBounds().x).toBe(-FLOATING_BALL_EXPANDED_EDGE_BLEED);
+    expect(win.skipTaskbar).toBe(true);
+
+    await new Promise((r) => setTimeout(r, FLOATING_BALL_EXPAND_ANIMATION_MS + 60));
     expect(win.getBounds().x).toBe(-FLOATING_BALL_COMPACT_EDGE_BLEED);
     expect(win.getBounds().y).toBe(240);
-    expect(win.skipTaskbar).toBe(true);
+    expect(win.setBoundsHistory.length).toBeGreaterThan(3);
+    for (let i = 1; i < win.setBoundsHistory.length; i++) {
+      expect(win.setBoundsHistory[i]!.x).toBeLessThanOrEqual(win.setBoundsHistory[i - 1]!.x);
+    }
+  });
+
+  it('贴边缓动过程中快速反向切态不会丢失原贴边锚点', async () => {
+    const dockedPos = { x: -FLOATING_BALL_COMPACT_EDGE_BLEED, y: 240 };
+    const { wm, win } = createFloatingWindowManager(dockedPos);
+
+    // 先完整展开到 -4，再开始收起并在中途反向再次展开
+    wm.setFloatingBallExpanded(true, { immediate: true });
+    wm.setFloatingBallExpanded(false);
+    await new Promise((r) => setTimeout(r, 60));
+    const midCollapseX = win.getBounds().x;
+    expect(midCollapseX).toBeLessThan(-FLOATING_BALL_EXPANDED_EDGE_BLEED);
+    expect(midCollapseX).toBeGreaterThan(-FLOATING_BALL_COMPACT_EDGE_BLEED);
+
+    wm.setFloatingBallExpanded(true);
+    await new Promise((r) => setTimeout(r, FLOATING_BALL_EXPAND_ANIMATION_MS + 60));
+    expect(win.getBounds().x).toBe(-FLOATING_BALL_EXPANDED_EDGE_BLEED);
+
+    // 再次收起仍应准确回到最初贴边位 -86，而非中途打断点
+    wm.setFloatingBallExpanded(false, { immediate: true });
+    expect(win.getBounds()).toMatchObject(dockedPos);
   });
 
   it('贴边悬浮球展开后只点击圆内空白，收起时还原到原贴边位置', () => {
     const dockedPos = { x: -FLOATING_BALL_COMPACT_EDGE_BLEED, y: 240 };
     const { wm, win } = createFloatingWindowManager(dockedPos);
 
-    wm.setFloatingBallExpanded(true);
+    wm.setFloatingBallExpanded(true, { immediate: true });
     expect(win.getBounds().x).toBe(-FLOATING_BALL_EXPANDED_EDGE_BLEED);
 
     wm.startFloatingBallDrag({ x: 100, y: 340 });
     wm.endFloatingBallDrag(false);
-    wm.setFloatingBallExpanded(false);
+    wm.setFloatingBallExpanded(false, { immediate: true });
 
     expect(win.getBounds()).toMatchObject(dockedPos);
   });
@@ -1007,12 +1071,12 @@ describe('createFloatingDragController 渲染层行为回归', () => {
   it('拖拽在首帧移动前被打断，收起时仍还原原贴边位置', () => {
     const dockedPos = { x: -FLOATING_BALL_COMPACT_EDGE_BLEED, y: 240 };
     const { wm, win, savedConfigs } = createFloatingWindowManager(dockedPos);
-    wm.setFloatingBallExpanded(true);
+    wm.setFloatingBallExpanded(true, { immediate: true });
 
     wm.startFloatingBallDrag({ x: 100, y: 340 });
     wm.endFloatingBallDrag(false);
     wm.snapFloatingBallToEdge();
-    wm.setFloatingBallExpanded(false);
+    wm.setFloatingBallExpanded(false, { immediate: true });
 
     expect(win.getBounds()).toMatchObject(dockedPos);
     expect(savedConfigs).toHaveLength(0);
@@ -1020,14 +1084,14 @@ describe('createFloatingDragController 渲染层行为回归', () => {
 
   it('松手时才跨过拖拽阈值，收起时也保留拖拽后的新位置', () => {
     const { wm, win } = createFloatingWindowManager({ x: -FLOATING_BALL_COMPACT_EDGE_BLEED, y: 240 });
-    wm.setFloatingBallExpanded(true);
+    wm.setFloatingBallExpanded(true, { immediate: true });
 
     wm.startFloatingBallDrag({ x: 100, y: 340 });
     wm.endFloatingBallDrag(true, { x: 600, y: 400 });
     const draggedBounds = win.getBounds();
     expect(draggedBounds.x).toBeGreaterThan(400);
 
-    wm.setFloatingBallExpanded(false);
+    wm.setFloatingBallExpanded(false, { immediate: true });
     expect(win.getBounds()).toMatchObject(draggedBounds);
   });
 
@@ -1035,7 +1099,7 @@ describe('createFloatingDragController 渲染层行为回归', () => {
     const dockedPos = { x: -FLOATING_BALL_COMPACT_EDGE_BLEED, y: 240 };
     const { wm, win } = createFloatingWindowManager(dockedPos);
 
-    wm.setFloatingBallExpanded(true);
+    wm.setFloatingBallExpanded(true, { immediate: true });
     expect(win.getBounds().x).toBe(-FLOATING_BALL_EXPANDED_EDGE_BLEED);
 
     wm.startFloatingBallDrag({ x: 100, y: 340 });
@@ -1044,7 +1108,7 @@ describe('createFloatingDragController 渲染层行为回归', () => {
     const draggedBounds = win.getBounds();
     expect(draggedBounds.x).toBeGreaterThan(400);
 
-    wm.setFloatingBallExpanded(false);
+    wm.setFloatingBallExpanded(false, { immediate: true });
     expect(win.getBounds().x).toBe(draggedBounds.x);
     expect(win.getBounds().y).toBe(draggedBounds.y);
   });
