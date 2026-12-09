@@ -41,16 +41,16 @@
 }
 
 .root[data-ball-theme='light'] {
-  --orb-body: #f3efe6;
-  --orb-fg: #161513;
-  --orb-fg-muted: rgba(22, 21, 19, 0.56);
-  --orb-eye: #161513;
-  --btn-primary-bg: #161513;
-  --btn-primary-fg: #f3efe6;
-  --btn-pause-bg: rgba(22, 21, 19, 0.1);
-  --btn-pause-fg: #161513;
-  --btn-soft-bg: rgba(22, 21, 19, 0.07);
-  --btn-soft-hover: rgba(22, 21, 19, 0.14);
+  --orb-body: #f5f5f5;
+  --orb-fg: #171717;
+  --orb-fg-muted: rgba(23, 23, 23, 0.56);
+  --orb-eye: #171717;
+  --btn-primary-bg: #171717;
+  --btn-primary-fg: #f5f5f5;
+  --btn-pause-bg: rgba(23, 23, 23, 0.1);
+  --btn-pause-fg: #171717;
+  --btn-soft-bg: rgba(23, 23, 23, 0.07);
+  --btn-soft-hover: rgba(23, 23, 23, 0.14);
 }
 
 /* 整体球体容器：常态 58px / Hover 与提醒接管 106px / 展开大圆 236px */
