@@ -825,7 +825,7 @@ function registerIpcHandlers(): void {
     });
   });
   ipcMain.handle('orbit:floating:openMain', () => {
-    windowManager.setFloatingBallExpanded(false);
+    windowManager.setFloatingBallExpanded(false, { immediate: true });
     windowManager.showMainWindow();
   });
 

@@ -30,13 +30,17 @@ import type { ConfigStore } from '../storage/configStore';
 import type { LocalDB } from '../storage/localDb';
 import { BlogBrowserView } from './blogView';
 import {
+  FLOATING_BALL_ANIMATION_TICK_MS,
   FLOATING_BALL_CANVAS_SIZE,
+  FLOATING_BALL_EXPAND_ANIMATION_MS,
   clampFloatingBoundsToWorkArea,
   computeFloatingDragBounds,
   computeFloatingDragOffset,
   computeFloatingExpandedBounds,
+  evaluateFloatingExpandEase,
   getFloatingBallTargetSize,
   hasFloatingBoundsDrift,
+  interpolateFloatingBounds,
   resolveFloatingDisplayWorkArea,
   resolveSavedFloatingBallPosition,
   type FloatingDragOffset,
@@ -77,6 +81,8 @@ export class WindowManager {
   private floatingExpanded = false;
   private floatingExpandedAt = 0;
   private floatingPreExpandOrigin: FloatingPoint | null = null;
+  private floatingBoundsAnimTimer: NodeJS.Timeout | null = null;
+  private floatingBoundsAnimTarget: FloatingRect | null = null;
   private floatingIgnoreMouse = false;
   private floatingDragOffset: FloatingDragOffset | null = null;
   private cursorGazeTimer: NodeJS.Timeout | null = null;
@@ -334,6 +340,7 @@ export class WindowManager {
 
   markQuitting(): void {
     this.isQuitting = true;
+    this.stopFloatingBoundsAnimation();
     this.stopFloatingCursorGaze();
     this.healthTimer.stop();
   }
@@ -1087,7 +1094,9 @@ export class WindowManager {
     } else if (this.floatingWindow && !this.floatingWindow.isDestroyed()) {
       this.floatingDragOffset = null;
       if (this.floatingExpanded) {
-        this.setFloatingBallExpanded(false);
+        this.setFloatingBallExpanded(false, { immediate: true });
+      } else {
+        this.flushFloatingBoundsAnimation();
       }
       this.floatingWindow.hide();
       this.stopFloatingCursorGaze();
@@ -1192,6 +1201,7 @@ export class WindowManager {
       this.setFloatingBallExpanded(false);
     });
     win.on('closed', () => {
+      this.stopFloatingBoundsAnimation();
       this.stopFloatingCursorGaze();
       this.floatingWindow = null;
       this.floatingExpanded = false;
@@ -1203,6 +1213,7 @@ export class WindowManager {
   }
 
   destroyFloatingBallWindow(): void {
+    this.stopFloatingBoundsAnimation();
     this.stopFloatingCursorGaze();
     this.floatingDragOffset = null;
     this.floatingPreExpandOrigin = null;
@@ -1231,37 +1242,112 @@ export class WindowManager {
     }
   }
 
-  setFloatingBallExpanded(expanded: boolean): void {
+  /** 停止正在进行的悬浮球贴边展开/收起位置缓动定时器。 */
+  private stopFloatingBoundsAnimation(): void {
+    if (this.floatingBoundsAnimTimer) {
+      clearInterval(this.floatingBoundsAnimTimer);
+      this.floatingBoundsAnimTimer = null;
+    }
+    this.floatingBoundsAnimTarget = null;
+  }
+
+  /** 若存在未完成的贴边缓动，立即落位到最终目标坐标并停止定时器（用于隐藏浮窗等场景）。 */
+  private flushFloatingBoundsAnimation(): void {
+    const target = this.floatingBoundsAnimTarget;
+    this.stopFloatingBoundsAnimation();
+    const win = this.floatingWindow;
+    if (target && win && !win.isDestroyed()) {
+      this.applyFloatingBounds(win, target);
+    }
+  }
+
+  /**
+   * 沿与 CSS `var(--ease)` 相同的 320ms 缓动曲线平移浮窗位置（宽高恒定 264×264，零 resize 频闪）：
+   * - `immediate = true` 或坐标未变化时直接落位；
+   * - 按整数 DIP 去重调用 `applyFloatingBounds`，并支持随时被反向切态或拖拽平滑打断。
+   */
+  private animateFloatingBounds(
+    win: BrowserWindow,
+    from: FloatingRect,
+    target: FloatingRect,
+    immediate = false,
+  ): void {
+    this.stopFloatingBoundsAnimation();
+    const posChanged = from.x !== target.x || from.y !== target.y;
+    const sizeDrifted =
+      Math.abs(from.width - target.width) > 2 || Math.abs(from.height - target.height) > 2;
+    if (!posChanged) {
+      if (sizeDrifted) {
+        this.applyFloatingBounds(win, target);
+      }
+      return;
+    }
+    if (immediate) {
+      this.applyFloatingBounds(win, target);
+      return;
+    }
+
+    const startOrigin: FloatingPoint = { x: from.x, y: from.y };
+    const startMs = Date.now();
+    let lastX = from.x;
+    let lastY = from.y;
+    this.floatingBoundsAnimTarget = { ...target };
+
+    const step = () => {
+      if (this.floatingWindow !== win || win.isDestroyed()) {
+        this.stopFloatingBoundsAnimation();
+        return;
+      }
+      const elapsed = Math.max(0, Date.now() - startMs);
+      const rawT = Math.min(1, elapsed / FLOATING_BALL_EXPAND_ANIMATION_MS);
+      const eased = evaluateFloatingExpandEase(rawT);
+      const next = interpolateFloatingBounds(startOrigin, target, eased);
+      if (rawT >= 1) {
+        this.stopFloatingBoundsAnimation();
+        if (lastX !== target.x || lastY !== target.y || sizeDrifted) {
+          this.applyFloatingBounds(win, target);
+        }
+        return;
+      }
+      if (next.x !== lastX || next.y !== lastY) {
+        lastX = next.x;
+        lastY = next.y;
+        this.applyFloatingBounds(win, next);
+      }
+    };
+
+    this.floatingBoundsAnimTimer = setInterval(step, FLOATING_BALL_ANIMATION_TICK_MS);
+  }
+
+  /** 切换悬浮球展开/收起态；贴边发生防裁切内移或回原位时以 320ms 缓动平移，隐藏浮窗时可传 immediate 立即落位。 */
+  setFloatingBallExpanded(expanded: boolean, options?: { immediate?: boolean }): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
     if (this.floatingExpanded === expanded) return;
     this.floatingDragOffset = null;
     const prev = win.getBounds();
     const prevSize = getFloatingBallTargetSize(this.floatingExpanded);
-    const targetOrigin = expanded ? prev : (this.floatingPreExpandOrigin ?? prev);
+    const pendingCollapseTarget = !this.floatingExpanded ? this.floatingBoundsAnimTarget : null;
+    this.stopFloatingBoundsAnimation();
+    const anchorOrigin: FloatingPoint = expanded
+      ? (pendingCollapseTarget ?? prev)
+      : (this.floatingPreExpandOrigin ?? prev);
     const display = this.getFloatingDisplayWorkArea({
-      x: targetOrigin.x,
-      y: targetOrigin.y,
+      x: anchorOrigin.x,
+      y: anchorOrigin.y,
       width: prevSize.width,
       height: prevSize.height,
     });
-    const nextBounds = computeFloatingExpandedBounds(targetOrigin, expanded, display);
+    const nextBounds = computeFloatingExpandedBounds(anchorOrigin, expanded, display);
     if (expanded) {
       this.floatingPreExpandOrigin =
-        nextBounds.x !== prev.x || nextBounds.y !== prev.y ? { x: prev.x, y: prev.y } : null;
+        nextBounds.x !== anchorOrigin.x || nextBounds.y !== anchorOrigin.y
+          ? { x: anchorOrigin.x, y: anchorOrigin.y }
+          : null;
     } else {
       this.floatingPreExpandOrigin = null;
     }
     this.floatingExpanded = expanded;
-    // 画布尺寸全程恒定为 264×264，仅当展开靠边需要内移坐标时才调用 setBounds，彻底杜绝无谓重绘闪烁
-    if (
-      nextBounds.x !== prev.x ||
-      nextBounds.y !== prev.y ||
-      Math.abs(prev.width - nextBounds.width) > 2 ||
-      Math.abs(prev.height - nextBounds.height) > 2
-    ) {
-      this.applyFloatingBounds(win, nextBounds);
-    }
     if (expanded) {
       // 展开态临时允许聚焦，便于监听点击大圆外任意桌面/应用区域触发 blur 自动收起，同时支持 Esc 收起；
       // Windows 下 Electron 的 setFocusable(true) 内部会调用 SetSkipTaskbar(false)，需紧随重设 skipTaskbar 避免任务栏冒出标签页
@@ -1288,6 +1374,7 @@ export class WindowManager {
       }
     }
     this.emitFloatingState();
+    this.animateFloatingBounds(win, prev, nextBounds, options?.immediate);
     this.syncFloatingCursorGaze();
   }
 
@@ -1304,6 +1391,7 @@ export class WindowManager {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
     const pointer = point ?? screen.getCursorScreenPoint();
+    this.stopFloatingBoundsAnimation();
     this.floatingDragOffset ??= computeFloatingDragOffset(pointer, win.getBounds());
     const next = computeFloatingDragBounds(pointer, this.floatingDragOffset, this.floatingExpanded);
     if (this.floatingPreExpandOrigin) {
@@ -1320,6 +1408,7 @@ export class WindowManager {
     const activeOffset = this.floatingDragOffset;
     this.floatingDragOffset = null;
     if (!commit || !win || win.isDestroyed()) return;
+    this.stopFloatingBoundsAnimation();
     const origin =
       activeOffset && point
         ? computeFloatingDragBounds(point, activeOffset, this.floatingExpanded)
@@ -1330,6 +1419,7 @@ export class WindowManager {
   moveFloatingBall(x: number, y: number): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
+    this.stopFloatingBoundsAnimation();
     this.floatingPreExpandOrigin = null;
     const { width, height } = getFloatingBallTargetSize(this.floatingExpanded);
     this.applyFloatingBounds(win, { x: Math.round(x), y: Math.round(y), width, height });
@@ -1349,8 +1439,15 @@ export class WindowManager {
       height: targetSize.height,
     });
     const clamped = clampFloatingBoundsToWorkArea(origin, this.floatingExpanded, display);
-    // 拖拽达到阈值后可能在首帧移动前被打断，此时仍保留原贴边位置。
-    if (this.floatingPreExpandOrigin && clamped.x === cur.x && clamped.y === cur.y) return;
+    // 拖拽达到阈值后可能在首帧移动前被打断，此时仍保留原贴边位置（若贴边展开动画仍在进行亦不覆盖）。
+    if (
+      this.floatingPreExpandOrigin &&
+      originOverride === undefined &&
+      (this.floatingBoundsAnimTimer !== null || (clamped.x === cur.x && clamped.y === cur.y))
+    ) {
+      return;
+    }
+    this.stopFloatingBoundsAnimation();
     this.floatingPreExpandOrigin = null;
     if (
       originOverride !== undefined ||
