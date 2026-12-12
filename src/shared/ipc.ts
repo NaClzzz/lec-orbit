@@ -1,6 +1,7 @@
 import { DesktopUpdateStage, InviteCodeState } from './business-enums';
 import { ChallengeState, DocHostMode } from './business-enums';
 import { z } from 'zod';
+import { GlobalShortcutsSchema, type GlobalShortcutAction } from './shortcuts';
 import type {
   InstalledMiniAppRecord,
   MiniAppBounds,
@@ -138,7 +139,7 @@ export const OrbitConfigSchema = z.object({
   ignoreSavedDeviceLogin: z.boolean().optional(),
   docHibernateMinutes: z.number().int().min(3).max(120).default(15),
   developerMode: z.boolean().default(false),
-  globalShortcut: z.string().default('CommandOrControl+Shift+K'),
+  globalShortcuts: GlobalShortcutsSchema.default({}),
   scheduledReminders: z.array(ScheduledReminderSchema).default([
     { id: 'builtin-morning', title: '开始今日专注', time: '09:00', enabled: true },
     { id: 'builtin-afternoon', title: '午后专注提醒', time: '13:30', enabled: true },
@@ -601,6 +602,8 @@ export interface OrbitBridge {
     getVersionChangelog: (version?: string) => Promise<UpdateChangelog | null>;
     onUpdateStateChanged: (listener: (state: UpdateCheckResult) => void) => () => void;
     onCommandPaletteRequested: (listener: () => void) => () => void;
+    isGlobalShortcutActive: (action: GlobalShortcutAction) => Promise<boolean>;
+    setGlobalShortcut: (action: GlobalShortcutAction, accelerator: string) => Promise<void>;
     onQuickPunchRequested: (listener: (request?: QuickPunchRequest) => void) => () => void;
     reportQuickPunchResult: (payload: QuickPunchResultPayload) => void;
     onHealthReminderDue: (listener: (event: HealthReminderDueEvent) => void) => () => void;

@@ -1,5 +1,5 @@
-/** 系统托盘与全局快捷键管理：托盘实时显示 LecPunch 打卡时长并支持一键唤起。 */
-import { app, globalShortcut, Menu, nativeImage, Tray } from 'electron';
+/** 系统托盘管理：托盘实时显示 LecPunch 打卡时长并支持一键唤起。 */
+import { app, Menu, nativeImage, Tray } from 'electron';
 import type { TrayPunchSummary } from '../../src/shared/ipc';
 import { formatClockDuration } from '../../src/shared/punch';
 
@@ -8,7 +8,6 @@ const TRAY_RING_PNG = 'iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAABD0lEQVR42
 
 export class TrayManager {
   private tray: Tray | null = null;
-  private registeredShortcut: string | null = null;
   private summary: TrayPunchSummary = {
     checkedIn: false,
     elapsedSeconds: 0,
@@ -31,7 +30,7 @@ export class TrayManager {
     this.rebuildMenu();
   }
 
-  init(shortcut: string, appIconPath?: string): void {
+  init(appIconPath?: string): void {
     let icon = nativeImage.createFromBuffer(Buffer.from(TRAY_RING_PNG, 'base64'), { scaleFactor: 2 });
     if (process.platform === 'darwin') {
       icon.setTemplateImage(true);
@@ -43,7 +42,6 @@ export class TrayManager {
     this.tray.setToolTip('Orbit · 伴程');
     this.tray.on('click', () => this.handlers.onShowMain());
     this.rebuildMenu();
-    this.registerShortcut(shortcut);
   }
 
   updatePunchSummary(summary: TrayPunchSummary): void {
@@ -57,22 +55,6 @@ export class TrayManager {
         summary.checkedIn ? `Orbit · 专注中${clock}` : `Orbit · ${summary.statusLabel}`,
       );
       this.rebuildMenu();
-    }
-  }
-
-  registerShortcut(shortcut: string): void {
-    if (this.registeredShortcut) {
-      globalShortcut.unregister(this.registeredShortcut);
-      this.registeredShortcut = null;
-    }
-    if (!shortcut.trim()) return;
-    try {
-      const ok = globalShortcut.register(shortcut, () => {
-        this.handlers.onShowMain();
-      });
-      if (ok) this.registeredShortcut = shortcut;
-    } catch {
-      // 快捷键冲突时静默跳过，避免影响主程序启动
     }
   }
 
@@ -102,14 +84,6 @@ export class TrayManager {
   }
 
   dispose(): void {
-    if (this.registeredShortcut) {
-      try {
-        globalShortcut.unregister(this.registeredShortcut);
-      } catch {
-        // 忽略退出阶段快捷键注销异常
-      }
-      this.registeredShortcut = null;
-    }
     if (this.tray) {
       try {
         this.tray.destroy();

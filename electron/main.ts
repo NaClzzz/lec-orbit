@@ -1,12 +1,14 @@
 import { CalendarSubscriptionSource } from '../src/shared/business-enums';
 import { WorkspaceDisplayMode } from '../src/shared/business-enums';
 /** Orbit（伴程）Electron 主进程入口：单实例锁、协议注册、三层存储、窗口管理与 IPC 编排。 */
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, session, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, session, shell, systemPreferences } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { parseBlogUrl } from '../src/shared/blogUrl';
 import { getOrbitEndpoints } from '../src/shared/env';
+import { GlobalShortcutActionSchema, normalizeShortcut, type GlobalShortcutAction } from '../src/shared/shortcuts';
+import { GlobalShortcutBinding } from './globalShortcutBinding';
 import {
   ChangePasswordInputSchema,
   DocBoundsSchema,
@@ -112,6 +114,9 @@ let localDocHost: LocalDocHost;
 let authService: AuthService;
 let windowManager: WindowManager;
 let trayManager: TrayManager;
+const shortcutBindings: Record<GlobalShortcutAction, GlobalShortcutBinding> = {
+  toggleMainWindow: new GlobalShortcutBinding(globalShortcut, () => windowManager.toggleMainWindow()),
+};
 let updater: OrbitUpdater;
 let miniAppPackageManager: MiniAppPackageManager;
 let miniAppContainerManager: MiniAppContainerManager;
@@ -577,6 +582,7 @@ function registerIpcHandlers(): void {
   const rendererConfigPatch = OrbitConfigPatchSchema.omit({
     ignoreUnreadableSavedLogin: true,
     ignoreSavedDeviceLogin: true,
+    globalShortcuts: true, // 必须走专用入口，注册成功后再保存。
   });
   ipcMain.handle('orbit:system:updateConfig', (_e, rawPatch) => {
     const prev = configStore.get();
@@ -586,9 +592,6 @@ function registerIpcHandlers(): void {
     if (prev.theme !== next.theme) {
       windowManager.syncTheme(next.theme);
       miniAppContainerManager?.syncTheme(next.theme);
-    }
-    if (prev.globalShortcut !== next.globalShortcut) {
-      trayManager.registerShortcut(next.globalShortcut);
     }
     if (prev.floatingBallEnabled !== next.floatingBallEnabled) {
       windowManager.syncFloatingBallEnabled(next.floatingBallEnabled);
@@ -617,6 +620,16 @@ function registerIpcHandlers(): void {
       throw new Error('仅允许打开 HTTP/HTTPS 链接。');
     }
     return shell.openExternal(url);
+  });
+  ipcMain.handle('orbit:system:isGlobalShortcutActive', (_e, rawAction) => {
+    return shortcutBindings[GlobalShortcutActionSchema.parse(rawAction)].active;
+  });
+  ipcMain.handle('orbit:system:setGlobalShortcut', (_e, rawAction, rawAccelerator) => {
+    const action = GlobalShortcutActionSchema.parse(rawAction);
+    const accelerator = normalizeShortcut(rawAccelerator, process.platform);
+    shortcutBindings[action].replace(accelerator, () => {
+      configStore.update({ globalShortcuts: { ...configStore.get().globalShortcuts, [action]: accelerator } });
+    });
   });
   ipcMain.handle('orbit:system:copyText', (_e, rawText) => {
     clipboard.writeText(z.string().max(50_000).parse(rawText));
@@ -1091,6 +1104,7 @@ function cleanupBeforeQuit(): void {
   safe(() => updater?.stopAutoCheck());
   safe(() => localDocHost?.stop());
   safe(() => authService?.dispose());
+  for (const binding of Object.values(shortcutBindings)) safe(() => binding.replace(''));
   safe(() => trayManager?.dispose());
   safe(() => localDb?.close());
 }
@@ -1407,7 +1421,17 @@ app.whenReady().then(async () => {
   app.on('browser-window-focus', () => {
     void updater?.checkIfStale(15 * 60 * 1000);
   });
-  trayManager.init(initialCfg.globalShortcut, appIconPath);
+  trayManager.init(appIconPath);
+  for (const action of GlobalShortcutActionSchema.options) {
+    const saved = initialCfg.globalShortcuts[action];
+    if (!saved) continue;
+    try {
+      shortcutBindings[action].replace(normalizeShortcut(saved, process.platform));
+    } catch (error) {
+      // 保留用户设置；设置页会显示未生效状态，允许重新录制或清除。
+      console.warn(`无法恢复全局快捷键 ${action}`, error);
+    }
+  }
   trayManager.setFloatingBallEnabled(initialCfg.floatingBallEnabled);
   windowManager.syncFloatingBallEnabled(initialCfg.floatingBallEnabled);
   windowManager.startHealthReminderTimer();

@@ -117,6 +117,8 @@ const browserFallback: OrbitBridge = {
   },
   system: {
     getConfig: async () => fallbackConfig,
+    isGlobalShortcutActive: async () => false,
+    setGlobalShortcut: async () => { throw new Error('仅桌面端支持全局快捷键'); },
     updateConfig: async (patch) => {
       fallbackConfig = OrbitConfigSchema.parse({ ...fallbackConfig, ...patch });
       return fallbackConfig;

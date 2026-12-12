@@ -13,8 +13,9 @@ import { OrbitAlertDialog, OrbitModalDialog } from '@/components/ui';
 import { Card } from '@lec-space/ui/plain-card';
 import { Button } from '@lec-space/ui/plain-button';
 import { Avatar } from '@lec-space/ui/avatar';
-/** 偏好设置页：账号与身份管理（复用 Logto Account API 换头像与改密码）、外观主题、托盘与缓存更新。 */
+/** 偏好设置页：账号与身份管理（复用 Logto Account API 换头像与改密码）、外观主题、托盘、快捷键与缓存更新。 */
 import { SubmitReportDialog } from '@/components/SubmitReportDialog';
+import { GlobalShortcutSettings } from '@/pages/settings/GlobalShortcutSettings';
 import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react';
 
 import {
@@ -402,7 +403,7 @@ export function SettingsPage({ theme }: { theme: BackdropTheme }): JSX.Element {
       <header className={styles.header}>
         <div className={styles.headerText}>
           <h1 className={styles.heading}>设置</h1>
-          <p className={styles.subheading}>账号与身份、外观主题、系统托盘行为与本地存储管理</p>
+          <p className={styles.subheading}>账号与身份、外观与桌面行为、全局快捷键、存储与版本</p>
         </div>
         {auth.authenticated && <SubmitReportDialog />}
         {auth.authenticated && auth.isAdmin && (
@@ -761,6 +762,8 @@ export function SettingsPage({ theme }: { theme: BackdropTheme }): JSX.Element {
             />
           </div>
         </section>
+
+        <GlobalShortcutSettings />
 
         <Card>
           <div className={styles.footerRow}>
