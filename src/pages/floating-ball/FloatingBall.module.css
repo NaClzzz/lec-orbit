@@ -105,6 +105,7 @@
   border-radius: inherit;
   background: var(--orb-body);
   overflow: hidden;
+  z-index: 1;
   transition:
     inset 320ms var(--ease),
     background-color 220ms var(--ease);
@@ -128,8 +129,8 @@
   overflow: visible;
   pointer-events: none;
   transform: rotate(-90deg);
-  transition: opacity 100ms var(--ease);
-  z-index: 2;
+  transition: opacity 160ms var(--ease) 100ms;
+  z-index: 0;
 }
 
 .ringTrack,
@@ -305,6 +306,7 @@
 .ball[data-tucked='true'][data-mode='idle'] .layerMinimal {
   opacity: 0;
   transition-duration: 70ms;
+  transition-delay: 0ms;
 }
 
 .layerDockTab {
