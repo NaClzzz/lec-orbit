@@ -214,10 +214,11 @@ const bridge: OrbitBridge = {
       ipcRenderer.invoke('orbit:floating:setIgnoreMouseEvents', ignore),
     startDrag: (point) => ipcRenderer.invoke('orbit:floating:startDrag', point),
     dragMove: (point) => ipcRenderer.invoke('orbit:floating:dragMove', point),
-    endDrag: (commit = true, point) =>
-      ipcRenderer.invoke('orbit:floating:endDrag', { commit, point }),
+    endDrag: (commit = true, point, visualOffset) =>
+      ipcRenderer.invoke('orbit:floating:endDrag', { commit, point, visualOffset }),
+    setTucked: (tucked: boolean) => ipcRenderer.invoke('orbit:floating:setTucked', tucked),
     moveTo: (x: number, y: number) => ipcRenderer.invoke('orbit:floating:moveTo', { x, y }),
-    snapToEdge: () => ipcRenderer.invoke('orbit:floating:snapToEdge'),
+    snapToEdge: (visualOffset) => ipcRenderer.invoke('orbit:floating:snapToEdge', visualOffset),
     submitPunch: (action: FloatingPunchAction) => ipcRenderer.invoke('orbit:floating:submitPunch', action),
     openMain: () => ipcRenderer.invoke('orbit:floating:openMain'),
     completeHealthAction: (kind: FloatingHealthKind) =>

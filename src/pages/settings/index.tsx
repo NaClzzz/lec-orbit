@@ -593,6 +593,19 @@ export function SettingsPage({ theme }: { theme: BackdropTheme }): JSX.Element {
               <div className={styles.floatingSubGrid}>
                 <div className={styles.floatingSubCol}>
                   <div className={styles.floatingSubRow}>
+                    <div className={styles.floatingReminderHead}>
+                      <span className={styles.floatingSubLabel}>靠边自动隐藏</span>
+                      <GlassSwitch
+                        size="sm"
+                        aria-label="靠边自动隐藏"
+                        checked={config.floatingBallAutoHide ?? true}
+                        onCheckedChange={(checked) => void safeUpdateConfig({ floatingBallAutoHide: checked })}
+                      />
+                    </div>
+                    <span className={styles.settingDesc}>拖至左、右或顶边时自动缩进，悬停即可唤醒</span>
+                  </div>
+
+                  <div className={styles.floatingSubRow}>
                     <span className={styles.floatingSubLabel}>常态样式</span>
                     <SegmentedControl
                       aria-label="悬浮球常态样式"

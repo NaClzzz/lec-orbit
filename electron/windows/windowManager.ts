@@ -15,6 +15,7 @@ import type {
   DocPageContext,
   DocViewState,
   FloatingAlertKind,
+  FloatingBallDockEdge,
   FloatingBallState,
   FloatingHealthKind,
   HealthReminderDueEvent,
@@ -34,15 +35,17 @@ import {
   FLOATING_BALL_CANVAS_SIZE,
   FLOATING_BALL_EXPAND_ANIMATION_MS,
   clampFloatingBoundsToWorkArea,
+  computeFloatingDockedBounds,
   computeFloatingDragBounds,
   computeFloatingDragOffset,
   computeFloatingExpandedBounds,
+  detectFloatingDockEdge,
   evaluateFloatingExpandEase,
   getFloatingBallTargetSize,
   hasFloatingBoundsDrift,
   interpolateFloatingBounds,
   resolveFloatingDisplayWorkArea,
-  resolveSavedFloatingBallPosition,
+  resolveSavedFloatingBallState,
   type FloatingDragOffset,
   type FloatingPoint,
   type FloatingRect,
@@ -79,6 +82,8 @@ export class WindowManager {
   private approveWindow: BrowserWindow | null = null;
   private floatingWindow: BrowserWindow | null = null;
   private floatingExpanded = false;
+  private floatingDockEdge: FloatingBallDockEdge | null = null;
+  private floatingTucked = false;
   private floatingExpandedAt = 0;
   private floatingPreExpandOrigin: FloatingPoint | null = null;
   private floatingBoundsAnimTimer: NodeJS.Timeout | null = null;
@@ -937,6 +942,8 @@ export class WindowManager {
       todaySeconds,
       weekSeconds,
       expanded: this.floatingExpanded,
+      autoHide: cfg.floatingBallAutoHide ?? true,
+      dockEdge: this.floatingDockEdge,
       theme: this.currentTheme,
       visual: cfg.floatingBallVisual ?? 'companion',
       ballTheme: cfg.floatingBallTheme ?? 'auto',
@@ -963,6 +970,22 @@ export class WindowManager {
   /** 同步设置页修改后的浮窗样式、配色与健康提醒配置。 */
   syncFloatingConfig(): void {
     const cfg = this.configStore.get();
+    const win = this.floatingWindow;
+    if (!(cfg.floatingBallAutoHide ?? true)) {
+      this.floatingDockEdge = null;
+      this.setFloatingTucked(false);
+      if (cfg.floatingBallDockEdge) this.configStore.update({ floatingBallDockEdge: null });
+    } else if (win && !win.isDestroyed() && !this.floatingExpanded && !this.floatingDockEdge && !this.floatingDragOffset) {
+      const origin = win.getBounds();
+      const area = this.getFloatingDisplayWorkArea({ ...origin, ...FLOATING_BALL_CANVAS_SIZE });
+      const edge = detectFloatingDockEdge(origin, area);
+      if (edge) {
+        this.stopFloatingBoundsAnimation();
+        const target = computeFloatingDockedBounds(origin, edge, area);
+        this.applyFloatingBounds(win, target);
+        this.saveFloatingPosition(target, edge);
+      }
+    }
     this.healthTimer.updateConfig({
       hydrationReminderEnabled: cfg.hydrationReminderEnabled,
       hydrationReminderMinutes: cfg.hydrationReminderMinutes,
@@ -1018,6 +1041,13 @@ export class WindowManager {
     this.syncFloatingCursorGaze();
   }
 
+  /** 记录渲染层耳标缩进态，缩进期间暂停 30Hz 光标眼神轮询（不切换 focusable，避免 Windows 任务栏闪烁或抢焦点）。 */
+  setFloatingTucked(tucked: boolean): void {
+    if (this.floatingTucked === tucked) return;
+    this.floatingTucked = tucked;
+    this.syncFloatingCursorGaze();
+  }
+
   /** 停止主进程全局光标眼神采样定时器。 */
   private stopFloatingCursorGaze(): void {
     if (this.cursorGazeTimer) {
@@ -1041,6 +1071,7 @@ export class WindowManager {
       !this.isQuitting &&
       winVisible &&
       !this.floatingExpanded &&
+      !this.floatingTucked &&
       this.floatingIgnoreMouse &&
       (cfg.floatingBallVisual ?? 'companion') === 'companion' &&
       !this.healthTimer.hasActiveAlert();
@@ -1121,9 +1152,20 @@ export class WindowManager {
     // 全程使用固定 264×264 DIP 透明画布，消除展开/收起改窗尺寸导致的 Windows DirectComposition 频闪
     const CANVAS = FLOATING_BALL_CANVAS_SIZE;
     const primary = screen.getPrimaryDisplay().workArea;
-    const saved = this.configStore.get().floatingBallPosition;
-    const { x, y } = resolveSavedFloatingBallPosition(saved, screen.getAllDisplays(), primary);
+    const cfg = this.configStore.get();
+    const { position: { x, y }, dockEdge } = resolveSavedFloatingBallState(
+      cfg.floatingBallPosition,
+      screen.getAllDisplays(),
+      primary,
+      cfg.floatingBallDockEdge,
+      cfg.floatingBallAutoHide ?? true,
+    );
 
+    this.floatingDockEdge = dockEdge;
+    this.floatingTucked = false;
+    if (cfg.floatingBallDockEdge && !dockEdge) {
+      this.configStore.update({ floatingBallDockEdge: null });
+    }
     this.floatingExpanded = false;
     this.floatingIgnoreMouse = true;
     const win = new BrowserWindow({
@@ -1201,9 +1243,12 @@ export class WindowManager {
       this.setFloatingBallExpanded(false);
     });
     win.on('closed', () => {
+      if (this.floatingWindow !== win) return;
       this.stopFloatingBoundsAnimation();
       this.stopFloatingCursorGaze();
       this.floatingWindow = null;
+      this.floatingDockEdge = null;
+      this.floatingTucked = false;
       this.floatingExpanded = false;
       this.floatingExpandedAt = 0;
       this.floatingPreExpandOrigin = null;
@@ -1215,6 +1260,8 @@ export class WindowManager {
   destroyFloatingBallWindow(): void {
     this.stopFloatingBoundsAnimation();
     this.stopFloatingCursorGaze();
+    this.floatingDockEdge = null;
+    this.floatingTucked = false;
     this.floatingDragOffset = null;
     this.floatingPreExpandOrigin = null;
     this.floatingIgnoreMouse = false;
@@ -1403,7 +1450,7 @@ export class WindowManager {
   }
 
   /** 结束拖拽：正常松手按松开事件坐标一次性裁剪持久化，避免延迟 IPC 读到松手后移走的光标；未传坐标时保留当前窗口位置。 */
-  endFloatingBallDrag(commit = true, point?: FloatingPoint): void {
+  endFloatingBallDrag(commit = true, point?: FloatingPoint, visualOffset?: FloatingPoint): void {
     const win = this.floatingWindow;
     const activeOffset = this.floatingDragOffset;
     this.floatingDragOffset = null;
@@ -1413,7 +1460,7 @@ export class WindowManager {
       activeOffset && point
         ? computeFloatingDragBounds(point, activeOffset, this.floatingExpanded)
         : undefined;
-    this.snapFloatingBallToEdge(origin);
+    this.snapFloatingBallToEdge(origin, visualOffset);
   }
 
   moveFloatingBall(x: number, y: number): void {
@@ -1425,20 +1472,34 @@ export class WindowManager {
     this.applyFloatingBounds(win, { x: Math.round(x), y: Math.round(y), width, height });
   }
 
-  /** 结束拖拽后保留用户放置的任意位置（按常量尺寸防越界裁剪）并持久化坐标。 */
-  snapFloatingBallToEdge(originOverride?: { x: number; y: number }): void {
+  /** 位置和方向一次落盘，自由模式沿用原来的坐标补丁。 */
+  private saveFloatingPosition({ x, y }: FloatingPoint, dockEdge: FloatingBallDockEdge | null): void {
+    const writeEdge = dockEdge !== null || this.floatingDockEdge !== null;
+    this.floatingDockEdge = dockEdge;
+    if (!dockEdge) this.setFloatingTucked(false);
+    this.configStore.update({
+      floatingBallPosition: { x, y },
+      ...(writeEdge ? { floatingBallDockEdge: dockEdge } : {}),
+    });
+  }
+
+  /** 松手时先还原真实球心，再判断屏幕归属与吸附方向。 */
+  snapFloatingBallToEdge(originOverride?: FloatingPoint, visualOffset?: FloatingPoint): void {
     const win = this.floatingWindow;
     if (!win || win.isDestroyed()) return;
     const cur = win.getBounds();
-    const origin = originOverride ?? cur;
-    const targetSize = getFloatingBallTargetSize(this.floatingExpanded);
-    const display = this.getFloatingDisplayWorkArea({
-      x: origin.x,
-      y: origin.y,
-      width: targetSize.width,
-      height: targetSize.height,
-    });
-    const clamped = clampFloatingBoundsToWorkArea(origin, this.floatingExpanded, display);
+    const base = originOverride ?? cur;
+    const origin = {
+      x: base.x + (visualOffset?.x ?? 0),
+      y: base.y + (visualOffset?.y ?? 0),
+    };
+    const display = this.getFloatingDisplayWorkArea({ ...origin, ...FLOATING_BALL_CANVAS_SIZE });
+    const dockEdge = !this.floatingExpanded && (this.configStore.get().floatingBallAutoHide ?? true)
+      ? detectFloatingDockEdge(origin, display)
+      : null;
+    const clamped = dockEdge
+      ? computeFloatingDockedBounds(origin, dockEdge, display)
+      : clampFloatingBoundsToWorkArea(origin, this.floatingExpanded, display);
     // 拖拽达到阈值后可能在首帧移动前被打断，此时仍保留原贴边位置（若贴边展开动画仍在进行亦不覆盖）。
     if (
       this.floatingPreExpandOrigin &&
@@ -1458,6 +1519,8 @@ export class WindowManager {
     ) {
       this.applyFloatingBounds(win, clamped);
     }
-    this.configStore.update({ floatingBallPosition: { x: clamped.x, y: clamped.y } });
+    const notify = dockEdge !== null || this.floatingDockEdge !== null;
+    this.saveFloatingPosition(clamped, dockEdge);
+    if (notify) this.emitFloatingState();
   }
 }

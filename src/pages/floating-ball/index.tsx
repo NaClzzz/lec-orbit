@@ -1,5 +1,5 @@
 /**
- * Orbit 打卡伴侣浮窗（70px 常态 / 106px Hover 与提醒接管 / 236px 双环大圆）：
+ * Orbit 打卡伴侣浮窗（58px 常态 / 106px Hover 与提醒接管 / 236px 双环大圆）：
  * - 常态支持原创 OrbitCompanion 精灵（含全局鼠标眼神跟随）与极简 HH:MM 双形态；
  * - 106px 提醒接管层支持 4h45m 即将超时（点击展开大圆）、喝水与久坐提醒，零调窗平滑展开；
  * - 236px 展开大圆内含单次 5h + 本周个人目标双环、3 扇区同心轮盘、直接签到/签退与喝水/久坐详情页；
@@ -7,8 +7,10 @@
  */
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type JSX,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -41,13 +43,20 @@ import { CHECKOUT_URGENT_SECONDS, CHECKOUT_WARN_SECONDS } from '@shared/reminder
 import { getOrbitClient } from '@/services/orbitClient';
 import { OrbitCompanion } from './companion/OrbitCompanion';
 import {
+  getFloatingVisualOffset,
+  isPointerInsideFloatingHitArea,
+  type FloatingVisualState,
+} from './floatingDockGeometry';
+import {
   createFloatingDragController,
   type FloatingDragController,
+  type FloatingScreenPoint,
 } from './floatingDragController';
 import { floatingProgress } from './progress';
 import styles from './FloatingBall.module.css';
 
 const DRAG_THRESHOLD_PX = 6;
+const DOCK_TUCK_DELAY_MS = 420;
 const POST_DRAG_GUARD_MS = 260;
 const EXPAND_THROTTLE_MS = 240;
 const PUNCH_COOLDOWN_MS = 1500;
@@ -71,7 +80,7 @@ type ExpandedView = 'main' | 'detail';
 type DetailTab = 'water' | 'sit';
 
 /** 浮窗当前视觉模式。 */
-type BallVisualMode = 'idle' | 'alert' | 'expanded';
+type BallVisualMode = FloatingVisualState['mode'];
 
 /** 单次打卡外环颜色分级。 */
 type SessionTone = 'normal' | 'warn' | 'limit';
@@ -89,7 +98,7 @@ interface SubToastState {
 }
 
 /** 让 SVG 扇区响应 Enter 和空格，每次按住只执行一次。 */
-function activateSectorByKey(event: ReactKeyboardEvent<SVGGElement>, activate: () => void): void {
+function activateSectorByKey(event: ReactKeyboardEvent, activate: () => void): void {
   if (event.key !== 'Enter' && event.key !== ' ') return;
   event.preventDefault();
   if (!event.repeat) activate();
@@ -231,6 +240,14 @@ export function FloatingBallPage(): JSX.Element {
     window.matchMedia('(prefers-color-scheme: dark)').matches,
   );
   const [hovered, setHovered] = useState(false);
+  const [tuckReady, setTuckReady] = useState(false);
+  const [dragOffset, setDragOffset] = useState<FloatingScreenPoint | null>(null);
+  const dockEdge = state.autoHide === false ? null : state.dockEdge ?? null;
+  const isDragging = dragOffset !== null;
+  const previousEdge = useRef(dockEdge);
+  useLayoutEffect(() => {
+    previousEdge.current = dockEdge;
+  }, [dockEdge]);
   const [visualExpanded, setVisualExpanded] = useState(false);
   const [expView, setExpView] = useState<ExpandedView>('main');
   const [detailTab, setDetailTab] = useState<DetailTab>('water');
@@ -239,11 +256,14 @@ export function FloatingBallPage(): JSX.Element {
   const [punchCooling, setPunchCooling] = useState(false);
 
   const dragControllerRef = useRef<FloatingDragController | null>(null);
+  const ballRef = useRef<HTMLDivElement>(null);
+  const dragVisualOffsetRef = useRef({ x: 0, y: 0 });
+  const awaitingSnapRef = useRef(false);
   const isDraggingRef = useRef(false);
   const ignoreMouseRef = useRef<boolean | null>(null);
   const expandActionRef = useRef<() => void>(() => {});
   const collapseActionRef = useRef<() => void>(() => {});
-  const modeRef = useRef<BallVisualMode>('idle');
+  const visualRef = useRef<FloatingVisualState>({ dockEdge, mode: 'idle', hovered: false, tucked: false });
   const hoveredRef = useRef(false);
   const prevExpandedRef = useRef(false);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
@@ -263,13 +283,23 @@ export function FloatingBallPage(): JSX.Element {
   const syncIgnoreMouse = (ignore: boolean) => {
     if (ignoreMouseRef.current === ignore) return;
     ignoreMouseRef.current = ignore;
-    void getOrbitClient().floating.setIgnoreMouseEvents(ignore);
+    void getOrbitClient().floating.setIgnoreMouseEvents?.(ignore);
   };
 
   if (!dragControllerRef.current) {
     dragControllerRef.current = createFloatingDragController({
       thresholdPx: DRAG_THRESHOLD_PX,
       startDrag: (point) => {
+        // 若在探出过渡中按下，冻结当前合成层位置，而非动画终点。
+        let offset = getFloatingVisualOffset(visualRef.current);
+        const transform = ballRef.current && window.getComputedStyle(ballRef.current).transform;
+        if (transform && transform !== 'none' && typeof DOMMatrixReadOnly !== 'undefined') {
+          const matrix = new DOMMatrixReadOnly(transform);
+          offset = { x: matrix.m41, y: matrix.m42 };
+        }
+        dragVisualOffsetRef.current = offset;
+        awaitingSnapRef.current = false;
+        setDragOffset(offset);
         isDraggingRef.current = true;
         syncIgnoreMouse(false);
         void getOrbitClient().floating.startDrag(point);
@@ -279,13 +309,34 @@ export function FloatingBallPage(): JSX.Element {
       },
       endDrag: (commit, point) => {
         isDraggingRef.current = false;
-        void getOrbitClient().floating.endDrag(commit, point);
+        const offset = dragVisualOffsetRef.current;
+        const result = getOrbitClient().floating.endDrag(commit, point, offset);
+        if (!commit) {
+          // 异常中断的拖拽会紧接着调用 snapToEdge，延后到 snapToEdge 落位后再释放视觉偏移
+          if (!awaitingSnapRef.current) setDragOffset(null);
+          return;
+        }
+        awaitingSnapRef.current = false;
+        // 等待主进程落位，旧请求返回时不能清除新一轮拖拽的偏移。
+        void Promise.resolve(result).finally(() => {
+          if (mountedRef.current && offset === dragVisualOffsetRef.current) setDragOffset(null);
+        });
       },
       snapToEdge: () => {
-        void getOrbitClient().floating.snapToEdge();
+        awaitingSnapRef.current = false;
+        const offset = dragVisualOffsetRef.current;
+        const result = getOrbitClient().floating.snapToEdge(offset);
+        void Promise.resolve(result).finally(() => {
+          if (mountedRef.current && offset === dragVisualOffsetRef.current) setDragOffset(null);
+        });
       },
       onDragEnd: () => {
-        isDraggingRef.current = false;
+        // 窗口即将换锚点，旧画布坐标不能用于落位后的悬停判定。
+        awaitingSnapRef.current = true;
+        lastPointerRef.current = null;
+        hoveredRef.current = false;
+        setHovered(false);
+        syncIgnoreMouse(true);
         lastDragEndAtRef.current = Date.now();
       },
       onToggleExpand: () => {
@@ -311,6 +362,9 @@ export function FloatingBallPage(): JSX.Element {
       setVisualExpanded(initial.expanded);
     });
     const offState = orbit.floating.onStateChanged((next) => {
+      if (!isDraggingRef.current && (next.dockEdge ?? null) !== visualRef.current.dockEdge) {
+        setDragOffset(null);
+      }
       const wasExpanded = prevExpandedRef.current;
       prevExpandedRef.current = next.expanded;
       const prevLive = liveStateRef.current;
@@ -326,22 +380,7 @@ export function FloatingBallPage(): JSX.Element {
         setExpView('main');
         setHovered(false);
         hoveredRef.current = false;
-        if (!isDraggingRef.current) {
-          const lastPtr = lastPointerRef.current;
-          if (lastPtr) {
-            const cx = window.innerWidth / 2;
-            const cy = window.innerHeight / 2;
-            const dist = Math.hypot(lastPtr.x - cx, lastPtr.y - cy);
-            const nextLive = next.checkedIn
-              ? next.elapsedSeconds + nextTickDelta
-              : next.elapsedSeconds;
-            const nextAlert = resolveActiveAlertKind(next.checkedIn, nextLive, next.health);
-            const compactRadius = nextAlert ? 56 : 32;
-            syncIgnoreMouse(dist > compactRadius);
-          } else {
-            syncIgnoreMouse(true);
-          }
-        }
+        if (!isDraggingRef.current && !lastPointerRef.current) syncIgnoreMouse(true);
       }
     });
     return () => {
@@ -371,19 +410,14 @@ export function FloatingBallPage(): JSX.Element {
         syncIgnoreMouse(false);
         return;
       }
-      const cx = window.innerWidth / 2;
-      const cy = window.innerHeight / 2;
-      const dist = Math.hypot(clientX - cx, clientY - cy);
-      const currentMode = modeRef.current;
-
-      let hitRadius = 32;
-      if (currentMode === 'expanded') {
-        hitRadius = 122;
-      } else if (currentMode === 'alert' || hoveredRef.current) {
-        hitRadius = 56;
-      }
-
-      const inside = dist <= hitRadius;
+      const currentMode = visualRef.current.mode;
+      const inside = isPointerInsideFloatingHitArea({
+        ...visualRef.current,
+        hovered: hoveredRef.current,
+        clientX, clientY,
+        canvasWidth: window.innerWidth,
+        canvasHeight: window.innerHeight,
+      });
       syncIgnoreMouse(!inside);
       if (currentMode === 'idle') {
         if (hoveredRef.current !== inside) {
@@ -476,7 +510,23 @@ export function FloatingBallPage(): JSX.Element {
   } else if (hasAlertSurface) {
     mode = 'alert';
   }
-  modeRef.current = mode;
+  const canTuck = Boolean(dockEdge) && mode === 'idle' && !hovered && !isDragging;
+  const tucked = canTuck && tuckReady;
+  visualRef.current = { dockEdge, mode, hovered, tucked };
+  const visualOffset = dragOffset ?? getFloatingVisualOffset(visualRef.current);
+
+  useEffect(() => {
+    if (!canTuck) {
+      setTuckReady(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setTuckReady(true), DOCK_TUCK_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [canTuck, dockEdge]);
+
+  useEffect(() => {
+    void getOrbitClient().floating.setTucked?.(tucked);
+  }, [tucked]);
 
   // 视觉模式切换（如提醒弹出/消失或展开收起）时按当前指针坐标复评命中圆半径，避免静止鼠标点击穿透
   useEffect(() => {
@@ -485,7 +535,7 @@ export function FloatingBallPage(): JSX.Element {
     if (lastPtr) {
       evaluatePointerRef.current(lastPtr.x, lastPtr.y);
     }
-  }, [mode]);
+  }, [mode, dockEdge, tucked, isDragging]);
 
   // 饮水/久坐开关变动时自动收敛详情视图与当前激活页签
   useEffect(() => {
@@ -501,7 +551,7 @@ export function FloatingBallPage(): JSX.Element {
   const currentAlertKind: FloatingAlertKind = alertAck?.kind ?? activeAlert ?? 'water';
   const surfaceScheme = resolveSurfaceScheme(state.theme, systemDark);
   const effectiveBallTheme = resolveEffectiveBallTheme(state.ballTheme, surfaceScheme);
-  const companionActive = mode === 'idle' && !hovered && state.visual === 'companion';
+  const companionActive = mode === 'idle' && !hovered && !tucked && state.visual === 'companion';
 
   const isWithinPostDragGuard = () => Date.now() - lastDragEndAtRef.current < POST_DRAG_GUARD_MS;
 
@@ -832,13 +882,35 @@ export function FloatingBallPage(): JSX.Element {
       data-surface-scheme={surfaceScheme}
       data-ball-theme={effectiveBallTheme}
       onPointerDown={(ev) => {
-        if (visualExpanded && ev.target === ev.currentTarget) {
+        if (ev.target !== ev.currentTarget) return;
+        if (visualExpanded) {
           requestCollapse();
+        } else if (dockEdge && isPointerInsideFloatingHitArea({
+          ...visualRef.current,
+          clientX: ev.clientX, clientY: ev.clientY,
+          canvasWidth: window.innerWidth, canvasHeight: window.innerHeight,
+        })) {
+          // 屏边桥接区位于实际球体之外，也要支持直接点击和拖出。
+          dragController.onPointerDown(ev);
         }
       }}
+      onPointerMove={dragController.onPointerMove}
+      onPointerUp={(ev) => dragController.onPointerUp(ev, mode !== 'expanded')}
+      onPointerCancel={dragController.onPointerInterrupted}
+      onLostPointerCapture={dragController.onPointerInterrupted}
     >
       <div
+        ref={ballRef}
         className={styles.ball}
+        style={{
+          '--dock-tx': `${visualOffset.x}px`,
+          '--dock-ty': `${visualOffset.y}px`,
+          '--dock-progress': `${sessionRatio * 100}%`,
+        } as CSSProperties}
+        data-dock-edge={dockEdge ?? 'none'}
+        data-tucked={String(tucked)}
+        data-dragging={String(isDragging)}
+        data-reanchor={String(previousEdge.current !== dockEdge)}
         data-mode={mode}
         data-hovered={String(hovered)}
         data-visual={state.visual}
@@ -850,11 +922,10 @@ export function FloatingBallPage(): JSX.Element {
         role="button"
         tabIndex={0}
         aria-label="Orbit 打卡浮窗"
+        onKeyDown={(ev) => {
+          if (ev.target === ev.currentTarget && !visualExpanded) activateSectorByKey(ev, requestExpand);
+        }}
         onPointerDown={dragController.onPointerDown}
-        onPointerMove={dragController.onPointerMove}
-        onPointerUp={(ev) => dragController.onPointerUp(ev, mode !== 'expanded')}
-        onPointerCancel={dragController.onPointerInterrupted}
-        onLostPointerCapture={dragController.onPointerInterrupted}
       >
         {/* 主进度双环（外环：单次 5h；内环：展开态个人周目标） */}
         <svg className={styles.ringsSvg} viewBox="0 0 240 240" aria-hidden="true">
@@ -886,6 +957,10 @@ export function FloatingBallPage(): JSX.Element {
 
         {/* 球体内核 */}
         <div className={styles.orbCore}>
+          <div className={styles.layerDockTab} aria-hidden="true">
+            <span className={styles.dockTrack} />
+            <span className={styles.dockDot} />
+          </div>
           {/* 层 1A：常态精灵 */}
           <div className={styles.layerBot} aria-hidden={state.visual === 'minimal'}>
             <OrbitCompanion active={companionActive} />

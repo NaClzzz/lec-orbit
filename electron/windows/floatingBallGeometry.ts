@@ -6,6 +6,8 @@
  *   `screen.getDisplayMatching(rect)` 误匹配主屏导致的高度限制与回弹。
  */
 
+import type { FloatingBallDockEdge } from '../../src/shared/ipc';
+
 export interface FloatingPoint {
   x: number;
   y: number;
@@ -30,7 +32,7 @@ export interface FloatingDragOffset {
 
 /**
  * 固定透明画布尺寸（DIP）：
- * - 常态（70px）、Hover/提醒（106px）与展开大圆（236px）全程共用同一 264×264 窗口画布，
+ * - 常态（58px）、Hover/提醒（106px）与展开大圆（236px）全程共用同一 264×264 窗口画布，
  *   彻底避免 Windows 透明窗口调用 setBounds 改变宽高时 DirectComposition 重建 swapchain 导致的频闪；
  * - 透明外圈通过 setIgnoreMouseEvents 动态点击穿透，常态时允许透明边距适度越过屏幕边缘以支持贴边摆放。
  */
@@ -42,8 +44,9 @@ export const FLOATING_BALL_COLLAPSED_SIZE: Readonly<FloatingSize> = FLOATING_BAL
 /** 展开大圆窗口画布尺寸（DIP）：容纳 236px 双环大圆及四周安全边距。 */
 export const FLOATING_BALL_EXPANDED_SIZE: Readonly<FloatingSize> = FLOATING_BALL_CANVAS_SIZE;
 
-/** 常态 70px 球在 264×264 画布四周各有 97px 透明边距，允许最多 86px 透明区越界以便贴近屏幕边缘。 */
+/** 常态 58px 球四周各有 103px 透明边距，自由摆放时允许最多 86px 透明区越界。 */
 export const FLOATING_BALL_COMPACT_EDGE_BLEED = 86;
+export const FLOATING_BALL_DOCK_THRESHOLD_PX = 24;
 /** 展开 236px 大圆四周仅留 14px 透明边距，裁剪时限制在工作区内以防大圆被裁切。 */
 export const FLOATING_BALL_EXPANDED_EDGE_BLEED = 4;
 /** 贴边展开/收起窗口缓动平移时长（ms），与渲染层 `.ball` 的 320ms 过渡同步。 */
@@ -105,6 +108,34 @@ export function clampFloatingBoundsToWorkArea(
     width,
     height,
   };
+}
+
+/** 根据可视球外沿的有符号距离选最近边，排除底部任务栏。 */
+export function detectFloatingDockEdge(
+  origin: FloatingPoint,
+  workArea: FloatingRect,
+  thresholdPx = FLOATING_BALL_DOCK_THRESHOLD_PX,
+): FloatingBallDockEdge | null {
+  const margin = (FLOATING_BALL_CANVAS_SIZE.width - 58) / 2;
+  const left = origin.x + margin - workArea.x;
+  const right = workArea.x + workArea.width - (origin.x + FLOATING_BALL_CANVAS_SIZE.width - margin);
+  const top = origin.y + margin - workArea.y;
+  const nearest = Math.min(left, right, top);
+  if (nearest > thresholdPx) return null;
+  if (nearest === left) return 'left';
+  return nearest === right ? 'right' : 'top';
+}
+
+/** 只允许沿边方向的透明区越界，法向严格对齐工作区，避免跨屏拼接缝。 */
+export function computeFloatingDockedBounds(
+  origin: FloatingPoint,
+  dockEdge: FloatingBallDockEdge,
+  workArea: FloatingRect,
+): FloatingRect {
+  const bounds = clampFloatingBoundsToWorkArea(origin, false, workArea);
+  if (dockEdge === 'top') bounds.y = workArea.y;
+  else bounds.x = dockEdge === 'left' ? workArea.x : workArea.x + workArea.width - bounds.width;
+  return bounds;
 }
 
 /** 计算悬浮球展开/收起切换后的目标窗口矩形：保持固定 264×264 尺寸，仅在展开靠边越界时平滑内移坐标。 */
@@ -208,17 +239,19 @@ export function resolveFloatingDisplayWorkArea(
  *   避免拼接缝边缘（最多溢出 10 DIP）在副屏断开后被主屏边缘误匹配；
  * - 若保存坐标与全部在线显示器的最大可见占比不足 25%（如外接屏已断开），安全回退主屏右上默认位置。
  */
-export function resolveSavedFloatingBallPosition(
+export function resolveSavedFloatingBallState(
   saved: FloatingPoint | undefined,
   displays: readonly FloatingDisplayInfo[],
   primaryWorkArea: FloatingRect,
-): FloatingPoint {
+  savedDockEdge: FloatingBallDockEdge | null = null,
+  autoHide = true,
+): { position: FloatingPoint; dockEdge: FloatingBallDockEdge | null } {
   const defaultOrigin: FloatingPoint = {
     x: primaryWorkArea.x + primaryWorkArea.width - FLOATING_BALL_CANVAS_SIZE.width + 64,
     y: primaryWorkArea.y + Math.round(primaryWorkArea.height * 0.14) - 64,
   };
   if (!saved || !Number.isFinite(saved.x) || !Number.isFinite(saved.y)) {
-    return defaultOrigin;
+    return { position: defaultOrigin, dockEdge: null };
   }
 
   const candidate: FloatingRect = {
@@ -239,15 +272,22 @@ export function resolveSavedFloatingBallPosition(
   const minVisibleArea = coreCandidate.width * coreCandidate.height * MIN_SAVED_VISIBLE_AREA_RATIO;
   const matched = findBestOverlappingDisplay(coreCandidate, displays);
   if (!matched || matched.area < minVisibleArea) {
-    return defaultOrigin;
+    return { position: defaultOrigin, dockEdge: null };
   }
 
-  const clamped = clampFloatingBoundsToWorkArea(
-    { x: candidate.x, y: candidate.y },
-    false,
-    matched.display.workArea,
-  );
-  return { x: clamped.x, y: clamped.y };
+  const dockEdge = autoHide ? savedDockEdge : null;
+  const { x, y } = dockEdge
+    ? computeFloatingDockedBounds(candidate, dockEdge, matched.display.workArea)
+    : clampFloatingBoundsToWorkArea(candidate, false, matched.display.workArea);
+  return { position: { x, y }, dockEdge };
+}
+
+export function resolveSavedFloatingBallPosition(
+  saved: FloatingPoint | undefined,
+  displays: readonly FloatingDisplayInfo[],
+  primaryWorkArea: FloatingRect,
+): FloatingPoint {
+  return resolveSavedFloatingBallState(saved, displays, primaryWorkArea).position;
 }
 
 /**
