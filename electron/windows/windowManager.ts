@@ -114,6 +114,7 @@ export class WindowManager {
   private hibernateTimer: NodeJS.Timeout | null = null;
   private boundsSaveTimer: NodeJS.Timeout | null = null;
   private isQuitting = false;
+  private recordingShortcut = false;
   private readonly docStateListeners = new Set<(state: DocViewState) => void>();
 
   constructor(
@@ -460,6 +461,7 @@ export class WindowManager {
 
     const syncFloating = () => this.syncFloatingBallVisibility();
     win.on('focus', syncFloating);
+    win.on('blur', () => this.setShortcutRecording(false));
     win.on('minimize', syncFloating);
     win.on('restore', syncFloating);
     win.on('show', syncFloating);
@@ -505,6 +507,7 @@ export class WindowManager {
       // 必须先置空主窗引用再销毁子视图，避免 destroyDocView -> emitDocState 向已销毁窗口发送 IPC 抛 Object has been destroyed
       this.mainWindow = null;
       this.mainWindowReady = false;
+      this.recordingShortcut = false;
       this.destroyDocView(false);
       this.blog.destroy();
       this.syncFloatingBallVisibility();
@@ -514,10 +517,12 @@ export class WindowManager {
     // 防止重载后回到默认「今日专注」页时云文档子视图仍残留在顶层遮挡界面。
     win.webContents.on('did-start-navigation', (details) => {
       if (!details.isMainFrame || details.isSameDocument) return;
+      this.setShortcutRecording(false);
       if (this.docActive) this.deactivateDoc();
       this.blog.destroy();
     });
     win.webContents.on('render-process-gone', () => {
+      this.setShortcutRecording(false);
       if (this.docActive) {
         this.deactivateDoc();
       }
@@ -549,7 +554,17 @@ export class WindowManager {
     this.mainWindow.focus();
   }
 
+  setShortcutRecording(recording: boolean): void {
+    if (this.recordingShortcut === recording) return;
+    const win = this.mainWindow;
+    if (!win || win.isDestroyed() || (recording && !win.isFocused())) return;
+    win.webContents.setIgnoreMenuShortcuts(recording);
+    this.recordingShortcut = recording;
+  }
+
   toggleMainWindow(): void {
+    // 录制期间仍保留原键的系统注册，但不执行其动作。
+    if (this.recordingShortcut) return;
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
       this.createMainWindow();
       return;

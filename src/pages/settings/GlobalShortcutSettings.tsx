@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useState, type KeyboardEvent } from 'react';
 import { Button } from '@lec-space/ui/plain-button';
 import { formatShortcut, shortcutFromEvent, type GlobalShortcutAction } from '@shared/shortcuts';
 import { getOrbitClient, isDesktopRuntime } from '@/services/orbitClient';
@@ -34,11 +34,16 @@ function ShortcutRecorder({ action, label }: { action: GlobalShortcutAction; lab
     setError('');
   }
 
-  useEffect(() => {
+  // 在显示录制提示前暂停原生快捷键，退出录制或卸载时统一恢复。
+  useLayoutEffect(() => {
     if (!recording) return;
+    client.system.setShortcutRecording(true);
     window.addEventListener('blur', cancelRecording);
-    return () => window.removeEventListener('blur', cancelRecording);
-  }, [recording]);
+    return () => {
+      window.removeEventListener('blur', cancelRecording);
+      client.system.setShortcutRecording(false);
+    };
+  }, [client, recording]);
 
   async function save(accelerator: string) {
     setMode('saving');

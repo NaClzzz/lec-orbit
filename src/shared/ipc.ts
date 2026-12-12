@@ -603,6 +603,7 @@ export interface OrbitBridge {
     onUpdateStateChanged: (listener: (state: UpdateCheckResult) => void) => () => void;
     onCommandPaletteRequested: (listener: () => void) => () => void;
     isGlobalShortcutActive: (action: GlobalShortcutAction) => Promise<boolean>;
+    setShortcutRecording: (recording: boolean) => void;
     setGlobalShortcut: (action: GlobalShortcutAction, accelerator: string) => Promise<void>;
     onQuickPunchRequested: (listener: (request?: QuickPunchRequest) => void) => () => void;
     reportQuickPunchResult: (payload: QuickPunchResultPayload) => void;

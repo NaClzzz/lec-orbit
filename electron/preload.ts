@@ -152,6 +152,7 @@ const bridge: OrbitBridge = {
     getConfig: () => ipcRenderer.invoke('orbit:system:getConfig'),
     updateConfig: (patch: OrbitConfigPatch) => ipcRenderer.invoke('orbit:system:updateConfig', patch),
     isGlobalShortcutActive: (action) => ipcRenderer.invoke('orbit:system:isGlobalShortcutActive', action),
+    setShortcutRecording: (recording) => ipcRenderer.send('orbit:system:setShortcutRecording', recording),
     setGlobalShortcut: (action, accelerator) => ipcRenderer.invoke('orbit:system:setGlobalShortcut', action, accelerator),
     openExternal: (url: string) => ipcRenderer.invoke('orbit:system:openExternal', url),
     copyText: (text: string) => ipcRenderer.invoke('orbit:system:copyText', text),

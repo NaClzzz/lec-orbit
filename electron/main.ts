@@ -624,6 +624,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle('orbit:system:isGlobalShortcutActive', (_e, rawAction) => {
     return shortcutBindings[GlobalShortcutActionSchema.parse(rawAction)].active;
   });
+  ipcMain.on('orbit:system:setShortcutRecording', (event, recording) => {
+    const win = windowManager.getMainWindow();
+    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
+        typeof recording !== 'boolean') return;
+    windowManager.setShortcutRecording(recording);
+  });
   ipcMain.handle('orbit:system:setGlobalShortcut', (_e, rawAction, rawAccelerator) => {
     const action = GlobalShortcutActionSchema.parse(rawAction);
     const accelerator = normalizeShortcut(rawAccelerator, process.platform);
