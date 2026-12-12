@@ -36,7 +36,7 @@ import {
   Settings,
   Users,
 } from '@lec-space/icons';
-import { ChevronDown, PanelLeftClose, PanelLeftOpen, Search, Compass, Gamepad2, GraduationCap, ShieldCheck, Sparkles, Terminal, X } from 'lucide-react';
+import { ChevronDown, PanelLeftClose, PanelLeftOpen, Compass, Gamepad2, GraduationCap, ShieldCheck, Sparkles, Terminal, X } from 'lucide-react';
 import { formatReadableDuration, getCurrentIsoWeek } from '@shared/punch';
 import { DEFAULT_WEEK_TARGET_SECONDS } from '@shared/punch';
 import { evaluateFocusReminder } from '@shared/reminders';
@@ -985,7 +985,7 @@ export function App(): JSX.Element {
       aria-disabled={!ready || undefined}
       onClick={() => { if (ready) useOrbitStore.getState().setCommandPaletteOpen(true); }}
     >
-      {sidebarCollapsed ? <Terminal size={16} aria-hidden="true" /> : <Search size={16} aria-hidden="true" />}
+      <Terminal size={16} aria-hidden="true" />
       {!sidebarCollapsed && <><span>快捷命令</span><kbd>{shortcut}</kbd></>}
     </button>
   );
