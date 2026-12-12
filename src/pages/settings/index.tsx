@@ -40,6 +40,22 @@ import { SocialBindingsCard } from './SocialBindingsCard';
 import { StudioInvitesCard } from './StudioInvitesCard';
 import styles from './Settings.module.css';
 
+// 任务管理器可以在 Orbit 运行时更改启动项。只同步这一项，保留尚未落盘的偏好预览。
+async function refreshWindowsAutoLaunch() {
+  const client = getOrbitClient();
+  if (client.platform !== 'win32') return;
+  try {
+    const { autoLaunch, autoLaunchUnavailable } = await client.system.getConfig();
+    useOrbitStore.setState(({ config }) => ({ config: { ...config, autoLaunch, autoLaunchUnavailable } }));
+  } catch (err) {
+    useOrbitStore.setState(({ config }) => ({ config: { ...config, autoLaunchUnavailable: true } }));
+    notifyToast({
+      tone: 'error', title: '无法读取 Windows 启动项',
+      description: err instanceof Error ? err.message : '请稍后重试',
+    });
+  }
+}
+
 export function SettingsPage({ theme }: { theme: BackdropTheme }): JSX.Element {
   const auth = useOrbitStore((s) => s.auth);
   const config = useOrbitStore((s) => s.config);
@@ -56,10 +72,17 @@ export function SettingsPage({ theme }: { theme: BackdropTheme }): JSX.Element {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [changelogDialogOpen, setChangelogDialogOpen] = useState(false);
 
+  useEffect(() => {
+    void refreshWindowsAutoLaunch();
+    window.addEventListener('focus', refreshWindowsAutoLaunch);
+    return () => window.removeEventListener('focus', refreshWindowsAutoLaunch);
+  }, []);
+
   const safeUpdateConfig = async (patch: Parameters<typeof updateConfig>[0]) => {
     try {
       await updateConfig(patch);
     } catch (err) {
+      if (patch.autoLaunch !== undefined) await refreshWindowsAutoLaunch();
       notifyToast({
         tone: 'error',
         title: '保存偏好设置失败',
@@ -729,7 +752,10 @@ export function SettingsPage({ theme }: { theme: BackdropTheme }): JSX.Element {
 
             <GlassSwitch className={styles.settingTile} labelSide="left" size="md"
               label={<span className={styles.settingTitle}>开机自动启动</span>}
-              description={<span className={styles.settingDesc}>打包安装后生效，便于日常考勤与 SSO 授权</span>}
+              description={<span className={styles.settingDesc}>{config.autoLaunchUnavailable
+                ? '无法确认 Windows 启动项状态，切回此窗口可重试'
+                : '打包安装后生效，便于日常考勤与 SSO 授权'}</span>}
+              disabled={config.autoLaunchUnavailable}
               checked={config.autoLaunch}
               onCheckedChange={(checked) => void safeUpdateConfig({ autoLaunch: checked })}
             />

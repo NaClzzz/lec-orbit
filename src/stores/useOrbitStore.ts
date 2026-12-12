@@ -12,7 +12,7 @@ import {
   type BlogViewState,
   type DocRecentItem,
   type DocViewState,
-  type OrbitConfig,
+  type OrbitConfigSnapshot,
   type OrbitConfigPatch,
   type StudioMemberCard,
   type UpdateCheckResult,
@@ -141,7 +141,7 @@ interface OrbitStoreState {
   /** 队长管理二级子页：为 null 时展示一级平铺入口卡片，选中后切换为顶部二级导航工作区。 */
   captainAdminSection: CaptainAdminSection | null;
   growthSegment: GrowthSegment;
-  config: OrbitConfig;
+  config: OrbitConfigSnapshot;
   auth: AuthState;
   authRestoreRetrying: boolean;
   docState: DocViewState;

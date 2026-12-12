@@ -521,6 +521,9 @@ export interface FloatingBallState extends TrayPunchSummary {
   health: FloatingHealthSnapshot;
 }
 
+/** 系统状态不可用时仅标记当前快照，不写入偏好文件。 */
+export type OrbitConfigSnapshot = OrbitConfig & { autoLaunchUnavailable?: boolean };
+
 /** Preload 暴露给渲染进程的严格类型化桥接接口。 */
 export interface OrbitBridge {
   platform: NodeJS.Platform;
@@ -583,8 +586,8 @@ export interface OrbitBridge {
     clearUserCache: () => Promise<void>;
   };
   system: {
-    getConfig: () => Promise<OrbitConfig>;
-    updateConfig: (patch: OrbitConfigPatch) => Promise<OrbitConfig>;
+    getConfig: () => Promise<OrbitConfigSnapshot>;
+    updateConfig: (patch: OrbitConfigPatch) => Promise<OrbitConfigSnapshot>;
     openExternal: (url: string) => Promise<void>;
     copyText: (text: string) => Promise<void>;
     notify: (title: string, body: string) => Promise<void>;

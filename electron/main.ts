@@ -52,6 +52,7 @@ import {
 } from '../src/shared/schedule';
 import { AuthService, ORBIT_SHARED_PARTITION } from './auth/authService';
 import { parseOrbitProtocolUrl } from './auth/protocol';
+import { resolveAutoLaunch } from './autoLaunch';
 import { LocalDocHost } from './doc/localDocHost';
 import {
   MiniAppContainerManager,
@@ -568,14 +569,20 @@ function registerIpcHandlers(): void {
     localDb.clearScope(currentScopeKey());
   });
 
-  ipcMain.handle('orbit:system:getConfig', () => configStore.get());
+  ipcMain.handle('orbit:system:getConfig', () => {
+    const config = configStore.get();
+    const autoLaunch = resolveAutoLaunch(app, process.platform, config.autoLaunch);
+    return autoLaunch === undefined ? { ...config, autoLaunchUnavailable: true } : { ...config, autoLaunch };
+  });
   const rendererConfigPatch = OrbitConfigPatchSchema.omit({
     ignoreUnreadableSavedLogin: true,
     ignoreSavedDeviceLogin: true,
   });
   ipcMain.handle('orbit:system:updateConfig', (_e, rawPatch) => {
     const prev = configStore.get();
-    const next = configStore.update(rendererConfigPatch.parse(rawPatch));
+    const { autoLaunch: requested, ...patch } = rendererConfigPatch.parse(rawPatch);
+    const autoLaunch = resolveAutoLaunch(app, process.platform, prev.autoLaunch, requested);
+    const next = configStore.update(autoLaunch === undefined ? patch : { ...patch, autoLaunch });
     if (prev.theme !== next.theme) {
       windowManager.syncTheme(next.theme);
       miniAppContainerManager?.syncTheme(next.theme);
@@ -600,11 +607,9 @@ function registerIpcHandlers(): void {
     ) {
       windowManager.syncFloatingConfig();
     }
-    if (prev.autoLaunch !== next.autoLaunch && app.isPackaged) {
-      app.setLoginItemSettings({ openAtLogin: next.autoLaunch });
-    }
     // 同步浮窗配置时可能同时更新了贴边方向和位置。
-    return configStore.get();
+    const current = configStore.get();
+    return autoLaunch === undefined ? { ...current, autoLaunchUnavailable: true } : current;
   });
   ipcMain.handle('orbit:system:openExternal', (_e, rawUrl) => {
     const url = z.string().url().parse(rawUrl);
