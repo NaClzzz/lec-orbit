@@ -115,11 +115,14 @@ export function detectFloatingDockEdge(
   origin: FloatingPoint,
   workArea: FloatingRect,
   thresholdPx = FLOATING_BALL_DOCK_THRESHOLD_PX,
+  currentDockEdge: FloatingBallDockEdge | null = null,
 ): FloatingBallDockEdge | null {
-  const margin = (FLOATING_BALL_CANVAS_SIZE.width - 58) / 2;
-  const left = origin.x + margin - workArea.x;
-  const right = workArea.x + workArea.width - (origin.x + FLOATING_BALL_CANVAS_SIZE.width - margin);
-  const top = origin.y + margin - workArea.y;
+  // 仅原贴边方向按 106px 探出球计算，避免沿边拖动时将 11px 间隙误算为 35px。
+  const { width } = FLOATING_BALL_CANVAS_SIZE;
+  const marginFor = (edge: FloatingBallDockEdge) => (width - (edge === currentDockEdge ? 106 : 58)) / 2;
+  const left = origin.x + marginFor('left') - workArea.x;
+  const right = workArea.x + workArea.width - (origin.x + width - marginFor('right'));
+  const top = origin.y + marginFor('top') - workArea.y;
   const nearest = Math.min(left, right, top);
   if (nearest > thresholdPx) return null;
   if (nearest === left) return 'left';

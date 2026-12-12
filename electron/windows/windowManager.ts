@@ -1495,7 +1495,7 @@ export class WindowManager {
     };
     const display = this.getFloatingDisplayWorkArea({ ...origin, ...FLOATING_BALL_CANVAS_SIZE });
     const dockEdge = !this.floatingExpanded && (this.configStore.get().floatingBallAutoHide ?? true)
-      ? detectFloatingDockEdge(origin, display)
+      ? detectFloatingDockEdge(origin, display, undefined, this.floatingDockEdge)
       : null;
     const clamped = dockEdge
       ? computeFloatingDockedBounds(origin, dockEdge, display)

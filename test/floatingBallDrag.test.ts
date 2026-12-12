@@ -258,6 +258,21 @@ describe('打卡悬浮窗 DPI 固定尺寸与几何计算', () => {
     expect(detectFloatingDockEdge({ x: 500, y: 970 }, area)).toBeNull();
   });
 
+  for (const [edge, along, atLimit, beyond] of [
+    ['left', { x: -68, y: 300 }, { x: -55, y: 300 }, { x: -54, y: 300 }],
+    ['right', { x: 1724, y: 300 }, { x: 1711, y: 300 }, { x: 1710, y: 300 }],
+    ['top', { x: 300, y: -68 }, { x: 300, y: -55 }, { x: 300, y: -54 }],
+  ] as const) {
+    it(`${edge} 仅在当前贴边时按探出球判定：沿边或向内 13px 保留，14px 解绑`, () => {
+      const area = DEFAULT_PRIMARY_DISPLAY.workArea;
+      expect(detectFloatingDockEdge(along, area)).toBeNull();
+      expect(detectFloatingDockEdge(along, area, undefined, edge === 'top' ? 'left' : 'top')).toBeNull();
+      expect(detectFloatingDockEdge(along, area, undefined, edge)).toBe(edge);
+      expect(detectFloatingDockEdge(atLimit, area, undefined, edge)).toBe(edge);
+      expect(detectFloatingDockEdge(beyond, area, undefined, edge)).toBeNull();
+    });
+  }
+
   it('负坐标工作区：贴边轴无溢出，沿边轴仅允许透明区越界', () => {
     const area = { x: -1920, y: -360, width: 1920, height: 1040 };
     for (const [edge, x, y] of [
@@ -509,6 +524,34 @@ describe('WindowManager 悬浮窗真实行为测试（延迟 IPC、多屏异 DPI
       expect(savedConfigs.at(-1)).toEqual({ floatingBallPosition: position, floatingBallDockEdge: edge });
       expect(wm.getFloatingState()).toMatchObject({ autoHide: true, dockEdge: edge });
       expect(win.webContents.sent.at(-1)?.args[0]).toMatchObject({ dockEdge: edge });
+    });
+  }
+
+  for (const [edge, position, visualOffset, along, inward] of [
+    ['left', { x: 0, y: 200 }, { x: -68, y: 0 }, { x: 0, y: 100 }, { x: 14, y: 0 }],
+    ['right', { x: 1656, y: 200 }, { x: 68, y: 0 }, { x: 0, y: 100 }, { x: -14, y: 0 }],
+    ['top', { x: 200, y: 0 }, { x: 0, y: -68 }, { x: 100, y: 0 }, { x: 0, y: 14 }],
+  ] as const) {
+    it(`${edge} 悬停探出后沿边拖动保留锚点，再向屏内拖动 14px 解绑`, () => {
+      const { wm, win, savedConfigs } = createFloatingWindowManager(position, { floatingBallDockEdge: edge });
+      const start = { x: position.x + 132 + visualOffset.x, y: position.y + 132 + visualOffset.y };
+      const release = { x: start.x + along.x, y: start.y + along.y };
+      wm.startFloatingBallDrag(start);
+      wm.dragFloatingBall(release);
+      wm.endFloatingBallDrag(true, release, visualOffset);
+
+      const docked = { x: position.x + along.x, y: position.y + along.y };
+      expect(wm.getFloatingState().dockEdge).toBe(edge);
+      expect(win.bounds).toEqual({ ...docked, ...FLOATING_BALL_CANVAS_SIZE });
+      expect(savedConfigs.at(-1)).toEqual({ floatingBallPosition: docked, floatingBallDockEdge: edge });
+
+      wm.startFloatingBallDrag(release);
+      const detached = { x: release.x + inward.x, y: release.y + inward.y };
+      wm.endFloatingBallDrag(true, detached, visualOffset);
+      const free = { x: detached.x - 132, y: detached.y - 132 };
+      expect(wm.getFloatingState().dockEdge).toBeNull();
+      expect(win.bounds).toEqual({ ...free, ...FLOATING_BALL_CANVAS_SIZE });
+      expect(savedConfigs.at(-1)).toEqual({ floatingBallPosition: free, floatingBallDockEdge: null });
     });
   }
 
