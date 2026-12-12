@@ -18,9 +18,11 @@ test('全局热键默认留空，旧版内置组合不会自动恢复，自定�
     assert.equal(new ConfigStore(dir).get().globalShortcuts.toggleMainWindow, '');
     assert.ok(!('globalShortcut' in JSON.parse(fs.readFileSync(file, 'utf8'))));
 
-    fs.writeFileSync(file, JSON.stringify({ ...legacy, globalShortcut: 'Alt+F9' }));
+    fs.writeFileSync(file, JSON.stringify({ ...legacy, globalShortcut: 'Ctrl+Tab' }));
     const custom = new ConfigStore(dir);
-    assert.equal(custom.get().globalShortcuts.toggleMainWindow, 'Alt+F9');
+    assert.equal(custom.get().globalShortcuts.toggleMainWindow, 'Ctrl+Tab');
+    custom.update({ remindersEnabled: false });
+    assert.equal(new ConfigStore(dir).get().globalShortcuts.toggleMainWindow, 'Ctrl+Tab');
     custom.update({ globalShortcuts: { toggleMainWindow: 'Ctrl+Shift+K' } });
     const restored = new ConfigStore(dir);
     assert.equal(restored.get().globalShortcuts.toggleMainWindow, 'Ctrl+Shift+K');

@@ -25,6 +25,14 @@ function setup() {
 }
 
 describe('GlobalShortcutBinding', () => {
+  test('启动时把旧版配置原样交给 Electron，不要求旧组合能用新录制器输入', () => {
+    const { binding, callbacks, events } = setup();
+    binding.restore('');
+    binding.restore('Ctrl+Tab');
+    callbacks.get('Ctrl+Tab')?.();
+    expect(events).toEqual(['register Ctrl+Tab', 'trigger']);
+  });
+
   test('默认和空配置不注册；恢复后同键不重复注册，按键触发回调', () => {
     const { binding, callbacks, events } = setup();
     binding.replace('');

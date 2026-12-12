@@ -12,6 +12,17 @@ export class GlobalShortcutBinding {
     return this.accelerator !== '';
   }
 
+  restore(saved: string): void {
+    if (!saved) return;
+    try {
+      // 旧版允许直接配置 Electron 组合（例如 Ctrl+Tab），不能套用新录制器的选键限制。
+      this.replace(saved);
+    } catch (error) {
+      // 启动冲突不清空配置，设置页会提示未生效。
+      console.warn(`无法恢复全局快捷键 ${saved}`, error);
+    }
+  }
+
   replace(accelerator: string, persist?: () => void): void {
     if (accelerator === this.accelerator) {
       // 启动时注册失败后，仍需允许清空配置中未生效的快捷键。

@@ -1423,14 +1423,7 @@ app.whenReady().then(async () => {
   });
   trayManager.init(appIconPath);
   for (const action of GlobalShortcutActionSchema.options) {
-    const saved = initialCfg.globalShortcuts[action];
-    if (!saved) continue;
-    try {
-      shortcutBindings[action].replace(normalizeShortcut(saved, process.platform));
-    } catch (error) {
-      // 保留用户设置；设置页会显示未生效状态，允许重新录制或清除。
-      console.warn(`无法恢复全局快捷键 ${action}`, error);
-    }
+    shortcutBindings[action].restore(initialCfg.globalShortcuts[action]);
   }
   trayManager.setFloatingBallEnabled(initialCfg.floatingBallEnabled);
   windowManager.syncFloatingBallEnabled(initialCfg.floatingBallEnabled);

@@ -12,7 +12,7 @@ const namedKeys = new Set([
   'numdec', 'numadd', 'numsub', 'nummult', 'numdiv',
 ]);
 
-/** 录制与主进程使用同一套组合规则；旧版手填配置可能使用 Electron 修饰键别名。 */
+/** 只校验新录制的组合；启动时由 Electron 直接解析之前保存的快捷键。 */
 export function normalizeShortcut(value: unknown, platform: NodeJS.Platform): string {
   if (value === '') return '';
   if (typeof value !== 'string') throw new Error('快捷键格式无效');
