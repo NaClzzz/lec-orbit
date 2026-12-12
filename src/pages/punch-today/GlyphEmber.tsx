@@ -144,6 +144,9 @@ const BURST_SPARKS = 42;
 const SIM_STEP = 1 / 30;
 const TARGET_FRAME_MS = 1000 / 30;
 const MAX_GRID_CELLS = 7200;
+const WARMUP_TOTAL_STEPS = 30;
+const WARMUP_MAX_STEPS_PER_FRAME = 6;
+const WARMUP_BUDGET_MS = 4;
 const PALETTE_STEPS = 128;
 const SPARK_PALETTE_STEPS = 32;
 const SMOKE_PALETTE_STEPS = 32;
@@ -570,6 +573,8 @@ const createEmber = (
   let palette: ColorPalette | null = null;
   let destroyed = false;
   let raf = 0;
+  let warmupRaf = 0;
+  let warmupRemaining = 0;
   let lastTick = 0;
   let lastFrame = 0;
   let visible = true;
@@ -727,7 +732,89 @@ const createEmber = (
     grid.smokeNext = smokeCurr;
   };
 
-  /** 根据画布尺寸与字号初始化或重建模拟网格，并预热至稳定燃烧状态。 */
+  /** 取消挂起中的分帧预热任务。 */
+  const cancelWarmup = () => {
+    if (warmupRaf) {
+      cancelAnimationFrame(warmupRaf);
+      warmupRaf = 0;
+    }
+  };
+
+  /** 为首次创建的模拟网格填充单遍解析近似初始火场，避免首帧空白。 */
+  const seedInitialFlame = (target: SimulationGrid) => {
+    const settings = settingsRef.current;
+    const { cols, rows, heatCurr, smokeCurr } = target;
+    const reachRows = Math.max(clamp(settings.height, 0.1, 1.2) * rows, 2);
+    const fuel = clamp(settings.fuel, 0, 2);
+    const smokeRate = clamp(settings.smoke, 0, 1) * 0.22;
+
+    for (let row = 0; row < rows; row++) {
+      const rowOffset = row * cols;
+      const heightRatio = row / reachRows;
+      for (let col = 0; col < cols; col++) {
+        const wave = 0.62 + 0.56 * fbm2(col * 0.08 + simTime * 0.2, row * 0.06);
+        const decay = Math.exp(-heightRatio * (2.2 / Math.max(wave, 0.45)));
+        const heat =
+          row < 2
+            ? clamp(fuel * (0.65 + 0.35 * wave), 0, 1)
+            : clamp(fuel * decay * wave, 0, 1);
+        heatCurr[rowOffset + col] = heat;
+        smokeCurr[rowOffset + col] =
+          row >= 2 ? clamp((1 - heat) * decay * smokeRate * 1.4, 0, 0.45) : 0;
+      }
+    }
+  };
+
+  /** 在容器缩放重建网格时双线性重采样保留原有热力与烟雾场，避免重跑预热。 */
+  const resampleGrid = (prev: SimulationGrid, next: SimulationGrid) => {
+    const maxNextCol = Math.max(next.cols - 1, 1);
+    const maxNextRow = Math.max(next.rows - 1, 1);
+    const maxPrevCol = Math.max(prev.cols - 1, 0);
+    const maxPrevRow = Math.max(prev.rows - 1, 0);
+
+    for (let row = 0; row < next.rows; row++) {
+      const srcY = (row / maxNextRow) * maxPrevRow;
+      const rowOffset = row * next.cols;
+      for (let col = 0; col < next.cols; col++) {
+        const srcX = (col / maxNextCol) * maxPrevCol;
+        next.heatCurr[rowOffset + col] = sampleBilinear(prev.heatCurr, prev.cols, prev.rows, srcX, srcY);
+        next.smokeCurr[rowOffset + col] = sampleBilinear(prev.smokeCurr, prev.cols, prev.rows, srcX, srcY);
+      }
+    }
+  };
+
+  /** 在单帧时间预算内分片推进预热步数，避免主线程长任务阻塞。 */
+  const advanceWarmupSlice = (budgetMs: number, maxSteps: number) => {
+    if (!grid || warmupRemaining <= 0) return 0;
+    const start = performance.now();
+    let steps = 0;
+    while (warmupRemaining > 0 && steps < maxSteps) {
+      simTime += SIM_STEP;
+      simulate(SIM_STEP);
+      warmupRemaining -= 1;
+      steps += 1;
+      if (performance.now() - start >= budgetMs) break;
+    }
+    return steps;
+  };
+
+  /** 在暂停或减少动态模式下，将剩余预热拆到后续帧执行并随时可取消。 */
+  const scheduleWarmup = () => {
+    const settings = settingsRef.current;
+    const animating = !settings.paused && !settings.reduced;
+    if (destroyed || animating || warmupRaf || warmupRemaining <= 0 || !sized || !visible || document.hidden) {
+      return;
+    }
+    warmupRaf = requestAnimationFrame(() => {
+      warmupRaf = 0;
+      if (destroyed || !sized || !visible || document.hidden || warmupRemaining <= 0) return;
+      const moved = advanceWarmupSlice(WARMUP_BUDGET_MS, WARMUP_MAX_STEPS_PER_FRAME);
+      if (moved > 0) render();
+      if (warmupRemaining > 0) scheduleWarmup();
+    });
+  };
+
+  /** 根据画布尺寸与字号初始化或重建模拟网格，缩放时重采样续接并分帧完成预热。 */
   const ensureGrid = () => {
     const settings = settingsRef.current;
     let size = clamp(settings.glyphSize, 5, 48) * pixelRatio;
@@ -750,6 +837,9 @@ const createEmber = (
     if (key === gridKey && grid) return;
     gridKey = key;
 
+    // 尺寸连续变化时立即取消旧的挂起预热。
+    cancelWarmup();
+    const prevGrid = grid;
     const total = cols * rows;
     grid = {
       cols,
@@ -764,9 +854,17 @@ const createEmber = (
       stokeRow: new Float32Array(cols),
     };
 
-    for (let t = 0; t < 3; t += SIM_STEP) {
-      simTime += SIM_STEP;
-      simulate(SIM_STEP);
+    if (prevGrid) {
+      resampleGrid(prevGrid, grid);
+      warmupRemaining = Math.min(warmupRemaining, WARMUP_MAX_STEPS_PER_FRAME);
+    } else {
+      seedInitialFlame(grid);
+      warmupRemaining = WARMUP_TOTAL_STEPS;
+      advanceWarmupSlice(WARMUP_BUDGET_MS, 4);
+    }
+
+    if (warmupRemaining > 0) {
+      scheduleWarmup();
     }
   };
 
@@ -1020,6 +1118,9 @@ const createEmber = (
     if (!sized || settings.paused || settings.reduced) return;
     ensureGlyphs();
     ensureGrid();
+    if (warmupRemaining > 0) {
+      advanceWarmupSlice(WARMUP_BUDGET_MS, WARMUP_MAX_STEPS_PER_FRAME);
+    }
     carry = Math.min(carry + dt, SIM_STEP * 2);
     while (carry >= SIM_STEP) {
       carry -= SIM_STEP;
@@ -1073,6 +1174,7 @@ const createEmber = (
     if (rect.width < 1 || rect.height < 1) {
       sized = false;
       cancelLoop();
+      cancelWarmup();
       return;
     }
     sized = true;
@@ -1163,16 +1265,26 @@ const createEmber = (
   const intersection = new IntersectionObserver(
     (entries) => {
       visible = entries.some((entry) => entry.isIntersecting);
-      if (visible) wake();
-      else cancelLoop();
+      if (visible) {
+        wake();
+        scheduleWarmup();
+      } else {
+        cancelLoop();
+        cancelWarmup();
+      }
     },
     { rootMargin: "80px" },
   );
   intersection.observe(root);
 
   const onVisibility = () => {
-    if (document.hidden) cancelLoop();
-    else wake();
+    if (document.hidden) {
+      cancelLoop();
+      cancelWarmup();
+    } else {
+      wake();
+      scheduleWarmup();
+    }
   };
   document.addEventListener("visibilitychange", onVisibility);
 
@@ -1205,9 +1317,15 @@ const createEmber = (
       settings.backgroundColor = resolveBackgroundColor(root, settings.rawBackgroundColor);
       if (settings.paused || settings.reduced || document.hidden || !visible) {
         cancelLoop();
-        if (!document.hidden && visible && sized) render();
+        if (document.hidden || !visible) {
+          cancelWarmup();
+        } else if (sized) {
+          render();
+          scheduleWarmup();
+        }
         return;
       }
+      cancelWarmup();
       if (!sized) {
         resize();
         return;
@@ -1219,7 +1337,9 @@ const createEmber = (
     },
     destroy: () => {
       destroyed = true;
+      warmupRemaining = 0;
       cancelLoop();
+      cancelWarmup();
       root.removeEventListener("pointermove", onMove);
       root.removeEventListener("pointerleave", onLeave);
       root.removeEventListener("pointercancel", onLeave);
