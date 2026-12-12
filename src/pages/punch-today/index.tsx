@@ -946,13 +946,11 @@ export function PunchTodayPage(): JSX.Element {
   // 使用恒定舒适行高：日常态仅渲染实际占用的行数，编辑态在底部额外预留 2 行空槽支持跨页拖放
   const renderRows = editMode ? editCanvasRows : Math.max(1, resolvedLayout.usedRows);
   const rowHeightPx = Math.round(gridMetrics.cellHeight);
-  const showEmber = frenzyActive && config.frenzyFlamesEnabled;
-  const EditToolbar = showEmber ? 'div' : GlassToolbar;
   const totalSlotCount = gridMetrics.cols * renderRows;
 
   const resolvePunchTodayPage = () => {
     if (editMode) {
-      return <EditToolbar role="toolbar" aria-label="自定义布局工具" className={styles.editToolbar} data-ember={showEmber}>
+      return <GlassToolbar role="toolbar" aria-label="自定义布局工具" className={styles.editToolbar}>
         <span className={styles.gridSpecBadge} title="列数随窗口宽度调整，布局可向下延展">
           <LayoutGrid size={13} /> {gridMetrics.cols} 列 · 自由延展
         </span>
@@ -970,7 +968,7 @@ export function PunchTodayPage(): JSX.Element {
             完成布局
           </Button>
         </div>
-      </EditToolbar>;
+      </GlassToolbar>;
     }
     const renderNetworkStatus = () => {
       if (networkStatus) {
