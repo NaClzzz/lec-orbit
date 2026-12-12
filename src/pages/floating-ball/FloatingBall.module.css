@@ -64,9 +64,18 @@
   display: grid;
   place-items: center;
   color: var(--orb-fg);
+  transform: translate3d(var(--dock-tx, 0px), var(--dock-ty, 0px), 0);
   transition:
     width 320ms var(--ease),
-    height 320ms var(--ease);
+    height 320ms var(--ease),
+    border-radius 320ms var(--ease),
+    transform 320ms var(--ease);
+}
+
+/* 拖拽和换锚点时，窗口已补偿球心位移，不再反向播放画布内平移。 */
+.ball[data-dragging='true'],
+.ball[data-reanchor='true'] {
+  transition-property: width, height, border-radius;
 }
 
 .ball:active {
@@ -93,9 +102,10 @@
 .orbCore {
   position: absolute;
   inset: 4.35px;
-  border-radius: 50%;
+  border-radius: inherit;
   background: var(--orb-body);
   overflow: hidden;
+  z-index: 1;
   transition:
     inset 320ms var(--ease),
     background-color 220ms var(--ease);
@@ -119,7 +129,8 @@
   overflow: visible;
   pointer-events: none;
   transform: rotate(-90deg);
-  z-index: 2;
+  transition: opacity 160ms var(--ease) 100ms;
+  z-index: 0;
 }
 
 .ringTrack,
@@ -266,6 +277,95 @@
 
 .ball[data-running='false'] .minimalTime {
   opacity: 0.56;
+}
+
+/* 贴边耳标：进度沿长轴铺开，左右两侧复用同一条旋转后的轨道。 */
+.ball[data-tucked='true'] {
+  width: 14px;
+  height: 64px;
+  border-radius: 0 12px 12px 0;
+}
+
+.ball[data-tucked='true'][data-dock-edge='right'] {
+  border-radius: 12px 0 0 12px;
+}
+
+.ball[data-tucked='true'][data-dock-edge='top'] {
+  width: 64px;
+  height: 14px;
+  border-radius: 0 0 12px 12px;
+}
+
+.ball[data-tucked='true'] .orbCore {
+  inset: 0;
+  box-shadow: inset 0 0 0 1px var(--btn-soft-hover), 0 2px 8px rgb(0 0 0 / 22%);
+}
+
+.ball[data-tucked='true'] .ringsSvg,
+.ball[data-tucked='true'] .layerBot,
+.ball[data-tucked='true'][data-mode='idle'] .layerMinimal {
+  opacity: 0;
+  transition-duration: 70ms;
+  transition-delay: 0ms;
+}
+
+.layerDockTab {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46px;
+  height: 4px;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  transform: translate(-50%, -50%) rotate(-90deg);
+  pointer-events: none;
+  opacity: 0;
+  color: var(--ring-session);
+  transition: opacity 70ms ease;
+}
+
+.ball[data-dock-edge='top'] .layerDockTab { transform: translate(-50%, -50%); }
+.ball[data-session-tone='warn'] .layerDockTab { color: var(--ring-session-warn); }
+.ball[data-session-tone='limit'] .layerDockTab { color: var(--ring-session-limit); }
+.ball[data-running='false'] .layerDockTab { color: var(--orb-fg-muted); }
+
+.ball[data-tucked='true'] .layerDockTab {
+  opacity: 1;
+  transition: opacity 160ms var(--ease) 100ms;
+}
+
+.dockTrack {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ring-track);
+}
+
+.ball[data-running='true'] .dockTrack::before {
+  content: '';
+  display: block;
+  height: 100%;
+  width: var(--dock-progress);
+  border-radius: inherit;
+  background: currentColor;
+}
+
+.dockDot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.ball[data-tucked='true'][data-running='true'] .dockDot {
+  box-shadow: 0 0 4px currentColor;
+  animation: dockPulse 1.8s ease-in-out infinite alternate;
+}
+
+@keyframes dockPulse {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
 }
 
 /* 层 2：Hover 106px 时分秒 + 状态小字 */
@@ -907,6 +1007,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ball .dockDot { animation: none !important; }
   .root *,
   .root *::before,
   .root *::after {

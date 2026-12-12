@@ -595,6 +595,7 @@ function registerIpcHandlers(): void {
       trayManager.setFloatingBallEnabled(next.floatingBallEnabled);
     }
     if (
+      prev.floatingBallAutoHide !== next.floatingBallAutoHide ||
       prev.floatingBallVisual !== next.floatingBallVisual ||
       prev.floatingBallTheme !== next.floatingBallTheme ||
       prev.hydrationReminderEnabled !== next.hydrationReminderEnabled ||
@@ -606,7 +607,9 @@ function registerIpcHandlers(): void {
     ) {
       windowManager.syncFloatingConfig();
     }
-    return autoLaunch === undefined ? { ...next, autoLaunchUnavailable: true } : next;
+    // 同步浮窗配置时可能同时更新了贴边方向和位置。
+    const current = configStore.get();
+    return autoLaunch === undefined ? { ...current, autoLaunchUnavailable: true } : current;
   });
   ipcMain.handle('orbit:system:openExternal', (_e, rawUrl) => {
     const url = z.string().url().parse(rawUrl);
@@ -746,6 +749,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle('orbit:floating:setIgnoreMouseEvents', (_e, raw) =>
     windowManager.setFloatingIgnoreMouseEvents(z.boolean().parse(raw)),
   );
+  ipcMain.handle('orbit:floating:setTucked', (_e, raw) =>
+    windowManager.setFloatingTucked(z.boolean().parse(raw)),
+  );
   ipcMain.handle('orbit:floating:completeHealthAction', (_e, raw) =>
     windowManager.completeFloatingHealthAction(z.enum(['water', 'sit']).parse(raw)),
   );
@@ -762,6 +768,7 @@ function registerIpcHandlers(): void {
       z.object({
         commit: z.boolean().optional(),
         point: FloatingPointSchema.optional(),
+        visualOffset: FloatingPointSchema.optional(),
       }),
     ])
     .optional();
@@ -779,14 +786,16 @@ function registerIpcHandlers(): void {
     if (typeof parsed === 'boolean') {
       windowManager.endFloatingBallDrag(parsed);
     } else {
-      windowManager.endFloatingBallDrag(parsed?.commit ?? true, parsed?.point);
+      windowManager.endFloatingBallDrag(parsed?.commit ?? true, parsed?.point, parsed?.visualOffset);
     }
   });
   ipcMain.handle('orbit:floating:moveTo', (_e, raw) => {
     const pos = z.object({ x: z.number(), y: z.number() }).parse(raw);
     windowManager.moveFloatingBall(pos.x, pos.y);
   });
-  ipcMain.handle('orbit:floating:snapToEdge', () => windowManager.snapFloatingBallToEdge());
+  ipcMain.handle('orbit:floating:snapToEdge', (_e, raw) =>
+    windowManager.snapFloatingBallToEdge(undefined, FloatingPointSchema.optional().parse(raw)),
+  );
   const QuickPunchResultSchema = z.object({
     requestId: z.string().min(1).max(64),
     ok: z.boolean(),

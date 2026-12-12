@@ -72,6 +72,9 @@ export const FloatingPositionSchema = z.object({
 });
 export type FloatingPosition = z.infer<typeof FloatingPositionSchema>;
 
+export const FloatingBallDockEdgeSchema = z.enum(['left', 'right', 'top']);
+export type FloatingBallDockEdge = z.infer<typeof FloatingBallDockEdgeSchema>;
+
 export const AuthUserProfileSchema = z.object({
   issuer: z.string(),
   subject: z.string(),
@@ -110,6 +113,8 @@ export const OrbitConfigSchema = z.object({
   frenzyFlamesEnabled: z.boolean().default(true),
   floatingBallEnabled: z.boolean().default(true),
   floatingBallPosition: FloatingPositionSchema.optional(),
+  floatingBallAutoHide: z.boolean().default(true),
+  floatingBallDockEdge: FloatingBallDockEdgeSchema.nullable().default(null),
   /** 浮窗常态样式：精灵或极简时间。 */
   floatingBallVisual: FloatingBallVisualSchema.default('companion'),
   /** 浮窗球体配色：跟随系统、深色黑曜石或浅色。 */
@@ -507,6 +512,8 @@ export interface HealthReminderDueEvent {
 
 /** 推送给浮窗渲染层的完整状态对象。 */
 export interface FloatingBallState extends TrayPunchSummary {
+  autoHide?: boolean;
+  dockEdge?: FloatingBallDockEdge | null;
   expanded: boolean;
   theme: ThemePreference;
   visual: FloatingBallVisual;
@@ -611,9 +618,10 @@ export interface OrbitBridge {
     setIgnoreMouseEvents: (ignore: boolean) => Promise<void>;
     startDrag: (point?: { x: number; y: number }) => Promise<void>;
     dragMove: (point?: { x: number; y: number }) => Promise<void>;
-    endDrag: (commit?: boolean, point?: { x: number; y: number }) => Promise<void>;
+    endDrag: (commit?: boolean, point?: FloatingPosition, visualOffset?: FloatingPosition) => Promise<void>;
+    setTucked?: (tucked: boolean) => Promise<void>;
     moveTo: (x: number, y: number) => Promise<void>;
-    snapToEdge: () => Promise<void>;
+    snapToEdge: (visualOffset?: FloatingPosition) => Promise<void>;
     submitPunch: (action: FloatingPunchAction) => Promise<FloatingPunchResult>;
     openMain: () => Promise<void>;
     completeHealthAction: (kind: FloatingHealthKind) => Promise<void>;

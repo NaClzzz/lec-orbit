@@ -70,6 +70,8 @@ export class ConfigStore {
       ...validated,
       schemaVersion: CURRENT_SCHEMA_VERSION,
     });
+    // 悬浮窗未创建时也要随开关原子清除旧方向，避免下次启用时误恢复。
+    if (!merged.floatingBallAutoHide) merged.floatingBallDockEdge = null;
     this.saveAtomic(merged);
     this.state = merged;
     return this.get();
