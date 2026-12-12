@@ -140,7 +140,7 @@ app.whenReady().then(async () => {
   await js("workshopButton('确认拆卡').click()");
   await wait('cardConversion.requests.length === 14');
   await js("cardConversion.reject(13, 400, '第一张卡拆卡失败')");
-  await wait("document.querySelector('dialog[open]')?.textContent.includes('第一张卡拆卡失败')");
+  await wait("document.querySelector('[role=dialog][data-open]')?.textContent.includes('第一张卡拆卡失败')");
   await js("workshopButton('使用卡牌').click();");
   await wait("workshopButton('发动卡牌')");
   await js("workshopButton('拆卡').click()");
@@ -150,26 +150,27 @@ app.whenReady().then(async () => {
   await js("workshopButton('确认拆卡').click()");
   await wait('cardConversion.requests.length === 15');
   await js("cardConversion.reject(14, 400, '关闭后不应显示的报错')");
-  await wait("document.querySelector('dialog[open]')?.textContent.includes('关闭后不应显示的报错')");
-  await js("workshopButton('关闭').click()");
-  await wait("!document.querySelector('dialog[open]')");
+  await wait("document.querySelector('[role=dialog][data-open]')?.textContent.includes('关闭后不应显示的报错')");
+  await js("document.querySelector('[role=dialog][data-open] button[aria-label=关闭]').click()");
+  await wait("!document.querySelector('[role=dialog][data-open]')");
   assert.equal(await js("document.body.textContent.includes('关闭后不应显示的报错')"), false);
   await js("workshopButton('第二张卡', false).click()");
   await wait("workshopButton('发动卡牌')");
   await js("workshopButton('发动卡牌').click()");
   await wait('cardConversion.requests.length === 16');
-  assert.equal(await js("workshopButton('关闭').disabled"), true);
-  assert.equal(await js("Boolean(document.querySelector('dialog[open] header button'))"), false);
-  await js("workshopButton('关闭').click()");
-  assert.equal(await js("Boolean(document.querySelector('dialog[open]'))"), true);
+  assert.equal(await js("Boolean(workshopButton('关闭'))"), false);
+  assert.equal(await js("document.querySelector('[role=dialog][data-open] button[aria-label=关闭]').disabled"), true);
+  assert.equal(await js("Boolean(document.querySelector('[role=dialog][data-open] button[aria-label=关闭]:not(:disabled)'))"), false);
+  await js("document.querySelector('[role=dialog][data-open] button[aria-label=关闭]').click()");
+  assert.equal(await js("Boolean(document.querySelector('[role=dialog][data-open]'))"), true);
   await js("cardConversion.reject(15, 400)");
-  await wait("!workshopButton('关闭').disabled");
+  await wait("!document.querySelector('[role=dialog][data-open] button[aria-label=关闭]').disabled");
   await js("workshopButton('拆卡').click()");
   await wait("workshopButton('确认拆卡')");
-  assert.equal(await js("document.querySelector('dialog[open]').textContent.includes('关闭后不应显示的报错')"), false);
+  assert.equal(await js("document.querySelector('[role=dialog][data-open]').textContent.includes('关闭后不应显示的报错')"), false);
 
   // 付费档选择、余额不足禁用与二档提交校验
-  await js(`window.tierRadio = label => [...document.querySelectorAll('dialog[open] [role="radio"]')]
+  await js(`window.tierRadio = label => [...document.querySelectorAll('[role=dialog][data-open] [role="radio"]')]
     .find(button => button.textContent.includes(label));
     cardConversion.setWorkshopBalance(4);
     void 0;`);
@@ -182,12 +183,12 @@ app.whenReady().then(async () => {
   await js("tierRadio('二档').click()");
   await wait("workshopButton('确认拆卡 · 4 乐币')");
   assert.equal(await js("tierRadio('二档').getAttribute('aria-checked')"), 'true');
-  assert.equal(await js("document.querySelector('dialog[open]').textContent.includes('97%')"), true);
+  assert.equal(await js("document.querySelector('[role=dialog][data-open]').textContent.includes('97%')"), true);
 
   // 已选二档后余额回落至不足时禁用提交并提示，恢复余额后正常携带 boostTier=2 提交
   await js('cardConversion.setWorkshopBalance(3)');
   await wait("workshopButton('确认拆卡 · 4 乐币')?.disabled === true");
-  assert.equal(await js("document.querySelector('dialog[open]').textContent.includes('可用乐币 3，二档加成需要 4 乐币')"), true);
+  assert.equal(await js("document.querySelector('[role=dialog][data-open]').textContent.includes('可用乐币 3，二档加成需要 4 乐币')"), true);
   assert.equal(await js("tierRadio('二档').disabled"), false);
   await js('cardConversion.setWorkshopBalance(4)');
   await wait("!workshopButton('确认拆卡 · 4 乐币')?.disabled");
@@ -205,7 +206,7 @@ app.whenReady().then(async () => {
   await js("cardConversion.resolve(16, '二档拆卡成功')");
   await wait("cardConversion.readPending('workshop') === null && document.body.textContent.includes('二档拆卡成功') && workshopButton('太棒了')");
   await js("workshopButton('太棒了').click()");
-  await wait("!document.querySelector('dialog[open]')");
+  await wait("!document.querySelector('[role=dialog][data-open]')");
 
   // 三档提交后模拟断网与重新挂载页面，确认恢复后仍保留原档位与原请求编号
   await js("cardConversion.setWorkshopBalance(12); workshopButton('第一张卡', false).click()");
@@ -260,10 +261,10 @@ app.whenReady().then(async () => {
   await js("workshopButton('批量融卡').click()");
   await wait("workshopButton('最大') && !workshopButton('最大').disabled");
   await js("workshopButton('最大').click()");
-  await wait("document.querySelector('dialog[open] output')?.textContent.includes('3 / 3 组')");
+  await wait("document.querySelector('[role=dialog][data-open] output')?.textContent.includes('3 / 3 组')");
   assert.equal(await js("tierRadio('一档').disabled"), true);
   assert.equal(await js("workshopButton('确认批量融卡').disabled"), false);
-  const preview = await js("document.querySelector('dialog[open]').textContent");
+  const preview = await js("document.querySelector('[role=dialog][data-open]').textContent");
   assert.match(preview, /第一张卡 ×5/);
   assert.match(preview, /第二张卡 ×1/);
   assert.match(preview, /12 乐币\/组 · 共 36 乐币/);
@@ -287,8 +288,8 @@ app.whenReady().then(async () => {
   assert.deepEqual(batch.pendingAtSend?.request, { ...batchInput, requestKey: batchKey });
   // 已明确拒绝的请求不应重置用户选择的组数和档位。
   await js("cardConversion.reject(21, 400, '余额不足')");
-  await wait("document.querySelector('dialog[open]')?.textContent.includes('余额不足') && !workshopButton('确认批量融卡').disabled");
-  assert.match(await js("document.querySelector('dialog[open] output').textContent"), /3 \/ 3 组/);
+  await wait("document.querySelector('[role=dialog][data-open]')?.textContent.includes('余额不足') && !workshopButton('确认批量融卡').disabled");
+  assert.match(await js("document.querySelector('[role=dialog][data-open] output').textContent"), /3 \/ 3 组/);
   assert.equal(await js("tierRadio('一档').getAttribute('aria-checked')"), 'true');
   await js("workshopButton('确认批量融卡').click()");
   await wait('cardConversion.requests.length === 23');
@@ -308,13 +309,13 @@ app.whenReady().then(async () => {
     batchConversion: { rarity: 'R', outputRarity: 'SR', successCount: 2, failCount: 1,
       groups: [success, success, { success: false, successRate: 45, consumedCards: [material] }] },
   })})`);
-  await wait("document.querySelector('dialog[open]')?.textContent.includes('批量融卡结果')");
-  const result = await js("document.querySelector('dialog[open]').textContent");
+  await wait("document.querySelector('[role=dialog][data-open]')?.textContent.includes('批量融卡结果')");
+  const result = await js("document.querySelector('[role=dialog][data-open]').textContent");
   assert.match(result, /成功 2 组，失败 1 组/);
   assert.match(result, /第一张卡 ×5/);
   assert.match(result, /消耗乐币\s*36/);
   const rewardNames = await js(`Array.from(document.querySelectorAll(
-    'dialog[open] [role="list"][aria-label="获得的卡牌"] > [role="listitem"]'
+    '[role=dialog][data-open] [role="list"][aria-label="获得的卡牌"] > [role="listitem"]'
   ), card => card.getAttribute('aria-label'))`);
   assert.deepEqual(rewardNames, ['融合产物', '融合产物']);
   assert.equal(await js("cardConversion.readPending('workshop')"), null);

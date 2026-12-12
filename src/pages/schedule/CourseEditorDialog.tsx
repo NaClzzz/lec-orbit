@@ -1,6 +1,12 @@
+import { Field, FieldLabel } from '@lec-space/ui/field';
+import { useScheduleConfirmation } from './useScheduleConfirmation';
 /** 添加 / 编辑单门课程弹窗：支持同一门课配置多个上课时间段、单双周快捷选择与配色自定义。 */
 import { useEffect, useMemo, useState, type JSX } from 'react';
-import { Button, ColorSwatchPicker, Dialog, Input, Message, Select } from '@lec-space/liquidglass';
+import { Button } from '@lec-space/ui/plain-button';
+import { OrbitColorSwatchPicker, OrbitModalDialog } from '@/components/ui';
+import { Input } from '@lec-space/ui/input';
+import { Callout } from '@lec-space/ui/callout';
+import { Select } from '@lec-space/ui/plain-select';
 import { Plus, Trash2 } from 'lucide-react';
 import {
   COURSE_COLOR_PALETTE,
@@ -74,6 +80,7 @@ export function CourseEditorDialog({
   onSave,
   onDelete,
 }: CourseEditorDialogProps): JSX.Element {
+  const { confirm, dialog } = useScheduleConfirmation();
   const [name, setName] = useState('');
   const [courseCode, setCourseCode] = useState('');
   const [creditText, setCreditText] = useState('');
@@ -240,44 +247,70 @@ export function CourseEditorDialog({
     }
   };
 
+  const resolveCourseEditorDialog = () => {
+    if (editingCourse && onDelete) {
+      return <Button
+        variant="destructive"
+        aria-busy={deleting}
+        disabled={saving || deleting}
+        icon={<Trash2 size={14} />}
+        onClick={() => confirm('删除课程', '将永久删除这门课程及其所有排课。', async () => {
+          if (deleting || saving) return;
+          setDeleting(true);
+          setError(null);
+          try {
+            await onDelete(editingCourse.id);
+            onOpenChange(false);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : '删除课程失败，请稍后重试');
+          } finally {
+            setDeleting(false);
+          }
+        })}
+      >
+        删除课程
+      </Button>;
+    }
+    return <span />;
+  };
   return (
-    <Dialog
+    <OrbitModalDialog
       open={open}
       onOpenChange={onOpenChange}
-      size="large"
+      size="lg"
       title={editingCourse ? `编辑课程 · ${editingCourse.name}` : '添加课程'}
       description="支持同一门课添加多个上课时间段，周次支持 1-16周、1-12(双)、1-9,11-16 等写法。"
     >
       <div className={styles.dialogContainer}>
         <div className={styles.dialogBody}>
           <div className={styles.fieldRowTriple}>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>课程名称 *</span>
-              <Input variant="fill" value={name} onValueChange={setName} placeholder="例如：操作系统" />
-            </label>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>学分</span>
-              <Input
-                variant="fill"
+            <Field className={styles.field}>
+              <FieldLabel className={styles.fieldLabel}>课程名称 *</FieldLabel>
+              <Input aria-label="课程名称 *"  value={name} onValueChange={setName} placeholder="例如：操作系统" />
+            </Field>
+            <Field className={styles.field}>
+              <FieldLabel className={styles.fieldLabel}>学分</FieldLabel>
+              <Input aria-label="学分"
+
                 value={creditText}
                 onValueChange={setCreditText}
                 placeholder="如 3.5"
               />
-            </label>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>课程号（可选）</span>
-              <Input
-                variant="fill"
+            </Field>
+            <Field className={styles.field}>
+              <FieldLabel className={styles.fieldLabel}>课程号（可选）</FieldLabel>
+              <Input aria-label="课程号（可选）"
+
                 value={courseCode}
                 onValueChange={setCourseCode}
                 placeholder="如 5621571035"
               />
-            </label>
+            </Field>
           </div>
 
         <div className={styles.field}>
           <span className={styles.fieldLabel}>卡片配色</span>
-          <ColorSwatchPicker
+          <OrbitColorSwatchPicker
             colors={COURSE_COLOR_PALETTE}
             value={color}
             onValueChange={setColor}
@@ -287,7 +320,7 @@ export function CourseEditorDialog({
 
         <div className={styles.inlineRow} style={{ justifyContent: 'space-between' }}>
           <span className={styles.fieldLabel}>上课时间段（共 {rows.length} 个）</span>
-          <Button variant="glass" size="small" icon={<Plus size={13} />} onClick={addRow}>
+          <Button variant="default" size="sm" icon={<Plus size={13} />} onClick={addRow}>
             添加时间段
           </Button>
         </div>
@@ -298,9 +331,8 @@ export function CourseEditorDialog({
               <span>时间段 {idx + 1}</span>
               {rows.length > 1 && (
                 <Button
-                  variant="glass"
-                  size="small"
-                  destructive
+                  size="sm"
+                  variant="destructive"
                   icon={<Trash2 size={12} />}
                   onClick={() => removeRow(row.key)}
                 >
@@ -314,7 +346,7 @@ export function CourseEditorDialog({
                 <Select
                   options={weekdayOptions}
                   value={String(row.dayOfWeek)}
-                  onValueChange={(v) => updateRow(row.key, { dayOfWeek: Number(v) })}
+                  onValueChange={(v) => { if (v === null) return; updateRow(row.key, { dayOfWeek: Number(v) }); }}
                 />
               </div>
 
@@ -325,18 +357,19 @@ export function CourseEditorDialog({
                     options={sectionOptions}
                     value={String(row.startSection)}
                     onValueChange={(v) => {
+                      if (v === null) return;
                       const nextStart = Number(v);
                       updateRow(row.key, {
                         startSection: nextStart,
                         endSection: Math.max(nextStart, row.endSection),
                       });
-                    }}
+                     }}
                   />
                   <span className={styles.sectionRangeDash}>-</span>
                   <Select
                     options={sectionOptions}
                     value={String(row.endSection)}
-                    onValueChange={(v) => updateRow(row.key, { endSection: Number(v) })}
+                    onValueChange={(v) => { if (v === null) return; updateRow(row.key, { endSection: Number(v) }); }}
                   />
                 </div>
               </div>
@@ -346,7 +379,6 @@ export function CourseEditorDialog({
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>上课周次</span>
                 <Input
-                  variant="fill"
                   value={row.weeksInput}
                   onValueChange={(v) => updateRow(row.key, { weeksInput: v })}
                   placeholder="1-16周 / 1-12(双) / 3,8周"
@@ -356,22 +388,22 @@ export function CourseEditorDialog({
                 <span className={styles.fieldLabel}>快捷周次</span>
                 <div className={styles.inlineRow}>
                   <Button
-                    variant="glass"
-                    size="small"
+                    variant="default"
+                    size="sm"
                     onClick={() => updateRow(row.key, { weeksInput: `1-${Math.min(16, totalWeeks)}周` })}
                   >
                     1-16全
                   </Button>
                   <Button
-                    variant="glass"
-                    size="small"
+                    variant="default"
+                    size="sm"
                     onClick={() => updateRow(row.key, { weeksInput: `1-${Math.min(16, totalWeeks)}周(单)` })}
                   >
                     单周
                   </Button>
                   <Button
-                    variant="glass"
-                    size="small"
+                    variant="default"
+                    size="sm"
                     onClick={() => updateRow(row.key, { weeksInput: `1-${Math.min(16, totalWeeks)}周(双)` })}
                   >
                     双周
@@ -384,7 +416,6 @@ export function CourseEditorDialog({
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>教室 / 地点</span>
                 <Input
-                  variant="fill"
                   value={row.location}
                   onValueChange={(v) => updateRow(row.key, { location: v })}
                   placeholder="例如：明德楼A204"
@@ -393,7 +424,6 @@ export function CourseEditorDialog({
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>授课教师</span>
                 <Input
-                  variant="fill"
                   value={row.teacher}
                   onValueChange={(v) => updateRow(row.key, { teacher: v })}
                   placeholder="例如：胡卫东"
@@ -403,51 +433,27 @@ export function CourseEditorDialog({
           </div>
         ))}
 
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>备注（可选）</span>
-          <Input variant="fill" value={note} onValueChange={setNote} placeholder="作业/实验要求或考试提醒" />
-        </label>
+        <Field className={styles.field}>
+          <FieldLabel className={styles.fieldLabel}>备注（可选）</FieldLabel>
+          <Input aria-label="备注（可选）"  value={note} onValueChange={setNote} placeholder="作业/实验要求或考试提醒" />
+        </Field>
 
-        {error && <Message tone="error">{error}</Message>}
+        {error && <Callout tone="danger">{error}</Callout>}
         </div>
 
         <div className={styles.dialogFooter}>
-          {editingCourse && onDelete ? (
-            <Button
-              variant="glass"
-              destructive
-              loading={deleting}
-              disabled={saving}
-              icon={<Trash2 size={14} />}
-              onClick={async () => {
-                if (deleting || saving) return;
-                setDeleting(true);
-                setError(null);
-                try {
-                  await onDelete(editingCourse.id);
-                  onOpenChange(false);
-                } catch (err) {
-                  setError(err instanceof Error ? err.message : '删除课程失败，请稍后重试');
-                } finally {
-                  setDeleting(false);
-                }
-              }}
-            >
-              删除课程
-            </Button>
-          ) : (
-            <span />
-          )}
+          {resolveCourseEditorDialog()}
           <div className={styles.dialogFooterRight}>
-            <Button variant="glass" disabled={saving || deleting} onClick={() => onOpenChange(false)}>
+            <Button variant="default" disabled={saving || deleting} onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button variant="filled" loading={saving} disabled={deleting} onClick={() => void handleSubmit()}>
+            <Button variant="primary" aria-busy={saving} disabled={deleting || saving} onClick={() => void handleSubmit()}>
               保存课程
             </Button>
           </div>
         </div>
       </div>
-    </Dialog>
+      {dialog}
+    </OrbitModalDialog>
   );
 }

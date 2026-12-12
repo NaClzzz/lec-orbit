@@ -1,0 +1,9 @@
+.slide {
+  width: 100%;
+  min-width: 0;
+}
+
+.dangerFill {
+  background-color: #bb3344;
+  color: #fff;
+}

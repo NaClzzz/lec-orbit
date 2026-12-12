@@ -13,6 +13,7 @@ export type EconomyLedgerReason =
   | 'card_draw'
   | 'card_conversion'
   | 'shop_spend'
+  | 'miniapp_spend'
   | 'burn_fee'
   | 'admin_grant'
   | 'admin_adjust'

@@ -20,14 +20,14 @@
   flex-wrap: wrap;
   padding: 9px 12px;
   border-radius: 12px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .metaStrong {
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   font-weight: 600;
 }
 
@@ -45,12 +45,14 @@
   gap: 4px;
   padding: 6px;
   border-radius: 12px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
   overflow-y: auto;
 }
 
 .fileBtn {
+  height: auto;
+  justify-content: flex-start;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -60,7 +62,7 @@
   border-radius: 9px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   font-size: 12px;
   text-align: left;
   cursor: pointer;
@@ -88,15 +90,15 @@
 
 .fileSize {
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .codePane {
   display: flex;
   flex-direction: column;
   border-radius: 12px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface-strong);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-muted);
   overflow: hidden;
   min-width: 0;
 }
@@ -106,10 +108,10 @@
   align-items: center;
   justify-content: space-between;
   padding: 7px 11px;
-  border-bottom: 1px solid var(--orbit-border);
+  border-bottom: 1px solid var(--lg-border);
   font-size: 11.5px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .codePre {
@@ -120,7 +122,7 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 1.55;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   white-space: pre;
   tab-size: 2;
 }
@@ -134,15 +136,15 @@
   padding: 24px;
   gap: 6px;
   font-size: 12.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   text-align: center;
 }
 
 .secretForm {
   display: grid;
-  grid-template-columns: 180px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(8rem, 1fr) minmax(0, 1.5fr) auto;
   gap: 8px;
-  align-items: center;
+  align-items: end;
 }
 
 .secretList {
@@ -160,8 +162,8 @@
   gap: 12px;
   padding: 10px 12px;
   border-radius: 12px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
 }
 
 .secretInfo {
@@ -175,12 +177,12 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 13px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .secretMeta {
   font-size: 11.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .logList {
@@ -197,8 +199,8 @@
   gap: 6px;
   padding: 10px 12px;
   border-radius: 12px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
 }
 
 .logHead {
@@ -220,12 +222,12 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .logMeta {
   font-size: 11.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .logError {
@@ -242,14 +244,14 @@
   gap: 3px;
   padding: 7px 9px;
   border-radius: 8px;
-  background: var(--orbit-surface-strong);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-muted);
+  border: 1px solid var(--lg-border);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11.5px;
 }
 
 .consoleLine {
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   word-break: break-word;
 }
 
@@ -265,7 +267,7 @@
   padding: 32px 12px;
   text-align: center;
   font-size: 12.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 @media (max-width: 680px) {
@@ -275,4 +277,14 @@
   .secretForm {
     grid-template-columns: 1fr;
   }
+}
+
+.secretValue {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.secretValue input {
+  min-width: 0;
 }

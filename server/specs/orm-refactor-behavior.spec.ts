@@ -417,7 +417,7 @@ async function createInMemoryTypeOrmHarness() {
       return [[], 1];
     }
 
-    if (low.startsWith('select') && low.includes('from announcements a') || (low.startsWith('select') && low.includes('from "announcements" "a"'))) {
+    if ((low.startsWith('select') || low.startsWith('with visible as')) && low.includes('from announcements a') || (low.startsWith('select') && low.includes('from "announcements" "a"'))) {
       const viewerUserId = String(params[0]);
       const hideTestAuthors = low.includes('is_test_account = true');
       const items = [...state.announcements.values()]

@@ -1,3 +1,4 @@
+import { NotificationKind, WorkspaceDisplayMode } from '../../common/business-enums.js';
 /**
  * 工坊互动统计、实时在玩状态（Presence）、防刷评分机会与排行榜服务：
  * - 实时在玩：桌面端打开作品时每 30 秒上报心跳，关闭时主动清除（Redis / 内存 65 秒 TTL 兜底），通过 RealtimeHub 广播；
@@ -364,6 +365,7 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
   /** 查询当前所有在线游玩的同学与作品列表（用于工坊顶部实时动态条，单向过滤测试号）。 */
   async listActivePresence(
     viewer?: Pick<AuthUser, 'userId' | 'isTestAccount'>,
+    counts?: Map<string, number>,
   ): Promise<ActiveHubPlayerDTO[]> {
     const entries = await this.readAllPresence();
     if (entries.length === 0) return [];
@@ -385,7 +387,7 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
       }),
       this.appRepo.find({
         where: { id: In(appIds) },
-        select: { id: true, name: true, type: true, iconUrl: true, status: true },
+        select: { id: true, name: true, type: true, iconUrl: true, status: true, ownerId: true },
       }),
     ]);
 
@@ -393,10 +395,20 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
     const appMap = new Map(apps.map((a) => [a.id, a]));
     const viewerIsTest = Boolean(viewer?.isTestAccount);
 
+    // 需同时校验玩家与作品作者。作者未在线时只补读其测试标记。
+    const missingOwners = viewerIsTest ? [] : [...new Set(apps.map(app => app.ownerId)
+      .filter(id => id && !memberMap.has(id)))];
+    if (missingOwners.length) {
+      const owners = await this.memberRepo.find({ where: { userId: In(missingOwners) }, select: { userId: true, isTestAccount: true } });
+      for (const owner of owners) memberMap.set(owner.userId, owner);
+    }
+
     return entries
       .filter((e) => {
-        if (appMap.get(e.appId)?.status === 'deleted') return false;
+        const app = appMap.get(e.appId);
+        if (app?.status === 'deleted' || (!viewerIsTest && app && memberMap.get(app.ownerId)?.isTestAccount)) return false;
         const entryIsTest = Boolean(e.isTestAccount || memberMap.get(e.userId)?.isTestAccount);
+        if (!entryIsTest && counts) counts.set(e.appId, (counts.get(e.appId) ?? 0) + 1);
         // 正式成员绝不看到测试账号在玩；测试账号可见正式成员 + 自己
         if (entryIsTest && (!viewerIsTest || e.userId !== viewer?.userId)) {
           return false;
@@ -650,15 +662,39 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
     };
   }
 
+  private async readActiveCounts() {
+    const activePresence = await this.readAllPresence();
+    const presenceUserIds = Array.from(new Set(activePresence.map((p) => p.userId)));
+    const presenceMembers =
+      presenceUserIds.length > 0
+        ? await this.memberRepo.find({
+            where: { userId: In(presenceUserIds) },
+            select: { userId: true, isTestAccount: true },
+          })
+        : [];
+    const testPresenceUsers = new Set(
+      presenceMembers.filter((m) => m.isTestAccount).map((m) => m.userId),
+    );
+
+    const activeCountMap = new Map<string, number>();
+    for (const p of activePresence) {
+      if (p.isTestAccount || testPresenceUsers.has(p.userId)) continue;
+      activeCountMap.set(p.appId, (activeCountMap.get(p.appId) ?? 0) + 1);
+    }
+
+    return activeCountMap;
+  }
+
   /** 批量拉取工坊目录卡片的互动摘要（供 MiniAppsService.list 挂载，O(1) SQL，自动排除测试号）。 */
   async getCatalogSummaries(
     userId: string,
     appIds: string[],
+    sharedCounts?: Promise<Map<string, number>>,
   ): Promise<Map<string, MiniAppCatalogEngagementSummary>> {
     const result = new Map<string, MiniAppCatalogEngagementSummary>();
     if (appIds.length === 0) return result;
 
-    const [playAggs, ratingAggs, myRatings, activePresence] = await Promise.all([
+    const [playAggs, ratingAggs, myRatings, activeCountMap] = await Promise.all([
       this.playRepo
         .createQueryBuilder('p')
         .select('p.appId', 'appId')
@@ -690,20 +726,8 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
         where: { userId, appId: In(appIds) },
         select: { appId: true, ratingChances: true, score: true },
       }),
-      this.readAllPresence(),
+      sharedCounts?.catch(() => new Map<string, number>()) ?? this.readActiveCounts(),
     ]);
-
-    const presenceUserIds = Array.from(new Set(activePresence.map((p) => p.userId)));
-    const presenceMembers =
-      presenceUserIds.length > 0
-        ? await this.memberRepo.find({
-            where: { userId: In(presenceUserIds) },
-            select: { userId: true, isTestAccount: true },
-          })
-        : [];
-    const testPresenceUsers = new Set(
-      presenceMembers.filter((m) => m.isTestAccount).map((m) => m.userId),
-    );
 
     const playMap = new Map(playAggs.map((r) => [r.appId, Number(r.uniquePlayers ?? 0)]));
     const ratingMap = new Map(
@@ -716,12 +740,6 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
       ]),
     );
     const myMap = new Map(myRatings.map((r) => [r.appId, r]));
-    const activeCountMap = new Map<string, number>();
-    for (const p of activePresence) {
-      if (p.isTestAccount || testPresenceUsers.has(p.userId)) continue;
-      activeCountMap.set(p.appId, (activeCountMap.get(p.appId) ?? 0) + 1);
-    }
-
     for (const id of appIds) {
       const rate = ratingMap.get(id);
       const mine = myMap.get(id);
@@ -855,8 +873,9 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
       };
     });
 
-    const players: MiniAppPlayerStatDTO[] = canViewPlayers
-      ? publicPlayRows.map((p) => {
+    const resolvePlayers = () => {
+      if (canViewPlayers) {
+        return publicPlayRows.map((p) => {
           const m = memberMap.get(p.userId);
           const r = ratingByUser.get(p.userId);
           return {
@@ -871,8 +890,11 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
             score: r?.score !== null && r?.score !== undefined ? Number(r.score) : null,
             comment: r?.comment ?? '',
           };
-        })
-      : [];
+        });
+      }
+      return [];
+    };
+    const players: MiniAppPlayerStatDTO[] = resolvePlayers();
 
     return {
       appId: app.id,
@@ -909,6 +931,7 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
   async getLeaderboard(
     user: AuthUser,
     options: { sort?: string; type?: string },
+    sharedCounts?: Promise<Map<string, number>>,
   ): Promise<{ sort: 'composite' | 'rating' | 'plays'; items: MiniAppLeaderboardItemDTO[] }> {
     const sort: 'composite' | 'rating' | 'plays' =
       options.sort === 'rating' || options.sort === 'plays' ? options.sort : 'composite';
@@ -932,6 +955,7 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
     const summaries = await this.getCatalogSummaries(
       user.userId,
       apps.map((a) => a.id),
+      sharedCounts,
     );
 
     const rows = apps.map((app) => {
@@ -1001,7 +1025,7 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
       roomId: string;
       roomName?: string;
       message?: string;
-      mode?: 'sidepanel' | 'workspace' | 'standalone';
+      mode?: `${WorkspaceDisplayMode}`;
       expiresInSeconds?: number;
       meta?: Record<string, unknown>;
       appNameHint?: string;
@@ -1064,7 +1088,7 @@ export class MiniAppsEngagementService implements OnModuleInit, OnModuleDestroy 
     for (const member of validMembers) {
       const notif = await this.notifications.createAndPush({
         sourceApp: 'orbit',
-        eventType: 'hub.room_invite',
+        eventType: NotificationKind.HubRoomInvite,
         title: `${user.displayName} 邀请你加入《${appName}》组队`,
         body:
           customMsg ||

@@ -123,11 +123,22 @@ board.push({ name: ctx.user.displayName, score: 1200 });
 await ctx.kv.set('leaderboard', board.slice(0, 50));
 ```
 
-### 5. 托管赌约免密结算 `ctx.economy`
+### 5. 经济订单核验与托管赌约免密结算 `ctx.economy`
 
-若应用获批 `economy.wager.coin` 或 `economy.wager.punch`，云函数可**免签 App Secret** 直接核验并结算本应用创建的托管赌约单（严格禁止跨应用访问）：
+若应用获批对应的 `economy.*` 权限，云函数可**免签 App Secret** 直接核验本应用订单或结算本应用托管赌约单（严格禁止跨应用访问，测试账号禁止访问）：
 
 ```ts
+// 1) 应用内乐币消费权威验单发货（需声明 economy.spend 等 economy.* 权限）
+const spendOrder = await ctx.economy.getOrder(body.orderId);
+if (
+  spendOrder.orderType === 'miniapp_spend' &&
+  spendOrder.status === 'settled' &&
+  spendOrder.creatorUserId === ctx.user.userId
+) {
+  // 根据 spendOrder.matchId (即 itemId) 与 spendOrder.amount 幂等发货
+}
+
+// 2) 托管赌约免密结算（需声明 economy.wager.coin 或 economy.wager.punch）
 const order = await ctx.economy.getWager(body.orderId);
 if (order.status === 'locked') {
   await ctx.economy.settleWager(body.orderId, {

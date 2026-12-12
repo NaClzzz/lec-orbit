@@ -1,5 +1,12 @@
+import { InviteCodeState } from '../../shared/business-enums';
+import { CopyButton } from '@lec-space/ui/copy-button';
+import { Tag } from '@lec-space/ui/tag';
+import { Callout } from '@lec-space/ui/callout';
+import { Input, Textarea } from '@lec-space/ui/input';
+import { Card } from '@lec-space/ui/plain-card';
+import { Button } from '@lec-space/ui/plain-button';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Button, Card, Input, Message, Tag, TextArea } from '@lec-space/liquidglass';
+
 import { getOrbitEndpoints } from '@shared/env';
 import type { StudioInvite } from '@shared/ipc';
 import { getOrbitClient } from '@/services/orbitClient';
@@ -59,15 +66,25 @@ export function StudioInvitesCard() {
     setError(messageOf(cause));
   }
 
-  async function copy(code: string) {
+  /** 创建和列表复制共用相同的注册链接及 Electron 剪贴板。 */
+  function inviteUrl(code: string) {
     const url = new URL('/join', getOrbitEndpoints().ssoEndpoint);
     url.searchParams.set('invite', code);
+    return url.href;
+  }
+
+  async function writeLink(text: string) {
+    if (window.orbit) await getOrbitClient().system.copyText(text);
+    else await navigator.clipboard.writeText(text);
+  }
+
+  async function copy(code: string) {
+    const url = inviteUrl(code);
     try {
-      if (window.orbit) await getOrbitClient().system.copyText(url.href);
-      else await navigator.clipboard.writeText(url.href);
+      await writeLink(url);
       if (mounted.current) setNotice(`已复制 ${code} 的注册链接，可发送给受邀人。`);
     } catch {
-      if (mounted.current) setNotice(`请手动复制注册链接：${url.href}`);
+      if (mounted.current) setNotice(`请手动复制注册链接：${url}`);
     }
   }
 
@@ -107,24 +124,27 @@ export function StudioInvitesCard() {
       <label className={styles.field}>次数上限（留空不限）<Input type="number" min={1} max={500} value={uses} disabled={busy} onValueChange={setUses} /></label>
       <label className={styles.field}>有效天数（留空长期有效）<Input type="number" min={1} max={365} value={days} disabled={busy} onValueChange={setDays} /></label>
       </div>
-      <label className={styles.field}>预录取学号白名单（选填）<TextArea rows={2} placeholder="12 位学号，以逗号或换行分隔" value={whitelist} disabled={busy} onValueChange={setWhitelist} /></label>
+      <label className={styles.field}>预录取学号白名单（选填）<Textarea rows={2} placeholder="12 位学号，以逗号或换行分隔" value={whitelist} disabled={busy} onValueChange={setWhitelist} /></label>
       <div className={styles.accountActions}>
-        <Button type="submit" variant="filled" loading={pending === 'create'} disabled={!items || busy}>生成邀请码并复制注册链接</Button>
-        <Button tint="var(--orbit-text)" loading={pending === 'list'} disabled={busy} onClick={() => { if (begin('list')) setRevision(n => n + 1); }}>刷新列表</Button>
+        <Button type="submit" variant="primary" aria-busy={pending === 'create'} disabled={!items || busy}>生成邀请码并复制注册链接</Button>
+        <Button aria-busy={pending === 'list'} disabled={busy} onClick={() => { if (begin('list')) setRevision(n => n + 1); }}>刷新列表</Button>
       </div>
     </form>
-    {error && <Message tone="error">{error}</Message>}
-    {notice && <Message className={styles.inviteNotice}>{notice}</Message>}
+    {error && <Callout tone="danger">{error}</Callout>}
+    {notice && <Callout className={styles.inviteNotice}>{notice}</Callout>}
     {items?.length === 0 && <span className={styles.settingDesc}>暂无已创建的邀请码</span>}
     <div className={styles.socialList}>{items?.map(item => <div className={styles.socialRow} key={item.id}>
       <div className={styles.socialInfo}>
-        <div className={styles.socialTitleRow}><strong className={styles.inviteLabel}>{item.label}</strong><Tag tone={item.status === 'active' ? 'success' : 'neutral'}>{statusLabel[item.status]}</Tag></div>
+        <div className={styles.socialTitleRow}><strong className={styles.inviteLabel}>{item.label}</strong><Tag tone={item.status === InviteCodeState.Active ? 'success' : 'neutral'}>{statusLabel[item.status]}</Tag></div>
         <code>{item.code}</code>
         <span className={styles.settingDesc}>已用 {item.usedCount} / {item.maxUses ?? '不限'} · {item.expiresAt ? `有效期至 ${new Date(item.expiresAt).toLocaleDateString('zh-CN')}` : '长期有效'}{item.allowedStudentNumbers.length > 0 && ` · 白名单 ${item.allowedStudentNumbers.length} 人`}</span>
       </div>
-      {item.status === 'active' && <div className={styles.accountActions}>
-        <Button size="small" tint="var(--orbit-text)" disabled={busy} onClick={() => { if (begin('copy')) void copy(item.code).finally(finish); }}>复制注册链接</Button>
-        <Button size="small" destructive loading={pending === `revoke:${item.id}`} disabled={busy} onClick={() => void revoke(item.id)}>作废</Button>
+      {item.status === InviteCodeState.Active && <div className={styles.accountActions}>
+        <CopyButton label="复制注册链接" aria-label="复制注册链接" value={() => inviteUrl(item.code)} disabled={busy}
+          onClick={event => { if (!begin('copy')) event.preventDefault(); }} copyText={writeLink}
+          onCopied={() => { if (mounted.current) setNotice('已复制 ' + item.code + ' 的注册链接，可发送给受邀人。'); finish(); }}
+          onError={() => { if (mounted.current) setNotice('请手动复制注册链接：' + inviteUrl(item.code)); finish(); }} />
+        <Button size="sm" variant="destructive" aria-busy={pending === `revoke:${item.id}`} disabled={busy} onClick={() => void revoke(item.id)}>作废</Button>
       </div>}
     </div>)}</div>
     </div>

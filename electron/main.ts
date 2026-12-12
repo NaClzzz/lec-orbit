@@ -1,10 +1,14 @@
+import { CalendarSubscriptionSource } from '../src/shared/business-enums';
+import { WorkspaceDisplayMode } from '../src/shared/business-enums';
 /** Orbit（伴程）Electron 主进程入口：单实例锁、协议注册、三层存储、窗口管理与 IPC 编排。 */
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, session, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, session, shell, systemPreferences } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { parseBlogUrl } from '../src/shared/blogUrl';
 import { getOrbitEndpoints } from '../src/shared/env';
+import { GlobalShortcutActionSchema, normalizeShortcut, type GlobalShortcutAction } from '../src/shared/shortcuts';
+import { GlobalShortcutBinding } from './globalShortcutBinding';
 import {
   ChangePasswordInputSchema,
   DocBoundsSchema,
@@ -13,6 +17,8 @@ import {
   OrbitConfigPatchSchema,
   PasswordSignInInputSchema,
   UpdateAvatarUrlInputSchema,
+  type FloatingPunchResult,
+  type QuickPunchRequest,
 } from '../src/shared/ipc';
 import {
   MiniAppBoundsSchema,
@@ -48,6 +54,7 @@ import {
 } from '../src/shared/schedule';
 import { AuthService, ORBIT_SHARED_PARTITION } from './auth/authService';
 import { parseOrbitProtocolUrl } from './auth/protocol';
+import { resolveAutoLaunch } from './autoLaunch';
 import { LocalDocHost } from './doc/localDocHost';
 import {
   MiniAppContainerManager,
@@ -63,6 +70,7 @@ import { SecretStore } from './storage/secretStore';
 import { TrayManager } from './tray/trayManager';
 import { OrbitUpdater } from './updater/releaseUpdater';
 import { safeSendToWindow } from './windows/safeSend';
+import { bindNativeCommandPalette } from './windows/commandPalette';
 import { WindowManager } from './windows/windowManager';
 
 // 单实例锁：重复启动或 Windows 通过 lec-orbit:// 唤醒时交由已有主实例处理
@@ -106,10 +114,42 @@ let localDocHost: LocalDocHost;
 let authService: AuthService;
 let windowManager: WindowManager;
 let trayManager: TrayManager;
+const shortcutBindings: Record<GlobalShortcutAction, GlobalShortcutBinding> = {
+  toggleMainWindow: new GlobalShortcutBinding(globalShortcut, () => windowManager.toggleMainWindow()),
+};
 let updater: OrbitUpdater;
 let miniAppPackageManager: MiniAppPackageManager;
 let miniAppContainerManager: MiniAppContainerManager;
 let swpuScheduleImporter: SwpuScheduleImporter;
+let quickPunchSeq = 0;
+// 兜底覆盖状态预核对、Wi-Fi 扫描、考勤提交和必要的结果核对。
+const QUICK_PUNCH_REPLY_TIMEOUT_MS = 90_000;
+
+/** 挂起中的浮窗快捷打卡请求表（等待主窗口完成考勤 API 并回传结果）。 */
+const pendingQuickPunchRequests = new Map<
+  string,
+  { resolve: (result: FloatingPunchResult) => void; timer: NodeJS.Timeout }
+>();
+
+/** 结算并清理挂起中的快捷打卡请求。 */
+function settlePendingQuickPunch(requestId: string, result: FloatingPunchResult): void {
+  const entry = pendingQuickPunchRequests.get(requestId);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  pendingQuickPunchRequests.delete(requestId);
+  entry.resolve(result);
+}
+
+/** 在应用退出或登录身份变化时清理尚未回执的考勤请求。 */
+function clearAllPendingQuickPunch(message = '应用正在退出'): void {
+  for (const [id, entry] of pendingQuickPunchRequests) {
+    clearTimeout(entry.timer);
+    pendingQuickPunchRequests.delete(id);
+    entry.resolve({ ok: false, message });
+  }
+}
+
+const restoreCommandSourceFocus = bindNativeCommandPalette(() => windowManager?.getMainWindow());
 
 function currentScopeKey(): string {
   const sub = authService?.getState().profile?.subject || 'anonymous';
@@ -302,7 +342,7 @@ function registerScheduleIpcHandlers(): void {
     const target = subs.find((s) => s.id === subscriptionId);
     if (!target) throw new Error('订阅日历不存在');
 
-    if (target.kind === 'cn-holiday') {
+    if (target.kind === CalendarSubscriptionSource.CnHoliday) {
       try {
         const synced = await syncCnHolidaysData();
         localDb.replaceCalendarSubscriptionItems(scope, target.id, synced.entries, {
@@ -348,7 +388,7 @@ function registerScheduleIpcHandlers(): void {
       ? localDb.listCalendarSubscriptions(scope).find((s) => s.id === input.id)
       : undefined;
 
-    if (existing?.kind === 'cn-holiday') {
+    if (existing?.kind === CalendarSubscriptionSource.CnHoliday) {
       const saved = localDb.saveCalendarSubscription(scope, input);
       const count = localDb
         .listCalendarSubscriptionItems(scope)
@@ -498,6 +538,7 @@ function registerIpcHandlers(): void {
     const visible = z.boolean().parse(raw);
     windowManager.setOverlayVisible(visible);
     miniAppContainerManager?.setOverlayVisible(visible);
+    if (!visible) restoreCommandSourceFocus();
   });
   ipcMain.handle('orbit:doc:navigate', (_e, raw) =>
     windowManager.navigateDoc(z.string().url().parse(raw)),
@@ -533,29 +574,45 @@ function registerIpcHandlers(): void {
     localDb.clearScope(currentScopeKey());
   });
 
-  ipcMain.handle('orbit:system:getConfig', () => configStore.get());
+  ipcMain.handle('orbit:system:getConfig', () => {
+    const config = configStore.get();
+    const autoLaunch = resolveAutoLaunch(app, process.platform, config.autoLaunch);
+    return autoLaunch === undefined ? { ...config, autoLaunchUnavailable: true } : { ...config, autoLaunch };
+  });
   const rendererConfigPatch = OrbitConfigPatchSchema.omit({
     ignoreUnreadableSavedLogin: true,
     ignoreSavedDeviceLogin: true,
+    globalShortcuts: true, // 必须走专用入口，注册成功后再保存。
   });
   ipcMain.handle('orbit:system:updateConfig', (_e, rawPatch) => {
     const prev = configStore.get();
-    const next = configStore.update(rendererConfigPatch.parse(rawPatch));
+    const { autoLaunch: requested, ...patch } = rendererConfigPatch.parse(rawPatch);
+    const autoLaunch = resolveAutoLaunch(app, process.platform, prev.autoLaunch, requested);
+    const next = configStore.update(autoLaunch === undefined ? patch : { ...patch, autoLaunch });
     if (prev.theme !== next.theme) {
       windowManager.syncTheme(next.theme);
       miniAppContainerManager?.syncTheme(next.theme);
-    }
-    if (prev.globalShortcut !== next.globalShortcut) {
-      trayManager.registerShortcut(next.globalShortcut);
     }
     if (prev.floatingBallEnabled !== next.floatingBallEnabled) {
       windowManager.syncFloatingBallEnabled(next.floatingBallEnabled);
       trayManager.setFloatingBallEnabled(next.floatingBallEnabled);
     }
-    if (prev.autoLaunch !== next.autoLaunch && app.isPackaged) {
-      app.setLoginItemSettings({ openAtLogin: next.autoLaunch });
+    if (
+      prev.floatingBallAutoHide !== next.floatingBallAutoHide ||
+      prev.floatingBallVisual !== next.floatingBallVisual ||
+      prev.floatingBallTheme !== next.floatingBallTheme ||
+      prev.hydrationReminderEnabled !== next.hydrationReminderEnabled ||
+      prev.hydrationReminderMinutes !== next.hydrationReminderMinutes ||
+      prev.hydrationDailyGoalMl !== next.hydrationDailyGoalMl ||
+      prev.hydrationCupMl !== next.hydrationCupMl ||
+      prev.sedentaryReminderEnabled !== next.sedentaryReminderEnabled ||
+      prev.sedentaryReminderMinutes !== next.sedentaryReminderMinutes
+    ) {
+      windowManager.syncFloatingConfig();
     }
-    return next;
+    // 同步浮窗配置时可能同时更新了贴边方向和位置。
+    const current = configStore.get();
+    return autoLaunch === undefined ? { ...current, autoLaunchUnavailable: true } : current;
   });
   ipcMain.handle('orbit:system:openExternal', (_e, rawUrl) => {
     const url = z.string().url().parse(rawUrl);
@@ -563,6 +620,22 @@ function registerIpcHandlers(): void {
       throw new Error('仅允许打开 HTTP/HTTPS 链接。');
     }
     return shell.openExternal(url);
+  });
+  ipcMain.handle('orbit:system:isGlobalShortcutActive', (_e, rawAction) => {
+    return shortcutBindings[GlobalShortcutActionSchema.parse(rawAction)].active;
+  });
+  ipcMain.on('orbit:system:setShortcutRecording', (event, recording) => {
+    const win = windowManager.getMainWindow();
+    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
+        typeof recording !== 'boolean') return;
+    windowManager.setShortcutRecording(recording);
+  });
+  ipcMain.handle('orbit:system:setGlobalShortcut', (_e, rawAction, rawAccelerator) => {
+    const action = GlobalShortcutActionSchema.parse(rawAction);
+    const accelerator = normalizeShortcut(rawAccelerator, process.platform);
+    shortcutBindings[action].replace(accelerator, () => {
+      configStore.update({ globalShortcuts: { ...configStore.get().globalShortcuts, [action]: accelerator } });
+    });
   });
   ipcMain.handle('orbit:system:copyText', (_e, rawText) => {
     clipboard.writeText(z.string().max(50_000).parse(rawText));
@@ -577,7 +650,10 @@ function registerIpcHandlers(): void {
       notif.show();
     }
   });
-  ipcMain.handle('orbit:system:updateTrayPunch', (_e, raw) => {
+  ipcMain.handle('orbit:system:updateTrayPunch', (event, raw, subject) => {
+    const auth = authService.getState();
+    if (event.sender !== windowManager.getMainWindow()?.webContents || !auth.authenticated ||
+        (auth.profile?.subject ?? null) !== subject) return;
     const summary = z
       .object({
         checkedIn: z.boolean(),
@@ -607,12 +683,16 @@ function registerIpcHandlers(): void {
     if (process.platform === 'darwin') {
       requestMacLocationPermission();
     }
-    const targetUrl =
-      process.platform === 'win32'
-        ? 'ms-settings:privacy-location'
-        : process.platform === 'darwin'
-          ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices'
-          : '';
+    const resolveTargetUrl = () => {
+      if (process.platform === 'win32') {
+        return 'ms-settings:privacy-location';
+      }
+      if (process.platform === 'darwin') {
+        return 'x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices';
+      }
+      return '';
+    };
+    const targetUrl = resolveTargetUrl();
     if (!targetUrl) return false;
     await shell.openExternal(targetUrl);
     return true;
@@ -685,6 +765,18 @@ function registerIpcHandlers(): void {
   ipcMain.handle('orbit:floating:setExpanded', (_e, raw) =>
     windowManager.setFloatingBallExpanded(z.boolean().parse(raw)),
   );
+  ipcMain.handle('orbit:floating:setIgnoreMouseEvents', (_e, raw) =>
+    windowManager.setFloatingIgnoreMouseEvents(z.boolean().parse(raw)),
+  );
+  ipcMain.handle('orbit:floating:setTucked', (_e, raw) =>
+    windowManager.setFloatingTucked(z.boolean().parse(raw)),
+  );
+  ipcMain.handle('orbit:floating:completeHealthAction', (_e, raw) =>
+    windowManager.completeFloatingHealthAction(z.enum(['water', 'sit']).parse(raw)),
+  );
+  ipcMain.handle('orbit:floating:dismissAlert', (_e, raw) =>
+    windowManager.dismissFloatingAlert(z.enum(['checkout', 'water', 'sit']).parse(raw)),
+  );
   const FloatingPointSchema = z.object({
     x: z.number().finite(),
     y: z.number().finite(),
@@ -695,6 +787,7 @@ function registerIpcHandlers(): void {
       z.object({
         commit: z.boolean().optional(),
         point: FloatingPointSchema.optional(),
+        visualOffset: FloatingPointSchema.optional(),
       }),
     ])
     .optional();
@@ -712,19 +805,59 @@ function registerIpcHandlers(): void {
     if (typeof parsed === 'boolean') {
       windowManager.endFloatingBallDrag(parsed);
     } else {
-      windowManager.endFloatingBallDrag(parsed?.commit ?? true, parsed?.point);
+      windowManager.endFloatingBallDrag(parsed?.commit ?? true, parsed?.point, parsed?.visualOffset);
     }
   });
   ipcMain.handle('orbit:floating:moveTo', (_e, raw) => {
     const pos = z.object({ x: z.number(), y: z.number() }).parse(raw);
     windowManager.moveFloatingBall(pos.x, pos.y);
   });
-  ipcMain.handle('orbit:floating:snapToEdge', () => windowManager.snapFloatingBallToEdge());
-  ipcMain.handle('orbit:floating:togglePunch', () => {
-    sendToMainWindow('orbit:system:quickPunch');
+  ipcMain.handle('orbit:floating:snapToEdge', (_e, raw) =>
+    windowManager.snapFloatingBallToEdge(undefined, FloatingPointSchema.optional().parse(raw)),
+  );
+  const QuickPunchResultSchema = z.object({
+    requestId: z.string().min(1).max(64),
+    ok: z.boolean(),
+    checkedIn: z.boolean().optional(),
+    message: z.string().transform((message) => message.slice(0, 400)).optional(),
+  });
+  ipcMain.on('orbit:system:quickPunchResult', (event, raw) => {
+    const mainWin = windowManager.getMainWindow();
+    if (!mainWin || event.sender !== mainWin.webContents) return;
+    const parsed = QuickPunchResultSchema.safeParse(raw);
+    if (!parsed.success) return;
+    settlePendingQuickPunch(parsed.data.requestId, {
+      ok: parsed.data.ok,
+      checkedIn: parsed.data.checkedIn,
+      message: parsed.data.message,
+    });
+  });
+
+  const FloatingPunchActionSchema = z.enum(['checkIn', 'checkOut']);
+  ipcMain.handle('orbit:floating:submitPunch', (_event, raw): FloatingPunchResult | Promise<FloatingPunchResult> => {
+    const action = FloatingPunchActionSchema.parse(raw);
+    const auth = authService.getState();
+    if (!auth.authenticated) return { ok: false, message: '请先在主窗口登录。' };
+    if (pendingQuickPunchRequests.size) return { ok: false, message: '考勤正在处理中。' };
+    const mainWin = windowManager.getMainWindow();
+    if (!mainWin || mainWin.webContents.isDestroyed()) {
+      return { ok: false, message: '主窗口未就绪，请打开主窗口重试。' };
+    }
+    const requestId = `qp-${Date.now()}-${++quickPunchSeq}`;
+    const request: QuickPunchRequest = { requestId, action, subject: auth.profile?.subject ?? null };
+    return new Promise<FloatingPunchResult>((resolve) => {
+      const timer = setTimeout(() => {
+        settlePendingQuickPunch(requestId, {
+          ok: false,
+          message: '暂未确认考勤结果，再操作时会先核对状态。',
+        });
+      }, QUICK_PUNCH_REPLY_TIMEOUT_MS);
+      pendingQuickPunchRequests.set(requestId, { resolve, timer });
+      safeSendToWindow(mainWin, 'orbit:system:quickPunch', request);
+    });
   });
   ipcMain.handle('orbit:floating:openMain', () => {
-    windowManager.setFloatingBallExpanded(false);
+    windowManager.setFloatingBallExpanded(false, { immediate: true });
     windowManager.showMainWindow();
   });
 
@@ -785,7 +918,7 @@ function registerIpcHandlers(): void {
         mode: MiniAppDisplayModeSchema,
       })
       .parse(raw);
-    if (payload.mode === 'workspace') {
+    if (payload.mode === WorkspaceDisplayMode.Workspace) {
       windowManager.blog.deactivate();
     }
     return miniAppContainerManager.switchMode(payload.appId, payload.mode);
@@ -968,6 +1101,7 @@ function cleanupBeforeQuit(): void {
       // 退出阶段忽略单步清理异常，避免 Electron 弹出未捕获异常框
     }
   };
+  safe(() => clearAllPendingQuickPunch());
   safe(() => windowManager?.markQuitting());
   safe(() => windowManager?.blog.destroy());
   safe(() => swpuScheduleImporter?.destroy());
@@ -976,6 +1110,7 @@ function cleanupBeforeQuit(): void {
   safe(() => updater?.stopAutoCheck());
   safe(() => localDocHost?.stop());
   safe(() => authService?.dispose());
+  for (const binding of Object.values(shortcutBindings)) safe(() => binding.replace(''));
   safe(() => trayManager?.dispose());
   safe(() => localDb?.close());
 }
@@ -1205,6 +1340,7 @@ app.whenReady().then(async () => {
       getSharedSession: () => sharedAuthSession,
       canAutoBridgeDocSignIn: () => authService.canAutoBridgeDocSignIn(),
     },
+    userDataDir,
   );
 
   trayManager = new TrayManager({
@@ -1256,19 +1392,21 @@ app.whenReady().then(async () => {
 
   registerIpcHandlers();
 
-  let lastAuthSubject = authService.getState().profile?.subject ?? null;
+  let lastAuth = authService.getState();
   authService.onStateChanged((state) => {
-    const nextSubject = state.authenticated ? (state.profile?.subject ?? null) : null;
-    if (!state.authenticated || (lastAuthSubject && nextSubject && lastAuthSubject !== nextSubject)) {
+    const identityChanged = lastAuth.authenticated !== state.authenticated ||
+      lastAuth.profile?.subject !== state.profile?.subject;
+    if (!state.authenticated || (lastAuth.authenticated && identityChanged)) {
       approvedSwpuTlsCerts.clear();
       void swpuScheduleImporter?.resetForSignOut();
     }
-    lastAuthSubject = nextSubject;
     windowManager.onAuthSessionUpdated(state.authenticated);
-    windowManager.updateFloatingPunchSummary({
-      ...windowManager.getFloatingState(),
-      authenticated: state.authenticated,
-    });
+    if (identityChanged) {
+      const summary = windowManager.resetFloatingPunchSummary(state.authenticated, lastAuth.authenticated);
+      trayManager.updatePunchSummary(summary);
+      clearAllPendingQuickPunch('登录状态已变更，请确认当前账号。');
+    }
+    lastAuth = state;
     sendToMainWindow('orbit:auth:stateChanged', state);
   });
   windowManager.onDocStateChanged((state) => {
@@ -1289,9 +1427,13 @@ app.whenReady().then(async () => {
   app.on('browser-window-focus', () => {
     void updater?.checkIfStale(15 * 60 * 1000);
   });
-  trayManager.init(initialCfg.globalShortcut, appIconPath);
+  trayManager.init(appIconPath);
+  for (const action of GlobalShortcutActionSchema.options) {
+    shortcutBindings[action].restore(initialCfg.globalShortcuts[action]);
+  }
   trayManager.setFloatingBallEnabled(initialCfg.floatingBallEnabled);
   windowManager.syncFloatingBallEnabled(initialCfg.floatingBallEnabled);
+  windowManager.startHealthReminderTimer();
   updater.startAutoCheck();
   await authService.restoreSession();
 });

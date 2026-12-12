@@ -1,3 +1,5 @@
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Button } from '@lec-space/ui/plain-button';
 /**
  * 一体化邮件客户端实时预览窗（供「模板管理」「模板编辑器」「发信工作台」共用）：
  * - 顶部单行融合：标题/操作按钮 + 单一三态视图切换（桌面 / 手机 / 纯文本）+ 浅/深色邮箱模拟开关；
@@ -96,6 +98,24 @@ export function MailPreviewPane({
     [preview.htmlBody, colorScheme],
   );
 
+  const resolveMailPreviewPane = () => {
+    if (mode === 'text') {
+      return <pre className={styles.previewPlainText}>{preview.textBody}</pre>;
+    }
+    return <div
+      data-theme={colorScheme} className={`${styles.previewCanvasFrame} ${
+              mode === 'mobile' ? styles.previewCanvasMobile : ''
+        } ${colorScheme === 'light' ? styles.previewCanvasLight : styles.previewCanvasDark}`}
+    >
+      <iframe
+        title="邮件实时渲染预览"
+        className={styles.previewCanvasIframe}
+        sandbox=""
+        referrerPolicy="no-referrer"
+        srcDoc={srcDoc}
+      />
+    </div>;
+  };
   return (
     <div className={styles.previewShell}>
       {/* 顶栏：左侧标题/操作 + 右侧紧凑单行视图切换 */}
@@ -110,44 +130,15 @@ export function MailPreviewPane({
 
         <div className={styles.previewControls}>
           {headerActions}
-          <div className={styles.previewModeGroup} role="tablist" aria-label="预览视图模式">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'desktop'}
-              className={`${styles.previewModeBtn} ${mode === 'desktop' ? styles.previewModeBtnActive : ''}`}
-              onClick={() => setMode('desktop')}
-              title="桌面端铺满预览"
-            >
-              <Monitor size={13} />
-              <span>桌面</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'mobile'}
-              className={`${styles.previewModeBtn} ${mode === 'mobile' ? styles.previewModeBtnActive : ''}`}
-              onClick={() => setMode('mobile')}
-              title="手机邮箱 380px 预览"
-            >
-              <Smartphone size={13} />
-              <span>手机</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'text'}
-              className={`${styles.previewModeBtn} ${mode === 'text' ? styles.previewModeBtnActive : ''}`}
-              onClick={() => setMode('text')}
-              title="纯文本降级预览"
-            >
-              <FileText size={13} />
-              <span>文本</span>
-            </button>
-          </div>
+          <SegmentedControl aria-label="预览视图模式" size="sm" value={mode} onValueChange={setMode}
+            options={[
+              { value: 'desktop', label: '桌面', icon: <Monitor size={13} /> },
+              { value: 'mobile', label: '手机', icon: <Smartphone size={13} /> },
+              { value: 'text', label: '文本', icon: <FileText size={13} /> },
+            ]} />
 
           {mode !== 'text' && (
-            <button
+            <Button
               type="button"
               className={styles.schemeToggleBtn}
               onClick={() =>
@@ -156,10 +147,10 @@ export function MailPreviewPane({
                   value: colorScheme === 'dark' ? 'light' : 'dark',
                 })
               }
-              title={colorScheme === 'dark' ? '切换浅色邮箱预览' : '切换深色邮箱预览'}
+              title={colorScheme === 'dark' ? '切换浅色邮箱预览' : '切换深色邮箱预览'} aria-label={colorScheme === 'dark' ? '切换浅色邮箱预览' : '切换深色邮箱预览'}
             >
               {colorScheme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -187,23 +178,7 @@ export function MailPreviewPane({
           mode === 'mobile' ? styles.previewBodyStageMobile : ''
         }`}
       >
-        {mode === 'text' ? (
-          <pre className={styles.previewPlainText}>{preview.textBody}</pre>
-        ) : (
-          <div
-            className={`${styles.previewCanvasFrame} ${
-              mode === 'mobile' ? styles.previewCanvasMobile : ''
-            } ${colorScheme === 'light' ? styles.previewCanvasLight : styles.previewCanvasDark}`}
-          >
-            <iframe
-              title="邮件实时渲染预览"
-              className={styles.previewCanvasIframe}
-              sandbox=""
-              referrerPolicy="no-referrer"
-              srcDoc={srcDoc}
-            />
-          </div>
-        )}
+        {resolveMailPreviewPane()}
       </div>
     </div>
   );

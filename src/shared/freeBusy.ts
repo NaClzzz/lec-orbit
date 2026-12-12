@@ -1,3 +1,4 @@
+import { AttendeeReply } from './calendar-enums';
 /**
  * 多人日程忙闲冲突检测与共同空闲时段推荐纯函数（无 DOM / React 依赖，前后端与单测共享）。
  */
@@ -6,7 +7,7 @@ export interface FreeBusyTimeBlock {
   allDay: boolean;
   startTime: string;
   endTime: string;
-  status: 'accepted' | 'tentative' | 'declined';
+  status: `${AttendeeReply}`;
 }
 
 export interface FreeBusyMemberLike {
@@ -65,7 +66,7 @@ export function hasConflictInRange(
 ): boolean {
   if (blocks.length === 0) return false;
   for (const b of blocks) {
-    if (b.status === 'declined') continue;
+    if (b.status === AttendeeReply.Declined) continue;
     if (allDay || b.allDay) return true;
     const bs = parseHmToMinutes(b.startTime);
     const be = Math.max(bs + 5, parseHmToMinutes(b.endTime));
@@ -95,7 +96,7 @@ export function findCommonFreeSlots(
   // 将每位成员忙碌块结束时刻纳入候选起点，避免漏掉如 09:40–10:40 等非整半点课间空闲
   for (const m of members) {
     for (const b of m.blocks) {
-      if (b.status === 'declined' || b.allDay) continue;
+      if (b.status === AttendeeReply.Declined || b.allDay) continue;
       const bs = parseHmToMinutes(b.startTime);
       const be = Math.max(bs + 5, parseHmToMinutes(b.endTime));
       if (be >= dayStart && be + safeDuration <= dayEnd) {

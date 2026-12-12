@@ -1,3 +1,4 @@
+import { AttendanceState, PunchMemberState, StudioRole } from '../../common/business-enums.js';
 /**
  * 工作室成员花名册服务（等价迁移原 Go internal/roster/roster.go）：
  * - 登录活跃自动 Upsert；
@@ -6,7 +7,7 @@
 import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { type EntityManager, Repository } from 'typeorm';
 import { APP_CONFIG, type AppConfig } from '../../config/env.config.js';
 import { isCaptainRole, isTestAccountIdentity } from '../auth/auth.service.js';
 import type { AuthUser } from '../auth/auth.types.js';
@@ -99,8 +100,9 @@ function extractPublicSocial(
     fsDetails?.rawData && typeof fsDetails.rawData === 'object'
       ? (fsDetails.rawData as Record<string, unknown>)
       : null;
-  const feishu = identities.feishu
-    ? {
+  const resolveFeishu = () => {
+    if (identities.feishu) {
+      return {
         name:
           (typeof fsDetails?.name === 'string' && fsDetails.name.trim()) ||
           (typeof fsRaw?.name === 'string' && fsRaw.name.trim()) ||
@@ -115,8 +117,11 @@ function extractPublicSocial(
           (typeof fsRaw?.picture === 'string' && fsRaw.picture.trim()) ||
           null,
         linked: true,
-      }
-    : null;
+      };
+    }
+    return null;
+  };
+  const feishu = resolveFeishu();
 
   return { github, feishu };
 }
@@ -209,7 +214,7 @@ export class RosterService implements OnModuleInit {
       .createQueryBuilder()
       .update(PunchAttendanceSessionEntity)
       .set({
-        status: 'invalidated',
+        status: AttendanceState.Invalidated,
         invalidReason: () => "COALESCE(invalid_reason, 'account_downgraded_to_test')",
         durationSeconds: () => 'COALESCE(duration_seconds, 0)',
         checkOutAt: now,
@@ -227,7 +232,7 @@ export class RosterService implements OnModuleInit {
     const res = await this.getPunchUserRepository()
       .createQueryBuilder()
       .update(PunchUserEntity)
-      .set({ status: 'test', updatedAt: now })
+      .set({ status: PunchMemberState.Test, updatedAt: now })
       .where('status = :activeStatus', { activeStatus: 'active' })
       .andWhere(`(logto_user_id = :logtoUserId OR (
         NULLIF(logto_user_id, '') IS NULL AND :username <> '' AND lower(username) = lower(:username)
@@ -261,7 +266,7 @@ export class RosterService implements OnModuleInit {
     const punchQb = this.getPunchUserRepository()
       .createQueryBuilder()
       .update(PunchUserEntity)
-      .set({ status: 'test', updatedAt: now })
+      .set({ status: PunchMemberState.Test, updatedAt: now })
       .where('status = :activeStatus', { activeStatus: 'active' });
 
     const linkedTestMember = `EXISTS (
@@ -292,7 +297,7 @@ export class RosterService implements OnModuleInit {
       .createQueryBuilder()
       .update(PunchAttendanceSessionEntity)
       .set({
-        status: 'invalidated',
+        status: AttendanceState.Invalidated,
         invalidReason: () => "COALESCE(invalid_reason, 'account_downgraded_to_test')",
         durationSeconds: () => 'COALESCE(duration_seconds, 0)',
         checkOutAt: now,
@@ -338,18 +343,19 @@ export class RosterService implements OnModuleInit {
     );
     const now = new Date();
     const upserted = (await this.memberRepo.query(
-      `INSERT INTO orbit_members (user_id, username, display_name, avatar, is_captain, is_active, is_test_account, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      `INSERT INTO orbit_members (user_id, username, display_name, avatar, is_captain, is_active, is_test_account, updated_at, roles_json)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
        ON CONFLICT (user_id) DO UPDATE SET
          username = CASE WHEN EXCLUDED.username <> '' THEN EXCLUDED.username ELSE orbit_members.username END,
          display_name = CASE WHEN EXCLUDED.display_name <> '' THEN EXCLUDED.display_name ELSE orbit_members.display_name END,
          avatar = CASE WHEN EXCLUDED.avatar <> '' THEN EXCLUDED.avatar ELSE orbit_members.avatar END,
          is_captain = EXCLUDED.is_captain,
+         roles_json = EXCLUDED.roles_json,
          is_test_account = orbit_members.is_test_account OR EXCLUDED.is_test_account,
          is_active = CASE WHEN (orbit_members.is_test_account OR EXCLUDED.is_test_account) THEN FALSE ELSE TRUE END,
          updated_at = EXCLUDED.updated_at
        RETURNING is_test_account`,
-      [user.userId, user.username, display, user.avatar, user.isCaptain, !isTest, isTest, now],
+      [user.userId, user.username, display, user.avatar, user.isCaptain, !isTest, isTest, now, JSON.stringify(user.roles)],
     )) as Array<{ is_test_account?: boolean }> | undefined;
 
     const effectiveIsTest = Boolean(isTest || upserted?.[0]?.is_test_account);
@@ -366,8 +372,14 @@ export class RosterService implements OnModuleInit {
     });
   }
 
-  async listActive(): Promise<MemberDTO[]> {
-    const rows = (await this.memberRepo.query(`
+  /** 文档授权只接受本组织现任队长角色，普通管理员沿用其它模块的管理权限。 */
+  hasCurrentCaptainRole(roles: string[]) {
+    return isCaptainRole(roles, this.cfg.ssoOrgId, false);
+  }
+
+  async listActive(manager?: EntityManager, storedRolesOnly = false): Promise<MemberDTO[]> {
+    const members = manager?.getRepository(OrbitMemberEntity) ?? this.memberRepo;
+    const rows = (await members.query(`
       SELECT
         m.user_id,
         m.username,
@@ -404,12 +416,16 @@ export class RosterService implements OnModuleInit {
     }>;
 
     return rows.map((r) => {
-      const roles =
-        Array.isArray(r.roles_json) && r.roles_json.length > 0
-          ? r.roles_json
-          : r.is_captain
-            ? ['captain']
-            : ['member'];
+      const resolveRoles = () => {
+        if (Array.isArray(r.roles_json) && r.roles_json.length > 0) {
+          return r.roles_json;
+        }
+        if (r.is_captain) {
+          return [StudioRole.Captain];
+        }
+        return [StudioRole.Member];
+      };
+      const roles = storedRolesOnly ? (r.roles_json ?? []) : resolveRoles();
       const social = r.social_json ?? {};
       return {
         userId: r.user_id,
@@ -558,7 +574,7 @@ export class RosterService implements OnModuleInit {
       await this.getPunchUserRepository()
         .createQueryBuilder()
         .update(PunchUserEntity)
-        .set({ status: 'active', updatedAt: now })
+        .set({ status: PunchMemberState.Active, updatedAt: now })
         .where('logto_user_id = :logtoUserId AND status = :testStatus', {
           logtoUserId: u.id,
           testStatus: 'test',

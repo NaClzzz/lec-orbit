@@ -19,6 +19,13 @@ function migrateRawConfig(raw: Record<string, unknown>): Record<string, unknown>
   if (version < 1) {
     next.schemaVersion = CURRENT_SCHEMA_VERSION;
   }
+  // 旧版会把内置热键随任意配置写回磁盘。新字段存在时以用户的显式选择为准。
+  if (next.globalShortcuts === undefined && typeof raw.globalShortcut === 'string') {
+    const legacy = raw.globalShortcut.trim();
+    if (legacy && legacy !== 'CommandOrControl+Shift+K') {
+      next.globalShortcuts = { toggleMainWindow: legacy };
+    }
+  }
   return next;
 }
 
@@ -70,6 +77,8 @@ export class ConfigStore {
       ...validated,
       schemaVersion: CURRENT_SCHEMA_VERSION,
     });
+    // 悬浮窗未创建时也要随开关原子清除旧方向，避免下次启用时误恢复。
+    if (!merged.floatingBallAutoHide) merged.floatingBallDockEdge = null;
     this.saveAtomic(merged);
     this.state = merged;
     return this.get();

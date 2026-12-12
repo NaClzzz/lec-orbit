@@ -23,12 +23,14 @@ describe('工坊 Manifest 与 ZIP 构建包安全校验', () => {
           'economy.wager.coin',
           'economy.wager.punch',
           'economy.tip',
+          'economy.spend',
         ],
         networkDomains: ['chess.lecspace.top'],
       },
     });
     expect(valid.id).toBe('lec-xiangqi');
     expect(valid.permissions.scopes).toContain('economy.wager.coin');
+    expect(valid.permissions.scopes).toContain('economy.spend');
 
     expect(() =>
       normalizeAndValidateManifest({

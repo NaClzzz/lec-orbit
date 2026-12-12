@@ -7,7 +7,7 @@ LEC（乐程）软件工作室统一桌面工作台与 LecSSO 原生桌面认证
 - **包管理与脚本**：Bun（`bun install`、`bun run`、`bun test`）
 - **构建与热重载**：`electron-vite`（渲染进程 HMR + 主进程与 Preload 自动热重载）
 - **桌面宿主与更新**：Electron 40+（`WebContentsView`、`safeStorage`、系统托盘、`lec-orbit://` 协议）、`electron-builder`、`electron-updater`（OTA 自动更新）
-- **界面层**：React 19、TypeScript、CSS Modules、Zustand、Axios、Zod、`@lec-space/liquidglass`、`@lec-space/icons`
+- **界面层**：React 19、TypeScript、CSS Modules、Zustand、Axios、Zod、`@lec-space/ui`、`@lec-space/icons`
 - **三层本地存储**：`safeStorage` 密文凭据 + 原子写入 JSON 配置 + 内置 `node:sqlite`（WAL 模式）
 
 # 本地开发

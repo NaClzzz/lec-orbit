@@ -7,7 +7,7 @@
   width: 100%;
   height: 100%;
   min-height: 0;
-  padding: 18px 22px 16px;
+  padding: 20px 24px 16px;
   gap: 12px;
   overflow: hidden;
 }
@@ -16,21 +16,21 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
   flex-shrink: 0;
 }
 
 .headerLeft {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
   min-width: 0;
 }
 
 .titleGroup {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -45,18 +45,18 @@
   font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .schedulePill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 10px;
+  gap: 4px;
+  padding: 4px 12px;
   border-radius: 999px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
-  color: var(--orbit-text);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
+  color: var(--lg-fg);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -64,13 +64,13 @@
 }
 
 .schedulePill:hover {
-  background: var(--orbit-surface-strong);
+  background: var(--lg-surface-elevated);
   border-color: rgba(10, 132, 255, 0.35);
 }
 
 .subDate {
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -80,11 +80,10 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px;
+  padding: 4px;
   border-radius: 11px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
-  backdrop-filter: blur(18px);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
 }
 
 .iconBtn {
@@ -96,7 +95,7 @@
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   cursor: pointer;
   transition: background 120ms ease;
 }
@@ -113,11 +112,11 @@
 .todayJumpBtn {
   border: none;
   border-radius: 7px;
-  padding: 4px 9px;
+  padding: 4px 8px;
   font-size: 12px;
   font-weight: 600;
   background: rgba(10, 132, 255, 0.12);
-  color: var(--orbit-accent);
+  color: var(--lg-brand);
   cursor: pointer;
 }
 
@@ -138,16 +137,15 @@
   inset: 0;
   z-index: 45;
   background: rgba(15, 23, 42, 0.14);
-  backdrop-filter: blur(2px);
 }
 
 .quickPanelInner {
-  width: 376px;
-  max-width: calc(100vw - 48px);
+  width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 6px;
+  gap: 12px;
+  padding: 0;
   box-sizing: border-box;
 }
 
@@ -161,22 +159,21 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px;
+  padding: 16px;
   border-radius: 18px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface-strong);
-  backdrop-filter: blur(32px) saturate(180%);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface-elevated);
   box-shadow: 0 22px 48px rgba(15, 23, 42, 0.18);
 }
 
 .panelSection {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   padding: 12px;
   border-radius: 14px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
 }
 
 .panelSectionHead {
@@ -189,17 +186,17 @@
 .panelSectionTitle {
   font-size: 13px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .panelLinkBtn {
   border: none;
   background: transparent;
-  color: var(--orbit-accent);
+  color: var(--lg-brand);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  padding: 2px 4px;
+  padding: 4px 4px;
   border-radius: 6px;
 }
 
@@ -225,38 +222,38 @@
   text-align: center;
   font-size: 12px;
   font-weight: 700;
-  padding: 3px 8px;
+  padding: 4px 8px;
   border-radius: 999px;
   background: rgba(10, 132, 255, 0.12);
-  color: var(--orbit-accent);
+  color: var(--lg-brand);
 }
 
 .scheduleCardsRow {
   display: flex;
   gap: 8px;
   overflow-x: auto;
-  padding-bottom: 2px;
+  padding-bottom: 4px;
 }
 
 .scheduleTile {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: 78px;
   flex-shrink: 0;
   border: none;
   background: transparent;
   cursor: pointer;
   padding: 0;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .scheduleTileBox {
   width: 58px;
   height: 58px;
   border-radius: 14px;
-  border: 1px solid var(--orbit-border);
+  border: 1px solid var(--lg-border);
   background: linear-gradient(135deg, rgba(148, 163, 184, 0.2), rgba(100, 116, 139, 0.1));
   display: flex;
   align-items: center;
@@ -282,7 +279,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .toolGrid {
@@ -296,26 +293,26 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 10px 6px;
+  gap: 8px;
+  padding: 12px 8px;
   border-radius: 12px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
-  color: var(--orbit-text);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
+  color: var(--lg-fg);
   font-size: 12px;
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease;
 }
 
 .toolTile:hover {
-  background: var(--orbit-surface-strong);
+  background: var(--lg-surface-elevated);
   border-color: rgba(10, 132, 255, 0.35);
 }
 
 .toolTileActive {
   border-color: rgba(10, 132, 255, 0.45);
   background: rgba(10, 132, 255, 0.12);
-  color: var(--orbit-accent);
+  color: var(--lg-brand);
 }
 
 /* 周视图网格主体 */
@@ -325,17 +322,16 @@
   display: flex;
   flex-direction: column;
   border-radius: 18px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
-  backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
   overflow: hidden;
 }
 
 .dayHeaderRow {
   display: grid;
   grid-template-columns: 64px repeat(7, minmax(0, 1fr));
-  border-bottom: 1px solid var(--orbit-border);
-  background: var(--orbit-surface-strong);
+  border-bottom: 1px solid var(--lg-border);
+  background: var(--lg-surface-elevated);
   padding-inline-end: 6px;
   box-sizing: border-box;
   flex-shrink: 0;
@@ -349,8 +345,8 @@
   padding: 8px 4px;
   font-size: 12px;
   font-weight: 700;
-  color: var(--orbit-text-muted);
-  border-right: 1px solid var(--orbit-border);
+  color: var(--lg-fg-muted);
+  border-right: 1px solid var(--lg-border);
 }
 
 .dayHeaderCell {
@@ -358,8 +354,8 @@
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  gap: 3px;
-  padding: 8px 4px 6px;
+  gap: 4px;
+  padding: 8px 4px 8px;
   min-width: 0;
   border-right: 1px solid rgba(148, 163, 184, 0.08);
 }
@@ -368,7 +364,7 @@
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   margin-top: 2px;
 }
 
@@ -378,12 +374,12 @@
   width: 100%;
   min-width: 0;
   height: 21px;
-  padding: 0 6px;
+  padding: 0 8px;
   border: none;
   border-radius: 5px;
   border-left: 3px solid var(--pill-color, #f59e0b);
   background: color-mix(in srgb, var(--pill-color, #f59e0b) 15%, transparent);
-  color: color-mix(in srgb, var(--pill-color, #f59e0b) 82%, var(--orbit-text));
+  color: color-mix(in srgb, var(--pill-color, #f59e0b) 82%, var(--lg-fg));
   font-size: 11.5px;
   font-weight: 550;
   text-align: left;
@@ -408,34 +404,34 @@
 .dayHeaderLabel {
   font-size: 12px;
   font-weight: 600;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .dayHeaderDate {
   font-size: 12px;
   font-weight: 600;
-  color: var(--orbit-text);
-  padding: 2px 7px;
+  color: var(--lg-fg);
+  padding: 4px 8px;
   border-radius: 999px;
 }
 
 .dayHeaderToday .dayHeaderLabel {
-  color: var(--orbit-accent);
+  color: var(--lg-brand);
 }
 
 .dayHeaderToday .dayHeaderDate {
-  background: var(--orbit-text);
-  color: var(--orbit-surface-strong);
+  background: var(--lg-fg);
+  color: var(--lg-surface-elevated);
 }
 
 .holidayDot {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  color: var(--orbit-warning);
+  color: var(--lg-warning);
 }
 
 .workdayDot {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   color: #dc2626;
 }
@@ -456,7 +452,7 @@
 .timeAxisCol {
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--orbit-border);
+  border-right: 1px solid var(--lg-border);
   background: rgba(148, 163, 184, 0.04);
 }
 
@@ -465,8 +461,8 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  padding: 4px 2px;
+  gap: 4px;
+  padding: 4px 4px;
   border-bottom: 1px dashed rgba(148, 163, 184, 0.14);
   user-select: none;
 }
@@ -474,14 +470,14 @@
 .sectionNumber {
   font-size: 13px;
   font-weight: 700;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   line-height: 1.1;
 }
 
 .sectionClock {
-  font-size: 10px;
-  font-family: var(--orbit-mono);
-  color: var(--orbit-text-muted);
+  font-size: 11px;
+  font-family: var(--lg-font-mono);
+  color: var(--lg-fg-muted);
   line-height: 1.15;
 }
 
@@ -503,7 +499,7 @@
   position: absolute;
   inset-inline: 0;
   height: 2px;
-  background: var(--lg-destructive, #ff3b30);
+  background: var(--lg-danger);
   z-index: 4;
   pointer-events: none;
 }
@@ -516,11 +512,12 @@
   width: 8px;
   height: 8px;
   border-radius: 999px;
-  background: var(--lg-destructive, #ff3b30);
+  background: var(--lg-danger);
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
 }
 
 .gridRowCell {
+  cursor: pointer;
   border-bottom: 1px dashed rgba(148, 163, 184, 0.14);
   transition: background 100ms ease;
 }
@@ -537,14 +534,14 @@
   position: absolute;
   box-sizing: border-box;
   border-radius: 11px;
-  padding: 6px 7px;
+  padding: 8px 8px;
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.34);
-  box-shadow: 0 0 0 1.5px var(--lg-sheet-opaque, #ffffff), 0 4px 12px rgba(15, 23, 42, 0.12);
+  box-shadow: 0 0 0 1.5px var(--lg-surface), 0 4px 12px rgba(15, 23, 42, 0.12);
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   text-align: left;
   cursor: pointer;
   transition: transform 120ms ease, box-shadow 120ms ease, filter 120ms ease;
@@ -553,7 +550,7 @@
 
 .courseCard:hover {
   transform: translateY(-1px);
-  box-shadow: 0 0 0 1.5px var(--lg-sheet-opaque, #ffffff), 0 8px 18px rgba(15, 23, 42, 0.18);
+  box-shadow: 0 0 0 1.5px var(--lg-surface), 0 8px 18px rgba(15, 23, 42, 0.18);
   filter: brightness(1.04);
   z-index: 20 !important;
 }
@@ -581,7 +578,7 @@
 }
 
 .courseCardTeacher {
-  font-size: 10.5px;
+  font-size: 11px;
   opacity: 0.84;
   white-space: nowrap;
   overflow: hidden;
@@ -595,7 +592,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 14px;
+  gap: 16px;
   padding: 36px;
   text-align: center;
 }
@@ -608,14 +605,14 @@
   align-items: center;
   justify-content: center;
   background: rgba(10, 132, 255, 0.12);
-  color: var(--orbit-accent);
+  color: var(--lg-brand);
 }
 
 .emptyTitle {
   margin: 0;
   font-size: 18px;
   font-weight: 700;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .emptyDesc {
@@ -623,13 +620,13 @@
   max-width: 440px;
   font-size: 13px;
   line-height: 1.6;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .emptyActions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   margin-top: 4px;
 }
 
@@ -651,16 +648,16 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 4px 6px 8px 4px;
+  padding: 4px 8px 8px 4px;
 }
 
 .dialogFooter {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--orbit-border);
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--lg-border);
   flex-shrink: 0;
 }
 
@@ -674,45 +671,29 @@
 .fieldRow {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
 .fieldRowTitle {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
 .fieldRowTriple {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 0.9fr) minmax(0, 1.3fr);
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
-}
-
-.field :global(.lg-input),
-.field :global(.lg-select),
-.field :global(.lg-textarea),
-.field :global(.lg-textarea-wrap),
-.field :global(.lg-textarea-field),
-.field :global(.lg-date-picker),
-.field :global(.lg-date-range-control),
-.field :global(.lg-date-range-trigger),
-.field :global(.lg-date-field-wrap),
-.field :global(.lg-time-field),
-.field :global(input) {
-  min-width: 0 !important;
-  max-width: 100%;
-  width: 100%;
 }
 
 .sectionRangeRow {
@@ -721,10 +702,18 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  width: 100%;
+}
+
+/* 覆盖 Select 默认 148px 最小宽度，避免编辑课程弹窗内两个节次下拉框溢出卡片边界并相互遮挡。 */
+.sectionRangeRow > button,
+.sectionRangeRow > div {
+  width: 100%;
+  min-width: 0;
 }
 
 .sectionRangeDash {
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   font-weight: 600;
   user-select: none;
 }
@@ -734,14 +723,14 @@
   text-align: right;
   font-size: 13px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   font-variant-numeric: tabular-nums;
 }
 
 .fieldLabel {
   font-size: 12px;
   font-weight: 600;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .settingRow {
@@ -749,27 +738,27 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 12px;
+  padding: 12px 12px;
   border-radius: 12px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
 }
 
 .settingMeta {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .settingTitle {
   font-size: 13px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .settingDesc {
   font-size: 11.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 /* 色板 */
@@ -793,7 +782,7 @@
 }
 
 .colorSwatchActive {
-  border-color: var(--orbit-text);
+  border-color: var(--lg-fg);
   transform: scale(1.12);
 }
 
@@ -802,10 +791,10 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 12px 12px;
   border-radius: 12px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
 }
 
 .meetingCardHead {
@@ -814,13 +803,13 @@
   justify-content: space-between;
   font-size: 12px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .previewList {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   max-height: 240px;
   overflow-y: auto;
   padding: 4px 0;
@@ -830,11 +819,11 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 12px;
+  padding: 8px 12px;
   border-radius: 10px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
 }
 
 .previewItemLeft {
@@ -854,7 +843,7 @@
 .previewItemTitle {
   font-size: 13px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -862,13 +851,13 @@
 
 .previewItemSub {
   font-size: 11.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .slotList {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .slotRow {
@@ -881,29 +870,29 @@
 .slotLabel {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .slotDash {
   text-align: center;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .holidayChips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .holidayChip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px;
+  padding: 4px 8px;
   border-radius: 999px;
   font-size: 11.5px;
   background: rgba(217, 119, 6, 0.12);
-  color: var(--orbit-warning);
+  color: var(--lg-warning);
   border: 1px solid rgba(217, 119, 6, 0.22);
 }
 
@@ -912,7 +901,7 @@
   background: transparent;
   color: inherit;
   cursor: pointer;
-  padding: 0 2px;
+  padding: 0 4px;
   font-size: 12px;
 }
 
@@ -920,17 +909,17 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 12px;
+  padding: 12px 12px;
   border-radius: 12px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
   cursor: pointer;
   transition: border-color 120ms ease, background 120ms ease;
 }
 
 .courseDirItem:hover {
-  background: var(--orbit-surface-strong);
+  background: var(--lg-surface-elevated);
   border-color: rgba(10, 132, 255, 0.3);
 }
 
@@ -944,7 +933,7 @@
 
 .hintText {
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   line-height: 1.5;
 }
 
@@ -964,10 +953,9 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 16px 12px 14px;
-  border-right: 1px solid var(--orbit-border);
-  background: var(--orbit-surface);
-  backdrop-filter: blur(22px);
+  padding: 16px 12px 16px;
+  border-right: 1px solid var(--lg-border);
+  background: var(--lg-surface);
   overflow: hidden;
 }
 
@@ -977,8 +965,8 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 14px 18px 14px;
-  gap: 10px;
+  padding: 16px 20px 16px;
+  gap: 12px;
   overflow: hidden;
 }
 
@@ -986,30 +974,30 @@
 .miniCalCard {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px;
+  gap: 8px;
+  padding: 12px;
   border-radius: 14px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface-strong);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface-elevated);
 }
 
 .miniCalHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 2px;
+  padding: 0 4px;
 }
 
 .miniCalMonth {
   font-size: 13px;
   font-weight: 700;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .miniCalArrows {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 
 .miniArrowBtn {
@@ -1018,7 +1006,7 @@
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1027,7 +1015,7 @@
 
 .miniArrowBtn:hover {
   background: rgba(148, 163, 184, 0.16);
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .miniWeekRow,
@@ -1039,8 +1027,8 @@
 
 .miniWeekLabel {
   font-size: 11px;
-  color: var(--orbit-text-muted);
-  padding: 2px 0;
+  color: var(--lg-fg-muted);
+  padding: 4px 0;
 }
 
 .miniDayCell {
@@ -1049,7 +1037,7 @@
   border: none;
   border-radius: 999px;
   background: transparent;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
@@ -1064,7 +1052,7 @@
 }
 
 .miniDayMuted {
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   opacity: 0.45;
 }
 
@@ -1076,7 +1064,7 @@
 
 .miniDaySelected {
   background: rgba(37, 99, 235, 0.16);
-  color: var(--orbit-accent);
+  color: var(--lg-brand);
   font-weight: 700;
 }
 
@@ -1086,7 +1074,7 @@
   width: 3.5px;
   height: 3.5px;
   border-radius: 999px;
-  background: var(--orbit-accent);
+  background: var(--lg-brand);
 }
 
 .miniDayToday .miniDayDot {
@@ -1097,11 +1085,6 @@
   min-width: 0;
 }
 
-.sidebarSearchWrap :global(.lg-input) {
-  min-width: 0 !important;
-  width: 100%;
-}
-
 /* 图层列表（飞书风彩色勾选框） */
 .layerScroll {
   flex: 1;
@@ -1109,8 +1092,8 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding-right: 2px;
+  gap: 16px;
+  padding-right: 4px;
 }
 
 .layerGroup {
@@ -1129,20 +1112,20 @@
 .layerGroupTitle {
   font-size: 11.5px;
   font-weight: 700;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .layerHeadAction {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   border: none;
   background: transparent;
-  color: var(--orbit-accent);
+  color: var(--lg-brand);
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
-  padding: 2px 5px;
+  padding: 4px 4px;
   border-radius: 6px;
 }
 
@@ -1154,8 +1137,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 5px 6px;
+  gap: 8px;
+  padding: 4px 8px;
   border-radius: 9px;
   transition: background 100ms ease;
 }
@@ -1165,7 +1148,7 @@
 }
 
 .layerSubRow {
-  padding: 3px 6px 3px 22px;
+  padding: 4px 8px 4px 24px;
 }
 
 .layerCheckBtn {
@@ -1196,7 +1179,7 @@
 .layerLabel {
   font-size: 12.5px;
   font-weight: 500;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1204,13 +1187,13 @@
 
 .layerSubLabel {
   font-size: 11.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .layerCountBadge {
   font-size: 11px;
   font-weight: 600;
-  padding: 1px 6px;
+  padding: 4px 8px;
   border-radius: 999px;
   background: rgba(16, 185, 129, 0.14);
   color: #059669;
@@ -1219,9 +1202,9 @@
 .layerDeleteBtn {
   border: none;
   background: transparent;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   cursor: pointer;
-  padding: 3px;
+  padding: 4px;
   border-radius: 6px;
   opacity: 0;
   transition: opacity 120ms ease, color 120ms ease;
@@ -1232,7 +1215,7 @@
 }
 
 .layerDeleteBtn:hover {
-  color: var(--orbit-danger);
+  color: var(--lg-danger);
 }
 
 /* 顶部统一栏 */
@@ -1240,7 +1223,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   flex-shrink: 0;
   flex-wrap: wrap;
 }
@@ -1257,7 +1240,7 @@
   font-size: 18px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   white-space: nowrap;
 }
 
@@ -1279,16 +1262,16 @@
 .monthHeaderRow {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  border-bottom: 1px solid var(--orbit-border);
-  background: var(--orbit-surface-strong);
+  border-bottom: 1px solid var(--lg-border);
+  background: var(--lg-surface-elevated);
   flex-shrink: 0;
 }
 
 .monthHeaderCell {
-  padding: 8px 10px;
+  padding: 8px 12px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .monthHeaderToday {
@@ -1306,7 +1289,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 6px 6px 5px;
+  padding: 8px 8px 4px;
   border-right: 1px solid rgba(148, 163, 184, 0.12);
   border-bottom: 1px solid rgba(148, 163, 184, 0.12);
   min-width: 0;
@@ -1346,8 +1329,8 @@
 .monthDayBadge {
   font-size: 12px;
   font-weight: 600;
-  color: var(--orbit-text);
-  padding: 1px 6px;
+  color: var(--lg-fg);
+  padding: 4px 8px;
   border-radius: 999px;
 }
 
@@ -1363,15 +1346,15 @@
 }
 
 .monthWeekTag {
-  font-size: 10.5px;
-  color: var(--orbit-text-muted);
+  font-size: 11px;
+  color: var(--lg-fg-muted);
   font-weight: 500;
 }
 
 .monthHolidayTag {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
-  color: var(--orbit-warning);
+  color: var(--lg-warning);
   padding: 0 4px;
   border-radius: 4px;
   background: rgba(245, 158, 11, 0.14);
@@ -1382,7 +1365,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   overflow: hidden;
 }
 
@@ -1390,7 +1373,7 @@
   width: 100%;
   border: none;
   border-radius: 5px;
-  padding: 2px 6px;
+  padding: 4px 8px;
   font-size: 11px;
   font-weight: 600;
   text-align: left;
@@ -1404,13 +1387,13 @@
   width: 100%;
   border: none;
   background: transparent;
-  padding: 1.5px 4px;
+  padding: 4px 4px;
   border-radius: 5px;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   font-size: 11px;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   text-align: left;
   cursor: pointer;
   min-width: 0;
@@ -1433,9 +1416,9 @@
 }
 
 .monthItemTime {
-  font-family: var(--orbit-mono);
-  font-size: 10.5px;
-  color: var(--orbit-text-muted);
+  font-family: var(--lg-font-mono);
+  font-size: 11px;
+  color: var(--lg-fg-muted);
   flex-shrink: 0;
 }
 
@@ -1454,7 +1437,7 @@
   align-self: flex-start;
   border: none;
   border-radius: 6px;
-  padding: 2px 7px;
+  padding: 4px 8px;
   font-size: 11px;
   font-weight: 600;
   background: rgba(99, 102, 241, 0.12);
@@ -1474,16 +1457,16 @@
 .monthMoreBtn {
   border: none;
   background: transparent;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   font-size: 11px;
   font-weight: 600;
   text-align: left;
-  padding: 1px 4px;
+  padding: 4px 4px;
   cursor: pointer;
 }
 
 .monthMoreBtn:hover {
-  color: var(--orbit-accent);
+  color: var(--lg-brand);
 }
 
 .miniTaskCheck {
@@ -1509,7 +1492,7 @@
   width: 5px;
   height: 5px;
   border-radius: 999px;
-  background: var(--orbit-danger);
+  background: var(--lg-danger);
   flex-shrink: 0;
 }
 
@@ -1524,7 +1507,7 @@
 .allDayStripRow {
   display: grid;
   grid-template-columns: 64px repeat(7, minmax(0, 1fr));
-  border-bottom: 1px solid var(--orbit-border);
+  border-bottom: 1px solid var(--lg-border);
   background: rgba(148, 163, 184, 0.04);
   flex-shrink: 0;
 }
@@ -1535,15 +1518,15 @@
   justify-content: center;
   font-size: 11px;
   font-weight: 600;
-  color: var(--orbit-text-muted);
-  border-right: 1px solid var(--orbit-border);
-  padding: 4px 2px;
+  color: var(--lg-fg-muted);
+  border-right: 1px solid var(--lg-border);
+  padding: 4px 4px;
 }
 
 .allDayStripCell {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   padding: 4px;
   border-right: 1px solid rgba(148, 163, 184, 0.08);
   min-width: 0;
@@ -1560,9 +1543,9 @@
   align-items: flex-start;
   justify-content: center;
   padding-top: 4px;
-  font-size: 10.5px;
-  font-family: var(--orbit-mono);
-  color: var(--orbit-text-muted);
+  font-size: 11px;
+  font-family: var(--lg-font-mono);
+  color: var(--lg-fg-muted);
   border-bottom: 1px dashed rgba(148, 163, 184, 0.14);
   user-select: none;
 }
@@ -1590,13 +1573,13 @@
 .timelineCourseCard {
   position: absolute;
   border-radius: 9px;
-  padding: 4px 6px;
+  padding: 4px 8px;
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.25);
   box-shadow: 0 3px 10px rgba(15, 23, 42, 0.1);
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 4px;
   text-align: left;
   overflow: hidden;
   cursor: pointer;
@@ -1606,15 +1589,15 @@
 .timelineEventCard {
   position: absolute;
   border-radius: 8px;
-  padding: 4px 7px;
-  border: 1px solid var(--orbit-border);
+  padding: 4px 8px;
+  border: 1px solid var(--lg-border);
   border-left: 3.5px solid #2563eb;
-  background: var(--orbit-surface-strong);
-  color: var(--orbit-text);
+  background: var(--lg-surface-elevated);
+  color: var(--lg-fg);
   box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 4px;
   text-align: left;
   overflow: hidden;
   cursor: pointer;
@@ -1624,14 +1607,14 @@
 .timelineTaskCard {
   position: absolute;
   border-radius: 8px;
-  padding: 4px 7px;
+  padding: 4px 8px;
   border: 1px solid rgba(16, 185, 129, 0.28);
   border-left: 3.5px solid #10b981;
-  background: var(--orbit-surface-strong);
-  color: var(--orbit-text);
+  background: var(--lg-surface-elevated);
+  color: var(--lg-fg);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   overflow: hidden;
   cursor: pointer;
   z-index: 4;
@@ -1647,7 +1630,7 @@
 }
 
 .timelineCardSub {
-  font-size: 10.5px;
+  font-size: 11px;
   opacity: 0.9;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1657,15 +1640,15 @@
 .timelineEventTitle {
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .timelineEventSub {
-  font-size: 10.5px;
-  color: var(--orbit-text-muted);
+  font-size: 11px;
+  color: var(--lg-fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1684,16 +1667,16 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--orbit-border);
+  border-right: 1px solid var(--lg-border);
 }
 
 .dayAllDayBanner {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--orbit-border);
-  background: var(--orbit-surface-strong);
+  border-bottom: 1px solid var(--lg-border);
+  background: var(--lg-surface-elevated);
 }
 
 .daySingleGrid {
@@ -1704,8 +1687,8 @@
 .dayTaskPane {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px;
+  gap: 12px;
+  padding: 16px;
   min-height: 0;
   background: rgba(148, 163, 184, 0.03);
 }
@@ -1728,22 +1711,22 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-right: 2px;
+  gap: 8px;
+  padding-right: 4px;
 }
 
 .taskSubGroupLabel {
   margin-top: 8px;
   font-size: 11.5px;
   font-weight: 700;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 /* 课表视图顶部融合的「日程与任务」轻提示条 */
 .scheduleExtraStrip {
   display: grid;
   grid-template-columns: 64px repeat(7, minmax(0, 1fr));
-  border-bottom: 1px solid var(--orbit-border);
+  border-bottom: 1px solid var(--lg-border);
   background: rgba(37, 99, 235, 0.03);
   flex-shrink: 0;
 }
@@ -1773,7 +1756,7 @@
   padding-right: 300px;
 }
 
-/* 统一主玻璃卡片：日/周/月/节次共享同一个卡片外壳与常驻顶栏，彻底消除切换跳变 */
+/* 日、周、月和节次视图共享主画布，工具栏在右栏展开时仍占满工作区。 */
 .mainBoardCard {
   flex: 1;
   min-width: 0;
@@ -1781,23 +1764,23 @@
   display: flex;
   flex-direction: column;
   border-radius: 20px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
-  box-shadow: var(--orbit-shadow);
-  backdrop-filter: blur(12px);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
   contain: layout style;
   overflow: hidden;
 }
 
 .unifiedToolbar {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  padding: 10px 14px;
-  min-height: 54px;
-  border-bottom: 1px solid var(--orbit-border);
-  flex-shrink: 0;
+  padding: 6px 12px;
+  min-height: 48px;
+  border: 1px solid var(--lg-border);
+  border-radius: 16px;
+  background: var(--lg-surface);
+  flex: none;
 }
 
 .unifiedToolbarLeft {
@@ -1807,50 +1790,37 @@
   min-width: 0;
 }
 
-.unifiedToolbarLeft > :global(.lg-tag) {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
-.unifiedNavArrows {
-  display: inline-flex;
-  align-items: center;
+.periodNavigation {
+  width: max-content;
+  flex: none;
   gap: 2px;
+  padding: 2px;
 }
+.periodNavigation button { width: 28px; height: 28px; }
 
-.unifiedNavBtn {
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--orbit-text);
-  display: inline-flex;
+.periodTitle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
-  transition: background 120ms ease;
-}
-
-.unifiedNavBtn:hover:not(:disabled) {
-  background: rgba(148, 163, 184, 0.16);
-}
-
-.unifiedNavBtn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
+  gap: 6px;
+  overflow: hidden;
 }
 
 .unifiedHeading {
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin: 0 2px;
   font-size: 15.5px;
   font-weight: 700;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .unifiedToolbarRight {
+  justify-self: end;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1887,33 +1857,6 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-}
-
-.scheduleCalendarHost :global(.lg-schedule) {
-  flex: 1;
-  min-height: 0;
-  height: 100%;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-/* 顶栏由外层 unifiedToolbar 统一常驻承载，隐藏内部重复工具栏消除切换跳变 */
-.scheduleCalendarHost :global(.lg-schedule-toolbar) {
-  display: none;
-}
-
-/* 修复周/日视图纵向滚动条（6px）导致表头、全天行与下方时间轴竖线错位 6px 的问题，并取消 520px 截断白边 */
-.scheduleCalendarHost :global(.lg-schedule-timegrid-header),
-.scheduleCalendarHost :global(.lg-schedule-allday-row) {
-  padding-inline-end: 6px;
-  box-sizing: border-box;
-}
-
-.scheduleCalendarHost :global(.lg-schedule-timegrid-body) {
-  max-height: none;
-  overflow-y: scroll;
 }
 
 /* ── 右侧可折叠双卡片栏（纯 GPU transform + opacity 合成层动画，零逐帧 Layout/Refraction 卡顿） ── */
@@ -1958,10 +1901,8 @@
 
 .railCard {
   border-radius: 20px;
-  background: var(--orbit-surface);
-  border: 1px solid var(--orbit-border);
-  box-shadow: var(--orbit-shadow);
-  backdrop-filter: blur(12px);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
   contain: layout style;
   display: flex;
   flex-direction: column;
@@ -1973,33 +1914,28 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 12px 14px 6px;
+  padding: 12px 16px 8px;
 }
 
 .railMiniMeta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   flex: 1;
-}
-
-.railMiniMeta > :global(.lg-tag) {
-  flex-shrink: 0;
-  white-space: nowrap;
 }
 
 .railCardCaption {
   font-size: 12.5px;
   font-weight: 700;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   flex-shrink: 0;
   white-space: nowrap;
 }
 
 .railMiniTerm {
   font-size: 11.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2009,11 +1945,11 @@
 .railTodayLink {
   border: none;
   background: transparent;
-  color: var(--orbit-accent);
+  color: var(--lg-brand);
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
-  padding: 2px 6px;
+  padding: 4px 8px;
   border-radius: 6px;
   flex-shrink: 0;
   white-space: nowrap;
@@ -2025,89 +1961,17 @@
 
 /* 适配组件库官方 Calendar 到 288px 右上卡片，消除翻月按钮裁切与底部横向滚动条 */
 .railMiniCalendarWrap {
-  padding: 4px 12px 12px;
+  padding: 0 16px 12px;
 }
 
-.railMiniCalendarWrap :global(.lg-calendar-card) {
-  display: block;
+.railCalendar {
+  display: flex;
   width: 100%;
   padding: 0;
-  background: transparent;
-  box-shadow: none;
-  border: none;
-  overflow: visible;
 }
 
-.railMiniCalendarWrap :global(.lg-range-root) {
-  overflow: visible;
-}
-
-.railMiniCalendarWrap :global(.lg-range-months) {
+.railCalendar div:has(> table), .railCalendar table {
   width: 100%;
-  gap: 0;
-}
-
-.railMiniCalendarWrap :global(.lg-range-month) {
-  width: 100%;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.railMiniCalendarWrap :global(.lg-range-nav) {
-  top: 0;
-  height: 32px;
-  align-items: center;
-  padding-inline: 2px;
-}
-
-.railMiniCalendarWrap :global(.lg-range-nav .lg-button) {
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
-  padding: 0;
-}
-
-.railMiniCalendarWrap :global(.lg-range-month_caption) {
-  height: 32px;
-  margin-bottom: 6px;
-}
-
-.railMiniCalendarWrap :global(.lg-range-caption_label) {
-  font-size: 13px;
-}
-
-.railMiniCalendarWrap :global(.lg-range-month_grid) {
-  width: 100%;
-  border-spacing: 0 2px;
-}
-
-.railMiniCalendarWrap :global(.lg-range-weekday) {
-  height: 22px;
-  font-size: 11px;
-}
-
-.railMiniCalendarWrap :global(.lg-range-day) {
-  height: 29px;
-}
-
-.railMiniCalendarWrap :global(.lg-range-day_button) {
-  width: 29px;
-  height: 29px;
-  border-radius: 999px;
-  font-size: 12px;
-}
-
-.railMiniCalendarWrap :global(.lg-range-selected .lg-range-day_button) {
-  background: var(--orbit-accent);
-  color: #ffffff;
-  font-weight: 700;
-}
-
-.railMiniCalendarWrap :global(.lg-range-today:not(.lg-range-selected) .lg-range-day_button) {
-  box-shadow: inset 0 0 0 1.5px var(--orbit-accent);
-  color: var(--orbit-accent);
-  font-weight: 700;
 }
 
 /* 右下联动面板卡片 */
@@ -2115,7 +1979,7 @@
   flex: 1;
   min-height: 0;
   padding: 12px;
-  gap: 10px;
+  gap: 12px;
 }
 
 .railTabsWrap {
@@ -2123,38 +1987,34 @@
   justify-content: stretch;
 }
 
-.railTabsWrap > :global(.lg-segmented) {
-  width: 100%;
-}
-
 .railAgendaHead {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 2px;
+  padding: 0 4px;
 }
 
 .railAgendaDate {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 13px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .railAgendaDate strong {
   font-size: 14px;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .railIconAction {
   width: 26px;
   height: 26px;
   border-radius: 8px;
-  border: 1px solid var(--orbit-border);
-  background: var(--orbit-surface-strong);
-  color: var(--orbit-text);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface-elevated);
+  color: var(--lg-fg);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2164,7 +2024,7 @@
 
 .railIconAction:hover {
   border-color: rgba(37, 99, 235, 0.35);
-  color: var(--orbit-accent);
+  color: var(--lg-brand);
 }
 
 .railScrollBody {
@@ -2174,8 +2034,8 @@
   overflow-x: hidden;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding-right: 2px;
+  gap: 8px;
+  padding-right: 4px;
 }
 
 .railEmptyHint {
@@ -2188,16 +2048,16 @@
   padding: 24px 12px;
   text-align: center;
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .railEmptyBtn {
-  border: 1px dashed var(--orbit-border);
+  border: 1px dashed var(--lg-border);
   background: transparent;
-  color: var(--orbit-accent);
+  color: var(--lg-brand);
   font-size: 12px;
   font-weight: 600;
-  padding: 5px 12px;
+  padding: 4px 12px;
   border-radius: 999px;
   cursor: pointer;
 }
@@ -2211,11 +2071,11 @@
   position: relative;
   display: flex;
   align-items: stretch;
-  gap: 9px;
+  gap: 8px;
   width: 100%;
-  padding: 8px 10px 8px 8px;
+  padding: 8px 12px 8px 8px;
   border-radius: 12px;
-  border: 1px solid var(--orbit-border);
+  border: 1px solid var(--lg-border);
   text-align: left;
   cursor: pointer;
   transition: transform 110ms ease, border-color 120ms ease, background 120ms ease;
@@ -2227,11 +2087,11 @@
 }
 
 .railAgendaCourse {
-  background: color-mix(in srgb, var(--rail-accent, #6366f1) 11%, var(--orbit-surface-strong));
+  background: color-mix(in srgb, var(--rail-accent, #6366f1) 11%, var(--lg-surface-elevated));
 }
 
 .railAgendaEvent {
-  background: var(--orbit-surface-strong);
+  background: var(--lg-surface-elevated);
 }
 
 .railAgendaBar {
@@ -2246,20 +2106,20 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .railAgendaTopRow {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
 }
 
 .railAgendaTitle {
   font-size: 12.5px;
   font-weight: 650;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2268,7 +2128,7 @@
 .railAgendaTime {
   font-size: 11px;
   font-weight: 600;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
@@ -2278,7 +2138,7 @@
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   overflow: hidden;
 }
 
@@ -2291,31 +2151,31 @@
 .railSubSection {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   margin-top: 4px;
 }
 
 .railSubTitle {
   font-size: 11px;
   font-weight: 700;
-  color: var(--orbit-text-muted);
-  padding: 2px 2px 0;
+  color: var(--lg-fg-muted);
+  padding: 4px 4px 0;
 }
 
 .railTaskRow {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 8px 8px;
   border-radius: 10px;
-  background: var(--orbit-surface-strong);
+  background: var(--lg-surface-elevated);
   border: 1px solid transparent;
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease;
 }
 
 .railTaskRow:hover {
-  border-color: var(--orbit-border);
+  border-color: var(--lg-border);
 }
 
 .railTaskDone {
@@ -2337,13 +2197,13 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .railTaskTitle {
   font-size: 12.5px;
   font-weight: 550;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2352,9 +2212,9 @@
 .railTaskSub {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 10.5px;
-  color: var(--orbit-text-muted);
+  gap: 8px;
+  font-size: 11px;
+  color: var(--lg-fg-muted);
 }
 
 .railOverdueText {
@@ -2371,7 +2231,7 @@
   opacity: 0;
   border: none;
   background: transparent;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   width: 22px;
   height: 22px;
   border-radius: 6px;
@@ -2398,41 +2258,32 @@
   gap: 4px;
   border: none;
   background: transparent;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   font-size: 11.5px;
   font-weight: 650;
-  padding: 2px 0;
+  padding: 4px 0;
   cursor: pointer;
 }
 
 .railQuickForm {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   padding-top: 8px;
-  border-top: 1px solid var(--orbit-border);
-}
-
-.railQuickForm :global(.lg-input) {
-  flex: 1;
-  min-width: 0 !important;
+  border-top: 1px solid var(--lg-border);
 }
 
 .railSearchWrap {
   min-width: 0;
 }
 
-.railSearchWrap :global(.lg-input) {
-  width: 100%;
-  min-width: 0 !important;
-}
-
 .railLayerRow {
+  min-height: 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 5px 6px;
+  gap: 8px;
+  padding: 4px 8px;
   border-radius: 9px;
   transition: background 120ms ease;
 }
@@ -2452,27 +2303,31 @@
 
 .railLayerName {
   font-size: 12.5px;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .railTeamPill {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 650;
   line-height: 1;
-  padding: 2px 5px;
+  padding: 4px 4px;
   border-radius: 999px;
   background: rgba(124, 58, 237, 0.12);
   color: #7c3aed;
   flex-shrink: 0;
 }
 
+:global([data-theme='dark']) .railTeamPill {
+  color: #c4b5fd;
+}
+
 .railLayerActions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   flex-shrink: 0;
   opacity: 0;
   transition: opacity 120ms ease;
@@ -2489,7 +2344,7 @@
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2499,7 +2354,7 @@
 
 .railLayerBtn:hover:not(:disabled) {
   background: rgba(148, 163, 184, 0.22);
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .railLayerBtnDanger:hover:not(:disabled) {
@@ -2509,7 +2364,7 @@
 
 .railLayerBtn:disabled {
   opacity: 0.45;
-  cursor: default;
+  cursor: not-allowed;
 }
 
 @keyframes orbitSpin {
@@ -2530,13 +2385,13 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   padding-top: 8px;
-  border-top: 1px solid var(--orbit-border);
+  border-top: 1px solid var(--lg-border);
 }
 
 .popoverCard {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   min-width: 240px;
   max-width: 320px;
   padding: 12px;
@@ -2552,7 +2407,7 @@
   flex: 1;
   min-width: 0;
   font-size: 14px;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   word-break: break-word;
 }
 
@@ -2561,12 +2416,12 @@
   flex-direction: column;
   gap: 4px;
   font-size: 12px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .popoverCardDesc {
   margin-top: 4px;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   white-space: pre-wrap;
   line-height: 1.5;
 }
@@ -2574,9 +2429,9 @@
 .popoverCardActions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   padding-top: 8px;
-  border-top: 1px solid var(--orbit-border);
+  border-top: 1px solid var(--lg-border);
 }
 
 /* ── 仿飞书双栏「创建/编辑日程 + 右侧多人忙闲时间轴」样式 ── */
@@ -2586,22 +2441,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
-.eventDialogWide :global(.lg-dialog-panel) {
+.eventDialogWide {
   width: min(94vw, 1080px) !important;
   max-width: 1080px;
   height: min(88dvh, 760px);
-}
-
-.eventDialogWide :global(.lg-dialog-content) {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden !important;
-  display: flex;
-  flex-direction: column;
-  padding-bottom: 12px;
 }
 
 .eventSplitLayout {
@@ -2619,7 +2465,7 @@
   flex-direction: column;
   gap: 12px;
   overflow-y: auto;
-  padding-right: 6px;
+  padding-right: 8px;
   min-height: 0;
 }
 
@@ -2628,8 +2474,8 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border-left: 1px solid var(--orbit-border);
-  padding-left: 14px;
+  border-left: 1px solid var(--lg-border);
+  padding-left: 16px;
 }
 
 /* 参与人选择器（按年级 + 单独挑人） */
@@ -2637,10 +2483,10 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 12px 12px;
   border-radius: 14px;
   background: rgba(148, 163, 184, 0.08);
-  border: 1px solid var(--orbit-border);
+  border: 1px solid var(--lg-border);
 }
 
 .attendeeSectionHead {
@@ -2653,10 +2499,10 @@
 .attendeeTitle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .attendeeSearchWrap {
@@ -2673,12 +2519,12 @@
   overflow-y: auto;
   border-radius: 12px;
   padding: 4px;
-  background: var(--lg-sheet-opaque, #ffffff);
-  border: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
   box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .attendeeOptionBtn {
@@ -2686,11 +2532,11 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 6px 8px;
+  padding: 8px 8px;
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   font-size: 12.5px;
   text-align: left;
   cursor: pointer;
@@ -2703,24 +2549,24 @@
 .attendeeOptionMeta {
   margin-left: auto;
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .gradeChipRow {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .gradeChip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 9px;
+  padding: 4px 8px;
   border-radius: 999px;
-  border: 1px solid var(--orbit-border);
-  background: rgba(255, 255, 255, 0.72);
-  color: var(--orbit-text-muted);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
+  color: var(--lg-fg-muted);
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
@@ -2728,12 +2574,12 @@
 }
 
 [data-theme="dark"] .gradeChip {
-  background: rgba(30, 41, 59, 0.72);
+  background: var(--lg-surface);
 }
 
 .gradeChip:hover {
   border-color: rgba(59, 130, 246, 0.45);
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .gradeChipActive {
@@ -2750,7 +2596,7 @@
 .attendeeSelectedList {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   max-height: 152px;
   overflow-y: auto;
 }
@@ -2761,7 +2607,7 @@
   gap: 4px;
   border-radius: 10px;
   background: rgba(59, 130, 246, 0.08);
-  padding: 6px 8px;
+  padding: 8px 8px;
 }
 
 .attendeeItemRow {
@@ -2777,7 +2623,7 @@
 .attendeeGroupRow {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 
 .attendeeGroupIcon {
@@ -2799,7 +2645,7 @@
   min-width: 0;
   font-size: 12.5px;
   font-weight: 500;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2807,14 +2653,14 @@
 
 .attendeeRowSub {
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   margin-left: 4px;
 }
 
 .attendeeMiniActions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
@@ -2824,7 +2670,7 @@
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2833,7 +2679,7 @@
 
 .attendeeMiniBtn:hover {
   background: rgba(148, 163, 184, 0.2);
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .attendeeGroupMembers {
@@ -2848,17 +2694,17 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px;
+  padding: 4px 8px;
   border-radius: 999px;
   font-size: 11px;
-  background: rgba(255, 255, 255, 0.72);
-  color: var(--orbit-text);
+  background: var(--lg-surface);
+  color: var(--lg-fg);
   border: 1px solid rgba(148, 163, 184, 0.22);
   cursor: pointer;
 }
 
 [data-theme="dark"] .attendeeSubPill {
-  background: rgba(15, 23, 42, 0.65);
+  background: var(--lg-surface);
 }
 
 .attendeeSubPillHidden {
@@ -2870,13 +2716,13 @@
 .conflictBar {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: 8px;
+  padding: 8px 12px;
   border-radius: 10px;
   font-size: 12px;
   border: 1px solid rgba(245, 158, 11, 0.35);
   background: rgba(245, 158, 11, 0.09);
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .conflictBarFree {
@@ -2888,7 +2734,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .conflictSlotBtn {
@@ -2896,9 +2742,9 @@
   background: rgba(37, 99, 235, 0.1);
   color: #2563eb;
   border-radius: 999px;
-  padding: 2px 8px;
+  padding: 4px 8px;
   font-size: 11.5px;
-  font-family: var(--orbit-mono);
+  font-family: var(--lg-font-mono);
   cursor: pointer;
 }
 
@@ -2930,22 +2776,22 @@
 .fbToolbarLeft {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .fbStepGroup {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 
 .fbIconBtn {
   width: 26px;
   height: 26px;
   border-radius: 8px;
-  border: 1px solid var(--orbit-border);
+  border: 1px solid var(--lg-border);
   background: transparent;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2954,13 +2800,13 @@
 
 .fbIconBtn:hover:not(:disabled) {
   background: rgba(148, 163, 184, 0.16);
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .fbDateHeading {
   font-size: 13.5px;
   font-weight: 700;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
 }
 
 .fbToolbarRight {
@@ -2972,9 +2818,9 @@
 .fbLegend {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   font-size: 11px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
 }
 
 .fbLegendDot {
@@ -2988,11 +2834,11 @@
 .fbNoticeBar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 9px;
+  gap: 8px;
+  padding: 4px 8px;
   border-radius: 8px;
   font-size: 11.5px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   background: rgba(148, 163, 184, 0.1);
   flex-shrink: 0;
 }
@@ -3006,9 +2852,9 @@
   gap: 8px;
   text-align: center;
   padding: 24px;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   font-size: 12.5px;
-  border: 1px dashed var(--orbit-border);
+  border: 1px dashed var(--lg-border);
   border-radius: 14px;
 }
 
@@ -3016,9 +2862,9 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  border: 1px solid var(--orbit-border);
+  border: 1px solid var(--lg-border);
   border-radius: 14px;
-  background: var(--lg-sheet-opaque, #ffffff);
+  background: var(--lg-surface);
   position: relative;
 }
 
@@ -3031,18 +2877,18 @@
   top: 0;
   z-index: 15;
   display: grid;
-  background: var(--lg-sheet-opaque, #ffffff);
-  border-bottom: 1px solid var(--orbit-border);
+  background: var(--lg-surface);
+  border-bottom: 1px solid var(--lg-border);
 }
 
 .fbGutterHead {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding-bottom: 6px;
-  font-size: 10px;
-  color: var(--orbit-text-muted);
-  border-right: 1px solid var(--orbit-border);
+  padding-bottom: 8px;
+  font-size: 11px;
+  color: var(--lg-fg-muted);
+  border-right: 1px solid var(--lg-border);
 }
 
 .fbMemberHead {
@@ -3050,8 +2896,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  padding: 8px 6px 6px;
+  gap: 4px;
+  padding: 8px 8px 8px;
   border-right: 1px solid rgba(148, 163, 184, 0.16);
   min-width: 0;
 }
@@ -3078,12 +2924,12 @@
   border-radius: 999px;
   background: #ef4444;
   color: #ffffff;
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 0 0 1.5px var(--lg-sheet-opaque, #ffffff);
+  box-shadow: 0 0 0 1.5px var(--lg-surface);
 }
 
 .fbHideColBtn {
@@ -3095,7 +2941,7 @@
   border: none;
   border-radius: 999px;
   background: rgba(148, 163, 184, 0.22);
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3111,7 +2957,7 @@
 .fbMemberName {
   font-size: 12px;
   font-weight: 600;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3119,8 +2965,8 @@
 }
 
 .fbMemberSub {
-  font-size: 10.5px;
-  color: var(--orbit-text-muted);
+  font-size: 11px;
+  color: var(--lg-fg-muted);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3131,23 +2977,23 @@
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   margin-top: 2px;
 }
 
 .fbHeadAllDayPill {
   display: block;
   width: 100%;
-  padding: 1px 5px;
+  padding: 4px 4px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   border-left: 2.5px solid var(--fb-color, #3b82f6);
   background: color-mix(in srgb, var(--fb-color, #3b82f6) 14%, transparent);
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   box-sizing: border-box;
 }
 
@@ -3158,7 +3004,7 @@
 
 .fbTimeGutter {
   position: relative;
-  border-right: 1px solid var(--orbit-border);
+  border-right: 1px solid var(--lg-border);
   background: rgba(148, 163, 184, 0.03);
 }
 
@@ -3166,9 +3012,9 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  font-size: 10.5px;
-  font-family: var(--orbit-mono);
-  color: var(--orbit-text-muted);
+  font-size: 11px;
+  font-family: var(--lg-font-mono);
+  color: var(--lg-fg-muted);
   transform: translateY(-7px);
   user-select: none;
 }
@@ -3179,11 +3025,11 @@
   right: 3px;
   transform: translateY(-50%);
   text-align: center;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
-  font-family: var(--orbit-mono);
+  font-family: var(--lg-font-mono);
   color: #ef4444;
-  background: var(--lg-sheet-opaque, #ffffff);
+  background: var(--lg-surface);
   border-radius: 4px;
   z-index: 10;
 }
@@ -3203,12 +3049,12 @@
   position: absolute;
   top: 2px;
   right: 6px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  font-family: var(--orbit-mono);
+  font-family: var(--lg-font-mono);
   color: #2563eb;
-  background: color-mix(in srgb, var(--lg-sheet-opaque, #ffffff) 88%, transparent);
-  padding: 0 5px;
+  background: color-mix(in srgb, var(--lg-surface) 88%, transparent);
+  padding: 0 4px;
   border-radius: 4px;
 }
 
@@ -3258,27 +3104,27 @@
   position: absolute;
   box-sizing: border-box;
   border-radius: 6px;
-  padding: 3px 5px;
+  padding: 4px 4px;
   border: 1px solid color-mix(in srgb, var(--fb-color, #3b82f6) 28%, transparent);
   border-left: 3px solid var(--fb-color, #3b82f6);
-  background: color-mix(in srgb, var(--fb-color, #3b82f6) 16%, var(--lg-sheet-opaque, #ffffff));
-  color: color-mix(in srgb, var(--fb-color, #3b82f6) 78%, var(--orbit-text));
-  box-shadow: 0 0 0 1.5px var(--lg-sheet-opaque, #ffffff), 0 1px 4px rgba(15, 23, 42, 0.08);
+  background: color-mix(in srgb, var(--fb-color, #3b82f6) 16%, var(--lg-surface));
+  color: color-mix(in srgb, var(--fb-color, #3b82f6) 78%, var(--lg-fg));
+  box-shadow: 0 0 0 1.5px var(--lg-surface), 0 1px 4px rgba(15, 23, 42, 0.08);
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 4px;
   overflow: hidden;
   transition: transform 120ms ease, box-shadow 120ms ease;
 }
 
 [data-theme="dark"] .fbEventBlock {
-  background: color-mix(in srgb, var(--fb-color, #3b82f6) 30%, var(--lg-sheet-opaque, #0f172a));
+  background: color-mix(in srgb, var(--fb-color, #3b82f6) 30%, var(--lg-surface));
   color: #ffffff;
 }
 
 .fbEventBlock:hover {
   transform: translateY(-1px);
-  box-shadow: 0 0 0 1.5px var(--lg-sheet-opaque, #ffffff), 0 6px 14px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 0 0 1.5px var(--lg-surface), 0 6px 14px rgba(15, 23, 42, 0.16);
   z-index: 20 !important;
 }
 
@@ -3286,7 +3132,7 @@
   border-style: dashed !important;
   border-color: color-mix(in srgb, var(--fb-color, #7c3aed) 55%, transparent);
   border-left: 3px dashed var(--fb-color, #7c3aed) !important;
-  background: color-mix(in srgb, var(--fb-color, #7c3aed) 10%, var(--lg-sheet-opaque, #ffffff));
+  background: color-mix(in srgb, var(--fb-color, #7c3aed) 10%, var(--lg-surface));
 }
 
 .fbEventDeclined {
@@ -3304,14 +3150,14 @@
 }
 
 .fbEventTime {
-  font-size: 10px;
-  font-family: var(--orbit-mono);
+  font-size: 11px;
+  font-family: var(--lg-font-mono);
   opacity: 0.85;
   white-space: nowrap;
 }
 
 .fbEventSub {
-  font-size: 10px;
+  font-size: 11px;
   opacity: 0.82;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3319,18 +3165,479 @@
 }
 
 @media (max-width: 860px) {
-  .eventDialogWide :global(.lg-dialog-content) {
-    overflow-y: auto !important;
-  }
   .eventSplitLayout {
     grid-template-columns: 1fr;
     height: auto;
   }
   .eventSplitRight {
     border-left: none;
-    border-top: 1px solid var(--orbit-border);
+    border-top: 1px solid var(--lg-border);
     padding-left: 0;
     padding-top: 12px;
     min-height: 360px;
   }
+}
+
+.page, .dialogContainer, .dialogBody, .quickPanelInner, .popoverCard, .fbPanel, .calRoot { font-variant-numeric: tabular-nums; }
+.calRoot {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  color: var(--lg-fg);
+  background: var(--lg-surface);
+}
+.calTools { display: flex; align-items: center; gap: var(--lg-space-2); padding: var(--lg-space-2); }
+.calScroll { flex: 1; min-height: 0; }
+.calMonth, .calTime { display: grid; align-content: start; font-size: var(--lg-text-caption); }
+.monthViewport > div:has(> .calMonth) {
+  height: 100%;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+}
+.calMonth {
+  grid-template-columns: repeat(7, minmax(84px, 1fr));
+  grid-template-rows: auto repeat(var(--weeks), minmax(108px, 1fr));
+  align-content: stretch;
+}
+.calTime { grid-template-columns: 56px repeat(var(--days), minmax(88px, 1fr)); }
+
+/* 飞书风格顶部星期列头与左上角时区栏 */
+.calHeader, .calGutter {
+  background: var(--lg-surface);
+  border-bottom: 1px solid color-mix(in srgb, var(--lg-border) 75%, transparent);
+}
+.calHeader {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px 7px;
+  color: var(--lg-fg-muted);
+}
+.calMonthHeader {
+  padding: 9px 10px 7px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.calHeaderWeekday {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--lg-fg-muted);
+  line-height: 1.25;
+}
+.calHeader[data-today="true"] .calHeaderWeekday {
+  color: var(--lg-brand);
+  font-weight: 600;
+}
+.calHeaderDayBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  margin-left: -4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--lg-fg);
+  font-family: inherit;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.calHeaderDayBtn:hover {
+  background: color-mix(in srgb, var(--lg-fg) 6%, transparent);
+}
+.calHeaderDayBtn[data-today="true"] {
+  background: var(--lg-brand);
+  color: var(--lg-brand-fg, #ffffff);
+  font-size: 15px;
+  min-width: 28px;
+  margin-left: 0;
+}
+.calGutter {
+  position: sticky;
+  top: 0;
+  z-index: 16;
+  grid-row: span 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding: 8px 8px 6px 4px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--lg-fg-faint, var(--lg-fg-muted));
+  border-inline-end: 1px solid color-mix(in srgb, var(--lg-border) 68%, transparent);
+}
+.calGutterTz { line-height: 1.2; }
+.calGutterAllDay { font-size: 11px; color: var(--lg-fg-muted); }
+
+/* 轻盈细腻网格线 */
+.calCell, .calAllDay, .calColumn {
+  min-width: 0;
+  border-inline-end: 1px solid color-mix(in srgb, var(--lg-border) 62%, transparent);
+  border-block-end: 1px solid color-mix(in srgb, var(--lg-border) 62%, transparent);
+}
+.calCell:nth-child(7n),
+.calColumn:last-child,
+.calAllDay:last-of-type {
+  border-inline-end: 0;
+}
+
+/* 月视图单元格：日期头固定在顶部，下方日程区支持无滚动条丝滑滚轮滚动 */
+.calCell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+  padding: 28px 6px 5px;
+  background: var(--lg-surface);
+  transition: background-color 120ms ease;
+}
+.calCell[data-outside="true"] {
+  background: color-mix(in srgb, var(--lg-well) 46%, var(--lg-surface));
+}
+.calCell[data-outside="true"] .calDayNumber {
+  color: var(--lg-fg-faint, var(--lg-fg-muted));
+  opacity: 0.62;
+}
+.calCell[data-today="true"] {
+  background: color-mix(in srgb, var(--lg-brand) 3.5%, var(--lg-surface));
+}
+.calCell > .calMonthSlot {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 6px 7px;
+}
+.calDayNumber {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--lg-fg);
+  line-height: 1;
+}
+.calDayNumber[data-first-of-month="true"] {
+  font-weight: 600;
+  padding: 0 2px;
+}
+.calDayNumber[data-today="true"] {
+  background: var(--lg-brand);
+  color: var(--lg-brand-fg, #ffffff);
+  font-weight: 600;
+  padding: 0 6px;
+}
+.calCellEvents {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+.calCellEvents::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.calMoreBtn {
+  height: 18px !important;
+  min-height: 18px !important;
+  padding: 0 5px !important;
+  justify-content: flex-start !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  color: var(--lg-fg-muted) !important;
+  border-radius: 5px !important;
+}
+
+/* 全天行：平时极简隐藏加号，悬停柔和显示 */
+.calAllDay {
+  position: relative;
+  min-height: 28px;
+  padding: 3px 4px;
+  background: var(--lg-surface);
+}
+.calAllDaySlot {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.calAllDayPlus {
+  opacity: 0;
+  font-size: 12px;
+  color: var(--lg-fg-muted);
+  transition: opacity 120ms ease;
+}
+.calAllDay:hover .calAllDayPlus,
+.calAllDaySlot:focus-visible .calAllDayPlus {
+  opacity: 0.72;
+}
+.calAllDayList {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  pointer-events: none;
+}
+.calAllDayList > * {
+  pointer-events: auto;
+}
+
+/* 飞书风格三种日程条目：月视图圆点条 / 全天实底胶囊 / 周日视图时间块 */
+.calEvent {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+.calEvent[data-kind="month-dot"] {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--lg-fg);
+  font-size: 12px;
+  line-height: 1.25;
+}
+.calEvent[data-kind="month-dot"]:hover {
+  background: color-mix(in srgb, var(--event-color) 12%, transparent);
+}
+.calEventDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--event-color);
+}
+.calEventTime {
+  flex: none;
+  font-size: 11px;
+  color: var(--lg-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.calEvent[data-kind="month-dot"] .calEventTitle,
+.calEvent[data-kind="allday"] .calEventTitle {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.calEvent[data-kind="allday"] {
+  display: flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border-inline-start: 3px solid var(--event-color);
+  background: color-mix(in srgb, var(--event-color) 16%, var(--lg-surface));
+  color: color-mix(in srgb, var(--event-color) 65%, var(--lg-fg));
+  font-size: 11.5px;
+  line-height: 1.2;
+}
+.calEvent[data-kind="allday"]:hover {
+  background: color-mix(in srgb, var(--event-color) 23%, var(--lg-surface));
+}
+.calEvent[data-kind="timed"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 2px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border-inline-start: 3px solid var(--event-color);
+  background: color-mix(in srgb, var(--event-color) 14%, var(--lg-surface));
+  color: color-mix(in srgb, var(--event-color) 68%, var(--lg-fg));
+  font-size: 12px;
+  line-height: 1.3;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--event-color) 10%, transparent);
+}
+.calEvent[data-kind="timed"]:hover {
+  background: color-mix(in srgb, var(--event-color) 21%, var(--lg-surface));
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--event-color) 18%, transparent);
+}
+.calEvent[data-kind="timed"] .calEventTitle {
+  width: 100%;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.calEventMeta {
+  width: 100%;
+  font-size: 11px;
+  line-height: 1.28;
+  color: color-mix(in srgb, var(--event-color) 46%, var(--lg-fg-muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:global([data-theme='dark']) .calEvent[data-kind="timed"],
+:global([data-theme='dark']) .calEvent[data-kind="allday"] {
+  background: color-mix(in srgb, var(--event-color) 22%, var(--lg-surface));
+  color: color-mix(in srgb, var(--event-color) 32%, var(--lg-fg));
+}
+:global([data-theme='dark']) .calEventMeta {
+  color: color-mix(in srgb, var(--event-color) 24%, var(--lg-fg-muted));
+}
+.calEvent[data-status="declined"] { text-decoration: line-through; opacity: 0.64; }
+.calEvent[data-status="tentative"] {
+  border: 1px dashed color-mix(in srgb, var(--event-color) 65%, transparent);
+  border-inline-start: 3px dashed var(--event-color);
+  background: color-mix(in srgb, var(--event-color) 7%, var(--lg-surface));
+}
+.calEvent:focus-visible, .calSlot:focus-visible { outline: var(--lg-ring-width, 2px) solid var(--lg-ring); outline-offset: -2px; z-index: 14 !important; }
+
+/* 周/日时间轴与实时红线 */
+.calColumn { position: relative; background: var(--lg-surface); }
+.calColumn[data-today="true"] {
+  background: color-mix(in srgb, var(--lg-brand) 2%, var(--lg-surface));
+}
+.calHours {
+  position: relative;
+  color: var(--lg-fg-faint, var(--lg-fg-muted));
+  border-inline-end: 1px solid color-mix(in srgb, var(--lg-border) 62%, transparent);
+  user-select: none;
+}
+.calHourRow {
+  position: relative;
+  box-sizing: border-box;
+  height: 52px;
+}
+.calHourLabel {
+  position: absolute;
+  top: 0;
+  right: 8px;
+  transform: translateY(-50%);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--lg-fg-faint, var(--lg-fg-muted));
+}
+.calColumn > .calSlot {
+  box-sizing: border-box;
+  height: 52px;
+  border-bottom: 1px solid color-mix(in srgb, var(--lg-border) 55%, transparent);
+}
+.calSlot {
+  display: block;
+  width: 100%;
+  padding: var(--lg-space-1);
+  text-align: start;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.calSlot:hover {
+  background: color-mix(in srgb, var(--lg-brand) 4.5%, transparent);
+}
+.calNow {
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1.5px solid #ef4444;
+  pointer-events: none;
+  z-index: 12;
+}
+.calNow::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: -4.5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ef4444;
+}
+.calNowTimeBadge {
+  position: absolute;
+  right: 4px;
+  transform: translateY(-50%);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  z-index: 13;
+  pointer-events: none;
+}
+
+.fbViewport { overscroll-behavior: contain; }
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.page, .dialogContainer, .fbPanel, .eventSplitLayout) * { animation-duration: 0.01ms; animation-iteration-count: 1; transition-duration: 0.01ms; }
+}
+
+.railAgendaItem, .attendeeOptionBtn, .toolTile, .scheduleTile { height: auto; white-space: normal; }
+
+/* 日程顶栏「+ 新建」液态玻璃菜单触发器：通过 data-glass-fill 让玻璃本身与拉出面板同步着染品牌冰川蓝。 */
+.createGlassTrigger {
+  height: 32px;
+  padding: 0 13px;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  border-color: transparent;
+  background-color: var(--lg-brand);
+  color: var(--lg-brand-fg);
+}
+.createGlassTrigger svg { width: 14px; height: 14px; }
+.createGlassMenu {
+  z-index: 60;
+  color: var(--lg-brand-fg);
+}
+.createGlassMenu :global([role="menuitem"]) {
+  color: var(--lg-brand-fg);
+}
+.quickPanelGlassTrigger {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+.quickPanelGlassContent {
+  z-index: 60;
+  width: 392px;
+  max-width: calc(100vw - 32px);
+  padding: 14px;
+  box-sizing: border-box;
 }

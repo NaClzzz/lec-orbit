@@ -1,18 +1,15 @@
 /** 工作室产品导航页：聚合日常协作、研发部署与管理后台全部入口，支持搜索、分类筛选、内嵌直达与一键复制链接。 */
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type MouseEvent } from 'react';
-import { Button, Empty, Input, SegmentedControl, Tag } from '@lec-space/liquidglass';
-import { Check, Clock3, Copy, ExternalLink, Search } from '@lec-space/icons';
-import {
-  ArrowUpRight,
-  Code2,
-  Gamepad2,
-  GitBranch,
-  Globe,
-  HardDrive,
-  Palette,
-  ShieldCheck,
-  SlidersHorizontal,
-} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react';
+import { Button, IconButton } from '@lec-space/ui/plain-button';
+import { Empty } from '@lec-space/ui/empty';
+import { OrbitSearchField } from '@/components/ui';
+import { Card } from '@lec-space/ui/plain-card';
+import { CopyButton } from '@lec-space/ui/copy-button';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@lec-space/ui/tooltip';
+import { Tag } from '@lec-space/ui/tag';
+import { ExternalLink, GitHubIcon } from '@lec-space/icons';
+import { Code2 } from 'lucide-react';
 import {
   STUDIO_PRODUCTS,
   STUDIO_PRODUCT_GROUPS,
@@ -21,15 +18,15 @@ import {
   type StudioProductItem,
 } from '@shared/products';
 import { getOrbitClient } from '@/services/orbitClient';
-import { notifyToast } from '@/services/orbitToast';
 import { useOrbitStore } from '@/stores/useOrbitStore';
 import styles from './ProductNav.module.css';
 
 type FilterGroup = 'all' | ProductGroupId;
 
-function renderProductIcon(icon: ProductIconKey): { node: JSX.Element; isBrandImg?: boolean } {
+function renderProductIcon(icon: ProductIconKey): { node: JSX.Element; isBrandImg?: boolean; isBrandLight?: boolean } {
   switch (icon) {
     case 'orbit':
+    case 'hub-docs':
       return {
         node: <img src="./icon.png" alt="" className={styles.brandImg} />,
         isBrandImg: true,
@@ -40,7 +37,11 @@ function renderProductIcon(icon: ProductIconKey): { node: JSX.Element; isBrandIm
         isBrandImg: true,
       };
     case 'website':
-      return { node: <Globe size={20} /> };
+      return {
+        node: <img src="./website-icon.png" alt="" className={styles.brandImgContain} />,
+        isBrandImg: true,
+        isBrandLight: true,
+      };
     case 'doc':
       return {
         node: <img src="./doc-icon.png" alt="" className={styles.brandImg} />,
@@ -49,34 +50,34 @@ function renderProductIcon(icon: ProductIconKey): { node: JSX.Element; isBrandIm
     case 'oj':
       return { node: <Code2 size={20} /> };
     case 'drive':
-      return { node: <HardDrive size={20} /> };
-    case 'punch':
-      return { node: <Clock3 size={20} /> };
+      return {
+        node: <img src="./drive-icon.png" alt="" className={styles.brandImgContain} />,
+        isBrandImg: true,
+        isBrandLight: true,
+      };
     case 'devtron':
       return {
         node: <img src="./devtron-icon.png" alt="" className={styles.brandImg} />,
         isBrandImg: true,
       };
     case 'github':
-      return { node: <GitBranch size={20} /> };
+      return { node: <GitHubIcon size={20} className={styles.githubIcon} aria-hidden="true" /> };
     case 'liquidglass':
       return {
         node: <img src="./ui-icon.png" alt="" className={styles.brandImg} />,
         isBrandImg: true,
       };
     case 'icons':
-      return { node: <Palette size={20} /> };
-    case 'hub-docs':
-      return { node: <Gamepad2 size={20} /> };
+      return {
+        node: <img src="./icons-icon.png" alt="" className={styles.brandImg} />,
+        isBrandImg: true,
+      };
     case 'logto':
+    case 'logto-admin':
       return {
         node: <img src="./sso-icon.png" alt="" className={styles.brandImg} />,
         isBrandImg: true,
       };
-    case 'logto-admin':
-      return { node: <ShieldCheck size={20} /> };
-    case 'punch-admin':
-      return { node: <SlidersHorizontal size={20} /> };
   }
 }
 
@@ -84,13 +85,12 @@ export function ProductNavPage(): JSX.Element {
   const setActiveTab = useOrbitStore((s) => s.setActiveTab);
   const [groupFilter, setGroupFilter] = useState<FilterGroup>('all');
   const [query, setQuery] = useState('');
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   // 支持按 / 快速聚焦搜索框，按 Esc 清空搜索
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented || event.isComposing || document.querySelector('[aria-modal="true"]') || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       const inEditable =
         target?.tagName === 'INPUT' ||
@@ -99,13 +99,11 @@ export function ProductNavPage(): JSX.Element {
       if (event.key === '/' && !inEditable) {
         event.preventDefault();
         searchRef.current?.focus();
-      } else if (event.key === 'Escape' && document.activeElement === searchRef.current && query) {
-        setQuery('');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [query]);
+  }, []);
 
   const filteredProducts = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -138,39 +136,107 @@ export function ProductNavPage(): JSX.Element {
   };
 
   const handleCardPrimaryAction = (item: StudioProductItem) => {
-    if (item.inAppTab === 'doc') {
-      setActiveTab('doc');
+    if (item.inAppTab) {
+      setActiveTab(item.inAppTab);
       return;
     }
     openExternal(item);
   };
 
-  const handleCopyUrl = (event: MouseEvent, item: StudioProductItem) => {
-    event.stopPropagation();
-    void getOrbitClient().system.copyText(item.url);
-    setCopiedId(item.id);
-    notifyToast({
-      tone: 'success',
-      title: `已复制 ${item.name} 链接`,
-      description: item.url,
-    });
-    window.setTimeout(() => {
-      setCopiedId((prev) => (prev === item.id ? null : prev));
-    }, 1800);
-  };
-
-  const handleOpenExternalClick = (event: MouseEvent, item: StudioProductItem) => {
-    event.stopPropagation();
-    openExternal(item);
-  };
-
-  const handleOpenInAppClick = (event: MouseEvent, item: StudioProductItem) => {
-    event.stopPropagation();
-    if (item.inAppTab) {
-      setActiveTab(item.inAppTab);
+  const resolveProductNavPage = () => {
+    if (groupedSections.length === 0) {
+      return <div className={styles.emptyWrap}>
+        <Empty
+          title="没有找到匹配的产品入口"
+          description={`未找到包含「${query}」的工作室产品，试试搜索 Devtron、Logto、Line 或 OJ。`}
+        >
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setQuery('');
+              setGroupFilter('all');
+            }}
+          >
+            查看全部入口
+          </Button>
+        </Empty>
+      </div>;
     }
-  };
+    return <div className={styles.sections}>
+      {groupedSections.map(({ group, items }) => (
+        <section key={group.id} className={styles.section} aria-label={group.label}>
+          <div className={styles.sectionHead}>
+            <h2 className={styles.sectionTitle}>{group.label}</h2>
+            <span className={styles.sectionCaption}>{group.caption}</span>
+            <span className={styles.sectionCount}>{items.length}</span>
+          </div>
 
+          <div className={styles.grid}>
+            {items.map((item) => {
+              const rendered = renderProductIcon(item.icon);
+              return (
+                <Card
+                  key={item.id}
+                  padding="sm"
+                  className={styles.card}
+                  style={{ '--card-accent': item.accent } as CSSProperties}
+                >
+                  <div className={styles.cardTop}>
+                    <span
+                      className={`${styles.iconTile} ${rendered.isBrandImg ? styles.iconTileBrand : ''} ${rendered.isBrandLight ? styles.iconTileBrandLight : ''}`}
+                    >
+                      {rendered.node}
+                    </span>
+                    <div className={styles.titleBlock}>
+                      <h3 className={styles.name}>
+                        <button className={styles.productLink} onClick={() => handleCardPrimaryAction(item)}>{item.name}</button>
+                      </h3>
+                      <span className={styles.subtitle}>{item.subtitle}</span>
+                    </div>
+                    {item.badge && (
+                      <Tag className={styles.statusTag} size="sm" tone={item.badge.tone === 'info' ? 'brand' : item.badge.tone}>
+                        {item.badge.label}
+                      </Tag>
+                    )}
+                  </div>
+
+                  <p className={styles.description}>{item.description}</p>
+
+                  <div className={styles.cardFooter}>
+                    <span className={styles.hostLabel} title={item.url}>
+                      {item.hostLabel}
+                    </span>
+                    <div className={styles.footerActions}>
+                      {item.inAppTab && (
+                        <Button size="sm" variant="secondary" className="orbit-inline-action" onClick={() => handleCardPrimaryAction(item)}>
+                          应用内打开
+                        </Button>
+                      )}
+                      <Tooltip>
+                        <TooltipTrigger render={
+                          <CopyButton value={item.url} copyText={(url) => getOrbitClient().system.copyText(url)}
+                            size="sm" variant="ghost" aria-label={`复制 ${item.name} 链接`} />
+                        } />
+                        <TooltipContent>复制链接</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger render={
+                          <IconButton variant="ghost" size="sm" aria-label={`在浏览器中打开 ${item.name}`} onClick={() => openExternal(item)}>
+                            <ExternalLink size={13} aria-hidden="true" />
+                          </IconButton>
+                        } />
+                        <TooltipContent>在浏览器中打开</TooltipContent>
+                      </Tooltip>
+                    </div>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        </section>
+      ))}
+    </div>;
+  };
   return (
     <div className={styles.page}>
       <header className={styles.header}>
@@ -183,10 +249,10 @@ export function ProductNavPage(): JSX.Element {
       </header>
 
       <div className={styles.toolbar}>
-        <SegmentedControl
+        <SegmentedControl aria-label="产品分类"
           value={groupFilter}
           onValueChange={(value) => setGroupFilter(value as FilterGroup)}
-          items={[
+          options={[
             { value: 'all', label: '全部' },
             { value: 'daily', label: '日常协作' },
             { value: 'dev', label: '研发与部署' },
@@ -195,11 +261,7 @@ export function ProductNavPage(): JSX.Element {
         />
 
         <div className={styles.searchWrap}>
-          <Input
-            ref={searchRef}
-            variant="fill"
-            type="search"
-            icon={<Search size={15} />}
+          <OrbitSearchField inputRef={searchRef} aria-label="搜索工作室产品"
             className={styles.searchInput}
             placeholder="搜索产品名、域名或用途（按 /）"
             value={query}
@@ -208,114 +270,7 @@ export function ProductNavPage(): JSX.Element {
         </div>
       </div>
 
-      {groupedSections.length === 0 ? (
-        <div className={styles.emptyWrap}>
-          <Empty
-            title="没有找到匹配的产品入口"
-            description={`未找到包含「${query}」的工作室产品，试试搜索 Devtron、Logto、Line 或 OJ。`}
-          >
-            <Button
-              variant="glass"
-              onClick={() => {
-                setQuery('');
-                setGroupFilter('all');
-              }}
-            >
-              查看全部入口
-            </Button>
-          </Empty>
-        </div>
-      ) : (
-        <div className={styles.sections}>
-          {groupedSections.map(({ group, items }) => (
-            <section key={group.id} className={styles.section} aria-label={group.label}>
-              <div className={styles.sectionHead}>
-                <h2 className={styles.sectionTitle}>{group.label}</h2>
-                <span className={styles.sectionCaption}>{group.caption}</span>
-                <span className={styles.sectionCount}>{items.length}</span>
-              </div>
-
-              <div className={styles.grid}>
-                {items.map((item) => {
-                  const rendered = renderProductIcon(item.icon);
-                  const isCopied = copiedId === item.id;
-                  return (
-                    <div
-                      key={item.id}
-                      role="button"
-                      tabIndex={0}
-                      className={styles.card}
-                      style={{ '--card-accent': item.accent } as CSSProperties}
-                      onClick={() => handleCardPrimaryAction(item)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          handleCardPrimaryAction(item);
-                        }
-                      }}
-                    >
-                      <div className={styles.cardTop}>
-                        <span
-                          className={`${styles.iconTile} ${rendered.isBrandImg ? styles.iconTileBrand : ''}`}
-                        >
-                          {rendered.node}
-                        </span>
-                        <div className={styles.titleBlock}>
-                          <div className={styles.titleRow}>
-                            <h3 className={styles.name}>{item.name}</h3>
-                            {item.badge && (
-                              <Tag tone={item.badge.tone}>{item.badge.label}</Tag>
-                            )}
-                          </div>
-                          <span className={styles.subtitle}>{item.subtitle}</span>
-                        </div>
-                        <ArrowUpRight size={16} className={styles.openArrow} aria-hidden />
-                      </div>
-
-                      <p className={styles.description}>{item.description}</p>
-
-                      <div className={styles.cardFooter}>
-                        <span className={styles.hostLabel} title={item.url}>
-                          {item.hostLabel}
-                        </span>
-                        <div className={styles.footerActions}>
-                          {item.inAppTab && (
-                            <button
-                              type="button"
-                              className={styles.inAppChip}
-                              onClick={(e) => handleOpenInAppClick(e, item)}
-                            >
-                              应用内打开
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className={styles.actionIconBtn}
-                            title="复制链接"
-                            aria-label={`复制 ${item.name} 链接`}
-                            onClick={(e) => handleCopyUrl(e, item)}
-                          >
-                            {isCopied ? <Check size={13} /> : <Copy size={13} />}
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.actionIconBtn}
-                            title="在浏览器中打开"
-                            aria-label={`在浏览器中打开 ${item.name}`}
-                            onClick={(e) => handleOpenExternalClick(e, item)}
-                          >
-                            <ExternalLink size={13} />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
-        </div>
-      )}
+      {resolveProductNavPage()}
     </div>
   );
 }

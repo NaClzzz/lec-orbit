@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'bun:test';
+import type { CalendarOccurrenceService } from '../src/modules/calendar/calendar-occurrence.service.js';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { AuthUser } from '../src/modules/auth/auth.types.js';
@@ -141,7 +142,10 @@ function createMockEventRepo() {
   };
 
   return {
-    repo: repo as unknown as Repository<StudioCalendarEventEntity>,
+    repo: Object.assign(repo, {
+      manager: { transaction: async (action: (manager: { getRepository: () => typeof repo }) => Promise<unknown>) =>
+        action({ getRepository: () => repo }) },
+    }) as unknown as Repository<StudioCalendarEventEntity>,
     getLastAtomicSetSql: () => lastAtomicSetSql,
     getLastOrderByClauses: () => lastOrderByClauses,
   };
@@ -250,6 +254,7 @@ describe('StudioCalendarService 工作室共享日历与多人忙闲', () => {
   ];
 
   const rosterService = {
+    hasCurrentCaptainRole: (roles: string[]) => roles.includes('captain'),
     listActive: async () => mockMembers,
   } as unknown as RosterService;
 
@@ -267,7 +272,7 @@ describe('StudioCalendarService 工作室共享日历与多人忙闲', () => {
 
     const eventMock = createMockEventRepo();
     const busyMock = createMockBusyRepo();
-    const service = new StudioCalendarService(eventMock.repo, busyMock.repo, rosterService, hub);
+    const service = new StudioCalendarService(eventMock.repo, busyMock.repo, rosterService, hub, {} as CalendarOccurrenceService);
 
     // 同一天结束早于开始应拒绝
     await expect(
@@ -319,6 +324,13 @@ describe('StudioCalendarService 工作室共享日历与多人忙闲', () => {
       }),
     ).rejects.toThrow(BadRequestException);
 
+    // 普通编辑首次读取后，受邀成员提交新回复；事务加锁后必须基于新回复裁剪名单。
+    const findOne = eventMock.repo.findOne.bind(eventMock.repo);
+    spyOn(eventMock.repo, 'findOne').mockImplementationOnce(async (opts) => {
+      const stale = await findOne(opts);
+      await service.rsvp(alice, created.id, 'tentative');
+      return stale;
+    });
     // 队长修改受邀人（移出 captain）后，应自动清理 captain 残留的 attendeeResponses
     const updated = await service.update(captain, created.id, {
       location: '思学楼C201',
@@ -327,7 +339,7 @@ describe('StudioCalendarService 工作室共享日历与多人忙闲', () => {
     });
     expect(updated.location).toBe('思学楼C201');
     expect(updated.attendeeResponses.u_captain).toBeUndefined();
-    expect(updated.attendeeResponses.u_alice).toBe('accepted');
+    expect(updated.attendeeResponses.u_alice).toBe('tentative');
 
     // 全员日程（未指定受邀人与年级）走 broadcast 广播
     const allHands = await service.create(captain, {
@@ -355,7 +367,7 @@ describe('StudioCalendarService 工作室共享日历与多人忙闲', () => {
     } as unknown as RealtimeHub;
     const eventMock = createMockEventRepo();
     const busyMock = createMockBusyRepo();
-    const service = new StudioCalendarService(eventMock.repo, busyMock.repo, rosterService, hub);
+    const service = new StudioCalendarService(eventMock.repo, busyMock.repo, rosterService, hub, {} as CalendarOccurrenceService);
 
     // queryFreeBusy 未传任何筛选条件必须拒绝
     await expect(service.queryFreeBusy({ date: '2026-09-14' })).rejects.toThrow(BadRequestException);

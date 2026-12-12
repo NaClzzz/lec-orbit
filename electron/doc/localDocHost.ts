@@ -1,3 +1,4 @@
+import { DocHostMode } from '../../src/shared/business-enums';
 /**
  * Orbit 本地 LecDoc 前端宿主与透明反代服务：
  * - 开发态（ORBIT_DOC_DEV_URL）：直连本地 LecDoc Vite Dev Server（含 HMR WebSocket），改代码实时热更新，无需先发线上。
@@ -23,7 +24,7 @@ import {
   type OrbitDocTheme,
 } from './docRoute';
 
-export type LocalDocHostMode = 'dev' | 'bundled' | 'remote';
+export type LocalDocHostMode = `${DocHostMode}`;
 
 export interface LocalDocHostOptions {
   upstreamUrl?: string;
@@ -74,14 +75,18 @@ function isBackendProxyPath(urlPath: string): boolean {
 
 function resolveBundledDocDistDir(customDir?: string): string | null {
   const trimmed = customDir?.trim();
-  const candidates = trimmed === undefined
-    ? [
+  const resolveCandidates = () => {
+    if (trimmed === undefined) {
+      return [
         process.env.ORBIT_DOC_DIST_DIR?.trim(),
         process.resourcesPath ? path.join(process.resourcesPath, 'lec-doc-dist') : undefined,
         path.resolve(__dirname, '../../resources/lec-doc-dist'),
         path.resolve(__dirname, '../../../lec-doc/apps/lec-doc/dist'),
-      ]
-    : [];
+      ];
+    }
+    return [];
+  };
+  const candidates = resolveCandidates();
   if (trimmed) candidates.push(path.resolve(trimmed));
 
   for (const dir of candidates) {
@@ -148,7 +153,7 @@ function parseSetCookieForSession(raw: string, upstreamOrigin: string): Electron
 export class LocalDocHost {
   private server: http.Server | null = null;
   private localOrigin: string | null = null;
-  private mode: LocalDocHostMode = 'remote';
+  private mode: LocalDocHostMode = DocHostMode.Remote;
   private devUrl: URL | null = null;
   private distDir: string | null = null;
   private currentTheme: OrbitDocTheme = 'system';
@@ -229,7 +234,7 @@ export class LocalDocHost {
     if (envDev) {
       try {
         this.devUrl = new URL(envDev);
-        this.mode = 'dev';
+        this.mode = DocHostMode.Dev;
       } catch {
         this.devUrl = null;
       }
@@ -238,10 +243,10 @@ export class LocalDocHost {
     if (!this.devUrl) {
       this.distDir = resolveBundledDocDistDir(this.options.distDir);
       if (this.distDir) {
-        this.mode = 'bundled';
+        this.mode = DocHostMode.Bundled;
       } else {
-        this.mode = 'remote';
-        return { mode: 'remote', origin: this.upstreamUrl.origin };
+        this.mode = DocHostMode.Remote;
+        return { mode: DocHostMode.Remote, origin: this.upstreamUrl.origin };
       }
     }
 
@@ -266,13 +271,13 @@ export class LocalDocHost {
     const addr = server.address();
     if (!addr || typeof addr === 'string') {
       server.close();
-      this.mode = 'remote';
-      return { mode: 'remote', origin: this.upstreamUrl.origin };
+      this.mode = DocHostMode.Remote;
+      return { mode: DocHostMode.Remote, origin: this.upstreamUrl.origin };
     }
 
     this.server = server;
     this.localOrigin = `http://127.0.0.1:${addr.port}`;
-    if (this.mode === 'bundled') {
+    if (this.mode === DocHostMode.Bundled) {
       this.upstreamPublicConfig = null;
       // 所有入口 HTML 共用一次短等待。超时后先用默认值，原请求继续拉取配置供后续加载使用。
       this.initialConfigReadyPromise = new Promise<void>((resolve) => {
@@ -439,13 +444,13 @@ export class LocalDocHost {
     }
 
     // 2. 本地开发态（ORBIT_DOC_DEV_URL）：转发到 Vite Dev Server
-    if (this.mode === 'dev' && this.devUrl) {
+    if (this.mode === DocHostMode.Dev && this.devUrl) {
       this.proxyToDevServer(req, res, reqUrl);
       return;
     }
 
     // 3. 本地打包静态产物态：直接从 distDir 提供文件，SPA 路由回退到 index.html。
-    if (this.mode === 'bundled' && this.distDir) {
+    if (this.mode === DocHostMode.Bundled && this.distDir) {
       await this.serveStaticFile(req, res, reqUrl, this.distDir);
       return;
     }
@@ -718,7 +723,7 @@ export class LocalDocHost {
     }
 
     // 2. 本地开发态 Vite HMR WebSocket 隧道
-    if (this.mode === 'dev' && this.devUrl) {
+    if (this.mode === DocHostMode.Dev && this.devUrl) {
       const devSocket = net.connect({
         host: this.devUrl.hostname,
         port: Number(this.devUrl.port) || 80,

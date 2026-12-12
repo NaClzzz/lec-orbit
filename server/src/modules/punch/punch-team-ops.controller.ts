@@ -1,3 +1,5 @@
+import { LedgerDirection, PunchNotificationKind, ReceiptFilter } from '../../common/business-enums.js';
+import { LedgerEntryState, PunchMemberState, PunchRole, TeamEventState } from '../../common/business-enums.js';
 /**
  * 团队协作运维模块（PostgreSQL TypeORM 版）：
  * 完整承接 LecPunch 的团队活动 (/team-events/*)、财务账本 (/team-ledger/*)、
@@ -31,8 +33,9 @@ import {
 } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-node';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, Raw, Repository } from 'typeorm';
 import { z } from 'zod';
+import { collectOverview } from '../../common/overview.js';
 import { APP_CONFIG, type AppConfig } from '../../config/env.config.js';
 import { S3StorageService } from '../storage/s3-storage.service.js';
 import {
@@ -56,7 +59,7 @@ const CreateEventSchema = z.object({
   title: z.string().trim().min(1).max(120),
   description: z.string().max(1000).optional(),
   eventAt: z.string().datetime(),
-  status: z.enum(['planned', 'done', 'cancelled']).default('planned'),
+  status: z.enum(['planned', 'done', 'cancelled']).default(TeamEventState.Planned),
 });
 
 const UpdateEventSchema = z.object({
@@ -137,7 +140,16 @@ const CreateLedgerSchema = z.object({
     });
     return;
   }
-  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  const resolvePadding = () => {
+    if (base64.endsWith('==')) {
+      return 2;
+    }
+    if (base64.endsWith('=')) {
+      return 1;
+    }
+    return 0;
+  };
+  const padding = resolvePadding();
   const decodedBytes = (base64.length / 4) * 3 - padding;
   if (decodedBytes <= 0 || decodedBytes > LEDGER_PROOF_MAX_BYTES) {
     ctx.addIssue({
@@ -222,6 +234,11 @@ function matchesImageMagic(buf: Buffer, mime: string): boolean {
     return buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
   }
   return false;
+}
+
+/** 明细、汇总、趋势和导出共用经办人可见范围。列名只来自本仓查询或 TypeORM。 */
+function excludeTestLedgerAuthor(createdByColumn: string) {
+  return `NOT EXISTS (SELECT 1 FROM punch_users actor WHERE actor.id = ${createdByColumn} AND actor.status = 'test')`;
 }
 
 /** 按东八区提取账本聚合桶键（YYYY-MM-DD 或 YYYY-MM）。 */
@@ -310,7 +327,7 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
     for (const sub of this.sseSubscribers) {
       if (sub.user.teamId !== teamId) continue;
       if (opts?.userId && sub.user.userId !== opts.userId) continue;
-      if (opts?.adminOnly && sub.user.role !== 'admin') continue;
+      if (opts?.adminOnly && sub.user.role !== PunchRole.Admin) continue;
       try {
         sub.send('notifications.changed', {});
       } catch {
@@ -385,6 +402,19 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
 
   // ── 团队财务账本 (/team-ledger/*) ──
 
+  @Get('team-ledger/admin/overview')
+  @PunchAdminOnly()
+  async ledgerOverview(@PunchCurrentUser() user: PunchAuthUser,
+    @Query() query: { view?: string; from?: string; to?: string; type?: string; status?: string;
+      category?: string; granularity?: string; limit?: string }) {
+    const { view = 'entries', from, to, type, category, granularity, status, limit = '500' } = query;
+    if (view !== 'entries' && view !== 'trend') throw new BadRequestException('无效的账本视图');
+    const summary = () => this.ledgerSummary(user, from, to, 'active');
+    return view === 'trend'
+      ? collectOverview({ summary, trend: () => this.ledgerTrend(user, granularity, from, to, type, category) })
+      : collectOverview({ summary, entries: () => this.listLedger(user, from, to, type, status, category, limit) });
+  }
+
   @Get('team-ledger/admin/entries')
   @PunchAdminOnly()
   async listLedger(
@@ -400,6 +430,9 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
     const qb = this.ledgerRepo
       .createQueryBuilder('e')
       .where('e.team_id = :teamId', { teamId: user.teamId });
+    if (!user.isTestAccount) {
+      qb.andWhere(excludeTestLedgerAuthor('e.created_by'));
+    }
 
     if (rawType === 'income' || rawType === 'expense') {
       qb.andWhere('e.type = :type', { type: rawType });
@@ -440,7 +473,7 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
       teamId: user.teamId,
       occurredAt: new Date(input.occurredAt),
       type: input.type,
-      status: 'active',
+      status: LedgerEntryState.Active,
       amountCents: input.amountCents,
       category: input.category,
       counterparty: input.counterparty ?? null,
@@ -485,12 +518,12 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
         lock: { mode: 'pessimistic_write' },
       });
       if (!rec) throw new NotFoundException('账本记录不存在');
-      if (rec.status === 'voided') return rec;
-      if (await repo.exists({ where: { teamId: user.teamId, reversalOfEntryId: rec.id, status: 'active' } })) {
+      if (rec.status === LedgerEntryState.Voided) return rec;
+      if (await repo.exists({ where: { teamId: user.teamId, reversalOfEntryId: rec.id, status: LedgerEntryState.Active } })) {
         throw new ConflictException('请先作废该流水的有效冲正记录');
       }
       const now = new Date();
-      rec.status = 'voided';
+      rec.status = LedgerEntryState.Voided;
       rec.voidedAt = now;
       rec.voidedBy = user.userId;
       rec.voidReason = input.reason || null;
@@ -533,10 +566,10 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
       } else {
         id = newObjectIdHex();
       }
-      if (orig.status !== 'active' || orig.reversalOfEntryId) {
+      if (orig.status !== LedgerEntryState.Active || orig.reversalOfEntryId) {
         throw new ConflictException('仅有效的原始流水可以冲正');
       }
-      if (await repo.exists({ where: { teamId: user.teamId, reversalOfEntryId: orig.id, status: 'active' } })) {
+      if (await repo.exists({ where: { teamId: user.teamId, reversalOfEntryId: orig.id, status: LedgerEntryState.Active } })) {
         throw new ConflictException('此流水已有有效的冲正记录');
       }
       const now = new Date();
@@ -544,8 +577,8 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
         id,
         teamId: user.teamId,
         occurredAt: now,
-        type: orig.type === 'income' ? 'expense' : 'income',
-        status: 'active',
+        type: orig.type === LedgerDirection.Income ? LedgerDirection.Expense : LedgerDirection.Income,
+        status: LedgerEntryState.Active,
         amountCents: orig.amountCents,
         category: orig.category,
         counterparty: orig.counterparty,
@@ -597,6 +630,9 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
     const qb = this.ledgerRepo
       .createQueryBuilder('e')
       .where('e.team_id = :teamId', { teamId: user.teamId });
+    if (!user.isTestAccount) {
+      qb.andWhere(excludeTestLedgerAuthor('e.created_by'));
+    }
 
     if (rawStatus === 'voided') {
       qb.andWhere('e.status = :status', { status: 'voided' });
@@ -654,6 +690,9 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
       .select(['e.id', 'e.occurredAt', 'e.type', 'e.amountCents'])
       .where('e.team_id = :teamId', { teamId: user.teamId })
       .andWhere('e.status = :status', { status: 'active' });
+    if (!user.isTestAccount) {
+      qb.andWhere(excludeTestLedgerAuthor('e.created_by'));
+    }
 
     if (rawType === 'income' || rawType === 'expense') {
       qb.andWhere('e.type = :type', { type: rawType });
@@ -685,7 +724,7 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
         netCents: 0,
         entryCount: 0,
       };
-      if (r.type === 'income') bucket.incomeCents += r.amountCents;
+      if (r.type === LedgerDirection.Income) bucket.incomeCents += r.amountCents;
       else bucket.expenseCents += r.amountCents;
       bucket.netCents = bucket.incomeCents - bucket.expenseCents;
       bucket.entryCount += 1;
@@ -713,7 +752,10 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
         counterparty: true,
         note: true,
       },
-      where: { teamId: user.teamId },
+      where: {
+        teamId: user.teamId,
+        ...(!user.isTestAccount && { createdBy: Raw(excludeTestLedgerAuthor) }),
+      },
       order: { occurredAt: 'DESC' },
     });
     const lines = ['id,occurredAt,type,status,amountCents,category,counterparty,note'];
@@ -845,7 +887,7 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
           recipientUserIds: null,
           deliveryKey: `report:${saved.id}`,
           requestHash: null,
-          type: 'report.submitted',
+          type: PunchNotificationKind.ReportSubmitted,
           title: `${user.displayName} 提交了新反馈`,
           message: input.description.slice(0, 120),
           payload: {
@@ -957,13 +999,13 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
   /** 查询当前用户可见的通知及合并回执表（punch_notification_receipts）后的真实已读状态。 */
   private async queryScopedNotificationsWithAck(
     user: PunchAuthUser,
-    opts?: { status?: 'unacked' | 'all'; limit?: number; before?: string },
+    opts?: { status?: `${ReceiptFilter}`; limit?: number; before?: string },
   ) {
     const rawRows = await this.notifRepo
       .createQueryBuilder('n')
       .where('n.team_id = :teamId', { teamId: user.teamId })
       .andWhere(
-        user.role === 'admin'
+        user.role === PunchRole.Admin
           ? '(n.user_id = :uid OR n.audience IN (:...audiences))'
           : "(n.type <> 'report.submitted' AND (n.user_id = :uid OR n.audience = :all))",
         {
@@ -986,7 +1028,7 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
         return true;
       }
       if (n.audience === 'team_admin') {
-        return user.role === 'admin';
+        return user.role === PunchRole.Admin;
       }
       return n.userId === user.userId;
     });
@@ -1028,7 +1070,7 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
       if (idx >= 0) merged = merged.slice(idx + 1);
     }
 
-    if (opts?.status === 'unacked') {
+    if (opts?.status === ReceiptFilter.Unacked) {
       merged = merged.filter((i) => i.acknowledgedAt === null);
     }
 
@@ -1043,7 +1085,7 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
     @Query('limit') rawLimit?: string,
     @Query('before') before?: string,
   ) {
-    const status: 'unacked' | 'all' = rawStatus === 'all' ? 'all' : 'unacked';
+    const status: `${ReceiptFilter}` = rawStatus === 'all' ? ReceiptFilter.All : ReceiptFilter.Unacked;
     const limit = Math.min(Math.max(Number.parseInt(rawLimit ?? '20', 10) || 20, 1), 100);
     const items = await this.queryScopedNotificationsWithAck(user, {
       status,
@@ -1056,13 +1098,13 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
   @Get('notifications/me/unread-count')
   async unreadCount(@PunchCurrentUser() user: PunchAuthUser) {
     const [unacked, member] = await Promise.all([
-      this.queryScopedNotificationsWithAck(user, { status: 'unacked', limit: 100 }),
+      this.queryScopedNotificationsWithAck(user, { status: ReceiptFilter.Unacked, limit: 100 }),
       this.userRepo.findOne({ where: { id: user.userId } }),
     ]);
     const count = unacked.length;
     const badgeCount =
       member?.adminMessageBadgeEnabled === false
-        ? unacked.filter((n) => n.type !== 'report.submitted').length
+        ? unacked.filter((n) => n.type !== PunchNotificationKind.ReportSubmitted).length
         : count;
     return { count, badgeCount };
   }
@@ -1146,7 +1188,7 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
     }
 
     const id = newObjectIdHex();
-    const members = await this.userRepo.find({ where: { teamId: user.teamId, status: 'active' } });
+    const members = await this.userRepo.find({ where: { teamId: user.teamId, status: PunchMemberState.Active } });
     const recipientUserIds = members.filter((m) => Boolean(m.logtoUserId)).map((m) => m.id);
     const rec = this.notifRepo.create({
       id,
@@ -1156,7 +1198,7 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
       recipientUserIds,
       deliveryKey,
       requestHash,
-      type: 'admin.notice',
+      type: PunchNotificationKind.AdminNotice,
       title: input.title,
       message: input.message,
       payload: { noticeId: randomUUID() },
@@ -1215,12 +1257,16 @@ export class PunchTeamOpsController implements OnModuleInit, OnModuleDestroy {
     });
     if (!notice) throw new NotFoundException('通知不存在');
 
-    const recipientIds =
-      notice.audience === 'team_members'
-        ? (notice.recipientUserIds ?? [])
-        : notice.userId
-          ? [notice.userId]
-          : [];
+    const resolveRecipientIds = () => {
+      if (notice.audience === 'team_members') {
+        return notice.recipientUserIds ?? [];
+      }
+      if (notice.userId) {
+        return [notice.userId];
+      }
+      return [];
+    };
+    const recipientIds = resolveRecipientIds();
 
     const [members, receipts] = await Promise.all([
       recipientIds.length > 0

@@ -11,7 +11,7 @@ import {
   enterHubLaunchTask,
   launchHubApp,
 } from '../src/services/hubLaunchFlow';
-import { registerOrbitToast } from '../src/services/orbitToast';
+import { toast } from '../src/services/orbitToast';
 import { useHubLaunchStore } from '../src/stores/useHubLaunchStore';
 
 function makeRunningState(overrides: Partial<RunningMiniAppState> = {}): RunningMiniAppState {
@@ -551,13 +551,7 @@ describe('hubLaunchFlow Greptile regression fixes', () => {
       return ready;
     });
 
-    const toasts: Array<{ tone?: string; title?: unknown }> = [];
-    registerOrbitToast({
-      toast: (payload) => {
-        toasts.push(payload);
-        return 'toast-1';
-      },
-    } as Parameters<typeof registerOrbitToast>[0]);
+    toast.dismiss();
 
     const bundleV1 = { version: '1.0.0', bundleUrl: 'https://example.com/v1.zip', bundleSha256: 'aa' };
     const bundleV2 = { version: '2.0.0', bundleUrl: 'https://example.com/v2.zip', bundleSha256: 'bb' };
@@ -589,9 +583,9 @@ describe('hubLaunchFlow Greptile regression fixes', () => {
       expect(launchCalls).toHaveLength(1);
       expect(launchCalls[0]?.remoteBundle).toEqual(bundleV1);
       expect(launchCalls[0]?.launchRoom).toBeUndefined();
-      expect(toasts.some((t) => t.tone === 'warning')).toBe(true);
+      expect(toast.toasts().some((t) => t.type === 'warning')).toBe(true);
     } finally {
-      registerOrbitToast(null);
+      toast.dismiss();
       harness.cleanup();
     }
   });

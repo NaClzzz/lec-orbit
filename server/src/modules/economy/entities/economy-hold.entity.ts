@@ -1,7 +1,8 @@
+import { HoldState } from '../../../common/business-enums.js';
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 
 export type EconomyAsset = 'coin' | 'punch_minutes';
-export type EconomyHoldStatus = 'active' | 'captured' | 'released';
+export type EconomyHoldStatus = `${HoldState}`;
 
 /** 资产冻结单（用于托管赌约、悬赏、奖池等场景防双花）。 */
 @Entity({ name: 'economy_holds' })

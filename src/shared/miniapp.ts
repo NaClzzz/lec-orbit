@@ -1,3 +1,5 @@
+import { MiniAppInstallStage, MiniAppKind, MiniAppPublicationState } from './business-enums';
+import { AppReviewState, WorkspaceDisplayMode } from './business-enums';
 /** Orbit 工坊（小程序 + 小游戏容器）共享协议、Manifest 校验与运行态类型定义。 */
 import { z } from 'zod';
 
@@ -21,6 +23,7 @@ export const MiniAppPermissionScopeSchema = z.enum([
   'economy.wager.coin',
   'economy.wager.punch',
   'economy.tip',
+  'economy.spend',
   'cloud.functions',
   'realtime.room',
 ]);
@@ -52,6 +55,15 @@ export const MiniAppTipInputSchema = z.object({
 });
 export type MiniAppTipInput = z.infer<typeof MiniAppTipInputSchema>;
 
+/** 工坊应用内乐币消费销毁输入（纯销毁不涉及 P2P 互转，仅做防 PG INT 溢出边界校验，余额与权限由服务端仲裁）。 */
+export const MiniAppSpendInputSchema = z.object({
+  amount: z.number().int().min(1).max(100_000),
+  title: z.string().trim().min(1).max(120),
+  itemId: z.string().trim().min(1).max(64).optional(),
+  idempotencyKey: z.string().uuid().optional(),
+});
+export type MiniAppSpendInput = z.infer<typeof MiniAppSpendInputSchema>;
+
 export const MiniAppIdSchema = z
   .string()
   .trim()
@@ -61,11 +73,11 @@ export const MiniAppIdSchema = z
 
 export const MiniAppWindowConfigSchema = z
   .object({
-    defaultMode: MiniAppDisplayModeSchema.default('workspace'),
+    defaultMode: MiniAppDisplayModeSchema.default(WorkspaceDisplayMode.Workspace),
     supportedModes: z
       .array(MiniAppDisplayModeSchema)
       .min(1)
-      .default(['sidepanel', 'workspace', 'standalone']),
+      .default([WorkspaceDisplayMode.Sidepanel, WorkspaceDisplayMode.Workspace, WorkspaceDisplayMode.Standalone]),
     sidepanelWidth: z.number().int().min(320).max(640).default(400),
     width: z.number().int().min(360).max(2560).default(1120),
     height: z.number().int().min(480).max(1600).default(720),
@@ -74,8 +86,8 @@ export const MiniAppWindowConfigSchema = z
     allowFullscreen: z.boolean().default(true),
   })
   .default({
-    defaultMode: 'workspace',
-    supportedModes: ['sidepanel', 'workspace', 'standalone'],
+    defaultMode: WorkspaceDisplayMode.Workspace,
+    supportedModes: [WorkspaceDisplayMode.Sidepanel, WorkspaceDisplayMode.Workspace, WorkspaceDisplayMode.Standalone],
     sidepanelWidth: 400,
     width: 1120,
     height: 720,
@@ -149,7 +161,7 @@ export const OrbitAppManifestSchema = z.object({
     .string()
     .trim()
     .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, '版本号需符合 SemVer（如 1.0.0）'),
-  type: MiniAppTypeSchema.default('miniapp'),
+  type: MiniAppTypeSchema.default(MiniAppKind.Miniapp),
   engine: MiniAppEngineSchema.default('web'),
   entry: z
     .string()
@@ -224,7 +236,7 @@ export const MINIAPP_INSTALL_CANCELLED_MESSAGE = '已中止加载';
 export interface MiniAppInstallProgress {
   appId: string;
   version: string;
-  stage: 'downloading' | 'verifying' | 'extracting' | 'done' | 'cancelled' | 'error';
+  stage: `${MiniAppInstallStage}`;
   percent: number | null;
   receivedBytes?: number;
   totalBytes?: number;
@@ -310,7 +322,7 @@ export interface MiniAppVersionItem {
   appId: string;
   version: string;
   channel: 'preview' | 'release';
-  status: 'pending' | 'approved' | 'rejected' | 'rolled_back' | 'withdrawn' | 'superseded';
+  status: `${AppReviewState}`;
   sourceType: 'rustfs' | 'github';
   bundleUrl: string;
   bundleSha256: string;
@@ -336,7 +348,7 @@ export interface MiniAppCatalogItem {
   ownerId: string;
   ownerName: string;
   ownerAvatar: string;
-  status: 'draft' | 'published' | 'suspended';
+  status: `${MiniAppPublicationState}`;
   featuredRank: number;
   playCount: number;
   uniquePlayers?: number;
@@ -385,12 +397,9 @@ export function engineDisplayLabel(engine: MiniAppEngine): string {
 }
 
 export function modeDisplayLabel(mode: MiniAppDisplayMode): string {
-  switch (mode) {
-    case 'sidepanel':
-      return '右侧伴随栏';
-    case 'workspace':
-      return '主区全幅';
-    case 'standalone':
-      return '独立窗口';
-  }
+  return {
+    [WorkspaceDisplayMode.Sidepanel]: '右侧伴随栏',
+    [WorkspaceDisplayMode.Workspace]: '主区全幅',
+    [WorkspaceDisplayMode.Standalone]: '独立窗口',
+  }[mode];
 }

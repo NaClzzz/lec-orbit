@@ -1,3 +1,5 @@
+import { PunchNotificationKind } from '../../common/business-enums.js';
+import { AttendanceState } from '../../common/business-enums.js';
 /**
  * 考勤记录查询、标记通知、删除冲正与 CSV 导出控制器：
  * - PATCH /records/admin/:recordId/mark：从 false→true 时同步给成员发送 attendance.record_marked 站内通知；
@@ -135,7 +137,7 @@ export class PunchRecordsController {
           recipientUserIds: null,
           deliveryKey: `attendance_mark:${rec.id}`,
           requestHash: null,
-          type: 'attendance.record_marked',
+          type: PunchNotificationKind.AttendanceRecordMarked,
           title: '打卡记录已被管理员标记',
           message: `你在 ${rec.weekKey} 所在周的一条打卡记录已被管理员标记为需关注，请核对考勤详情。`,
           payload: {
@@ -163,7 +165,7 @@ export class PunchRecordsController {
       where: { id: recordId.trim(), teamId: user.teamId },
     });
     if (!rec) throw new NotFoundException('打卡记录不存在');
-    if (rec.status === 'active') {
+    if (rec.status === AttendanceState.Active) {
       throw new BadRequestException({
         code: 'ADMIN_ACTIVE_RECORD_DELETE_FORBIDDEN',
         message: '进行中的打卡记录不可直接删除',

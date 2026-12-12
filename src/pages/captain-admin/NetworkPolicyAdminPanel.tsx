@@ -1,5 +1,14 @@
+import { invalidateAdminCache } from '@/services/queryCache';
+import { GlassButton } from '@lec-space/ui/button';
+import { GlassTabs } from '@lec-space/ui/tabs';
+import { Field, FieldLabel, FieldError } from '@lec-space/ui/field';
+import { Tag } from '@lec-space/ui/tag';
+import { Input, Textarea } from '@lec-space/ui/input';
+import { Switch } from '@lec-space/ui/plain-switch';
+import { Callout } from '@lec-space/ui/callout';
+import { Button } from '@lec-space/ui/plain-button';
 import { useState } from 'react';
-import { Button, Message, SegmentedControl, Switch, Input, Tag, TextArea } from '@lec-space/liquidglass';
+
 import { z } from 'zod';
 import type { NetworkPolicyAdminConfig } from '@shared/punch';
 import { WifiFingerprintCard } from '@/pages/settings/WifiFingerprintCard';
@@ -23,7 +32,7 @@ export function NetworkPolicyAdminPanel() {
   const [section, setSection] = useState('wifi');
   return (
     <div className={surfaceStyles.adminStack}>
-      <div className={styles.networkSections}><SegmentedControl items={sections} value={section} onValueChange={setSection} /></div>
+      <div className={styles.networkSections}><GlassTabs aria-label="网络管理区" options={sections} value={section} onValueChange={setSection} /></div>
       {section === 'wifi' && <WifiFingerprintCard />}
       {section === 'policy' && <NetworkPolicySettings />}
       {section === 'allowlist' && <AttendanceNetworkAllowlistPanel />}
@@ -33,7 +42,7 @@ export function NetworkPolicyAdminPanel() {
 }
 
 function NetworkPolicySettings() {
-  const policy = useAdminQuery(punchApi.fetchAdminNetworkPolicy, '加载 IP 白名单策略失败');
+  const policy = useAdminQuery(punchApi.fetchAdminNetworkPolicy, '加载 IP 白名单策略失败', true, { cacheKey: ['network/policy'], ttlMs: 20_000 });
   return (
     <AdminQueryState {...policy}>
       {policy.data && <NetworkPolicyForm initial={policy.data} />}
@@ -62,14 +71,14 @@ function NetworkPolicyForm({ initial }: { initial: NetworkPolicyAdminConfig }) {
   const clearing = (saved.allowedPublicIps.length > 0 && !allowedPublicIps.length)
     || (saved.allowedCidrs.length > 0 && !allowedCidrs.length);
 
-  const save = () => action.run(async () => {
+  const save = (confirmingClear = false) => action.run(async () => {
     const updated = await punchApi.updateAdminNetworkPolicy({ allowAnyNetwork, allowedPublicIps, allowedCidrs, trustProxy, trustedProxyHops });
+    invalidateAdminCache('network/policy');
     setSaved(updated);
     setIps(updated.allowedPublicIps.join('\n'));
     setCidrs(updated.allowedCidrs.join('\n'));
-    setConfirmClear(false);
     void refreshNetworkStatus();
-  }, '保存网络策略失败', 'IP 白名单策略已保存');
+  }, '保存网络策略失败', 'IP 白名单策略已保存', confirmingClear);
 
   return (
     <div className={surfaceStyles.adminStack}>
@@ -83,16 +92,16 @@ function NetworkPolicyForm({ initial }: { initial: NetworkPolicyAdminConfig }) {
           <Switch checked={allowAnyNetwork} onCheckedChange={setAllowAnyNetwork} disabled={action.busy} />允许在任意网络打卡
         </label>
         <div className={surfaceStyles.adminFields}>
-          <label>允许的 IP 地址<TextArea rows={4} value={ips} onValueChange={setIps} disabled={action.busy}
+          <Field invalid={Boolean(invalidIp)}><FieldLabel>允许的 IP 地址</FieldLabel><Textarea rows={4} value={ips} onValueChange={setIps} disabled={action.busy}
             placeholder="每行一个 IP，或用逗号分隔" aria-invalid={Boolean(invalidIp)} />
-            {invalidIp && <Message tone="error">无效的 IP 地址：{invalidIp}</Message>}
-          </label>
-          <label>允许的 CIDR 网段<TextArea rows={4} value={cidrs} onValueChange={setCidrs} disabled={action.busy}
+            {invalidIp && <FieldError>无效的 IP 地址：{invalidIp}</FieldError>}
+          </Field>
+          <Field invalid={Boolean(invalidCidr)}><FieldLabel>允许的 CIDR 网段</FieldLabel><Textarea rows={4} value={cidrs} onValueChange={setCidrs} disabled={action.busy}
             placeholder="每行一个 CIDR，或用逗号分隔" aria-invalid={Boolean(invalidCidr)} />
-            {invalidCidr && <Message tone="error">无效的 CIDR 网段：{invalidCidr}</Message>}
-          </label>
+            {invalidCidr && <FieldError>无效的 CIDR 网段：{invalidCidr}</FieldError>}
+          </Field>
         </div>
-        {needsWhitelist && <Message tone="info">关闭任意网络打卡时，至少需要保留一条 IP 地址或 CIDR 网段。</Message>}
+        {needsWhitelist && <Callout tone="info">关闭任意网络打卡时，至少需要保留一条 IP 地址或 CIDR 网段。</Callout>}
         <label className={surfaceStyles.adminSwitch}>
           <Switch checked={trustProxy} onCheckedChange={setTrustProxy} disabled={action.busy} />信任反向代理转发的客户端 IP
         </label>
@@ -100,18 +109,18 @@ function NetworkPolicyForm({ initial }: { initial: NetworkPolicyAdminConfig }) {
           onValueChange={setHops} disabled={action.busy} aria-invalid={!validHops} />
           {!validHops && <span className={surfaceStyles.adminHint}>请输入 1 至 10 的整数。</span>}
         </label>
-        <div><Button type="submit" variant="filled" loading={action.busy} disabled={!canSave}>保存网络策略</Button></div>
+        <div><GlassButton material="tinted" className={surfaceStyles.adminPrimary} type="submit" aria-busy={action.busy} disabled={!canSave || action.busy}>保存网络策略</GlassButton></div>
       </form>
-      {confirmClear && <AdminConfirm title="清空白名单"
+      {confirmClear && <AdminConfirm requireSlideToConfirm title="清空白名单"
         description="保存后，已清空列表中的地址将不再参与打卡网络校验。确认保存此次变更？"
         confirmLabel="确认清空并保存" busy={action.busy} onClose={() => setConfirmClear(false)}
-        onConfirm={() => { if (canSave) void save(); }} />}
+        onConfirm={() => { if (canSave) return save(true); }} />}
     </div>
   );
 }
 
 function NetworkDiagnostics() {
-  const debug = useAdminQuery(punchApi.fetchAdminNetworkDebug, '加载网络诊断失败');
+  const debug = useAdminQuery(punchApi.fetchAdminNetworkDebug, '加载网络诊断失败', true, { cacheKey: ['network/debug'] });
   const action = useAdminAction();
   const refreshNetworkStatus = useOrbitStore((state) => state.refreshNetworkStatus);
   const current = debug.data;
@@ -120,7 +129,7 @@ function NetworkDiagnostics() {
 
   return (
     <div className={surfaceStyles.adminStack}>
-      <div><Button size="small" disabled={debug.loading || action.busy} onClick={debug.reload}>刷新诊断</Button></div>
+      <div><Button size="sm" disabled={debug.loading || action.busy} onClick={debug.reload}>刷新诊断</Button></div>
       <AdminQueryState {...debug}>
         {current && (
           <div className={surfaceStyles.adminSurface}>
@@ -131,13 +140,13 @@ function NetworkDiagnostics() {
             </dl>
             <h2>当前生效策略</h2>
             <dl className={styles.adminDetails}>
-              <dt>任意网络</dt><dd><Tag tone={current.policy.allowAnyNetwork ? 'info' : 'neutral'}>{current.policy.allowAnyNetwork ? '允许' : '受限'}</Tag></dd>
+              <dt>任意网络</dt><dd><Tag tone={current.policy.allowAnyNetwork ? 'brand' : 'neutral'}>{current.policy.allowAnyNetwork ? '允许' : '受限'}</Tag></dd>
               <dt>IP 白名单</dt><dd>{current.policy.allowedPublicIps.join(', ') || '—'}</dd>
               <dt>CIDR 白名单</dt><dd>{current.policy.allowedCidrs.join(', ') || '—'}</dd>
               <dt>信任代理</dt><dd>{current.policy.trustProxy ? '已开启' : '未开启'}</dd>
               <dt>可信代理跳数</dt><dd>{current.policy.trustedProxyHops}</dd>
             </dl>
-            <div><Button variant="filled" loading={action.busy} disabled={!validIp || alreadyAllowed} onClick={() => {
+            <div><Button variant="primary" aria-busy={action.busy} disabled={!validIp || alreadyAllowed || action.busy} onClick={() => {
               void action.run(async () => {
                 const latest = await punchApi.fetchAdminNetworkDebug();
                 if (!ipSchema.safeParse(latest.clientIp).success || latest.clientIp !== current.clientIp) {
@@ -149,6 +158,7 @@ function NetworkDiagnostics() {
                   await punchApi.updateAdminNetworkPolicy({
                     allowAnyNetwork, allowedPublicIps: [...allowedPublicIps, latest.clientIp], allowedCidrs, trustProxy, trustedProxyHops,
                   });
+                  invalidateAdminCache('network/policy');
                   void refreshNetworkStatus();
                 }
                 debug.reload();

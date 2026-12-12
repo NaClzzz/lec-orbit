@@ -1,16 +1,17 @@
-import { useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import {
-  Avatar,
-  Button,
-  Card,
-  Glass,
-  Input,
-  Message,
-  SegmentedControl,
-  Tag,
-  TextArea,
-} from '@lec-space/liquidglass';
-import { ArrowDown, ArrowUp, Plus, Trash2, UserPlus } from 'lucide-react';
+import { OrbitAlertDialog } from '@/components/ui';
+import { Tag } from '@lec-space/ui/tag';
+import { GlassTabs } from '@lec-space/ui/tabs';
+import { GlassButton } from '@lec-space/ui/button';
+import { MemberCombobox, type MemberComboboxOption } from '@/components/MemberCombobox';
+import surfaceStyles from '@/components/AdminSurface.module.css';
+import { Callout } from '@lec-space/ui/callout';
+import { Textarea } from '@lec-space/ui/input';
+import { Card } from '@lec-space/ui/plain-card';
+import { Button } from '@lec-space/ui/plain-button';
+import { Avatar } from '@lec-space/ui/avatar';
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
+
+import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import {
   currentDutyAnchor,
   dutyWeekDetails,
@@ -23,7 +24,8 @@ import {
 import { orbitServerApi } from '@/services/orbitServerApi';
 import { punchApi } from '@/services/punchApi';
 import { DutyVersionError, OrbitHttpError } from '@/services/dutySync';
-import { useOrbitStore } from '@/stores/useOrbitStore';
+import { invalidateAdminCache, orbitQueries, queryKey } from '@/services/queryCache';
+import { selectAccountScope, useOrbitStore } from '@/stores/useOrbitStore';
 import styles from './DutyScheduleCard.module.css';
 
 type EditorMode = 'visual' | 'text';
@@ -33,12 +35,26 @@ interface EditableDutyGroup {
   members: string[];
 }
 
+// Chromium 的中文拼音排序为每个声母提供 ICU 索引界标，避免随桌面端分发整套字典。
+const pinyinOrder = new Intl.Collator('zh-CN-u-co-pinyin');
+const initialLetters = Array.from('ZYXWTSRQPONMLKJHGFEDCBA');
+function nameInitials(name: string) {
+  return Array.from(name, (letter) => /\p{Script=Han}/u.test(letter)
+    ? initialLetters.find((initial) => pinyinOrder.compare('\uFDD0' + initial, letter) <= 0) ?? ''
+    : letter).join('').toLowerCase();
+}
+
 interface RosterCandidate {
   name: string;
   avatar?: string;
 }
 
 export function DutyScheduleCard(): JSX.Element {
+  const scope = useOrbitStore(selectAccountScope);
+  const key = queryKey(scope, 'admin/duty');
+  const readSchedule = () => orbitServerApi.getEditableDutySchedule();
+  const draftChanged = useRef(false);
+  const readSequence = useRef(0);
   const studioMembers = useOrbitStore((s) => s.studioMembers);
   const refreshStudioMembers = useOrbitStore((s) => s.refreshStudioMembers);
 
@@ -65,7 +81,6 @@ export function DutyScheduleCard(): JSX.Element {
 
   // 可视化分组编辑状态（按稳定 group.id 绑定，移动/删除组绝不串行）
   const [memberInputs, setMemberInputs] = useState<Record<string, string>>({});
-  const [pickerGroupId, setPickerGroupId] = useState<string | null>(null);
   const [rankingCandidates, setRankingCandidates] = useState<RosterCandidate[]>([]);
   const [pendingModeSwitch, setPendingModeSwitch] = useState<{
     parsedGroups: string[][];
@@ -80,6 +95,7 @@ export function DutyScheduleCard(): JSX.Element {
 
   function handleError(error: unknown, fallback: string, loading = false) {
     if (error instanceof OrbitHttpError && (error.status === 401 || error.status === 403)) {
+      invalidateAdminCache('duty');
       setGroups([]);
       setDraftText('');
       setSavedText(null);
@@ -89,7 +105,6 @@ export function DutyScheduleCard(): JSX.Element {
       setLatest(null);
       setPendingModeSwitch(null);
       setMemberInputs({});
-      setPickerGroupId(null);
       textModeSnapshotRef.current = null;
       setBlocked('access');
       setStatus(error.status === 401 ? '登录已失效，请重新登录。' : '当前账号无权管理排班。', 'error');
@@ -101,30 +116,40 @@ export function DutyScheduleCard(): JSX.Element {
 
   useEffect(() => {
     let active = true;
-    orbitServerApi
-      .getEditableDutySchedule()
-      .then((result) => {
-        if (!active) return;
-        const text = serializeDutyGroups(result.groups);
-        setGroups(result.groups.map((members) => createGroup(members)));
-        setDraftText(text);
-        setSavedText(text);
-        setAnchor(result.anchor);
-        setVersion(result.version);
-        setMemberInputs({});
-        setPickerGroupId(null);
-        setPendingModeSwitch(null);
-        textModeSnapshotRef.current = null;
-        setStatus('');
-        setBlocked(null);
-      })
-      .catch((error) => {
-        if (active) handleError(error, '未能读取排班，请检查服务连接后重试。', true);
-      });
+    const release = orbitQueries.retain(key);
+    const seq = ++readSequence.current;
+    type Schedule = Awaited<ReturnType<typeof readSchedule>>;
+    const apply = (result: Schedule) => {
+      const text = serializeDutyGroups(result.groups);
+      setGroups(result.groups.map((members) => createGroup(members)));
+      setDraftText(text);
+      setSavedText(text);
+      setAnchor(result.anchor);
+      setVersion(result.version);
+      setMemberInputs({});
+      setPendingModeSwitch(null);
+      textModeSnapshotRef.current = null;
+      setStatus('');
+      setBlocked(null);
+    };
+    const cached = orbitQueries.peek<Schedule>(key);
+    if (cached) apply(cached.value);
+    void orbitQueries.read(key, readSchedule, 60_000, attempt > 0).then(result => {
+      if (!active || seq !== readSequence.current || result.version === cached?.value.version) return;
+      if (cached && draftChanged.current) {
+        setConflict(true);
+        setStatus('排班已在其他设备修改，草稿已保留。请读取最新名单后核对。', 'error');
+      } else {
+        apply(result);
+      }
+    }).catch(error => {
+      if (active && seq === readSequence.current) handleError(error, '未能读取排班，请检查服务连接后重试。', !cached);
+    });
     return () => {
       active = false;
+      release();
     };
-  }, [attempt]);
+  }, [attempt, key]);
 
   // 静默拉取全员目录（LecSSO 工作室花名册 + 本周榜单兜底）
   useEffect(() => {
@@ -152,19 +177,19 @@ export function DutyScheduleCard(): JSX.Element {
 
   const rosterCandidates = useMemo(() => {
     const seen = new Set<string>();
-    const merged: RosterCandidate[] = [];
-    const push = (nameRaw: string | null | undefined, avatar?: string | null) => {
-      const name = (nameRaw ?? '').trim();
-      const key = normalizeDutyMemberName(name);
-      if (!name || !key || seen.has(key)) return;
+    const merged: MemberComboboxOption[] = [];
+    const push = (candidate: MemberComboboxOption) => {
+      const key = normalizeDutyMemberName(candidate.name);
+      if (!key || seen.has(key)) return;
       seen.add(key);
-      merged.push({ name, avatar: avatar || undefined });
+      merged.push({ ...candidate, searchAlias: nameInitials(candidate.name) });
     };
     for (const member of studioMembers) {
-      push(member.name || member.username, member.avatar);
+      const name = (member.name || member.username || '').trim();
+      push({ id: name, name, username: member.username ?? undefined, avatar: member.avatar, enrollYear: member.enrollYear ?? undefined });
     }
     for (const item of rankingCandidates) {
-      push(item.name, item.avatar);
+      push({ ...item, id: item.name });
     }
     return merged;
   }, [studioMembers, rankingCandidates]);
@@ -172,7 +197,7 @@ export function DutyScheduleCard(): JSX.Element {
   const avatarByName = useMemo(() => {
     const map = new Map<string, string | undefined>();
     for (const c of rosterCandidates) {
-      map.set(normalizeDutyMemberName(c.name), c.avatar);
+      map.set(normalizeDutyMemberName(c.name), c.avatar ?? undefined);
     }
     return map;
   }, [rosterCandidates]);
@@ -218,6 +243,7 @@ export function DutyScheduleCard(): JSX.Element {
 
   const hasPendingMember = mode === 'visual' && Object.values(memberInputs).some((value) => value.trim());
   const isDirty = savedText !== null && (savedText !== currentComparableText || hasPendingMember);
+  draftChanged.current = isDirty;
   const isDisabled = savedText === null || busy || blocked !== null;
 
   function syncVisualGroups(next: EditableDutyGroup[]) {
@@ -242,7 +268,6 @@ export function DutyScheduleCard(): JSX.Element {
       if (textModeSnapshotRef.current !== null && nextSerialized === textModeSnapshotRef.current) {
         textModeSnapshotRef.current = null;
         setPendingModeSwitch(null);
-        setPickerGroupId(null);
         setMode(target);
         return;
       }
@@ -268,7 +293,6 @@ export function DutyScheduleCard(): JSX.Element {
       setPendingModeSwitch(null);
       setDraftText(serialized);
     }
-    setPickerGroupId(null);
     setMode(target);
   }
 
@@ -278,7 +302,6 @@ export function DutyScheduleCard(): JSX.Element {
     setMemberInputs({});
     textModeSnapshotRef.current = null;
     setPendingModeSwitch(null);
-    setPickerGroupId(null);
     setMode('visual');
   }
 
@@ -289,7 +312,6 @@ export function DutyScheduleCard(): JSX.Element {
     }
     textModeSnapshotRef.current = null;
     setPendingModeSwitch(null);
-    setPickerGroupId(null);
     setMode('visual');
   }
 
@@ -301,7 +323,6 @@ export function DutyScheduleCard(): JSX.Element {
     }
     const created = createGroup([]);
     syncVisualGroups([...groups, created]);
-    setPickerGroupId(created.id);
   }
 
   function removeGroup(groupId: string) {
@@ -313,7 +334,6 @@ export function DutyScheduleCard(): JSX.Element {
       delete next[groupId];
       return next;
     });
-    if (pickerGroupId === groupId) setPickerGroupId(null);
   }
 
   function moveGroup(groupId: string, delta: -1 | 1) {
@@ -398,7 +418,7 @@ export function DutyScheduleCard(): JSX.Element {
           .map((item) => `${item.label}「${item.value}」`)
           .join('、');
         setStatus(
-          `输入框中还有未添加的姓名（${preview}），请先点击「添加」或清空后再保存。`,
+          `输入框中还有未添加的姓名（${preview}），请先按回车添加或清空后再保存。`,
           'error',
         );
         return;
@@ -418,6 +438,8 @@ export function DutyScheduleCard(): JSX.Element {
     setBusy(true);
     try {
       const nextVersion = await orbitServerApi.saveDutySchedule(normalizedGroups, version);
+      readSequence.current++;
+      invalidateAdminCache('duty');
       if (nextVersion === null) {
         setConflict(true);
         setLatest(null);
@@ -431,7 +453,6 @@ export function DutyScheduleCard(): JSX.Element {
       setAnchor(normalizedGroups.length > 0 ? anchor || currentDutyAnchor(Date.now()) : null);
       setGroups(normalizedGroups.map((members) => createGroup(members)));
       setMemberInputs({});
-      setPickerGroupId(null);
       setDraftText(text);
       setSavedText(text);
       setStatus(normalizedGroups.length ? `已保存 ${normalizedGroups.length} 组排班` : '已清空排班', 'info');
@@ -445,7 +466,7 @@ export function DutyScheduleCard(): JSX.Element {
   async function compareLatest() {
     setBusy(true);
     try {
-      const result = await orbitServerApi.getEditableDutySchedule();
+      const result = await orbitQueries.read(key, readSchedule, 60_000, true);
       const text = serializeDutyGroups(result.groups);
       setLatest(text);
       setSavedText(text);
@@ -461,13 +482,148 @@ export function DutyScheduleCard(): JSX.Element {
     }
   }
 
+  const resolveDutyScheduleCard = () => {
+    if (mode === 'visual') {
+      if (groups.length === 0) {
+        return <div className={styles.emptyGroupsBox}>
+          <span className={styles.emptyGroupsTitle}>暂无值日小组</span>
+          <span className={styles.emptyGroupsDesc}>
+            点击上方「新增小组」添加第一组值日生，首次保存时第 1 组将值本周。
+          </span>
+          <Button
+            size="sm"
+            icon={<Plus size={14} />}
+            disabled={isDisabled}
+            onClick={addGroup}
+          >
+            新增第 1 组
+          </Button>
+        </div>;
+      }
+      return <div className={styles.groupList}>
+        {groups.map((group, groupIdx) => {
+          const effectiveIdx = effectiveIndexByGroupId.get(group.id);
+          const isEmptyGroup = effectiveIdx === undefined;
+          const isThisWeek = !isEmptyGroup && previewWeek.index === effectiveIdx;
+          const isNextWeek =
+            !isEmptyGroup && previewGroups.length > 1 && previewWeek.nextIndex === effectiveIdx;
+          const groupMemberSet = new Set(group.members.map((n) => normalizeDutyMemberName(n)));
+          const inputValue = memberInputs[group.id] ?? '';
+          const displayNumber = isEmptyGroup ? groupIdx + 1 : effectiveIdx + 1;
+
+          const renderGroupMembers = () => {
+            if (group.members.length === 0) {
+              return <span className={styles.emptyMemberHint}>
+                空小组在保存时会自动忽略，请添加成员或删除此组
+              </span>;
+            }
+            return group.members.map((name, memberIdx) => (
+              <Tag
+                className={styles.memberChip} size="lg"
+                key={`${group.id}-${name}-${memberIdx}`}
+                tone={isThisWeek ? 'brand' : 'neutral'}
+                icon={
+                  <Avatar
+                    className={styles.chipAvatar}
+                    src={avatarByName.get(normalizeDutyMemberName(name))}
+                    alt={name} fallback={name.slice(0, 1)}
+                    size="sm"
+                  />
+                }
+                onRemove={
+                  isDisabled ? undefined : () => removeMemberFromGroup(group.id, memberIdx)
+                }
+                removeLabel={`从第 ${displayNumber} 组移除 ${name}`}
+              >
+                {name}
+              </Tag>
+            ));
+          };
+          return (
+            <section
+              key={group.id}
+              className={`${styles.groupCard} ${isThisWeek ? styles.groupCardActive : ''}`}
+            >
+              <div className={styles.groupHead}>
+                <div className={styles.groupMeta}>
+                  <span className={styles.groupTitle}>
+                    {isEmptyGroup ? `未分配小组 #${groupIdx + 1}` : `第 ${displayNumber} 组`}
+                  </span>
+                  {isThisWeek && <Tag tone="brand">本周生效</Tag>}
+                  {isNextWeek && <Tag tone="neutral">下周轮换</Tag>}
+                  {isEmptyGroup && <Tag tone="warning">空小组（保存时忽略）</Tag>}
+                  <span className={styles.groupCount}>{group.members.length} 人</span>
+                </div>
+
+                <div className={styles.groupControls}>
+                  <Button
+                    size="sm"
+                    icon={<ArrowUp size={13} />}
+                    aria-label={`上移第 ${displayNumber} 组`}
+                    disabled={isDisabled || groupIdx === 0}
+                    onClick={() => moveGroup(group.id, -1)}
+                  />
+                  <Button
+                    size="sm"
+                    icon={<ArrowDown size={13} />}
+                    aria-label={`下移第 ${displayNumber} 组`}
+                    disabled={isDisabled || groupIdx === groups.length - 1}
+                    onClick={() => moveGroup(group.id, 1)}
+                  />
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    icon={<Trash2 size={13} />}
+                    aria-label={`删除第 ${displayNumber} 组`}
+                    disabled={isDisabled}
+                    onClick={() => removeGroup(group.id)}
+                  />
+                </div>
+              </div>
+
+              <div className={styles.memberTagRow}>
+                {renderGroupMembers()}
+              </div>
+
+              <MemberCombobox
+                label={`向第 ${displayNumber} 组添加成员`}
+                placeholder="搜索姓名、用户名或拼音首字母，支持批量粘贴"
+                value=""
+                options={rosterCandidates.filter((candidate) => !groupMemberSet.has(normalizeDutyMemberName(candidate.name))
+                  && (!candidate.username || !groupMemberSet.has(normalizeDutyMemberName(candidate.username))))}
+                disabled={isDisabled}
+                onChange={(name) => addMembersToGroup(group.id, name)}
+                draft={{
+                  text: inputValue,
+                  onEdit: (text) => setMemberInputs((prev) => ({ ...prev, [group.id]: text })),
+                  onSubmit: (text) => addMembersToGroup(group.id, text),
+                }}
+              />
+            </section>
+          );
+        })}
+      </div>;
+    }
+    return <Textarea
+      aria-label="按轮换顺序填写值日小组"
+      rows={6}
+      value={draftText}
+      disabled={isDisabled}
+      placeholder={'张三、李四\n王五、赵六'}
+      onValueChange={(text: string) => {
+        setDraftText(text);
+        if (pendingModeSwitch) setPendingModeSwitch(null);
+        if (!conflict) setStatus('');
+      }}
+    />;
+  };
   return (
     <Card
       title="值日生管理"
       description="每周一按组序自动轮换；支持可视化分组编排与批量文本编辑。清空全部小组后保存可取消排班。"
-      extra={
-        <SegmentedControl
-          items={[
+      action={
+        <GlassTabs
+          options={[
             { value: 'visual', label: '可视化分组', disabled: isDisabled },
             { value: 'text', label: '批量文本', disabled: isDisabled },
           ]}
@@ -480,7 +636,7 @@ export function DutyScheduleCard(): JSX.Element {
       <div className={styles.root}>
         <div className={styles.toolbar}>
           <div className={styles.toolbarLeft}>
-            <Tag tone="info">共 {previewGroups.length} 个有效小组</Tag>
+            <Tag tone="brand">共 {previewGroups.length} 个有效小组</Tag>
             {previewWeek.index >= 0 && (
               <Tag tone="success">
                 本周预计：第 {previewWeek.index + 1} 组（{previewWeek.dates}）
@@ -492,7 +648,7 @@ export function DutyScheduleCard(): JSX.Element {
           <div className={styles.toolbarActions}>
             {mode === 'visual' && (
               <Button
-                size="small"
+                size="sm"
                 icon={<Plus size={14} />}
                 disabled={isDisabled || groups.length >= 100}
                 onClick={addGroup}
@@ -500,207 +656,22 @@ export function DutyScheduleCard(): JSX.Element {
                 新增小组
               </Button>
             )}
-            <Button
-              size="small"
-              variant="filled"
+            <GlassButton material="tinted" className={surfaceStyles.adminPrimary}
+              size="sm"
               disabled={!isDirty || busy || conflict || blocked !== null || pendingModeSwitch !== null}
-              loading={busy}
+              aria-busy={busy}
               onClick={() => void save()}
             >
               保存排班
-            </Button>
+            </GlassButton>
           </div>
         </div>
 
-        {mode === 'visual' ? (
-          groups.length === 0 ? (
-            <div className={styles.emptyGroupsBox}>
-              <span className={styles.emptyGroupsTitle}>暂无值日小组</span>
-              <span className={styles.emptyGroupsDesc}>
-                点击上方「新增小组」添加第一组值日生，首次保存时第 1 组将值本周。
-              </span>
-              <Button
-                size="small"
-                icon={<Plus size={14} />}
-                disabled={isDisabled}
-                onClick={addGroup}
-              >
-                新增第 1 组
-              </Button>
-            </div>
-          ) : (
-            <div className={styles.groupList}>
-              {groups.map((group, groupIdx) => {
-                const effectiveIdx = effectiveIndexByGroupId.get(group.id);
-                const isEmptyGroup = effectiveIdx === undefined;
-                const isThisWeek = !isEmptyGroup && previewWeek.index === effectiveIdx;
-                const isNextWeek =
-                  !isEmptyGroup && previewGroups.length > 1 && previewWeek.nextIndex === effectiveIdx;
-                const groupMemberSet = new Set(group.members.map((n) => normalizeDutyMemberName(n)));
-                const inputValue = memberInputs[group.id] ?? '';
-                const pickerOpen = pickerGroupId === group.id;
-                const displayNumber = isEmptyGroup ? groupIdx + 1 : effectiveIdx + 1;
-
-                return (
-                  <Glass
-                    key={group.id}
-                    className={`${styles.groupCard} ${isThisWeek ? styles.groupCardActive : ''}`}
-                  >
-                    <div className={styles.groupHead}>
-                      <div className={styles.groupMeta}>
-                        <span className={styles.groupTitle}>
-                          {isEmptyGroup ? `未分配小组 #${groupIdx + 1}` : `第 ${displayNumber} 组`}
-                        </span>
-                        {isThisWeek && <Tag tone="info">本周生效</Tag>}
-                        {isNextWeek && <Tag tone="neutral">下周轮换</Tag>}
-                        {isEmptyGroup && <Tag tone="warning">空小组（保存时忽略）</Tag>}
-                        <span className={styles.groupCount}>{group.members.length} 人</span>
-                      </div>
-
-                      <div className={styles.groupControls}>
-                        <Button
-                          size="small"
-                          icon={<ArrowUp size={13} />}
-                          aria-label={`上移第 ${displayNumber} 组`}
-                          disabled={isDisabled || groupIdx === 0}
-                          onClick={() => moveGroup(group.id, -1)}
-                        />
-                        <Button
-                          size="small"
-                          icon={<ArrowDown size={13} />}
-                          aria-label={`下移第 ${displayNumber} 组`}
-                          disabled={isDisabled || groupIdx === groups.length - 1}
-                          onClick={() => moveGroup(group.id, 1)}
-                        />
-                        <Button
-                          size="small"
-                          destructive
-                          icon={<Trash2 size={13} />}
-                          aria-label={`删除第 ${displayNumber} 组`}
-                          disabled={isDisabled}
-                          onClick={() => removeGroup(group.id)}
-                        />
-                      </div>
-                    </div>
-
-                    <div className={styles.memberTagRow}>
-                      {group.members.length === 0 ? (
-                        <span className={styles.emptyMemberHint}>
-                          空小组在保存时会自动忽略，请添加成员或删除此组
-                        </span>
-                      ) : (
-                        group.members.map((name, memberIdx) => (
-                          <Tag
-                            key={`${group.id}-${name}-${memberIdx}`}
-                            tone={isThisWeek ? 'info' : 'neutral'}
-                            icon={
-                              <Avatar
-                                src={avatarByName.get(normalizeDutyMemberName(name))}
-                                name={name}
-                                size={18}
-                              />
-                            }
-                            onClose={
-                              isDisabled ? undefined : () => removeMemberFromGroup(group.id, memberIdx)
-                            }
-                            closeLabel={`从第 ${displayNumber} 组移除 ${name}`}
-                          >
-                            {name}
-                          </Tag>
-                        ))
-                      )}
-                    </div>
-
-                    <div className={styles.addMemberBar}>
-                      <Input
-                        className={styles.memberInput}
-                        variant="fill"
-                        value={inputValue}
-                        disabled={isDisabled}
-                        placeholder="输入姓名回车添加（支持顿号/逗号批量输入）"
-                        aria-label={`向第 ${displayNumber} 组添加成员`}
-                        onValueChange={(value: string) =>
-                          setMemberInputs((prev) => ({ ...prev, [group.id]: value }))
-                        }
-                        onKeyDown={(e: ReactKeyboardEvent<HTMLInputElement>) => {
-                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            addMembersToGroup(group.id, inputValue);
-                          }
-                        }}
-                      />
-                      <Button
-                        size="small"
-                        disabled={isDisabled || !inputValue.trim()}
-                        onClick={() => addMembersToGroup(group.id, inputValue)}
-                      >
-                        添加
-                      </Button>
-                      {rosterCandidates.length > 0 && (
-                        <Button
-                          size="small"
-                          icon={<UserPlus size={13} />}
-                          disabled={isDisabled}
-                          onClick={() => setPickerGroupId(pickerOpen ? null : group.id)}
-                        >
-                          {pickerOpen ? '收起花名册' : '从花名册选'}
-                        </Button>
-                      )}
-                    </div>
-
-                    {pickerOpen && rosterCandidates.length > 0 && (
-                      <div className={styles.rosterPopover}>
-                        <div className={styles.rosterPopoverHeader}>
-                          <span>点击成员快速加入第 {displayNumber} 组</span>
-                          <Button size="small" onClick={() => setPickerGroupId(null)}>
-                            完成
-                          </Button>
-                        </div>
-                        <div className={styles.rosterChips}>
-                          {rosterCandidates.map((candidate) => {
-                            const exists = groupMemberSet.has(normalizeDutyMemberName(candidate.name));
-                            return (
-                              <button
-                                key={candidate.name}
-                                type="button"
-                                className={styles.rosterChipBtn}
-                                disabled={exists || isDisabled}
-                                onClick={() => addMembersToGroup(group.id, candidate.name)}
-                              >
-                                <Avatar src={candidate.avatar} name={candidate.name} size={18} />
-                                <span>{candidate.name}</span>
-                                {exists && <span>✓</span>}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </Glass>
-                );
-              })}
-            </div>
-          )
-        ) : (
-          <TextArea
-            aria-label="按轮换顺序填写值日小组"
-            rows={6}
-            value={draftText}
-            disabled={isDisabled}
-            placeholder={'张三、李四\n王五、赵六'}
-            onValueChange={(text: string) => {
-              setDraftText(text);
-              if (pendingModeSwitch) setPendingModeSwitch(null);
-              if (!conflict) setStatus('');
-            }}
-          />
-        )}
+        {resolveDutyScheduleCard()}
 
         {pendingModeSwitch && mode === 'text' && blocked !== 'access' && (
-          <div className={styles.recoveryBanner} role="alert">
-            <span className={styles.recoveryText}>
-              批量文本已修改，切换回可视化模式将丢弃原可视化草稿中的
+          <OrbitAlertDialog open title="切换值日排班编辑模式" busy={busy}
+            description={<>批量文本已修改，切换回可视化模式将丢弃原可视化草稿中的
               {pendingModeSwitch.pendingInputs.length > 0
                 ? `待添加输入（${pendingModeSwitch.pendingInputs.join('、')}）`
                 : ''}
@@ -710,33 +681,11 @@ export function DutyScheduleCard(): JSX.Element {
               {pendingModeSwitch.emptyGroupCount > 0
                 ? ` ${pendingModeSwitch.emptyGroupCount} 个空小组`
                 : ''}
-              。请选择处理方式：
-            </span>
-            <div className={styles.toolbarActions}>
-              <Button
-                size="small"
-                variant="filled"
-                disabled={busy || blocked !== null}
-                onClick={confirmApplyTextToVisual}
-              >
-                应用批量文本
-              </Button>
-              <Button
-                size="small"
-                disabled={busy || blocked !== null}
-                onClick={discardTextChangesAndKeepVisual}
-              >
-                保留原可视化草稿
-              </Button>
-              <Button
-                size="small"
-                disabled={busy}
-                onClick={() => setPendingModeSwitch(null)}
-              >
-                留在批量文本
-              </Button>
-            </div>
-          </div>
+              。请选择处理方式：</>}
+            cancelLabel="留在批量文本" confirmLabel="应用批量文本" confirmVariant="primary" confirmDisabled={blocked !== null}
+            onOpenChange={open => { if (!open) setPendingModeSwitch(null); }}
+            alternative={<Button disabled={busy || blocked !== null} onClick={discardTextChangesAndKeepVisual}>保留原可视化草稿</Button>}
+            onConfirm={confirmApplyTextToVisual} />
         )}
 
         <div className={styles.hintText}>
@@ -753,10 +702,10 @@ export function DutyScheduleCard(): JSX.Element {
                     : message || '同步版本状态异常，请读取最新名单后重试。'}
                 </span>
                 <Button
-                  size="small"
-                  variant="filled"
+                  size="sm"
+                  variant="primary"
                   disabled={busy}
-                  loading={busy}
+                  aria-busy={busy}
                   onClick={() => void compareLatest()}
                 >
                   读取最新名单
@@ -768,8 +717,8 @@ export function DutyScheduleCard(): JSX.Element {
               <div className={styles.recoveryBanner} role="alert">
                 <span className={styles.recoveryText}>{message || '未能读取排班，请重试。'}</span>
                 <Button
-                  size="small"
-                  variant="filled"
+                  size="sm"
+                  variant="primary"
                   disabled={busy}
                   onClick={() => {
                     setBlocked(null);
@@ -785,7 +734,7 @@ export function DutyScheduleCard(): JSX.Element {
             {message &&
               blocked !== 'retry' &&
               (!conflict || message !== '排班已在其他设备修改，草稿已保留。请读取最新名单后核对。') && (
-                <Message tone={messageTone}>{message}</Message>
+                <Callout tone={messageTone === 'error' ? 'danger' : 'info'}>{message}</Callout>
               )}
           </div>
         )}

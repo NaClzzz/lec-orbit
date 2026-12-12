@@ -162,6 +162,7 @@ describe('PunchTeamOpsController 账本 OOM 防护、无键冲正与服务端 Zo
     expect(calls).toHaveLength(3);
     for (const call of calls) {
       expect(call.sql.toLowerCase()).not.toContain('proof_file_base64');
+      expect(call.sql).toContain("actor.status = 'test'");
     }
     expect(calls[0]!.sql).toContain('SUM(CASE WHEN "e"."type" = \'income\'');
     expect(calls[0]!.sql).toContain('COUNT(*)');

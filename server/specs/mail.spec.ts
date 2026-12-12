@@ -212,7 +212,12 @@ async function createInMemoryMailHarness(options?: {
         return [...rows.values()]
           .filter((r) => r.batch_id === targetBatchId)
           .sort((a, b) => a.created_at.getTime() - b.created_at.getTime())
-          .map(toTypeOrmMailRecord);
+          .map(row => {
+            const record = toTypeOrmMailRecord(row);
+            return low.includes('from "mail_messages" "m"')
+              ? Object.fromEntries(Object.entries(record).map(([key, value]) => [key.replace('MailMessageEntity_', 'm_'), value]))
+              : record;
+          });
       }
     }
 

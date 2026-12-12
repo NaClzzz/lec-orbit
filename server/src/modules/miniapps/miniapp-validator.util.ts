@@ -2,7 +2,7 @@
  * 工坊小程序 / 小游戏 ZIP 构建包与 Manifest 安全校验器：
  * - 等价迁移原 Go 版 internal/miniapp/validator.go；
  * - 防 Zip Bomb（压缩包 <=100MB，解压总计 <=250MB，文件数 <=5000）、防路径穿越、防符号链接；
- * - 完整支持全新极简交易权限作用域：economy.read / economy.wager.coin / economy.wager.punch / economy.tip。
+ * - 完整支持全新极简交易权限作用域：economy.read / economy.wager.coin / economy.wager.punch / economy.tip / economy.spend。
  */
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
@@ -36,6 +36,7 @@ const VALID_SCOPES = new Set([
   'economy.wager.coin',
   'economy.wager.punch',
   'economy.tip',
+  'economy.spend',
   'cloud.functions',
   'realtime.room',
 ]);

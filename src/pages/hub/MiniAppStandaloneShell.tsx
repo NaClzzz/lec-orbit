@@ -1,8 +1,11 @@
+import { WorkspaceDisplayMode } from '../../shared/business-enums';
 /**
  * 独立窗口模式下的 38px 液态玻璃顶栏壳（hash 路由 #miniapp-window/<appId>）：
  * - 下方区域由 Electron 主进程直接挂载同一 WebContentsView
  * - 支持一键无损「贴回软件右侧栏」「主区展开」「刷新」「DevTools」「全屏」
  */
+import { IconButton, Button } from '@lec-space/ui/plain-button';
+import { Tag } from '@lec-space/ui/tag';
 import { useEffect, useState, type JSX } from 'react';
 import {
   Bug,
@@ -33,8 +36,8 @@ export function MiniAppStandaloneShell({ appId }: Props): JSX.Element {
     return orbit.hub.onRuntimeChanged((snap) => syncFromSnapshot(snap.apps));
   }, [appId]);
 
-  const canSidepanel = appState?.supportedModes.includes('sidepanel') ?? true;
-  const canWorkspace = appState?.supportedModes.includes('workspace') ?? true;
+  const canSidepanel = appState?.supportedModes.includes(WorkspaceDisplayMode.Sidepanel) ?? true;
+  const canWorkspace = appState?.supportedModes.includes(WorkspaceDisplayMode.Workspace) ?? true;
 
   return (
     <div className={styles.root}>
@@ -43,7 +46,7 @@ export function MiniAppStandaloneShell({ appId }: Props): JSX.Element {
           <span className={styles.title}>{appState?.name ?? appId}</span>
           {appState && (
             <>
-              <span className={styles.badge}>{engineDisplayLabel(appState.engine)}</span>
+              <Tag size="sm">{engineDisplayLabel(appState.engine)}</Tag>
               <span className={styles.version}>v{appState.version}</span>
               {appState.crossOriginIsolated && (
                 <span
@@ -62,50 +65,50 @@ export function MiniAppStandaloneShell({ appId }: Props): JSX.Element {
 
         <div className={`${styles.actions} orbit-no-drag`}>
           {canSidepanel && (
-            <button
+            <Button size="sm"
               type="button"
               className={`${styles.pillBtn} orbit-no-drag`}
-              title="贴回 Orbit 主窗右侧伴随栏（不刷新、保留进度）"
-              onClick={() => void getOrbitClient().hub.switchMode(appId, 'sidepanel')}
+              aria-label="贴回 Orbit 主窗右侧伴随栏（不刷新、保留进度）" title="贴回 Orbit 主窗右侧伴随栏（不刷新、保留进度）"
+              onClick={() => void getOrbitClient().hub.switchMode(appId, WorkspaceDisplayMode.Sidepanel)}
             >
               <PanelRight size={13} />
               <span>贴回右侧</span>
-            </button>
+            </Button>
           )}
           {canWorkspace && (
-            <button
+            <IconButton size="xs"
               type="button"
               className={`${styles.iconBtn} orbit-no-drag`}
-              title="切换至主窗全幅内嵌（不刷新）"
-              onClick={() => void getOrbitClient().hub.switchMode(appId, 'workspace')}
+              aria-label="切换至主窗全幅内嵌（不刷新）" title="切换至主窗全幅内嵌（不刷新）"
+              onClick={() => void getOrbitClient().hub.switchMode(appId, WorkspaceDisplayMode.Workspace)}
             >
               <Square size={13} />
-            </button>
+            </IconButton>
           )}
-          <button
+          <IconButton size="xs"
             type="button"
             className={`${styles.iconBtn} orbit-no-drag`}
-            title="刷新"
+            aria-label="刷新" title="刷新"
             onClick={() => void getOrbitClient().hub.reload(appId)}
           >
             <RefreshCw size={13} />
-          </button>
-          <button
+          </IconButton>
+          <IconButton size="xs"
             type="button"
             className={`${styles.iconBtn} orbit-no-drag`}
-            title="打开 DevTools"
+            aria-label="打开 DevTools" title="打开 DevTools"
             onClick={() => void getOrbitClient().hub.openDevTools(appId)}
           >
             <Bug size={13} />
-          </button>
-          <button
+          </IconButton>
+          <IconButton size="xs"
             type="button"
             className={`${styles.iconBtn} orbit-no-drag`}
-            title="切换全屏"
+            aria-label="切换全屏" title="切换全屏"
             onClick={() => void getOrbitClient().hub.toggleFullscreen(appId)}
           >
             <Maximize size={13} />
-          </button>
+          </IconButton>
         </div>
       </header>
     </div>

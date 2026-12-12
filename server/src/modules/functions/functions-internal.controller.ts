@@ -140,6 +140,14 @@ export class FunctionsBridgeController {
     return this.service.bridgeKvDel(this.auth(token), key.trim());
   }
 
+  @Get('economy/orders/:orderId')
+  getOrder(
+    @Headers('x-orbit-fn-context-token') token: string | undefined,
+    @Param('orderId') orderId: string,
+  ) {
+    return this.service.bridgeEconomyGetOrder(this.auth(token), UuidSchema.parse(orderId.trim()));
+  }
+
   @Get('economy/wagers/:orderId')
   getWager(
     @Headers('x-orbit-fn-context-token') token: string | undefined,

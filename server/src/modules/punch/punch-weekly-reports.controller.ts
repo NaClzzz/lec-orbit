@@ -1,3 +1,4 @@
+import { PunchMemberState, WeeklyReportState } from '../../common/business-enums.js';
 /**
  * GitHub 数据源与成员周报接口（PostgreSQL TypeORM 版，完全兼容 LecPunch /github-source* 与 /weekly-reports*）：
  * - GET /weekly-reports/me 返回 { week, item, attendanceSummary }；
@@ -68,7 +69,7 @@ const UpsertWeeklyReportSchema = z.object({
   rawUrl: z.string().nullable().optional(),
   commitSha: z.string().nullable().optional(),
   dailyLogCount: z.number().int().min(0).max(7).optional(),
-  status: z.enum(['generated', 'missing', 'pending']).default('generated'),
+  status: z.enum(['generated', 'missing', 'pending']).default(WeeklyReportState.Generated),
 });
 
 function toWeeklyReportItem(rec: PunchWeeklyReportRefEntity) {
@@ -140,7 +141,7 @@ export class PunchWeeklyReportsController {
 
   @Get('github-sources/team')
   async listTeamSources(@PunchCurrentUser() user: PunchAuthUser) {
-    const members = await this.userRepo.find({ where: { teamId: user.teamId, status: 'active' } });
+    const members = await this.userRepo.find({ where: { teamId: user.teamId, status: PunchMemberState.Active } });
     const memberIds = members.map((m) => m.id);
     if (memberIds.length === 0) return [];
     const sources = await this.sourceRepo
@@ -202,7 +203,7 @@ export class PunchWeeklyReportsController {
         message: 'githubPath 和 rawUrl 必须成对提供',
       });
     }
-    if (input.status === 'generated' && !hasGitHubRef && !hasContent) {
+    if (input.status === WeeklyReportState.Generated && !hasGitHubRef && !hasContent) {
       throw new BadRequestException({
         code: 'WEEKLY_REPORT_GENERATED_REFERENCE_REQUIRED',
         message: '已生成的周报必须提供周报正文，或同时提供 githubPath 和 rawUrl',
@@ -252,7 +253,7 @@ export class PunchWeeklyReportsController {
       });
     }
 
-    if (input.status !== 'generated' && !hasGitHubRef && !hasContent) {
+    if (input.status !== WeeklyReportState.Generated && !hasGitHubRef && !hasContent) {
       rec.githubPath = null;
       rec.rawUrl = null;
       rec.commitSha = null;
@@ -272,7 +273,7 @@ export class PunchWeeklyReportsController {
       rec.dailyLogCount = input.dailyLogCount ?? rec.dailyLogCount ?? 0;
     }
     rec.status = input.status;
-    rec.generatedAt = input.status === 'generated' ? now : null;
+    rec.generatedAt = input.status === WeeklyReportState.Generated ? now : null;
     rec.updatedAt = now;
     const saved = await this.reportRepo.save(rec);
     return { week: isoWeek, item: toWeeklyReportItem(saved) };
@@ -288,7 +289,7 @@ export class PunchWeeklyReportsController {
     if (!mondayKey) throw new BadRequestException('无效的周标识');
     const isoWeek = mondayKeyToIsoWeek(mondayKey);
 
-    const members = await this.userRepo.find({ where: { teamId: user.teamId, status: 'active' } });
+    const members = await this.userRepo.find({ where: { teamId: user.teamId, status: PunchMemberState.Active } });
     const memberIds = members.map((m) => m.id);
     if (memberIds.length === 0) {
       return { week: isoWeek, weekKey: mondayKey, items: [] };
@@ -353,7 +354,7 @@ export class PunchWeeklyReportsController {
           rawUrl: reportItem?.rawUrl ?? null,
           commitSha: reportItem?.commitSha ?? null,
           dailyLogCount: reportItem?.dailyLogCount ?? 0,
-          status: reportItem?.status ?? 'missing',
+          status: reportItem?.status ?? WeeklyReportState.Missing,
           generatedAt: reportItem?.generatedAt ?? null,
           report: reportItem,
         };

@@ -19,6 +19,7 @@ export interface EconomyTipInput { toUserId: string; amount: number; note: strin
 export interface EconomyOrder {
   orderId: string;
   appId: string;
+  orderType?: string;
   title: string;
   asset: EconomyAsset;
   amount: number;

@@ -1,3 +1,4 @@
+import { NotificationKind } from '../../common/business-enums.js';
 import { randomUUID } from 'node:crypto';
 import {
   BadGatewayException,
@@ -91,18 +92,23 @@ export class AnnouncementsService {
            WHERE am.user_id = a.author_id AND am.is_test_account = TRUE
          )`;
     const rows = (await this.annRepo.query(
-      `SELECT a.id::text AS id, a.title, a.content_html AS "contentHtml", a.content_text AS "contentText",
+      `WITH visible AS (
+         SELECT a.id, a.title, a.content_html, a.content_text, a.pinned, a.author_id, a.author_name,
+                a.author_avatar, a.created_at, a.updated_at
+         FROM announcements a WHERE a.deleted_at IS NULL ${visibilityClause}
+         ORDER BY a.pinned DESC, a.created_at DESC, a.id DESC LIMIT 50
+       ), receipts AS (
+         SELECT r.announcement_id, COUNT(m.user_id)::int AS reads, BOOL_OR(r.user_id = $1) AS mine
+         FROM announcement_receipts r JOIN visible v ON v.id = r.announcement_id
+         LEFT JOIN orbit_members m ON m.user_id = r.user_id AND m.is_active = TRUE AND m.is_test_account = FALSE
+         GROUP BY r.announcement_id
+       )
+       SELECT a.id::text AS id, a.title, a.content_html AS "contentHtml", a.content_text AS "contentText",
               a.pinned, a.author_id AS "authorId", a.author_name AS "authorName", a.author_avatar AS "authorAvatar",
               a.created_at AS "createdAt", a.updated_at AS "updatedAt",
-              (SELECT COUNT(*)::int FROM announcement_receipts r
-               JOIN orbit_members m ON m.user_id = r.user_id AND m.is_active = TRUE
-               WHERE r.announcement_id = a.id) AS "readCount",
-              EXISTS (SELECT 1 FROM announcement_receipts r WHERE r.announcement_id = a.id AND r.user_id = $1) AS "isReadByMe"
-       FROM announcements a
-       WHERE a.deleted_at IS NULL
-       ${visibilityClause}
-       ORDER BY a.pinned DESC, a.created_at DESC
-       LIMIT 50`,
+              COALESCE(r.reads, 0) AS "readCount", COALESCE(r.mine, FALSE) AS "isReadByMe"
+       FROM visible a LEFT JOIN receipts r ON r.announcement_id = a.id
+       ORDER BY a.pinned DESC, a.created_at DESC, a.id DESC`,
       [user.userId],
     )) as Array<{
       id: string;
@@ -383,7 +389,7 @@ export class AnnouncementsService {
     for (const row of unreadRows) {
       await this.notifications.createAndPush({
         sourceApp: 'orbit',
-        eventType: 'announcement.remind',
+        eventType: NotificationKind.AnnouncementRemind,
         title: '队长提醒查阅公告',
         body: `${user.displayName} 提醒你阅读公告《${ann.title}》`,
         payload: { announcementId: id, title: ann.title },

@@ -1,12 +1,16 @@
+import { GlassTabs } from '@lec-space/ui/tabs';
+import { Tag } from '@lec-space/ui/tag';
+import { Callout } from '@lec-space/ui/callout';
+import { Button } from '@lec-space/ui/plain-button';
 /**
  * 队长专属：招新发信与官方邮件中心协调壳（轻量容器，只负责三大独立子视图的切换与模板列表同步）：
  * - 「发信」：MailComposeView —— 极简发信工作台（单人 / 批量一体 + 动态关键信息 + 实时预览）；
  * - 「模板管理」：MailTemplatesView —— 独立维护模板库（新建 / 编辑 / 复制 / 删除 / 恢复系统默认）；
  * - 「发件箱记录」：MailOutboxView —— 投递审计、失败重投与取消。
  */
-import { OrbitDialog } from '@/components/OrbitDialog';
+import { OrbitAlertDialog } from '@/components/ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import { Button, Message, SegmentedControl, Tag } from '@lec-space/liquidglass';
+
 import { RefreshCw } from '@lec-space/icons';
 import { Mail } from 'lucide-react';
 import { getOrbitEndpoints } from '@shared/env';
@@ -21,11 +25,11 @@ import {
   type MailTemplateDefinition,
   type SaveMailTemplatePayload,
 } from '@shared/mailTemplates';
+import { useMailStatus } from './useMailStatus';
+import { invalidateAdminCache, permissionDenied } from '@/services/queryCache';
 import { OrbitHttpError } from '@/services/dutySync';
 import {
-  orbitServerApi,
-  type OrbitMailServiceStatus,
-  type OrbitMailStatusCounts,
+  orbitServerApi, type OrbitMailStatusCounts,
 } from '@/services/orbitServerApi';
 import { notifyToast } from '@/services/orbitToast';
 import { useOrbitStore } from '@/stores/useOrbitStore';
@@ -56,7 +60,9 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
 
   const [topView, setTopView] = useState<MailTopView>('templates');
   const [isTemplateEditorOpen, setIsTemplateEditorOpen] = useState(false);
-  const [status, setStatus] = useState<OrbitMailServiceStatus | null>(null);
+  const { status: cachedStatus, read: readMailStatus } = useMailStatus();
+  const [statusFailed, setStatusFailed] = useState(false);
+  const status = statusFailed ? null : cachedStatus;
   const readOnly = status?.readOnly === true;
   const [counts, setCounts] = useState<OrbitMailStatusCounts | null>(null);
   const [loadingInit, setLoadingInit] = useState(true);
@@ -72,14 +78,19 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
   const [selectedTemplateCode, setSelectedTemplateCode] = useState<string>('recruit-offer');
   const [editingTemplateCode, setEditingTemplateCode] = useState<string | null>(null);
   const loadSeqRef = useRef(0);
+  const mounted = useRef(false);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (force = false, changed = false) => {
+    if (!mounted.current) {
+      if (changed) await readMailStatus(true, true).catch(() => undefined);
+      return;
+    }
     const seq = ++loadSeqRef.current;
     setLoadingInit(true);
     setServiceNotice(null);
 
     const [statusResult, templatesResult] = await Promise.allSettled([
-      orbitServerApi.getMailStatus(),
+      readMailStatus(force, changed),
       orbitServerApi.listMailTemplates(),
     ]);
     // 丢弃过期慢响应，防止切号或连点刷新时覆写最新状态
@@ -90,11 +101,13 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
       statusResult.reason instanceof OrbitHttpError &&
       statusResult.reason.status === 404;
 
+    const templatesDenied = templatesResult.status === 'rejected' && permissionDenied(templatesResult.reason);
+    if (templatesDenied) invalidateAdminCache('mail/status');
+    setStatusFailed(statusResult.status === 'rejected');
     if (statusResult.status === 'fulfilled') {
-      setStatus(statusResult.value);
-      setCounts(statusResult.value.counts);
+      setCounts(templatesDenied ? null : statusResult.value.counts);
     } else {
-      setStatus(null);
+      if (permissionDenied(statusResult.reason)) setCounts(null);
       const err = statusResult.reason;
       if (statusIs404) {
         setServiceNotice(
@@ -132,14 +145,13 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
     }
 
     setLoadingInit(false);
-  }, [draftScope]);
+  }, [draftScope, readMailStatus]);
 
   const [overwriteConfirmDrafts, setOverwriteConfirmDrafts] = useState<MailTemplateDefinition[] | null>(
     null,
   );
 
-
-  const executeMigrateLocalDrafts = async () => {
+const executeMigrateLocalDrafts = async () => {
     if (pendingLocalDrafts.length === 0 || migratingDrafts) return;
     const remoteCodes = new Set(templates.map((t) => t.code));
     setMigratingDrafts(true);
@@ -189,7 +201,7 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
           description: lastError instanceof Error ? lastError.message : '请稍后重试剩余草稿',
         });
       }
-      await loadAll();
+      await loadAll(true, synced > 0);
     } finally {
       setMigratingDrafts(false);
     }
@@ -207,8 +219,10 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
   };
 
   useEffect(() => {
+    mounted.current = true;
     void loadAll();
     return () => {
+      mounted.current = false;
       loadSeqRef.current += 1;
     };
   }, [loadAll]);
@@ -230,6 +244,7 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
         mode === 'create'
           ? await orbitServerApi.createMailTemplate(payload)
           : await orbitServerApi.updateMailTemplate(code, payload);
+      void readMailStatus(true, true).catch(() => undefined);
       const latest = await orbitServerApi.listMailTemplates();
       setTemplates(latest.length > 0 ? latest : [...SYSTEM_MAIL_TEMPLATES]);
       return saved;
@@ -243,6 +258,7 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
   const handleDeleteOrResetTemplate = async (code: string): Promise<void> => {
     if (!isLocalTemplateFallback) {
       await orbitServerApi.deleteOrResetMailTemplate(code);
+      void readMailStatus(true, true).catch(() => undefined);
       const latest = await orbitServerApi.listMailTemplates();
       setTemplates(latest.length > 0 ? latest : [...SYSTEM_MAIL_TEMPLATES]);
       return;
@@ -275,6 +291,36 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
 
   const hideTopChrome = topView === 'templates' && isTemplateEditorOpen;
 
+  const resolveMailAdminPanel = () => {
+    if (status) {
+      return PROVIDER_LABEL[status.provider] ?? status.provider;
+    }
+    if (loadingInit) {
+      return '连接中…';
+    }
+    if (isLocalTemplateFallback) {
+      return '本地预览模式';
+    }
+    return '服务不可用';
+  };
+  const resolveTone = () => {
+    if (!status) {
+      if (loadingInit) {
+        return 'neutral';
+      }
+      if (isLocalTemplateFallback) {
+        return 'neutral';
+      }
+      return 'danger';
+    }
+    if (status.provider === 'dry-run') {
+      return 'warning';
+    }
+    if (status.configured) {
+      return 'success';
+    }
+    return 'danger';
+  };
   return (
     <div className={styles.mailWrap}>
       {/* 非画板编辑态：将标题、三视图切换与通道状态压进同一行，最大化首屏内容高度 */}
@@ -283,7 +329,7 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
           <div className={styles.statusBar}>
             <div className={styles.statusGroup}>
               <span className={styles.mailCompactTitle}>招新发信</span>
-              <SegmentedControl
+              <GlassTabs aria-label="邮件管理区"
                 value={readOnly ? 'templates' : topView}
                 onValueChange={(v) => {
                   const next = v as MailTopView;
@@ -293,7 +339,7 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
                     handleTemplateEditorOpenChange(false);
                   }
                 }}
-                items={[
+                options={[
                   { value: 'templates', label: `模板管理 (${templates.length})` },
                   { value: 'compose', label: '发信' },
                   {
@@ -305,27 +351,11 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
 
               <Tag
                 tone={
-                  !status
-                    ? loadingInit
-                      ? 'neutral'
-                      : isLocalTemplateFallback
-                        ? 'neutral'
-                        : 'danger'
-                    : status.provider === 'dry-run'
-                      ? 'warning'
-                      : status.configured
-                        ? 'success'
-                        : 'danger'
+                  resolveTone()
                 }
                 icon={<Mail size={13} />}
               >
-                {status
-                  ? (PROVIDER_LABEL[status.provider] ?? status.provider)
-                  : loadingInit
-                    ? '连接中…'
-                    : isLocalTemplateFallback
-                      ? '本地预览模式'
-                      : '服务不可用'}
+                {resolveMailAdminPanel()}
               </Tag>
 
               {status && (
@@ -336,31 +366,28 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
             </div>
 
             <Button
-              variant="glass"
-              size="small"
+              variant="default"
+              size="sm"
               icon={<RefreshCw size={13} />}
-              loading={loadingInit}
-              disabled={migratingDrafts}
-              onClick={() => void loadAll()}
+              aria-busy={loadingInit}
+              disabled={migratingDrafts || loadingInit}
+              onClick={() => void loadAll(true)}
             >
               刷新
             </Button>
           </div>
 
-          {serviceNotice && <Message tone="info">{serviceNotice}</Message>}
-          {readOnly && <Message tone="info">受控测试账号仅可查看及预览邮件模板。发信和发件箱仅对正式队长开放。</Message>}
+          {serviceNotice && <Callout tone="info">{serviceNotice}</Callout>}
+          {readOnly && <Callout tone="info">受控测试账号仅可查看及预览邮件模板。发信和发件箱仅对正式队长开放。</Callout>}
           {!readOnly && !isLocalTemplateFallback && pendingLocalDrafts.length > 0 && (
-            <Message
+            <Callout
               tone="info"
-              action={{
-                label: migratingDrafts ? '同步中…' : `同步 ${pendingLocalDrafts.length} 份本地草稿至云端`,
-                onClick: () => void handleMigrateLocalDrafts(),
-              }}
+              action={<Button size="sm" disabled={migratingDrafts} onClick={() => void handleMigrateLocalDrafts()}>{migratingDrafts ? '同步中…' : `同步 ${pendingLocalDrafts.length} 份本地草稿至云端`}</Button>}
             >
               检测到本机尚有 {pendingLocalDrafts.length} 份离线期间编辑的模板草稿（
               {pendingLocalDrafts.map((d) => d.name).join('、')}
               ），云端服务已恢复连通，可一键上传同步，或
-              <button
+              <Button
                 type="button"
                 className={styles.linkBtn}
                 style={{ marginLeft: 4 }}
@@ -373,9 +400,9 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
                 }}
               >
                 忽略并清理
-              </button>
+              </Button>
               。
-            </Message>
+            </Callout>
           )}
         </>
       )}
@@ -390,7 +417,7 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
             setTopView('templates');
           }}
           serviceStatus={status}
-          onSentSuccess={() => void loadAll()}
+          onSentSuccess={() => void loadAll(true, true)}
         />
       )}
 
@@ -412,43 +439,11 @@ export function MailAdminPanel({ onImmersiveChange }: MailAdminPanelProps): JSX.
         <MailOutboxView isLocalFallback={isLocalTemplateFallback} onCountsUpdated={setCounts} />
       )}
 
-      <OrbitDialog
-        open={!readOnly && Boolean(overwriteConfirmDrafts)}
-        onOpenChange={(open) => {
-          if (!open && !migratingDrafts) {
-            setOverwriteConfirmDrafts(null);
-          }
-        }}
-        title="确认覆盖云端同名模板"
-      >
-        <div className={styles.dialogBody}>
-          <Message tone="error">
-            以下本地草稿在云端已存在同名模板：
-            {(overwriteConfirmDrafts ?? []).map((d) => `「${d.name}」(${d.code})`).join('、')}
-            。继续同步将会覆盖云端版本，是否继续？
-          </Message>
-          <div className={styles.dialogFooter}>
-            <Button
-              variant="glass"
-              disabled={migratingDrafts}
-              onClick={() => setOverwriteConfirmDrafts(null)}
-            >
-              取消
-            </Button>
-            <Button
-              variant="filled"
-              loading={migratingDrafts}
-              disabled={migratingDrafts}
-              onClick={() => {
-                setOverwriteConfirmDrafts(null);
-                void executeMigrateLocalDrafts();
-              }}
-            >
-              确认覆盖并同步
-            </Button>
-          </div>
-        </div>
-      </OrbitDialog>
+      <OrbitAlertDialog open={!readOnly && Boolean(overwriteConfirmDrafts)} busy={migratingDrafts}
+        title="确认覆盖云端同名模板" confirmLabel="确认覆盖并同步"
+        description={'以下本地草稿在云端已存在同名模板：' + (overwriteConfirmDrafts ?? []).map(d => '「' + d.name + '」(' + d.code + ')').join('、') + '。继续同步将会覆盖云端版本。'}
+        onOpenChange={(open) => { if (!open && !migratingDrafts) setOverwriteConfirmDrafts(null); }}
+        onConfirm={() => { setOverwriteConfirmDrafts(null); void executeMigrateLocalDrafts(); }} />
     </div>
   );
 }

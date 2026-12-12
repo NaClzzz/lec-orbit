@@ -5,18 +5,19 @@
  * - 调用日志：实时查看最近 50 次调用状态码、耗时与 console 输出，便于线上排错。
  */
 import { useCallback, useEffect, useState, type FormEvent, type JSX } from 'react';
-import {
-  Button,
-  Dialog,
-  Empty,
-  Input,
-  Message,
-  SegmentedControl,
-  Tag,
-} from '@lec-space/liquidglass';
+import { Button } from '@lec-space/ui/plain-button';
+import { OrbitModalDialog } from '@/components/ui/OrbitModalDialog';
+import { Empty } from '@lec-space/ui/empty';
+import { CopyButton } from '@lec-space/ui/copy-button';
+import { Skeleton } from '@lec-space/ui/skeleton';
+import { OrbitAlertDialog } from '@/components/ui/OrbitAlertDialog';
+import { Field, FieldLabel } from '@lec-space/ui/field';
+import { Input } from '@lec-space/ui/input';
+import { Callout } from '@lec-space/ui/callout';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Tag } from '@lec-space/ui/tag';
 import {
   Binary,
-  KeyRound,
   Plus,
   RefreshCw,
   ScrollText,
@@ -82,6 +83,7 @@ export function MiniAppFunctionsDialog({
   const [secretName, setSecretName] = useState('');
   const [secretValue, setSecretValue] = useState('');
   const [secretSaving, setSecretSaving] = useState(false);
+  const [confirmSecret, setConfirmSecret] = useState<string | null>(null);
   const [deletingSecret, setDeletingSecret] = useState<string | null>(null);
 
   // 调用日志状态
@@ -200,6 +202,7 @@ export function MiniAppFunctionsDialog({
         title: '删除密钥失败',
         description: err instanceof Error ? err.message : '请稍后重试',
       });
+      throw err;
     } finally {
       setDeletingSecret(null);
     }
@@ -214,17 +217,181 @@ export function MiniAppFunctionsDialog({
 
   const selectedFile = sourceData?.files.find((f) => f.path === selectedFilePath) ?? null;
 
+  const renderFunctionLogs = () => {
+    if (logsLoading) {
+      return <Skeleton variant="text" lines={3} />;
+    }
+    if (logs.length === 0) {
+      return <Empty
+        title="暂无云函数调用记录"
+        description="当应用通过 window.orbitSDK.cloud.call / stream 调用云函数后，最近 200 次调用耗时、状态与 console 输出将自动记录在此。"
+      />;
+    }
+    return <div className={styles.logList}>
+      {logs.map((entry) => (
+        <div key={entry.requestId} className={styles.logItem}>
+          <div className={styles.logHead}>
+            <div className={styles.logLeft}>
+              <Tag tone={entry.status >= 200 && entry.status < 400 ? 'success' : 'warning'}>
+                HTTP {entry.status}
+              </Tag>
+              <span className={styles.logFn}>{entry.fnName}</span>
+              <Tag tone="neutral">{entry.durationMs} ms</Tag>
+            </div>
+            <CopyButton value={() => JSON.stringify(entry, null, 2)} aria-label="复制调用日志" />
+            <span className={styles.logMeta}>
+              {formatTimeCompact(entry.createdAt)} · 用户 {entry.userId.slice(0, 10)}
+            </span>
+          </div>
+
+          {entry.error && <p className={styles.logError}>错误：{entry.error}</p>}
+
+          {entry.logs.length > 0 && (
+            <div className={styles.consoleBox}>
+              {entry.logs.map((line, idx) => (
+                <div
+                  key={`${entry.requestId}-${idx}`}
+                  className={`${styles.consoleLine} ${
+                              (function resolveDivClassName() {
+                      if (line.level === 'warn') {
+                        return styles.consoleWarn;
+                      }
+                      if (line.level === 'error') {
+                        return styles.consoleError;
+                      }
+                      return '';
+                    })()
+                    }`}
+                >
+                  [{line.level}] {line.text}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>;
+  };
+  const renderFunctionSecrets = () => {
+    if (secretsLoading) {
+      return <Skeleton variant="text" lines={3} />;
+    }
+    if (secrets.length === 0) {
+      return <Empty
+        title="尚未配置加密环境变量"
+        description="如需在云函数中隐藏大模型 API Key 或第三方 Webhook 密钥，请在上方添加。"
+      />;
+    }
+    return <div className={styles.secretList}>
+      {secrets.map((sec) => (
+        <div key={sec.name} className={styles.secretItem}>
+          <div className={styles.secretInfo}>
+            <span className={styles.secretName}>{sec.name}</span>
+            <span className={styles.secretMeta}>
+              最近更新：{sec.updatedBy} · {formatTimeCompact(sec.updatedAt)} · 密文托管中
+            </span>
+          </div>
+          <CopyButton value={sec.name} aria-label="复制密钥变量名" />
+          <Button
+            variant="destructive"
+            size="sm"
+            icon={<Trash2 size={13} />}
+            disabled={deletingSecret === sec.name}
+            onClick={() => setConfirmSecret(sec.name)}
+          >
+            删除
+          </Button>
+        </div>
+      ))}
+    </div>;
+  };
+  const resolveMiniAppFunctionsDialog = () => {
+    if (sourceLoading) {
+      return <Skeleton variant="text" lines={3} />;
+    }
+    if (!sourceData || !sourceData.hasFunctions) {
+      return <Empty
+        title="该版本未包含托管云函数"
+        description="若需使用 Orbit FaaS，请在构建包根目录新增 functions/ 目录并在 orbit.manifest.json 中声明 cloud.functions 权限与 functions.routes。"
+      />;
+    }
+    const renderSelectedFile = () => {
+      if (selectedFile) {
+        return <>
+          <div className={styles.codeHeader}>
+            <span>functions/{selectedFile.path}</span>
+            <span>{formatBytesCompact(selectedFile.sizeBytes)}</span>
+          </div>
+          {selectedFile.isBinary ? (
+            <div className={styles.binaryNotice}>
+              <Binary size={24} />
+              <strong>WebAssembly 二进制模块（.wasm）</strong>
+              <span>
+                运行在 64MB 内存与无文件系统/无内网隔离的 V8 Isolate 沙箱内，体积{' '}
+                {formatBytesCompact(selectedFile.sizeBytes)}。
+              </span>
+            </div>
+          ) : (
+            <pre className={styles.codePre}>{selectedFile.source ?? ''}</pre>
+          )}
+        </>;
+      }
+      return <div className={styles.loadingText}>请选择左侧文件查看源码</div>;
+    };
+    return <>
+      <div className={styles.metaRow}>
+        <span className={styles.metaStrong}>已声明路由：</span>
+        {sourceData.routes.map((route) => (
+          <Tag key={route} tone="brand">
+            {route}
+          </Tag>
+        ))}
+        <span>
+          超时：{sourceData.timeoutMs ?? 5000}ms · 流式 SSE：
+          {sourceData.allowStreaming ? '已启用' : '关闭'}
+        </span>
+      </div>
+
+      <div className={styles.sourceSplit}>
+        <div className={styles.fileList}>
+          {sourceData.files.map((file) => (
+            <Button variant="ghost" size="sm"
+              key={file.path}
+              type="button"
+              className={`${styles.fileBtn} ${selectedFilePath === file.path ? styles.fileBtnActive : ''}`}
+              onClick={() => setSelectedFilePath(file.path)}
+            >
+              <span className={styles.filePath}>{file.path}</span>
+              <span className={styles.fileSize}>
+                {file.isBinary ? 'WASM 二进制 · ' : ''}
+                {formatBytesCompact(file.sizeBytes)}
+              </span>
+            </Button>
+          ))}
+        </div>
+
+        <div className={styles.codePane}>
+          {renderSelectedFile()}
+        </div>
+      </div>
+    </>;
+  };
+  const resolveOrbitModalDialogTitle = () => {
+    if (target) {
+      return `托管云函数 · 《${target.appName}》${target.versionLabel ? ` v${target.versionLabel}` : ''}`;
+    }
+    return '托管云函数';
+  };
   return (
-    <Dialog
+    <>
+    <OrbitModalDialog
       open={target !== null}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      size="large"
+      size="lg"
       title={
-        target
-          ? `托管云函数 · 《${target.appName}》${target.versionLabel ? ` v${target.versionLabel}` : ''}`
-          : '托管云函数'
+        resolveOrbitModalDialogTitle()
       }
       description={
         target
@@ -237,7 +404,7 @@ export function MiniAppFunctionsDialog({
           <SegmentedControl
             value={activeTab}
             onValueChange={(v) => setActiveTab(v as FunctionsDialogTab)}
-            items={[
+            options={[
               { value: 'source', label: '源码审查' },
               { value: 'secrets', label: `加密密钥 (${secrets.length})` },
               { value: 'logs', label: `调用日志 (${logs.length})` },
@@ -245,10 +412,10 @@ export function MiniAppFunctionsDialog({
           />
 
           <Button
-            variant="glass"
-            size="small"
+            variant="secondary"
+            size="sm"
             icon={<RefreshCw size={13} />}
-            loading={
+            disabled={
               (activeTab === 'source' && sourceLoading) ||
               (activeTab === 'secrets' && secretsLoading) ||
               (activeTab === 'logs' && logsLoading)
@@ -262,203 +429,62 @@ export function MiniAppFunctionsDialog({
         {/* 1. 源码审查 */}
         {activeTab === 'source' && (
           <>
-            {sourceError && <Message tone="error">{sourceError}</Message>}
-            {sourceLoading ? (
-              <div className={styles.loadingText}>正在加载云函数包源码…</div>
-            ) : !sourceData || !sourceData.hasFunctions ? (
-              <Empty
-                title="该版本未包含托管云函数"
-                description="若需使用 Orbit FaaS，请在构建包根目录新增 functions/ 目录并在 orbit.manifest.json 中声明 cloud.functions 权限与 functions.routes。"
-              />
-            ) : (
-              <>
-                <div className={styles.metaRow}>
-                  <span className={styles.metaStrong}>已声明路由：</span>
-                  {sourceData.routes.map((route) => (
-                    <Tag key={route} tone="info">
-                      {route}
-                    </Tag>
-                  ))}
-                  <span>
-                    超时：{sourceData.timeoutMs ?? 5000}ms · 流式 SSE：
-                    {sourceData.allowStreaming ? '已启用' : '关闭'}
-                  </span>
-                </div>
-
-                <div className={styles.sourceSplit}>
-                  <div className={styles.fileList}>
-                    {sourceData.files.map((file) => (
-                      <button
-                        key={file.path}
-                        type="button"
-                        className={`${styles.fileBtn} ${selectedFilePath === file.path ? styles.fileBtnActive : ''}`}
-                        onClick={() => setSelectedFilePath(file.path)}
-                      >
-                        <span className={styles.filePath}>{file.path}</span>
-                        <span className={styles.fileSize}>
-                          {file.isBinary ? 'WASM 二进制 · ' : ''}
-                          {formatBytesCompact(file.sizeBytes)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className={styles.codePane}>
-                    {selectedFile ? (
-                      <>
-                        <div className={styles.codeHeader}>
-                          <span>functions/{selectedFile.path}</span>
-                          <span>{formatBytesCompact(selectedFile.sizeBytes)}</span>
-                        </div>
-                        {selectedFile.isBinary ? (
-                          <div className={styles.binaryNotice}>
-                            <Binary size={24} />
-                            <strong>WebAssembly 二进制模块（.wasm）</strong>
-                            <span>
-                              运行在 64MB 内存与无文件系统/无内网隔离的 V8 Isolate 沙箱内，体积{' '}
-                              {formatBytesCompact(selectedFile.sizeBytes)}。
-                            </span>
-                          </div>
-                        ) : (
-                          <pre className={styles.codePre}>{selectedFile.source ?? ''}</pre>
-                        )}
-                      </>
-                    ) : (
-                      <div className={styles.loadingText}>请选择左侧文件查看源码</div>
-                    )}
-                  </div>
-                </div>
-              </>
-            )}
+            {sourceError && <Callout tone="danger">{sourceError}</Callout>}
+            {resolveMiniAppFunctionsDialog()}
           </>
         )}
 
         {/* 2. 加密环境变量 Secrets */}
         {activeTab === 'secrets' && (
           <>
-            <Message tone="info">
+            <Callout tone="info">
               密钥在服务端以 AES-256-GCM 静态加密保存，写入后永不回显明文（队长也仅可看到变量名）。云函数内通过{' '}
               <code>await ctx.secrets.get(&apos;KEY_NAME&apos;)</code> 按需读取。
-            </Message>
+            </Callout>
 
             <form className={styles.secretForm} onSubmit={handleSaveSecret}>
-              <Input
-                variant="fill"
-                icon={<KeyRound size={14} />}
-                placeholder="变量名，如 DEEPSEEK_API_KEY"
-                value={secretName}
-                onValueChange={(v) => setSecretName(v.toUpperCase())}
-              />
-              <Input
-                variant="fill"
-                type="password"
-                placeholder="输入密钥明文（同名变量将直接覆盖更新）"
-                value={secretValue}
-                onValueChange={setSecretValue}
-              />
+              <Field>
+                <FieldLabel>变量名</FieldLabel>
+                <Input placeholder="如 DEEPSEEK_API_KEY" value={secretName}
+                  onValueChange={(value) => setSecretName(value.toUpperCase())} />
+              </Field>
+              <Field>
+                <FieldLabel>密钥值</FieldLabel>
+                <div className={styles.secretValue}>
+                  <Input type="password" placeholder="同名变量会被覆盖" value={secretValue} onValueChange={setSecretValue} />
+                  <CopyButton value={secretValue} disabled={!secretValue} aria-label="复制待保存的密钥值" />
+                </div>
+              </Field>
               <Button
-                variant="filled"
-                size="small"
+                variant="primary"
+                size="sm"
                 type="submit"
                 icon={<Plus size={14} />}
-                loading={secretSaving}
+                disabled={secretSaving}
               >
                 加密保存
               </Button>
             </form>
 
-            {secretsError && <Message tone="error">{secretsError}</Message>}
+            {secretsError && <Callout tone="danger">{secretsError}</Callout>}
 
-            {secretsLoading ? (
-              <div className={styles.loadingText}>正在加载密钥列表…</div>
-            ) : secrets.length === 0 ? (
-              <Empty
-                title="尚未配置加密环境变量"
-                description="如需在云函数中隐藏大模型 API Key 或第三方 Webhook 密钥，请在上方添加。"
-              />
-            ) : (
-              <div className={styles.secretList}>
-                {secrets.map((sec) => (
-                  <div key={sec.name} className={styles.secretItem}>
-                    <div className={styles.secretInfo}>
-                      <span className={styles.secretName}>{sec.name}</span>
-                      <span className={styles.secretMeta}>
-                        最近更新：{sec.updatedBy} · {formatTimeCompact(sec.updatedAt)} · 密文托管中
-                      </span>
-                    </div>
-                    <Button
-                      variant="glass"
-                      size="small"
-                      destructive
-                      icon={<Trash2 size={13} />}
-                      loading={deletingSecret === sec.name}
-                      onClick={() => void handleDeleteSecret(sec.name)}
-                    >
-                      删除
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            )}
+            {renderFunctionSecrets()}
           </>
         )}
 
         {/* 3. 调用日志 */}
         {activeTab === 'logs' && (
           <>
-            {logsError && <Message tone="error">{logsError}</Message>}
-            {logsLoading ? (
-              <div className={styles.loadingText}>正在拉取近期云函数调用日志…</div>
-            ) : logs.length === 0 ? (
-              <Empty
-                title="暂无云函数调用记录"
-                description="当应用通过 window.orbitSDK.cloud.call / stream 调用云函数后，最近 200 次调用耗时、状态与 console 输出将自动记录在此。"
-              />
-            ) : (
-              <div className={styles.logList}>
-                {logs.map((entry) => (
-                  <div key={entry.requestId} className={styles.logItem}>
-                    <div className={styles.logHead}>
-                      <div className={styles.logLeft}>
-                        <Tag tone={entry.status >= 200 && entry.status < 400 ? 'success' : 'warning'}>
-                          HTTP {entry.status}
-                        </Tag>
-                        <span className={styles.logFn}>{entry.fnName}</span>
-                        <Tag tone="neutral">{entry.durationMs} ms</Tag>
-                      </div>
-                      <span className={styles.logMeta}>
-                        {formatTimeCompact(entry.createdAt)} · 用户 {entry.userId.slice(0, 10)}
-                      </span>
-                    </div>
-
-                    {entry.error && <p className={styles.logError}>错误：{entry.error}</p>}
-
-                    {entry.logs.length > 0 && (
-                      <div className={styles.consoleBox}>
-                        {entry.logs.map((line, idx) => (
-                          <div
-                            key={`${entry.requestId}-${idx}`}
-                            className={`${styles.consoleLine} ${
-                              line.level === 'warn'
-                                ? styles.consoleWarn
-                                : line.level === 'error'
-                                  ? styles.consoleError
-                                  : ''
-                            }`}
-                          >
-                            [{line.level}] {line.text}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+            {logsError && <Callout tone="danger">{logsError}</Callout>}
+            {renderFunctionLogs()}
           </>
         )}
       </div>
-    </Dialog>
+    </OrbitModalDialog>
+    <OrbitAlertDialog open={Boolean(target && confirmSecret)} onOpenChange={(open) => { if (!open) setConfirmSecret(null); }}
+      title="删除密钥" description={'删除 ' + confirmSecret + ' 后无法恢复，依赖它的云函数将无法读取该变量。'}
+      confirmLabel="删除密钥" onConfirm={async () => { if (confirmSecret) await handleDeleteSecret(confirmSecret); }} />
+    </>
   );
 }
 

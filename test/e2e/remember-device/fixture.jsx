@@ -1,6 +1,6 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import '@lec-space/liquidglass/styles.css';
+import '@lec-space/ui/styles';
 import '../../../src/styles/global.css';
 import { App } from '../../../src/app/App';
 import { getOrbitClient } from '../../../src/services/orbitClient';

@@ -1,3 +1,5 @@
+import { MiniAppInstallStage, MiniAppKind } from '../../src/shared/business-enums';
+import { WorkspaceDisplayMode } from '../../src/shared/business-enums';
 /**
  * Orbit 工坊三态无损容器管理器（MiniAppContainerManager）：
  * - 独立会话分区：每个应用运行在 `persist:orbit-app-<appId>`，绝不共享 Orbit 主认证 Cookie
@@ -27,6 +29,7 @@ import type { AuthState, ThemePreference } from '../../src/shared/ipc';
 import {
   MINIAPP_ECONOMY_LIMITS,
   MiniAppDisplayModeSchema,
+  MiniAppSpendInputSchema,
   MiniAppTipInputSchema,
   MiniAppWagerCreateInputSchema,
   OrbitAppManifestSchema,
@@ -227,7 +230,7 @@ export class MiniAppContainerManager {
   setSidepanelBounds(bounds: MiniAppBounds, width?: number): void {
     this.sidepanelBounds = bounds;
     if (typeof width === 'number' && width >= 320 && width <= 640) {
-      const sideApp = this.findByMode('sidepanel');
+      const sideApp = this.findByMode(WorkspaceDisplayMode.Sidepanel);
       if (sideApp) {
         sideApp.sidepanelWidth = Math.round(width);
         this.deps.localDb.setAppPref(this.deps.getScopeKey(), sideApp.appId, {
@@ -584,7 +587,8 @@ export class MiniAppContainerManager {
         !scopes.includes('economy.read') &&
         !scopes.includes('economy.wager.coin') &&
         !scopes.includes('economy.wager.punch') &&
-        !scopes.includes('economy.tip')
+        !scopes.includes('economy.tip') &&
+        !scopes.includes('economy.spend')
       ) {
         throw new Error('应用未在 manifest 中声明 economy.* 权限');
       }
@@ -804,6 +808,54 @@ export class MiniAppContainerManager {
       if (!resp.ok) {
         const errBody = (await resp.json().catch(() => ({}))) as { error?: string };
         throw new Error(errBody.error || `打赏失败（HTTP ${resp.status}）`);
+      }
+      return resp.json();
+    });
+
+    ipcMain.handle('orbit:sdk:economy:spend', async (event, rawInput) => {
+      const inst = resolveCaller(event.sender.id);
+      if (!inst.manifest.permissions.scopes.includes('economy.spend')) {
+        throw new Error('应用未在 manifest 中声明 economy.spend 权限');
+      }
+      const input = MiniAppSpendInputSchema.parse(rawInput);
+      const detailLines = [`商品名称：${input.title}`];
+      if (input.itemId) {
+        detailLines.push(`商品标识：${input.itemId}`);
+      }
+      detailLines.push('', '确认后将从你的乐币余额实时扣除并销毁，支付完成后不可撤销。');
+
+      const parentWin = inst.standaloneWindow ?? this.deps.getMainWindow() ?? undefined;
+      const confirm = await showConfirmDialog(parentWin, {
+        type: 'question',
+        buttons: ['取消', '确认支付'],
+        defaultId: 1,
+        cancelId: 0,
+        title: 'Orbit 乐币消费确认',
+        message: `应用「${inst.manifest.name}」请求消费 ${input.amount} 乐币`,
+        detail: detailLines.join('\n'),
+      });
+      if (confirm.response !== 1) {
+        throw new Error('用户取消了消费支付');
+      }
+
+      const token = await this.deps.getOrbitApiToken();
+      if (!token) throw new Error('尚未登录 Orbit，无法发起乐币消费');
+      const base = getOrbitEndpoints().orbitApiBase;
+      const resp = await fetch(
+        `${base}/api/v1/apps/${encodeURIComponent(inst.appId)}/economy/spend`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify(input),
+        },
+      );
+      if (!resp.ok) {
+        const errBody = (await resp.json().catch(() => ({}))) as { error?: string; message?: string };
+        throw new Error(errBody.message || errBody.error || `乐币消费失败（HTTP ${resp.status}）`);
       }
       return resp.json();
     });
@@ -1253,7 +1305,7 @@ export class MiniAppContainerManager {
     }
     return supported.includes(manifest.window.defaultMode)
       ? manifest.window.defaultMode
-      : supported[0] ?? 'workspace';
+      : supported[0] ?? WorkspaceDisplayMode.Workspace;
   }
 
   async prepareRemoteBundle(input: MiniAppLaunchInput): Promise<InstalledMiniAppRecord | null> {
@@ -1281,7 +1333,7 @@ export class MiniAppContainerManager {
 
   private reportInstallProgress(progress: MiniAppInstallProgress): void {
     const { appId, stage } = progress;
-    if (stage === 'done' || stage === 'cancelled' || stage === 'error') {
+    if (stage === MiniAppInstallStage.Done || stage === 'cancelled' || stage === 'error') {
       this.activeInstallProgress.delete(appId);
     } else {
       this.activeInstallProgress.set(appId, progress);
@@ -1294,7 +1346,7 @@ export class MiniAppContainerManager {
     const active = [...this.activeInstallProgress.values()];
     if (active.length === 0) {
       mainWindow.setProgressBar(-1);
-    } else if (active.some((item) => item.stage === 'verifying' || item.percent === null)) {
+    } else if (active.some((item) => item.stage === MiniAppInstallStage.Verifying || item.percent === null)) {
       mainWindow.setProgressBar(2, { mode: 'indeterminate' });
     } else {
       const total = active.reduce((sum, item) => sum + (item.percent ?? 0), 0);
@@ -1377,12 +1429,12 @@ export class MiniAppContainerManager {
       id: input.appId,
       name: input.name,
       version: '0.0.0-dev',
-      type: input.type ?? 'miniapp',
+      type: input.type ?? MiniAppKind.Miniapp,
       engine: input.engine ?? 'web',
       entry: 'index.html',
       description: `本地开发热重载 (${input.url})`,
       window: {
-        defaultMode: input.mode ?? 'sidepanel',
+        defaultMode: input.mode ?? WorkspaceDisplayMode.Sidepanel,
         supportedModes: ['sidepanel', 'workspace', 'standalone'],
       },
       runtime: {
@@ -1533,7 +1585,7 @@ export class MiniAppContainerManager {
       params.devUrl ??
       `${MINIAPP_PROTOCOL_SCHEME}://${appId}/${manifest.entry.replace(/^\/+/, '')}`;
 
-    if (targetMode === 'standalone') {
+    if (targetMode === WorkspaceDisplayMode.Standalone) {
       this.attachToStandaloneWindow(instance);
     } else {
       this.syncMainWindowHostedViews();
@@ -1545,7 +1597,7 @@ export class MiniAppContainerManager {
   }
 
   private evictConflictingHostSlot(targetMode: MiniAppDisplayMode, incomingAppId: string): void {
-    if (targetMode === 'standalone') return;
+    if (targetMode === WorkspaceDisplayMode.Standalone) return;
     const conflict = this.findByMode(targetMode);
     if (conflict && conflict.appId !== incomingAppId) {
       this.close(conflict.appId);
@@ -1569,7 +1621,7 @@ export class MiniAppContainerManager {
     const mainWin = this.deps.getMainWindow();
 
     // 1. 从旧宿主摘下 WebContentsView（绝不销毁 webContents！）
-    if (prevMode === 'standalone' && inst.standaloneWindow && !inst.standaloneWindow.isDestroyed()) {
+    if (prevMode === WorkspaceDisplayMode.Standalone && inst.standaloneWindow && !inst.standaloneWindow.isDestroyed()) {
       const oldWin = inst.standaloneWindow;
       inst.standaloneWindow = null;
       this.closingForReparent.add(oldWin);
@@ -1599,7 +1651,7 @@ export class MiniAppContainerManager {
     });
 
     // 3. 挂入新宿主
-    if (nextMode === 'standalone') {
+    if (nextMode === WorkspaceDisplayMode.Standalone) {
       this.attachToStandaloneWindow(inst);
     } else {
       this.deps.showMainWindow();
@@ -1620,6 +1672,16 @@ export class MiniAppContainerManager {
     const width = Math.max(380, inst.manifest.window.width);
     const height = Math.max(480, inst.manifest.window.height + STANDALONE_HEADER_HEIGHT);
 
+    const resolveTitleBarOverlay = () => {
+      if (!isMac) {
+        return {
+          color: '#00000000',
+          symbolColor: resolvedTheme === 'dark' ? '#e2e8f0' : '#334155',
+          height: STANDALONE_HEADER_HEIGHT,
+        };
+      }
+      return undefined;
+    };
     const win = new BrowserWindow({
       width,
       height,
@@ -1631,13 +1693,7 @@ export class MiniAppContainerManager {
       icon: this.deps.rendererEntry.iconPath,
       titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
       trafficLightPosition: isMac ? { x: 14, y: 12 } : undefined,
-      titleBarOverlay: !isMac
-        ? {
-            color: '#00000000',
-            symbolColor: resolvedTheme === 'dark' ? '#e2e8f0' : '#334155',
-            height: STANDALONE_HEADER_HEIGHT,
-          }
-        : undefined,
+      titleBarOverlay: resolveTitleBarOverlay(),
       backgroundColor: resolvedTheme === 'dark' ? '#0d1117' : '#f3f6fb',
       webPreferences: {
         preload: this.deps.mainPreloadPath,
@@ -1709,7 +1765,7 @@ export class MiniAppContainerManager {
     if (!mainWin || mainWin.isDestroyed()) return;
 
     for (const inst of this.instances.values()) {
-      if (inst.mode === 'standalone') continue;
+      if (inst.mode === WorkspaceDisplayMode.Standalone) continue;
       if (inst.view.webContents.isDestroyed()) continue;
 
       const targetBounds =
@@ -1754,7 +1810,7 @@ export class MiniAppContainerManager {
   }
 
   private focusInstance(inst: RunningMiniAppInstance): void {
-    if (inst.mode === 'standalone' && inst.standaloneWindow && !inst.standaloneWindow.isDestroyed()) {
+    if (inst.mode === WorkspaceDisplayMode.Standalone && inst.standaloneWindow && !inst.standaloneWindow.isDestroyed()) {
       if (inst.standaloneWindow.isMinimized()) inst.standaloneWindow.restore();
       inst.standaloneWindow.show();
       inst.standaloneWindow.focus();
@@ -1904,7 +1960,7 @@ export class MiniAppContainerManager {
   /** 主窗口关闭时回收依附在主窗口上的小程序视图，保留或一并销毁全部容器。 */
   destroyMainWindowHostedApps(): void {
     for (const inst of [...this.instances.values()]) {
-      if (inst.mode !== 'standalone') {
+      if (inst.mode !== WorkspaceDisplayMode.Standalone) {
         this.close(inst.appId);
       }
     }

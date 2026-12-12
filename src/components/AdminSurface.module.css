@@ -2,22 +2,22 @@
 .adminStack,
 .adminSurface {
   display: grid;
-  gap: 14px;
+  gap: 16px;
   min-width: 0;
   flex: 0 0 auto;
 }
 
 .adminSurface {
   padding: 16px;
-  border: 1px solid var(--orbit-border);
+  border: 1px solid var(--lg-border);
   border-radius: 14px;
-  background: var(--orbit-surface);
+  background: var(--lg-surface);
 }
 
 .adminStack h2,
 .adminSurface h2 {
   margin: 0;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   font-size: 15px;
 }
 
@@ -48,25 +48,25 @@
 .adminSurface label,
 .adminFields label {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
-  color: var(--orbit-text);
+  color: var(--lg-fg);
   font-size: 13px;
 }
 
 .adminSurface .adminSwitch {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .adminHint {
   margin: 0;
-  color: var(--orbit-text-muted);
+  color: var(--lg-fg-muted);
   font-size: 13px;
 }
 
-.adminDetailList time { color: var(--orbit-text-muted); }
+.adminDetailList time { color: var(--lg-fg-muted); }
 
 .adminDetailList {
   display: grid;
@@ -80,11 +80,11 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--orbit-border);
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--lg-border);
   border-radius: 12px;
-  background: var(--orbit-surface);
+  background: var(--lg-surface);
   overflow-wrap: anywhere;
   font-size: 13px;
 }
@@ -92,19 +92,19 @@
 .phase2Metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
-  gap: 10px;
+  gap: 8px;
   margin: 0;
 }
 .phase2Metrics > div {
   min-width: 0;
   padding: 12px;
-  border: 1px solid var(--orbit-border);
+  border: 1px solid var(--lg-border);
   border-radius: 12px;
-  background: var(--orbit-surface);
+  background: var(--lg-surface);
 }
-.phase2Metrics dt { color: var(--orbit-text-muted); font-size: 13px; }
+.phase2Metrics dt { color: var(--lg-fg-muted); font-size: 13px; }
 .phase2Metrics dd { margin: 5px 0 0; font-size: 19px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.phase2Images { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; }
+.phase2Images { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
 .phase2Thumbnail { height: auto; padding: 2px; }
 .phase2Thumbnail img,
 .phase2ThumbnailImage { display: block; width: 86px; height: 70px; object-fit: cover; border-radius: 8px; }
@@ -112,3 +112,49 @@
 .adminStack .phase2Switch { display: flex; align-items: center; }
 .phase2WalletRow { justify-content: space-between; }
 .phase2WalletRow > div { min-width: 0; }
+
+.adminSurface, .adminStack { font-variant-numeric: tabular-nums; }
+
+.weekControls {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  border: 1px solid var(--lg-border);
+  background: var(--lg-well);
+}
+
+.weekControls button { font-size: 12px; }
+
+.weekControls > button {
+  padding-inline: 6px;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.weekControls > button:hover { color: var(--lg-brand); }
+
+.adminStack > [role="radiogroup"] { justify-self: start; }
+.adminToolbar > input[type="search"] { flex: 1 1 160px; width: auto; }
+
+.adminPrimary {
+  background: var(--lg-brand);
+  color: var(--lg-brand-fg);
+  white-space: nowrap;
+}
+.weekControls .weekTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding-inline: 8px;
+  border-radius: 7px;
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface);
+  color: var(--lg-fg);
+  white-space: nowrap;
+}

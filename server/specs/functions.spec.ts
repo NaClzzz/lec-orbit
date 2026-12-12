@@ -32,6 +32,17 @@ function createMockFunctionsService(appStatus = 'published') {
       creatorUserId: 'u1',
       opponentUserId: 'u2',
     }),
+    getOrderInternal: async (orderId: string) => ({
+      orderId,
+      appId: orderId === 'ord-own-spend' ? 'werewolf' : 'other-app',
+      orderType: 'miniapp_spend',
+      status: 'settled',
+      asset: 'coin',
+      amount: 648,
+      matchId: 'pack_648',
+      title: '星海礼盒',
+      creatorUserId: 'u-alice',
+    }),
     settleWagerInternal: async () => ({ ok: true }),
   };
 
@@ -107,6 +118,7 @@ describe('Orbit FaaS（方案 E）核心安全与平台底座能力', () => {
       const meta = JSON.parse(Buffer.from(requestHeaders?.get('X-Orbit-Fn-Meta') ?? '', 'base64').toString());
       expect(meta.user).toMatchObject({ isCaptain: false, isTestAccount: true });
       await expect(service.bridgeEconomyGetWager(claims!, 'order')).rejects.toMatchObject({ status: 403 });
+      await expect(service.bridgeEconomyGetOrder(claims!, 'ord-own-spend')).rejects.toMatchObject({ status: 403 });
       await expect(service.bridgeRealtimeSendToUser(claims!, { targetUserId: 'other', event: 'test' }))
         .rejects.toMatchObject({ status: 403 });
     } finally {
@@ -358,7 +370,54 @@ describe('Orbit FaaS（方案 E）核心安全与平台底座能力', () => {
     expect(bcast.delivered).toBe(2);
     expect(sentEvents.length).toBe(3);
 
-    // 3. 跨应用赌约强隔离（order.appId='other-app' !== claims.appId='werewolf'）
+    // 3. 跨应用赌约与消费订单强隔离（order.appId='other-app' !== claims.appId='werewolf'）
     await expect(service.bridgeEconomyGetWager(claims, 'ord-999')).rejects.toThrow('禁止访问其他应用');
+    await expect(service.bridgeEconomyGetOrder(claims, 'ord-other')).rejects.toThrow('禁止访问其他应用');
+
+    // 4. 本应用消费订单在声明 economy.spend 权限时正常放行；未声明任何 economy.* 权限时拒绝
+    const spendToken = signFnContextToken(
+      cfg.internalServiceToken,
+      {
+        appId: 'werewolf',
+        versionId: 'v1',
+        fnName: 'fulfill',
+        requestId: 'req-order',
+        userId: 'u-alice',
+        displayName: 'Alice',
+        isCaptain: false,
+        scopes: ['cloud.functions', 'economy.spend'],
+        allowedDomains: [],
+      },
+      30,
+    );
+    const spendClaims = service.verifyBridgeToken(spendToken);
+    const ownOrder = await service.bridgeEconomyGetOrder(spendClaims, 'ord-own-spend');
+    expect(ownOrder).toMatchObject({
+      orderId: 'ord-own-spend',
+      appId: 'werewolf',
+      orderType: 'miniapp_spend',
+      amount: 648,
+      matchId: 'pack_648',
+      status: 'settled',
+    });
+
+    const noEconomyToken = signFnContextToken(
+      cfg.internalServiceToken,
+      {
+        appId: 'werewolf',
+        versionId: 'v1',
+        fnName: 'fulfill',
+        requestId: 'req-no-eco',
+        userId: 'u-alice',
+        displayName: 'Alice',
+        isCaptain: false,
+        scopes: ['cloud.functions'],
+        allowedDomains: [],
+      },
+      30,
+    );
+    await expect(
+      service.bridgeEconomyGetOrder(service.verifyBridgeToken(noEconomyToken), 'ord-own-spend'),
+    ).rejects.toThrow('economy.*');
   });
 });

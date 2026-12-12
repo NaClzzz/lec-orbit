@@ -1,3 +1,4 @@
+import { NotificationKind } from '../../common/business-enums.js';
 import { randomUUID } from 'node:crypto';
 import {
   BadGatewayException,
@@ -119,14 +120,33 @@ function isDeletableGame(app: MiniAppEntity): boolean {
 function versionMetadata(app: MiniAppEntity, version?: MiniAppVersionEntity) {
   const manifest = version?.manifestJson;
   const valid = manifest?.id === app.id && typeof manifest.name === 'string' && manifest.name !== '';
+  const resolveTagsJson = () => {
+    if (valid) {
+      if (Array.isArray(manifest.tags)) {
+        return manifest.tags.filter((tag): tag is string => typeof tag === 'string');
+      }
+      return [];
+    }
+    if (Array.isArray(app.tagsJson)) {
+      return app.tagsJson;
+    }
+    return [];
+  };
+  const resolveDescription = () => {
+    if (valid) {
+      if (typeof manifest.description === 'string') {
+        return manifest.description;
+      }
+      return '';
+    }
+    return app.description;
+  };
   return {
     name: valid ? manifest.name as string : app.name,
     type: valid && typeof manifest.type === 'string' ? manifest.type : app.type,
     engine: valid && typeof manifest.engine === 'string' ? manifest.engine : app.engine,
-    description: valid ? (typeof manifest.description === 'string' ? manifest.description : '') : app.description,
-    tagsJson: valid
-      ? (Array.isArray(manifest.tags) ? manifest.tags.filter((tag): tag is string => typeof tag === 'string') : [])
-      : (Array.isArray(app.tagsJson) ? app.tagsJson : []),
+    description: resolveDescription(),
+    tagsJson: resolveTagsJson(),
     iconUrl: version?.iconUrl ?? app.iconUrl,
   };
 }
@@ -240,7 +260,7 @@ export class MiniAppsService {
       const metadata = versionMetadata(app, version);
       await Promise.all(captains.map((captain) => this.notifications.createAndPush({
         sourceApp: 'orbit',
-        eventType: 'hub.version.pending',
+        eventType: NotificationKind.HubVersionPending,
         title: `工坊上新待审核：《${metadata.name}》v${version.version}`,
         body: `${user.displayName} 提交了 ${metadata.name}（${metadata.engine}），请前往「工坊 → 待审核」试玩并决定是否上架。`,
         payload: { appId: app.id, versionId: version.id, version: version.version },
@@ -254,6 +274,7 @@ export class MiniAppsService {
   async list(
     user: AuthUser,
     query: { type?: string; engine?: string; q?: string; mine?: boolean; pending?: boolean },
+    sharedCounts?: Promise<Map<string, number>>,
   ): Promise<MiniAppCatalogDTO[]> {
     const qb = this.appRepo.createQueryBuilder('a').where('a.status <> :deleted', { deleted: 'deleted' });
     // 单向可见：正式成员（含正式队长）在工坊目录与待审核队列中均不看到测试账号名下作品
@@ -304,10 +325,27 @@ export class MiniAppsService {
       .getMany();
 
     if (apps.length === 0) return [];
+    const activeIds = [...new Set(apps.map(a => a.activeVersionId).filter((id): id is string => Boolean(id)))];
+    const activeClause = activeIds.length ? ' OR (v.app_id IN (:...ids) AND v.id IN (:...activeIds))' : '';
 
     const versions = await this.versionRepo
       .createQueryBuilder('v')
-      .where('v.app_id IN (:...ids)', { ids: apps.map((a) => a.id) })
+      // 窗口内仅排序标识和状态，数据库最多为每项返回四条完整版本。
+      .where(`v.id IN (
+        SELECT id FROM (
+          SELECT id, channel, status,
+            ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY created_at DESC, id DESC) AS latest_rank,
+            ROW_NUMBER() OVER (PARTITION BY app_id, channel, status ORDER BY created_at DESC, id DESC) AS status_rank,
+            MAX(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) OVER (
+              PARTITION BY app_id ORDER BY created_at DESC, id DESC ROWS UNBOUNDED PRECEDING
+            ) AS seen_approved
+          FROM mini_app_versions WHERE app_id IN (:...ids)
+        ) ranked
+        WHERE latest_rank = 1 OR (channel = 'release' AND status_rank = 1
+          AND (status = 'withdrawn' OR (status = 'pending' AND seen_approved = 0)))
+      )${activeClause}`, {
+        ids: apps.map(a => a.id), ...(activeIds.length ? { activeIds } : {}),
+      })
       .orderBy('v.created_at', 'DESC')
       .addOrderBy('v.id', 'DESC')
       .getMany();
@@ -356,6 +394,7 @@ export class MiniAppsService {
         .getCatalogSummaries(
           user.userId,
           items.map((item) => item.id),
+          sharedCounts,
         )
         .catch(() => null);
       if (summaries) {
@@ -648,9 +687,16 @@ export class MiniAppsService {
       }
       if (input.directPublish) await this.supersedeEarlierReleases(manager, ver);
 
-      const active = input.directPublish ? ver : app.activeVersionId
-        ? await versions.findOneBy({ id: app.activeVersionId, appId: app.id, status: 'approved' })
-        : null;
+      const resolveActive = async () => {
+        if (input.directPublish) {
+          return ver;
+        }
+        if (app.activeVersionId) {
+          return await versions.findOneBy({ id: app.activeVersionId, appId: app.id, status: 'approved' });
+        }
+        return null;
+      };
+      const active = await resolveActive();
       return { savedApp: app, savedVer: ver, active };
     });
 
@@ -780,7 +826,7 @@ export class MiniAppsService {
 
     void this.notifications.createAndPush({
       sourceApp: 'orbit',
-      eventType: 'hub.version.reviewed',
+      eventType: NotificationKind.HubVersionReviewed,
       title,
       body,
       payload: { appId: app.id, versionId: ver.id, decision },

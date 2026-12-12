@@ -19,7 +19,7 @@ Orbit 客户端保存着工作室成员的 **LecSSO 刷新令牌、全机免密�
   - `user.profile`：读取当前成员脱敏档案（仅 `userId / username / displayName / avatar / isAdmin`，绝不下发任何主 Access Token）。
   - `storage.cloud`：读写当前应用专属的云端 KV 存档。
   - `clipboard`：写入系统剪贴板。
-  - `economy.*`：查询乐币/打卡时长余额（`economy.read`）、发起受控对赌（`economy.wager.coin` / `economy.wager.punch`）或打赏（`economy.tip`），敏感扣款由主进程弹出原生二次确认框。
+  - `economy.*`：查询乐币/打卡时长余额（`economy.read`）、发起受控对赌（`economy.wager.coin` / `economy.wager.punch`）、打赏（`economy.tip`）或应用内乐币消费销毁（`economy.spend`），敏感扣款均由主进程弹出原生二次确认框。
 - **内置 Nakama 多人联机安全隔离**：`multiplayer.getNakamaSession()` 由 Orbit 服务端使用集群内网私有 `Server Key` 代签短期 Nakama JWT，小游戏前端永远无法触碰主认证 Token 或 Nakama 服务端密钥。
 - 浏览器硬件权限默认只放行游戏必需的 `pointerLock` 与 `fullscreen`，默认拒绝摄像头、麦克风与精确地理位置请求。
 

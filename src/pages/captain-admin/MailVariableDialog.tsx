@@ -1,11 +1,16 @@
+import { MailVariableKind } from '../../shared/business-enums';
+import { Select } from '@lec-space/ui/plain-select';
+import { Switch } from '@lec-space/ui/plain-switch';
+import { Input } from '@lec-space/ui/input';
+import { Button } from '@lec-space/ui/plain-button';
 /**
  * 轻量变量配置弹窗（Loops / Intercom 范式）：
  * - 默认仅露出「变量名称」「预览示例值」「发信必填」3 个最核心属性，英文键自动生成，零工程门槛；
  * - 控件类型（含下拉选项）、提示语、折叠选填、批量列映射与英文键名收纳在「高级设置」折叠区。
  */
-import { OrbitDialog } from '@/components/OrbitDialog';
+import { OrbitModalDialog } from '@/components/ui';
 import { useEffect, useState, type JSX } from 'react';
-import { Button, Input, Switch } from '@lec-space/liquidglass';
+
 import { ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
 import type { MailTemplateVariableDef } from '@shared/mailTemplates';
 import styles from './CaptainAdmin.module.css';
@@ -63,8 +68,7 @@ export function MailVariableDialog({
     setError(null);
   }, [open, initial, mode]);
 
-
-  const handleLabelChange = (label: string) => {
+const handleLabelChange = (label: string) => {
     setForm((prev) => ({
       ...prev,
       label,
@@ -106,7 +110,7 @@ export function MailVariableDialog({
         sample: form.sample,
         placeholder: form.placeholder?.trim() || undefined,
         options:
-          form.kind === 'select'
+          form.kind === MailVariableKind.Select
             ? optionsRawText
                 .split(/[,，]/)
                 .map((s) => s.trim())
@@ -119,7 +123,7 @@ export function MailVariableDialog({
   };
 
   return (
-    <OrbitDialog
+    <OrbitModalDialog
       open={open}
       onOpenChange={(next) => {
         if (!next) onClose();
@@ -132,7 +136,6 @@ export function MailVariableDialog({
             变量名称 <span className={styles.requiredMark}>*</span>
           </span>
           <Input
-            variant="fill"
             placeholder="例如：引路学长 / 报到地点"
             value={form.label}
             onValueChange={handleLabelChange}
@@ -142,7 +145,6 @@ export function MailVariableDialog({
         <label className={styles.field}>
           <span className={styles.fieldLabel}>预览示例值（未填时自动展示该示例）</span>
           <Input
-            variant="fill"
             placeholder="例如：张学长 / 明理楼 B305"
             value={form.sample}
             onValueChange={(v) => setForm((p) => ({ ...p, sample: v }))}
@@ -155,20 +157,20 @@ export function MailVariableDialog({
             <span className={styles.fieldHint}>开启后，队长发信若漏填该字段将自动拦下防出错</span>
           </div>
           <Switch
-            checked={Boolean(form.required)}
+            aria-label="发信时必须填写" checked={Boolean(form.required)}
             onCheckedChange={(checked) => setForm((p) => ({ ...p, required: checked }))}
           />
         </div>
 
         {/* 工程属性统一收纳到高级折叠区，保持默认界面极致清爽 */}
-        <button
+        <Button
           type="button"
           className={styles.collapseToggle}
           onClick={() => setShowAdvanced((v) => !v)}
         >
           {showAdvanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           <span>{showAdvanced ? '收起' : '展开'}高级配置（控件类型、下拉选项、批量列映射、英文键）</span>
-        </button>
+        </Button>
 
         {showAdvanced && (
           <div className={styles.advancedBox}>
@@ -178,7 +180,6 @@ export function MailVariableDialog({
                   英文变量键{mode === 'edit' ? '（编辑态已锁定，防正文断链）' : ''}
                 </span>
                 <Input
-                  variant="fill"
                   placeholder="自动生成，如 mentor"
                   value={form.key}
                   disabled={mode === 'edit'}
@@ -192,31 +193,24 @@ export function MailVariableDialog({
               </label>
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>发信页控件类型</span>
-                <select
-                  className={styles.formSelect}
-                  value={form.kind ?? 'text'}
-                  onChange={(e) => {
-                    const nextKind = e.target.value as MailTemplateVariableDef['kind'];
-                    setForm((p) => ({ ...p, kind: nextKind }));
-                    if (nextKind === 'select' && !optionsRawText.trim()) {
-                      setOptionsRawText(`${form.sample || '选项一'}, 选项二`);
-                    }
-                  }}
-                >
-                  <option value="text">单行文本</option>
-                  <option value="textarea">多行段落</option>
-                  <option value="select">下拉选项</option>
-                  <option value="url">链接 URL</option>
-                  <option value="boolean">布尔开关</option>
-                </select>
+                <Select fullWidth aria-label="发信页控件类型" value={form.kind ?? MailVariableKind.Text}
+                  options={[
+                    { value: MailVariableKind.Text, label: '单行文本' }, { value: MailVariableKind.Textarea, label: '多行段落' },
+                    { value: MailVariableKind.Select, label: '下拉选项' }, { value: MailVariableKind.Url, label: '链接 URL' },
+                    { value: MailVariableKind.Boolean, label: '布尔开关' },
+                  ] as const}
+                  onValueChange={(kind) => {
+                    if (!kind) return;
+                    setForm(p => ({ ...p, kind }));
+                    if (kind === MailVariableKind.Select && !optionsRawText.trim()) setOptionsRawText((form.sample || '选项一') + ', 选项二');
+                  }} />
               </label>
             </div>
 
-            {form.kind === 'select' && (
+            {form.kind === MailVariableKind.Select && (
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>下拉候选项（逗号分隔）</span>
                 <Input
-                  variant="fill"
                   placeholder="全栈开发方向, 后端方向, 算法方向, AI 工程方向"
                   value={optionsRawText}
                   onValueChange={setOptionsRawText}
@@ -228,7 +222,6 @@ export function MailVariableDialog({
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>输入框提示语（选填）</span>
                 <Input
-                  variant="fill"
                   placeholder="占位提示"
                   value={form.placeholder ?? ''}
                   onValueChange={(v) => setForm((p) => ({ ...p, placeholder: v }))}
@@ -236,23 +229,12 @@ export function MailVariableDialog({
               </label>
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>批量名单映射</span>
-                <select
-                  className={styles.formSelect}
-                  value={form.batchColumn ?? ''}
-                  onChange={(e) =>
-                    setForm((p) => ({
-                      ...p,
-                      batchColumn: (e.target.value || undefined) as
-                        | 'extra1'
-                        | 'extra2'
-                        | undefined,
-                    }))
-                  }
-                >
-                  <option value="">按 CSV 表头自动匹配</option>
-                  <option value="extra1">兼作无表头第 3 列</option>
-                  <option value="extra2">兼作无表头第 4 列</option>
-                </select>
+                <Select fullWidth aria-label="批量名单映射" value={form.batchColumn ?? ''}
+                  options={[
+                    { value: '', label: '按 CSV 表头自动匹配' },
+                    { value: 'extra1', label: '兼作无表头第 3 列' }, { value: 'extra2', label: '兼作无表头第 4 列' },
+                  ] as const}
+                  onValueChange={column => setForm(p => ({ ...p, batchColumn: column || undefined }))} />
               </label>
             </div>
 
@@ -262,7 +244,7 @@ export function MailVariableDialog({
                 <span className={styles.fieldHint}>低频字段勾选后不会占满发信主表单</span>
               </div>
               <Switch
-                checked={Boolean(form.advanced)}
+                aria-label="收纳到更多选填" checked={Boolean(form.advanced)}
                 onCheckedChange={(checked) => setForm((p) => ({ ...p, advanced: checked }))}
               />
             </div>
@@ -274,7 +256,7 @@ export function MailVariableDialog({
         <div className={styles.dialogFooter}>
           {mode === 'edit' && onDelete && (
             <Button
-              variant="glass"
+              variant="default"
               icon={<Trash2 size={13} />}
               onClick={() => {
                 onDelete(initial.key);
@@ -285,14 +267,14 @@ export function MailVariableDialog({
               移除变量
             </Button>
           )}
-          <Button variant="glass" onClick={onClose}>
+          <Button variant="default" onClick={onClose}>
             取消
           </Button>
-          <Button variant="filled" onClick={handleSubmit}>
+          <Button variant="primary" onClick={handleSubmit}>
             {mode === 'create' ? '创建并插入' : '保存修改'}
           </Button>
         </div>
       </div>
-    </OrbitDialog>
+    </OrbitModalDialog>
   );
 }

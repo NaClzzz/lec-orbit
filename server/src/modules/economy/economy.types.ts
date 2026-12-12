@@ -25,6 +25,19 @@ export const TipCoinSchema = z.object({
 });
 export type TipCoinInput = z.infer<typeof TipCoinSchema>;
 
+/** 工坊应用内乐币消费销毁请求（纯销毁不涉及成员间转账，上限对齐 InternalSpendSchema 防整数溢出）。 */
+export const SpendCoinSchema = z.object({
+  amount: z
+    .number()
+    .int('消费数额必须为正整数')
+    .min(1, '消费数额必须为正整数')
+    .max(100_000, '单笔消费数额不能超过 100000 乐币'),
+  title: z.string().trim().min(1, '请填写商品名称').max(120, '商品名称最长 120 字'),
+  itemId: z.string().trim().min(1, 'itemId 不能为空').max(64, 'itemId 最长 64 字符').optional(),
+  idempotencyKey: z.string().uuid('无效的幂等键').optional(),
+});
+export type SpendCoinInput = z.infer<typeof SpendCoinSchema>;
+
 export const SettleWagerS2SSchema = z.object({
   matchId: z.string().trim().min(1, '缺少 matchId').max(64),
   result: z.enum(['win', 'draw', 'refund']),

@@ -1,5 +1,9 @@
+import { GlassButton } from '@lec-space/ui/button';
+import { OrbitAlertDialog } from '@/components/ui/OrbitAlertDialog';
 import { useState } from 'react';
-import { Button, Message, Select } from '@lec-space/liquidglass';
+import { Button } from '@lec-space/ui/plain-button';
+import { Callout } from '@lec-space/ui/callout';
+import { Select } from '@lec-space/ui/plain-select';
 import { Coins } from 'lucide-react';
 import type {
   CardBatchFuseRarity,
@@ -21,7 +25,6 @@ interface CardConversionFormProps {
   starved: boolean;
   busy: boolean;
   error: string;
-  onClose: () => void;
   onSubmit: (input: CardConversionDraft) => void;
 }
 
@@ -60,12 +63,25 @@ function ConversionBoostTiers({ options, activeTier, balance, busy, groups, onCh
         <strong>乐币加成档位</strong>
         <small>可用 {balance} 乐币</small>
       </div>
-      <div className={styles.conversionTierGrid} role="radiogroup" aria-label="乐币加成档位">
+      <div
+        className={`${styles.conversionTierGrid} ${groups !== undefined ? styles.conversionTierGridBatch : ''}`}
+        role="radiogroup"
+        aria-label="乐币加成档位"
+      >
         {options.map((option) => {
           const selected = option.tier === activeTier;
           const total = option.cost * (groups ?? 1);
+          const resolveConversionBoostTiers = () => {
+            if (groups === undefined) {
+              if (option.cost === 0) {
+                return '免费';
+              }
+              return `${option.cost} 乐币`;
+            }
+            return `${option.cost} 乐币/组 · 共 ${total} 乐币`;
+          };
           return (
-            <button
+            <Button
               key={option.tier}
               type="button"
               role="radio"
@@ -77,11 +93,9 @@ function ConversionBoostTiers({ options, activeTier, balance, busy, groups, onCh
               <span className={styles.conversionTierName}>{TIER_LABELS[option.tier]}</span>
               <strong className={styles.conversionTierRate}>{option.rate}%</strong>
               <small className={styles.conversionTierCost}>
-                {groups === undefined
-                  ? option.cost === 0 ? '免费' : `${option.cost} 乐币`
-                  : `${option.cost} 乐币/组 · 共 ${total} 乐币`}
+                {resolveConversionBoostTiers()}
               </small>
-            </button>
+            </Button>
           );
         })}
       </div>
@@ -98,7 +112,6 @@ export function CardConversionForm({
   starved,
   busy,
   error,
-  onClose,
   onSubmit,
 }: CardConversionFormProps) {
   const [secondCardId, setSecondCardId] = useState('');
@@ -126,14 +139,14 @@ export function CardConversionForm({
     <div className={styles.conversionForm}>
       {fuse && (
         <div className={styles.selectField}>
-          <label htmlFor="conversion-material">第二张材料</label>
+          <span>第二张材料</span>
           <Select
-            id="conversion-material"
+            aria-label="第二张材料"
             value={secondCardId}
             placeholder={materials.length ? '选择同品质卡牌' : '还缺一张同品质卡牌'}
             options={materials}
             disabled={busy || materials.length === 0}
-            onValueChange={setSecondCardId}
+            onValueChange={(value) => { if (value !== null) setSecondCardId(value); }}
           />
         </div>
       )}
@@ -162,18 +175,17 @@ export function CardConversionForm({
         {selectedCost > 0 ? '完成判定后，无论成功或失败都会扣除所选档位加成费用。' : '本次免费。'}
       </p>
       {insufficientBalance && (
-        <Message tone="info">可用乐币 {balance}，{TIER_LABELS[activeOption.tier]}加成需要 {selectedCost} 乐币。</Message>
+        <Callout tone="info">可用乐币 {balance}，{TIER_LABELS[activeOption.tier]}加成需要 {selectedCost} 乐币。</Callout>
       )}
-      {starved && <Message tone="info">兵粮寸断期间无法融卡或拆卡。</Message>}
-      {error && <Message tone="error">{error}</Message>}
+      {starved && <Callout tone="info">兵粮寸断期间无法融卡或拆卡。</Callout>}
+      {error && <Callout tone="danger">{error}</Callout>}
 
       <div className={styles.detailFooter}>
-        <Button variant="glass" size="small" disabled={busy} onClick={onClose}>关闭</Button>
-        <Button
-          variant="filled"
-          size="small"
-          loading={busy}
-          disabled={!canSubmit}
+        <GlassButton
+          material="tinted"
+          size="sm"
+          aria-busy={busy}
+          disabled={!canSubmit || busy}
           onClick={() => onSubmit({
             action: mode,
             cardId: card.id,
@@ -183,7 +195,7 @@ export function CardConversionForm({
           })}
         >
           {`确认${label}${selectedCost > 0 ? ` · ${selectedCost} 乐币` : ''}`}
-        </Button>
+        </GlassButton>
       </div>
     </div>
   );
@@ -197,7 +209,7 @@ interface BatchFuseFormProps extends Omit<CardConversionFormProps, 'mode' | 'car
 const BATCH_FUSE_RARITIES: CardBatchFuseRarity[] = ['N', 'R', 'SR'];
 
 export function BatchFuseForm({
-  rules, maxGroups, collection, balance, starved, busy, error, onClose, onSubmit,
+  rules, maxGroups, collection, balance, starved, busy, error, onSubmit,
 }: BatchFuseFormProps) {
   const choices = BATCH_FUSE_RARITIES.flatMap((rarity) => {
     const rule = rules[rarity];
@@ -230,17 +242,49 @@ export function BatchFuseForm({
     pairs.push({ cardId: materialIds[i], secondCardId: materialIds[i + 1] });
   }
 
+  const resolveBatchFuseForm = () => {
+    if (selected && activeOption && count > 0) {
+      return <>
+        <div>
+          <strong>投入材料</strong>
+          <ul className={styles.batchFuseMaterials}>
+            {materials.map((card) => <li key={card.id}>{card.name} ×{card.quantity}</li>)}
+          </ul>
+        </div>
+        <p className={styles.conversionNote}>优先投入持有量最多的卡牌。每组失败时随机返还一张材料，消耗另一张。</p>
+        <dl className={styles.conversionSummary}>
+          <div><dt>单组成功率</dt><dd>{activeOption.rate}%</dd></div>
+          <div>
+            <dt>预计产出</dt>
+            <dd>随机 {selected.rule.outputRarity} {count === 1 ? '1' : `1～${count}`} 张（至少一组成功时）</dd>
+          </div>
+          <div><dt>总费用</dt><dd>{totalCost} 乐币</dd></div>
+        </dl>
+        <ConversionBoostTiers
+          options={tierOptions}
+          activeTier={activeOption.tier}
+          balance={balance}
+          busy={busy}
+          groups={count}
+          onChange={setBoostTier}
+        />
+        {totalCost > 0 && <p className={styles.conversionNote}>总费用按投入组数计算，失败组也扣费。</p>}
+      </>;
+    }
+    return <Callout tone="info">至少需要两张同品质卡牌才能融卡。</Callout>;
+  };
   return (
     <div className={styles.conversionForm}>
       <div className={styles.batchFuseFields}>
         <div className={styles.selectField}>
-          <label htmlFor="batch-fuse-rarity">材料品质</label>
+          <span>材料品质</span>
           <Select
-            id="batch-fuse-rarity"
+            aria-label="材料品质"
             value={rarity}
             options={choices.map(({ rarity }) => ({ value: rarity, label: rarity }))}
             disabled={busy}
             onValueChange={(value) => {
+              if (value === null) return;
               setRarity(value);
               setGroupCount(1);
               setBoostTier(0);
@@ -250,57 +294,29 @@ export function BatchFuseForm({
         <div className={styles.selectField}>
           <div id="batch-fuse-count-label">组数</div>
           <div className={styles.batchFuseStepper} role="group" aria-labelledby="batch-fuse-count-label">
-            <Button variant="glass" size="small" aria-label="减少一组" disabled={busy || count <= 1} onClick={() => setGroupCount(count - 1)}>−</Button>
+            <Button variant="default" size="sm" aria-label="减少一组" disabled={busy || count <= 1} onClick={() => setGroupCount(count - 1)}>−</Button>
             <output>{count} / {limit} 组</output>
-            <Button variant="glass" size="small" aria-label="增加一组" disabled={busy || count >= limit} onClick={() => setGroupCount(count + 1)}>+</Button>
-            <Button variant="glass" size="small" disabled={busy || count >= limit} onClick={() => setGroupCount(limit)}>最大</Button>
+            <Button variant="default" size="sm" aria-label="增加一组" disabled={busy || count >= limit} onClick={() => setGroupCount(count + 1)}>+</Button>
+            <Button variant="default" size="sm" disabled={busy || count >= limit} onClick={() => setGroupCount(limit)}>最大</Button>
           </div>
         </div>
       </div>
-      {selected && activeOption && count > 0 ? (
-        <>
-          <div>
-            <strong>投入材料</strong>
-            <ul className={styles.batchFuseMaterials}>
-              {materials.map((card) => <li key={card.id}>{card.name} ×{card.quantity}</li>)}
-            </ul>
-          </div>
-          <p className={styles.conversionNote}>优先投入持有量最多的卡牌。每组失败时随机返还一张材料，消耗另一张。</p>
-          <dl className={styles.conversionSummary}>
-            <div><dt>单组成功率</dt><dd>{activeOption.rate}%</dd></div>
-            <div>
-              <dt>预计产出</dt>
-              <dd>随机 {selected.rule.outputRarity} {count === 1 ? '1' : `1～${count}`} 张（至少一组成功时）</dd>
-            </div>
-            <div><dt>总费用</dt><dd>{totalCost} 乐币</dd></div>
-          </dl>
-          <ConversionBoostTiers
-            options={tierOptions}
-            activeTier={activeOption.tier}
-            balance={balance}
-            busy={busy}
-            groups={count}
-            onChange={setBoostTier}
-          />
-          {totalCost > 0 && <p className={styles.conversionNote}>总费用按投入组数计算，失败组也扣费。</p>}
-        </>
-      ) : <Message tone="info">至少需要两张同品质卡牌才能融卡。</Message>}
-      {insufficientBalance && <Message tone="info">乐币不足，可以选择免费档位。</Message>}
-      {starved && <Message tone="info">兵粮寸断期间无法融卡。</Message>}
-      {error && <Message tone="error">{error}</Message>}
+      {resolveBatchFuseForm()}
+      {insufficientBalance && <Callout tone="info">乐币不足，可以选择免费档位。</Callout>}
+      {starved && <Callout tone="info">兵粮寸断期间无法融卡。</Callout>}
+      {error && <Callout tone="danger">{error}</Callout>}
       <div className={styles.detailFooter}>
-        <Button variant="glass" size="small" disabled={busy} onClick={onClose}>关闭</Button>
-        <Button
-          variant="filled"
-          size="small"
-          loading={busy}
+        <GlassButton
+          material="tinted"
+          size="sm"
+          aria-busy={busy}
           disabled={busy || starved || count === 0 || insufficientBalance}
           onClick={() => {
             if (selected && activeOption) onSubmit({ action: 'fuse-batch', rarity: selected.rarity, pairs, boostTier: activeOption.tier });
           }}
         >
           确认批量融卡
-        </Button>
+        </GlassButton>
       </div>
     </div>
   );
@@ -323,32 +339,25 @@ export function CardConversionPending({
   const [confirmAbandon, setConfirmAbandon] = useState(false);
   return (
     <div className={styles.conversionForm}>
-      <Message tone="info">
+      <Callout tone="info">
         {label}待确认。关闭弹窗、刷新页面或重启应用后仍会保留。请先确认这笔操作，再发起新的融卡、拆卡或批量融卡。
         {missing && (expired
           ? ' 已超过 24 小时的重试期限。仍可查询原回执，或放弃待确认记录。'
           : ' 暂无回执，可以使用原编号重试结算。')}
-      </Message>
-      {error && <Message tone="error">{error}</Message>}
-      {missing && confirmAbandon ? (
-        <>
-          <Message tone="info">原请求仍可能在处理。放弃只会清除本地待确认记录，原请求若已进入结算仍可能扣卡或扣费。</Message>
-          <div className={styles.conversionRecoveryActions}>
-            <Button variant="glass" size="small" onClick={() => setConfirmAbandon(false)}>返回</Button>
-            <Button variant="filled" size="small" disabled={busy} onClick={onAbandon}>确认放弃待确认记录</Button>
-          </div>
-        </>
-      ) : (
+      </Callout>
+      {error && <Callout tone="danger">{error}</Callout>}
+      <OrbitAlertDialog open={missing && confirmAbandon} onOpenChange={setConfirmAbandon}
+        title="放弃待确认记录" description="原请求若已进入结算仍可能扣卡或扣费。放弃后，本机将无法再按原编号找回回执。"
+        confirmLabel="确认放弃待确认记录" onConfirm={onAbandon} />
         <div className={styles.conversionRecoveryActions}>
-          <Button variant="glass" size="small" loading={busy} onClick={onCheck}>查询结果</Button>
+          <Button variant="default" size="sm" aria-busy={busy} disabled={busy} onClick={onCheck}>查询结果</Button>
           {missing && (
             <>
-              {!expired && <Button variant="filled" size="small" disabled={busy} onClick={onRetry}>重试结算</Button>}
-              <Button variant="glass" size="small" disabled={busy} onClick={() => setConfirmAbandon(true)}>放弃待确认记录</Button>
+              {!expired && <Button variant="primary" size="sm" disabled={busy} onClick={onRetry}>重试结算</Button>}
+              <Button variant="default" size="sm" disabled={busy} onClick={() => setConfirmAbandon(true)}>放弃待确认记录</Button>
             </>
           )}
         </div>
-      )}
     </div>
   );
 }

@@ -1,19 +1,24 @@
+import { OrbitNavKey } from '../../shared/business-enums';
 /**
  * LecPunch 工作室动态页（高密度双栏总览）：
  * - 同屏并排呈现「本周专注排行榜」与「工作室成员名录」，有近期活动时在右侧顶部紧凑展示；
- * - 列表全部采用轻量面板 + LiteAvatar + content-visibility，杜绝长列表液态玻璃折射卡顿；
+ * - 列表全部采用实面卡片、头像和 content-visibility，杜绝长列表液态玻璃折射卡顿；
  * - 点击任意周榜行或成员卡片均可弹出统一的 MemberProfileDialog 个人名片。
  */
 import { useEffect, useMemo, useRef, useState, type JSX, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import {
-  Button,
-  Empty,
-  Input,
-  Message,
-  SegmentedControl,
-} from '@lec-space/liquidglass';
+import { Button } from '@lec-space/ui/plain-button';
+import { Empty } from '@lec-space/ui/empty';
+import { OrbitSearchField } from '@/components/ui';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Card } from '@lec-space/ui/plain-card';
+import { Select } from '@lec-space/ui/plain-select';
+import { Tag } from '@lec-space/ui/tag';
+import { Badge } from '@lec-space/ui/plain-badge';
+import { Progress, ProgressTrack, ProgressIndicator, Skeleton } from '@lec-space/ui/progress';
+import { Callout } from '@lec-space/ui/callout';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
 import { CalendarDays, RefreshCw, Trophy } from '@lec-space/icons';
-import { Award, CheckCircle2, ChevronDown, ChevronRight, Radio, Search, ShieldCheck, Users } from 'lucide-react';
+import { Award, ChevronRight, ShieldCheck, Users } from 'lucide-react';
 import type { StudioMemberCard } from '@shared/ipc';
 import { formatReadableDuration, type TeamWeeklyRankingItem } from '@shared/punch';
 import { BlogSiteLogo } from '@/components/BlogSiteLogo';
@@ -32,44 +37,6 @@ interface GradeGroup {
   key: string;
   label: string;
   members: StudioMemberCard[];
-}
-
-/** 列表专用轻量头像（零 useRefraction / 零 backdrop-filter，支持懒加载与异步解码）。 */
-function LiteAvatar({
-  src,
-  name,
-  size = 'small',
-}: {
-  src?: string;
-  name: string;
-  size?: 'xs' | 'small' | 'regular';
-}): JSX.Element {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const initial = Array.from(name.trim())[0]?.toLocaleUpperCase() || '?';
-  const showImg = Boolean(src && failedSrc !== src);
-  const sizeClass =
-    size === 'xs'
-      ? styles.liteAvatarXs
-      : size === 'regular'
-        ? styles.liteAvatarRegular
-        : styles.liteAvatarSmall;
-
-  return (
-    <span className={`${styles.liteAvatar} ${sizeClass}`} role="img" aria-label={name}>
-      {showImg ? (
-        <img
-          src={src}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          className={styles.liteAvatarImg}
-          onError={() => setFailedSrc(src ?? null)}
-        />
-      ) : (
-        <span aria-hidden="true">{initial}</span>
-      )}
-    </span>
-  );
 }
 
 /** 成员名片底部社交与博客标签横向滚动容器（支持触控板横滑、Shift+滚轮、滚条拖拽及左键拖动横滚，拖动时不误触打开名片弹窗）。 */
@@ -311,7 +278,7 @@ export function PunchStudioPage(): JSX.Element {
   };
 
   /** 周榜可选年级列表（按届数倒序，超过 4 个届别时自动将更早届别收进下拉）。 */
-  const { recentRankGrades, olderRankGrades, olderRankTotalCount } = useMemo(() => {
+  const { recentRankGrades, olderRankGrades } = useMemo(() => {
     const counts = new Map<string, { key: string; label: string; count: number }>();
     for (const item of ranking) {
       const key = resolveRankingGradeKey(item);
@@ -332,11 +299,8 @@ export function PunchStudioPage(): JSX.Element {
     return {
       recentRankGrades: recent,
       olderRankGrades: older,
-      olderRankTotalCount: older.reduce((sum, opt) => sum + opt.count, 0),
     };
   }, [ranking]);
-
-  const isOlderRankDropdownActive = olderRankGrades.some((opt) => opt.key === rankGradeFilter);
 
   const gradeFilteredRanking = useMemo(
     () =>
@@ -360,7 +324,7 @@ export function PunchStudioPage(): JSX.Element {
   );
 
   /** 可供筛选的年级选项列表（按届数倒序），拆分为最新 4 级平铺与往届下拉两组。 */
-  const { recentGradeOptions, olderGradeOptions, recentGradeKeys, olderTotalCount } = useMemo(() => {
+  const { recentGradeOptions, olderGradeOptions, recentGradeKeys } = useMemo(() => {
     const counts = new Map<string, { key: string; label: string; count: number }>();
     for (const m of studioMembers) {
       const year = resolveMemberEnrollYear(m);
@@ -383,12 +347,8 @@ export function PunchStudioPage(): JSX.Element {
       recentGradeOptions: recent,
       olderGradeOptions: older,
       recentGradeKeys: new Set(recent.map((opt) => opt.key)),
-      olderTotalCount: older.reduce((sum, opt) => sum + opt.count, 0),
     };
   }, [studioMembers, rankingLookup]);
-
-  const isOlderDropdownActive =
-    gradeFilter === 'all' || olderGradeOptions.some((opt) => opt.key === gradeFilter);
 
   const filteredMemberGroups = useMemo<GradeGroup[]>(() => {
     const keyword = memberQuery.trim().toLowerCase();
@@ -453,59 +413,261 @@ export function PunchStudioPage(): JSX.Element {
 
   const openMemberBlog = (blog: MemberBlogItem) => {
     openBlogTarget(blog.userId, blog.blogUrl);
-    setActiveTab('blogs');
+    setActiveTab(OrbitNavKey.Blogs);
   };
 
   const openCaptainWorkspace = (section: 'attendance' | 'events') => {
     setCaptainAdminSection(section);
-    setActiveTab('captain-admin');
+    setActiveTab(OrbitNavKey.CaptainAdmin);
   };
 
+  const renderStudioMembers = () => {
+    if (studioMembersLoading && studioMembers.length === 0) {
+      return <Skeleton aria-label="正在同步工作室成员名片" height={96} />;
+    }
+    if (filteredMemberGroups.length === 0) {
+      return <Empty
+        title={memberQuery.trim() ? '未找到匹配的成员' : '暂无工作室成员数据'}
+        description={
+          memberQuery.trim()
+            ? '试试清空搜索词或切换其他届别'
+            : '点击右上角「刷新名录」重新同步'
+        }
+      />;
+    }
+    return <div className={styles.gradeGroups}>
+      {filteredMemberGroups.map((group) => (
+        <div key={group.key} className={styles.gradeSection}>
+          <div className={styles.gradeHeader}>
+            <span className={styles.gradeTitle}>{group.label}</span>
+            <span className={styles.gradeCount}>{group.members.length} 人</span>
+          </div>
+          <div className={styles.memberGrid}>
+            {group.members.map((member) => {
+              const role = resolvePrimaryStudioRole(member.roles);
+              const online = isMemberActive(member);
+              const memberRank = findMemberRanking(member);
+              const memberBlog = findMemberBlog(member);
+              const hasGithub = Boolean(member.social.github);
+              const hasFeishu = Boolean(member.social.feishu);
+              const hasBlog = Boolean(memberBlog);
+              const openMemberProfile = () =>
+                setProfileSeed({
+                  id: member.id,
+                  username: member.username,
+                  displayName: member.name || member.username || '工作室成员',
+                  realName: member.name ?? undefined,
+                  avatar: member.avatar,
+                  studioMember: member,
+                  ranking: memberRank,
+                });
+              const renderMemberRank = () => {
+                if (memberRank && memberRank.totalDurationSeconds > 0) {
+                  return <span
+                    className={`${styles.memberWeekHours} ${
+                                    memberRank.qualified ? styles.memberWeekQualified : ''
+                      }`}
+                    title={`本周专注 ${formatReadableDuration(memberRank.totalDurationSeconds)}`}
+                  >
+                    {formatCompactHours(memberRank.totalDurationSeconds)}
+                  </span>;
+                }
+                return <ChevronRight size={12} className={styles.rowChevron} />;
+              };
+              return (
+                <Card padding="sm" interactive
+                  key={member.id}
+                  role="button"
+                  tabIndex={0}
+                  className={styles.memberCard}
+                  onClick={openMemberProfile}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openMemberProfile();
+                    }
+                  }}
+                >
+                  <div className={styles.memberCardTop}>
+                    <div className={styles.avatarAnchor}>
+                      <Avatar
+                        src={member.avatar ?? undefined} alt={member.name || member.username || '成员'}
+                        fallback={Array.from(member.name || member.username || '成员')[0]} size="sm"
+                      />
+                      {online && (
+                        <span className={styles.memberOnlineDot} title="正在工作室专注中" />
+                      )}
+                    </div>
+                    <div className={styles.memberCardMeta}>
+                      <div className={styles.memberCardNameRow}>
+                        <span className={styles.memberCardName}>
+                          {member.name || member.username || '工作室成员'}
+                        </span>
+                        {role.tone !== 'neutral' && (
+                          <span
+                            className={`${styles.litePillXs} ${
+                                        role.tone === 'warning' ? styles.pillWarning : styles.pillInfo
+                              }`}
+                          >
+                            {role.label}
+                          </span>
+                        )}
+                      </div>
+                      <div className={styles.memberCardHandle}>
+                        {member.username ? `@${member.username}` : 'LEC 正式成员'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className={styles.memberCardFoot}>
+                    <MemberSocialStrip>
+                      {hasGithub && (
+                        <span
+                          className={styles.memberSocialPill}
+                          title={
+                            member.social.github?.username
+                              ? `GitHub: @${member.social.github.username}`
+                              : '已绑定 GitHub'
+                          }
+                        >
+                          <SocialBrandGlyph target="github" size={11} />
+                          {member.social.github?.username && (
+                            <span>@{member.social.github.username}</span>
+                          )}
+                        </span>
+                      )}
+                      {hasFeishu && (
+                        <span className={styles.memberSocialPill} title="已绑定工作室飞书">
+                          <SocialBrandGlyph target="feishu" size={11} />
+                        </span>
+                      )}
+                      {hasBlog && memberBlog && (
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          className={`${styles.memberSocialPill} ${styles.memberBlogPill}`}
+                          title={`访问博客：${memberBlog.blogTitle || memberBlog.blogUrl}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openMemberBlog(memberBlog);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              openMemberBlog(memberBlog);
+                            }
+                          }}
+                        >
+                          <BlogSiteLogo blogUrl={memberBlog.blogUrl} size={11} />
+                          <span>Blog</span>
+                        </span>
+                      )}
+                    </MemberSocialStrip>
+                    {renderMemberRank()}
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>;
+  };
+  const resolvePunchStudioPage = () => {
+    if (visibleRanking.length === 0) {
+      const resolveEmptyTitle = () => {
+        if (rankFilter === 'qualified') {
+          if (rankGradeFilter === 'all') {
+            return '本周暂无达标成员';
+          }
+          return '该年级本周暂无达标成员';
+        }
+        return '暂无本周排行数据';
+      };
+      return <Empty
+        title={
+          resolveEmptyTitle()
+        }
+        description={
+          rankFilter === 'qualified'
+            ? '切换到「全部」或「全部年级」查看其他成员的累计时长'
+            : '登录后将自动同步团队本周专注排行'
+        }
+      />;
+    }
+    return <ol className={styles.rankList}>
+      {visibleRanking.map((item, idx) => {
+        const rankNo = rankGradeFilter === 'all' ? (item.rank ?? idx + 1) : idx + 1;
+        const online = isMemberActive(item);
+        const resolveRankMedalClass = () => {
+          if (rankNo === 1) {
+            return styles.rankGold;
+          }
+          if (rankNo === 2) {
+            return styles.rankSilver;
+          }
+          if (rankNo === 3) {
+            return styles.rankBronze;
+          }
+          return '';
+        };
+        const rankMedalClass = resolveRankMedalClass();
+        return (
+          <li key={item.userId} className={styles.rankItem}>
+            <Button variant="ghost" size="sm"
+              type="button"
+              className={styles.rankRowBtn}
+              onClick={() =>
+                setProfileSeed({
+                  id: item.userId,
+                  username: item.username,
+                  displayName: item.displayName,
+                  realName: item.realName,
+                  nickname: item.nickname,
+                  avatar: item.avatar,
+                  teamName: item.teamName,
+                  titles: item.titles,
+                  ranking: { ...item, rank: rankNo },
+                })
+              }
+            >
+              <span className={`${styles.rankIndex} ${rankMedalClass}`}>{rankNo}</span>
+              <span className={styles.avatarAnchor}>
+                <Avatar src={item.avatar} alt={item.realName || item.displayName}
+                  fallback={Array.from(item.realName || item.displayName)[0]} size="sm" />
+                {online && <span className={styles.onlineDotSm} title="正在工作室专注中" />}
+              </span>
+              <strong className={styles.rankName}>{item.displayName}</strong>
+              <span className={styles.rankDuration}>{formatReadableDuration(item.totalDurationSeconds)}</span>
+              <ChevronRight size={13} className={styles.rowChevron} />
+              {(item.teamName || item.titles?.length || item.qualified) ? (
+                <span className={styles.rankDetails}>
+                  {item.teamName && <span className={styles.rankTeamInline}>{item.teamName}</span>}
+                  <TitleBadgeList titles={item.titles} size="xs" maxVisible={1} overflowPopover />
+                  {item.qualified && <Tag size="sm" tone="success">达标</Tag>}
+                </span>
+              ) : null}
+            </Button>
+          </li>
+        );
+      })}
+    </ol>;
+  };
   return (
     <div className={styles.page}>
-      <header className={styles.header}>
+      <div className={styles.header}>
         <div className={styles.headerLeft}>
-          <div className={styles.titleLine}>
-            <h1 className={styles.heading}>工作室动态</h1>
-            <div className={styles.statChips}>
-              <span className={`${styles.statChip} ${styles.statChipOnline}`}>
-                <Radio size={11} />
-                在岗 {teamActive.length} 人
-              </span>
-              <span className={styles.statChip}>
-                <CheckCircle2 size={11} />
-                本周达标 {totalQualifiedCount}/{ranking.length}
-              </span>
-              {studioMembers.length > 0 && (
-                <span className={styles.statChip}>
-                  <Users size={11} />
-                  成员 {studioMembers.length} 人
-                </span>
-              )}
-            </div>
-          </div>
           <p className={styles.subheading}>
-            本周专注排行与工作室成员同屏速览 · 点击任意成员查看公开资料、GitHub 与飞书绑定状态
+            点击成员，查看公开资料与社交账号
           </p>
         </div>
         <div className={styles.actions}>
-          <SegmentedControl
-            value="studio"
-            onValueChange={(v) => {
-              if (v === 'blogs') setActiveTab('blogs');
-            }}
-            items={[
-              { value: 'studio', label: '动态与名录' },
-              {
-                value: 'blogs',
-                label: memberBlogs.length > 0 ? `成员博客 (${memberBlogs.length})` : '成员博客',
-              },
-            ]}
-          />
           {auth.authenticated && (
             <Button
-              variant="glass"
-              size="small"
+              variant="default"
+              size="sm"
               icon={<Award size={14} />}
               onClick={() => openTitleCabinet()}
             >
@@ -513,18 +675,18 @@ export function PunchStudioPage(): JSX.Element {
             </Button>
           )}
           <Button
-            variant="glass"
-            size="small"
+            variant="default"
+            size="sm"
             icon={<RefreshCw size={13} />}
-            loading={studioMembersLoading}
+            aria-busy={studioMembersLoading} disabled={studioMembersLoading}
             onClick={() => void refreshStudioMembers(true)}
           >
             刷新名录
           </Button>
           {auth.isAdmin && (
             <Button
-              variant="glass"
-              size="small"
+              variant="default"
+              size="sm"
               icon={<ShieldCheck size={14} />}
               onClick={() => openCaptainWorkspace('attendance')}
             >
@@ -532,180 +694,53 @@ export function PunchStudioPage(): JSX.Element {
             </Button>
           )}
         </div>
-      </header>
+        <div className={styles.summary} role="group" aria-label="工作室概况">
+          <span>当前在岗 <strong>{teamActive.length}</strong> 人</span>
+          <span>本周达标 <strong>{totalQualifiedCount} / {ranking.length}</strong>
+            {ranking.length > 0 && (
+              <Progress className={styles.summaryProgress} tone="brand" value={totalQualifiedCount} max={ranking.length} aria-label="周榜成员达标比例">
+                <ProgressTrack className={styles.progressTrack}><ProgressIndicator /></ProgressTrack>
+              </Progress>
+            )}
+          </span>
+          {studioMembers.length > 0 && <span>工作室成员 <strong>{studioMembers.length}</strong> 人</span>}
+        </div>
+      </div>
 
       {/* 高密度双栏 Bento 主区：左栏周榜 + 右栏（近期活动 & 成员名录） */}
       <div className={styles.boardGrid}>
         {/* 左栏：本周专注排行榜 */}
-        <section className={`${styles.panel} ${styles.rankingPanel}`}>
+        <Card className={`${styles.panel} ${styles.rankingPanel}`}>
           <div className={styles.panelHeadRow}>
-            <div className={styles.panelTitle}>
-              <span className={styles.cardTitle}>
-                <Trophy size={15} /> 本周专注排行榜
-              </span>
-              <span className={`${styles.litePill} ${styles.pillNeutral}`}>
-                {visibleRanking.length} 人
-              </span>
-            </div>
-            <div className={styles.miniSwitch}>
-              <button
-                type="button"
-                className={`${styles.chipBtn} ${rankFilter === 'all' ? styles.chipBtnActive : ''}`}
-                onClick={() => setRankFilter('all')}
-              >
-                全部
-              </button>
-              <button
-                type="button"
-                className={`${styles.chipBtn} ${rankFilter === 'qualified' ? styles.chipBtnActive : ''}`}
-                onClick={() => setRankFilter('qualified')}
-              >
-                已达标 ({qualifiedCount})
-              </button>
-            </div>
-          </div>
-
-          {ranking.length > 0 && (recentRankGrades.length > 0 || olderRankGrades.length > 0) && (
-            <div className={styles.filterBar}>
-              <button
-                type="button"
-                className={`${styles.chipBtn} ${rankGradeFilter === 'all' ? styles.chipBtnActive : ''}`}
-                onClick={() => setRankGradeFilter('all')}
-              >
-                全部年级
-              </button>
-              {recentRankGrades.map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  className={`${styles.chipBtn} ${rankGradeFilter === opt.key ? styles.chipBtnActive : ''}`}
-                  onClick={() => setRankGradeFilter(opt.key)}
-                >
-                  {opt.label} ({opt.count})
-                </button>
-              ))}
-              {olderRankGrades.length > 0 && (
-                <label
-                  className={`${styles.gradeSelectWrap} ${
-                    isOlderRankDropdownActive ? styles.gradeSelectActive : ''
-                  }`}
-                >
-                  <select
-                    aria-label="筛选周榜其他届别"
-                    className={styles.gradeSelect}
-                    value={isOlderRankDropdownActive ? rankGradeFilter : ''}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setRankGradeFilter(val || 'all');
-                    }}
-                  >
-                    <option value="">更多届别 ({olderRankTotalCount})</option>
-                    {olderRankGrades.map((opt) => (
-                      <option key={opt.key} value={opt.key}>
-                        {opt.label} ({opt.count})
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown size={12} className={styles.gradeSelectArrow} aria-hidden="true" />
-                </label>
+            <div className={styles.panelTitleGroup}>
+              <div className={styles.panelTitle}>
+                <span className={styles.cardTitle}>
+                  <Trophy size={15} /> 本周专注排行榜
+                </span>
+                <Badge tone="neutral" count={visibleRanking.length} showZero />
+              </div>
+              {ranking.length > 0 && (recentRankGrades.length > 0 || olderRankGrades.length > 0) && (
+                <Select
+                  size="sm"
+                  className={styles.gradeSelect}
+                  aria-label="周榜年级筛选"
+                  value={rankGradeFilter}
+                  onValueChange={value => { if (value) setRankGradeFilter(value); }}
+                  options={[{ value: 'all', label: '全部年级' }, ...[...recentRankGrades, ...olderRankGrades].map(opt => ({ value: opt.key, label: opt.label + ' (' + opt.count + ')' }))]}
+                />
               )}
             </div>
-          )}
+            <SegmentedControl aria-label="达标筛选" value={rankFilter} onValueChange={setRankFilter}
+              options={[{ value: 'all', label: '全部' }, { value: 'qualified', label: `已达标 (${qualifiedCount})` }]} />
+          </div>
 
-          {visibleRanking.length === 0 ? (
-            <Empty
-              title={
-                rankFilter === 'qualified'
-                  ? rankGradeFilter === 'all'
-                    ? '本周暂无达标成员'
-                    : '该年级本周暂无达标成员'
-                  : '暂无本周排行数据'
-              }
-              description={
-                rankFilter === 'qualified'
-                  ? '切换到「全部」或「全部年级」查看其他成员的累计时长'
-                  : '登录后将自动同步团队本周专注排行'
-              }
-            />
-          ) : (
-            <ol className={styles.rankList}>
-              {visibleRanking.map((item, idx) => {
-                const rankNo = rankGradeFilter === 'all' ? (item.rank ?? idx + 1) : idx + 1;
-                const online = isMemberActive(item);
-                const rankMedalClass =
-                  rankNo === 1
-                    ? styles.rankGold
-                    : rankNo === 2
-                      ? styles.rankSilver
-                      : rankNo === 3
-                        ? styles.rankBronze
-                        : '';
-                return (
-                  <li key={item.userId} className={styles.rankItem}>
-                    <button
-                      type="button"
-                      className={styles.rankRowBtn}
-                      onClick={() =>
-                        setProfileSeed({
-                          id: item.userId,
-                          username: item.username,
-                          displayName: item.displayName,
-                          realName: item.realName,
-                          nickname: item.nickname,
-                          avatar: item.avatar,
-                          teamName: item.teamName,
-                          titles: item.titles,
-                          ranking: { ...item, rank: rankNo },
-                        })
-                      }
-                    >
-                      <div className={styles.rankLeft}>
-                        <span className={`${styles.rankIndex} ${rankMedalClass}`}>{rankNo}</span>
-                        <div className={styles.avatarAnchor}>
-                          <LiteAvatar
-                            src={item.avatar}
-                            name={item.realName || item.displayName}
-                            size="xs"
-                          />
-                          {online && <span className={styles.onlineDotSm} title="正在工作室专注中" />}
-                        </div>
-                        <div className={styles.rankText}>
-                          <div className={styles.rankNameRow}>
-                            <span className={styles.rankName}>{item.displayName}</span>
-                            {item.teamName && (
-                              <span className={styles.rankTeamInline}>{item.teamName}</span>
-                            )}
-                            <TitleBadgeList
-                              titles={item.titles}
-                              size="xs"
-                              maxVisible={1}
-                              singleLine
-                              overflowPopover
-                            />
-                          </div>
-                        </div>
-                      </div>
-                      <div className={styles.rankRight}>
-                        {item.qualified && (
-                          <span className={`${styles.litePill} ${styles.pillSuccess}`}>达标</span>
-                        )}
-                        <span className={styles.rankDuration}>
-                          {formatReadableDuration(item.totalDurationSeconds)}
-                        </span>
-                        <ChevronRight size={13} className={styles.rowChevron} />
-                      </div>
-                    </button>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-        </section>
+          {resolvePunchStudioPage()}
+        </Card>
 
         {/* 右栏：近期活动与工作室成员名录 */}
         <div className={styles.rightColumn}>
           {(events.length > 0 || auth.isAdmin) && (
-            <section className={styles.panel}>
+            <Card className={`${styles.panel} ${styles.eventsPanel}`}>
               <div className={styles.panelHeadRow}>
                 <div className={styles.panelTitle}>
                   <span className={styles.cardTitle}>
@@ -713,35 +748,26 @@ export function PunchStudioPage(): JSX.Element {
                   </span>
                   <span className={`${styles.litePill} ${styles.pillInfo}`}>{events.length}</span>
                 </div>
-                {auth.isAdmin && <Button size="small" onClick={() => openCaptainWorkspace('events')}>管理活动</Button>}
+                {auth.isAdmin && <Button size="sm" onClick={() => openCaptainWorkspace('events')}>管理活动</Button>}
               </div>
               {events.length === 0 && <p className={styles.eventDesc}>暂无团队活动</p>}
               <ul className={styles.eventList}>
                 {events.map((ev) => (
                   <li key={ev.id} className={styles.eventRow}>
-                    <div className={styles.eventMain}>
-                      <div className={styles.eventTitle}>{ev.title}</div>
-                      {ev.description && <p className={styles.eventDesc}>{ev.description}</p>}
-                    </div>
-                    <div className={styles.eventMeta}>
-                      {ev.startTime && (
-                        <span className={`${styles.litePill} ${styles.pillNeutral}`}>
-                          {new Date(ev.startTime).toLocaleDateString('zh-CN')}
-                        </span>
-                      )}
-                      {ev.location && (
-                        <span className={`${styles.litePill} ${styles.pillInfo}`}>
-                          {ev.location}
-                        </span>
-                      )}
-                    </div>
+                    <strong className={styles.eventTitle} title={ev.title}>{ev.title}</strong>
+                    {ev.startTime && <time className={styles.eventDate} dateTime={ev.startTime}>{new Date(ev.startTime).toLocaleDateString('zh-CN')}</time>}
+                    {(ev.location || ev.description) && (
+                      <p className={styles.eventDesc} title={[ev.location, ev.description].filter(Boolean).join(' · ')}>
+                        {[ev.location, ev.description].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>
-            </section>
+            </Card>
           )}
 
-          <section className={`${styles.panel} ${styles.membersPanel}`}>
+          <Card className={`${styles.panel} ${styles.membersPanel}`}>
             <div className={styles.panelHeadRow}>
               <div className={styles.panelTitle}>
                 <span className={styles.cardTitle}>
@@ -754,227 +780,33 @@ export function PunchStudioPage(): JSX.Element {
                 )}
               </div>
               <div className={styles.memberSearchWrap}>
-                <Input
-                  value={memberQuery}
+                <OrbitSearchField
+                  aria-label="搜索工作室成员" value={memberQuery}
                   onValueChange={setMemberQuery}
                   placeholder="搜姓名 / Handle / GitHub…"
-                  icon={<Search size={13} />}
                 />
               </div>
             </div>
 
             {studioMembers.length > 0 && (
               <div className={styles.filterBar}>
-                <button
-                  type="button"
-                  className={`${styles.chipBtn} ${gradeFilter === 'recent4' ? styles.chipBtnActive : ''}`}
-                  onClick={() => setGradeFilter('recent4')}
-                >
-                  当前在读
-                </button>
-                {recentGradeOptions.map((opt) => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    className={`${styles.chipBtn} ${gradeFilter === opt.key ? styles.chipBtnActive : ''}`}
-                    onClick={() => setGradeFilter(opt.key)}
-                  >
-                    {opt.label} ({opt.count})
-                  </button>
-                ))}
-                {olderGradeOptions.length > 0 && (
-                  <label
-                    className={`${styles.gradeSelectWrap} ${
-                      isOlderDropdownActive ? styles.gradeSelectActive : ''
-                    }`}
-                  >
-                    <select
-                      aria-label="切换往届或全部届别"
-                      className={styles.gradeSelect}
-                      value={isOlderDropdownActive ? gradeFilter : ''}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setGradeFilter(val || 'recent4');
-                      }}
-                    >
-                      <option value="">往届 ({olderTotalCount})</option>
-                      {olderGradeOptions.map((opt) => (
-                        <option key={opt.key} value={opt.key}>
-                          {opt.label} ({opt.count})
-                        </option>
-                      ))}
-                      <option value="all">全部届别 ({studioMembers.length})</option>
-                    </select>
-                    <ChevronDown size={12} className={styles.gradeSelectArrow} aria-hidden="true" />
-                  </label>
-                )}
+                <Select aria-label="名录年级筛选" value={gradeFilter}
+                  onValueChange={value => { if (value) setGradeFilter(value); }}
+                  options={[{ value: 'recent4', label: '当前在读' }, ...[...recentGradeOptions, ...olderGradeOptions].map(opt => ({ value: opt.key, label: opt.label + ' (' + opt.count + ')' })), { value: 'all', label: '全部届别 (' + studioMembers.length + ')' }]} />
               </div>
             )}
 
             {studioMembersError && (
-              <Message
-                tone="error"
-                action={{ label: '重试', onClick: () => void refreshStudioMembers(true) }}
+              <Callout
+                tone="danger"
+                action={<Button size="sm" onClick={() => void refreshStudioMembers(true)}>重试</Button>}
               >
                 {studioMembersError}
-              </Message>
+              </Callout>
             )}
 
-            {studioMembersLoading && studioMembers.length === 0 ? (
-              <Empty title="正在同步工作室成员名片…" description="首次加载会从 LecSSO 拉取正式成员资料" />
-            ) : filteredMemberGroups.length === 0 ? (
-              <Empty
-                title={memberQuery.trim() ? '未找到匹配的成员' : '暂无工作室成员数据'}
-                description={
-                  memberQuery.trim()
-                    ? '试试清空搜索词或切换其他届别'
-                    : '点击右上角「刷新名录」重新同步'
-                }
-              />
-            ) : (
-              <div className={styles.gradeGroups}>
-                {filteredMemberGroups.map((group) => (
-                  <section key={group.key} className={styles.gradeSection}>
-                    <div className={styles.gradeHeader}>
-                      <span className={styles.gradeTitle}>{group.label}</span>
-                      <span className={styles.gradeCount}>{group.members.length} 人</span>
-                    </div>
-                    <div className={styles.memberGrid}>
-                      {group.members.map((member) => {
-                        const role = resolvePrimaryStudioRole(member.roles);
-                        const online = isMemberActive(member);
-                        const memberRank = findMemberRanking(member);
-                        const memberBlog = findMemberBlog(member);
-                        const hasGithub = Boolean(member.social.github);
-                        const hasFeishu = Boolean(member.social.feishu);
-                        const hasBlog = Boolean(memberBlog);
-                        const openMemberProfile = () =>
-                          setProfileSeed({
-                            id: member.id,
-                            username: member.username,
-                            displayName: member.name || member.username || '工作室成员',
-                            realName: member.name ?? undefined,
-                            avatar: member.avatar,
-                            studioMember: member,
-                            ranking: memberRank,
-                          });
-                        return (
-                          <div
-                            key={member.id}
-                            role="button"
-                            tabIndex={0}
-                            className={styles.memberCard}
-                            onClick={openMemberProfile}
-                            onKeyDown={(e) => {
-                              if (e.target !== e.currentTarget) return;
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                openMemberProfile();
-                              }
-                            }}
-                          >
-                            <div className={styles.memberCardTop}>
-                              <div className={styles.avatarAnchor}>
-                                <LiteAvatar
-                                  src={member.avatar ?? undefined}
-                                  name={member.name || member.username || '成员'}
-                                  size="small"
-                                />
-                                {online && (
-                                  <span className={styles.memberOnlineDot} title="正在工作室专注中" />
-                                )}
-                              </div>
-                              <div className={styles.memberCardMeta}>
-                                <div className={styles.memberCardNameRow}>
-                                  <span className={styles.memberCardName}>
-                                    {member.name || member.username || '工作室成员'}
-                                  </span>
-                                  {role.tone !== 'neutral' && (
-                                    <span
-                                      className={`${styles.litePillXs} ${
-                                        role.tone === 'warning' ? styles.pillWarning : styles.pillInfo
-                                      }`}
-                                    >
-                                      {role.label}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className={styles.memberCardHandle}>
-                                  {member.username ? `@${member.username}` : 'LEC 正式成员'}
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className={styles.memberCardFoot}>
-                              <MemberSocialStrip>
-                                {hasGithub && (
-                                  <span
-                                    className={styles.memberSocialPill}
-                                    title={
-                                      member.social.github?.username
-                                        ? `GitHub: @${member.social.github.username}`
-                                        : '已绑定 GitHub'
-                                    }
-                                  >
-                                    <SocialBrandGlyph target="github" size={11} />
-                                    {member.social.github?.username && (
-                                      <span>@{member.social.github.username}</span>
-                                    )}
-                                  </span>
-                                )}
-                                {hasFeishu && (
-                                  <span className={styles.memberSocialPill} title="已绑定工作室飞书">
-                                    <SocialBrandGlyph target="feishu" size={11} />
-                                  </span>
-                                )}
-                                {hasBlog && memberBlog && (
-                                  <span
-                                    role="button"
-                                    tabIndex={0}
-                                    className={`${styles.memberSocialPill} ${styles.memberBlogPill}`}
-                                    title={`访问博客：${memberBlog.blogTitle || memberBlog.blogUrl}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      openMemberBlog(memberBlog);
-                                    }}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter' || e.key === ' ') {
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        openMemberBlog(memberBlog);
-                                      }
-                                    }}
-                                  >
-                                    <BlogSiteLogo blogUrl={memberBlog.blogUrl} size={11} />
-                                    <span>Blog</span>
-                                  </span>
-                                )}
-                                {!hasGithub && !hasFeishu && !hasBlog && (
-                                  <span className={styles.memberNoSocial}>名片</span>
-                                )}
-                              </MemberSocialStrip>
-                              {memberRank && memberRank.totalDurationSeconds > 0 ? (
-                                <span
-                                  className={`${styles.memberWeekHours} ${
-                                    memberRank.qualified ? styles.memberWeekQualified : ''
-                                  }`}
-                                  title={`本周专注 ${formatReadableDuration(memberRank.totalDurationSeconds)}`}
-                                >
-                                  {formatCompactHours(memberRank.totalDurationSeconds)}
-                                </span>
-                              ) : (
-                                <ChevronRight size={12} className={styles.rowChevron} />
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ))}
-              </div>
-            )}
-          </section>
+            {renderStudioMembers()}
+          </Card>
         </div>
       </div>
 

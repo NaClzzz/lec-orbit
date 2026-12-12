@@ -1,17 +1,25 @@
+import { AttendeeReply } from '../../shared/calendar-enums';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@lec-space/ui/tooltip';
+import { ScrollArea } from '@lec-space/ui/scroll-area';
+import { Card } from '@lec-space/ui/plain-card';
+import { Tag } from '@lec-space/ui/tag';
+import { Callout } from '@lec-space/ui/callout';
+import { Empty } from '@lec-space/ui/empty';
+import { Skeleton } from '@lec-space/ui/progress';
 /**
  * 仿飞书「创建/编辑日程」右侧多人忙闲时间轴面板（AttendeeTimelinePanel）：
  * - 顶部日期切换与左栏表单双向联动；
  * - 粘性成员头像列头（支持横向滚动、年级徽标、冲突状态高亮与当日全天胶囊）；
  * - 24 小时时间轴 + 红色当前时间线 + 横跨全员的选中时段高亮带（支持点击空白格快速移位）；
- * - 每人列内复用 LiquidGlass 升级后的 `layoutDayTimedEvents`（空列扩张 + 高并发阶梯避让），
+ * - 每人列内复用 共享的 `layoutDayTimedEvents`（空列扩张 + 高并发阶梯避让），
  *   工作室内公开展示课表课程、个人日程与工作室日程（含未回复虚线框 / 已谢绝删除线）。
  */
 import { useEffect, useMemo, useRef, type CSSProperties, type JSX } from 'react';
-import { Avatar, Button } from '@lec-space/liquidglass';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Button } from '@lec-space/ui/plain-button';
 import { layoutDayTimedEvents } from '@shared/overlapLayout';
 import {
   AlertCircle,
-  CalendarClock,
   ChevronLeft,
   ChevronRight,
   EyeOff,
@@ -76,7 +84,7 @@ export function AttendeeTimelinePanel({
   const hasMembers = members.length > 0;
   useEffect(() => {
     if (!hasMembers) return;
-    const el = scrollRef.current;
+    const el = scrollRef.current?.querySelector<HTMLDivElement>('.' + styles.fbViewport);
     if (!el) return;
     const anchorMin = allDay ? 8 * 60 : Math.max(0, selectedStartMin - 90);
     el.scrollTop = (anchorMin / 60) * HOUR_HEIGHT;
@@ -109,36 +117,260 @@ export function AttendeeTimelinePanel({
     [members.length],
   );
 
+  const resolveAttendeeTimelinePanel = () => {
+    if (members.length === 0) {
+      if (loading) {
+        return <Skeleton height={128} aria-label="正在加载参与人忙闲" />;
+      }
+      return <Empty title="暂无可显示的参与人时间轴" description="在左侧按年级批量添加或单独搜索成员，即可实时对比大家的空余时间。" />;
+    }
+    return <ScrollArea render={<div ref={scrollRef} />} className={styles.fbScrollArea} viewportClassName={styles.fbViewport} orientation="both">
+      <div
+        className={styles.fbGridContainer}
+        style={{ minWidth: `${54 + members.length * 114}px` }}
+      >
+        {/* 粘性成员头像列头 */}
+        <div className={styles.fbHeaderRow} style={{ gridTemplateColumns: colTemplate }}>
+          <div className={styles.fbGutterHead}>GMT+8</div>
+          {members.map((m) => {
+            const isConflict = hasConflictInRange(
+              m.blocks,
+              selectedStartMin,
+              selectedEndMin,
+              allDay,
+            );
+            const allDayBlocks = m.blocks.filter((b) => b.allDay);
+            const getAttendeeCaption = () => {
+              if (m.enrollYear) {
+                return `${m.enrollYear}级`;
+              }
+              if (m.isCaptain) {
+                return '队长';
+              }
+              return '成员';
+            };
+            return (
+              <div
+                key={m.userId}
+                className={`${styles.fbMemberHead} ${isConflict ? styles.fbMemberHeadConflict : ''}`}
+              >
+                <div className={styles.fbAvatarWrap}>
+                  <Avatar
+                    size="md"
+                    src={m.avatar || undefined}
+                    alt={m.displayName || m.username} fallback={(m.displayName || m.username)?.slice(0, 1)}
+                  />
+                  {isConflict && (
+                    <Tooltip><TooltipTrigger render={<Tag tone="danger" size="sm" />} tabIndex={0}>忙</TooltipTrigger><TooltipContent>该成员在当前所选时段存在日程或课程冲突</TooltipContent></Tooltip>
+                  )}
+                  {onHideMember && members.length > 1 && (
+                    <Button variant="ghost" size="sm"
+                      type="button"
+                      className={styles.fbHideColBtn}
+                      title="暂时在右侧时间轴隐藏此人"
+                      onClick={() => onHideMember(m.userId)}
+                    >
+                      <EyeOff size={11} />
+                    </Button>
+                  )}
+                </div>
+                <span className={styles.fbMemberName} title={m.displayName}>
+                  {m.displayName}
+                </span>
+                <span className={styles.fbMemberSub}>
+                  {getAttendeeCaption()}
+                  {!m.hasScheduleSynced ? ' · 未同步课表' : ''}
+                </span>
+
+                {allDayBlocks.length > 0 && (
+                  <div className={styles.fbHeadAllDayList}>
+                    {allDayBlocks.slice(0, 2).map((b) => (
+                      <span
+                        key={b.id}
+                        className={styles.fbHeadAllDayPill}
+                        style={{ '--fb-color': b.color } as CSSProperties}
+                        title={`${b.title}（全天）`}
+                      >
+                        {b.title}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* 24 小时多人并行时间画布 */}
+        <div
+          className={styles.fbBodyGrid}
+          style={{
+            gridTemplateColumns: colTemplate,
+            height: CANVAS_HEIGHT,
+          }}
+        >
+          {/* 左侧时间刻度 */}
+          <div className={styles.fbTimeGutter}>
+            {HOURS.map((h) => (
+              <div
+                key={h}
+                className={styles.fbHourLabel}
+                style={{ height: HOUR_HEIGHT }}
+              >
+                {h === 0 ? '' : `${String(h).padStart(2, '0')}:00`}
+              </div>
+            ))}
+            {isToday && (
+              <span
+                className={styles.fbNowTimeTag}
+                style={{ top: (nowMinutes / 60) * HOUR_HEIGHT }}
+              >
+                {formatMinutesToHm(nowMinutes)}
+              </span>
+            )}
+          </div>
+
+          {/* 横跨全员的选中时间高亮带 */}
+          {!allDay && (
+            <div
+              className={styles.fbSelectionBand}
+              style={{
+                top: (selectedStartMin / 60) * HOUR_HEIGHT,
+                height: Math.max(18, ((selectedEndMin - selectedStartMin) / 60) * HOUR_HEIGHT),
+              }}
+              aria-hidden="true"
+            >
+              <span className={styles.fbSelectionTag}>
+                {startTime} – {endTime}
+              </span>
+            </div>
+          )}
+
+          {/* 红色当前时间横线 */}
+          {isToday && (
+            <div
+              className={styles.fbNowLine}
+              style={{ top: (nowMinutes / 60) * HOUR_HEIGHT }}
+              aria-hidden="true"
+            />
+          )}
+
+          {/* 每名成员一列：内部复用升级后的重叠避让算法 */}
+          {members.map((m) => {
+            const timedBlocks = m.blocks.filter((b) => !b.allDay);
+            const layoutMap = layoutDayTimedEvents(
+              timedBlocks.map((b) => {
+                const s = parseHmToMinutes(b.startTime);
+                const e = Math.max(s + 15, parseHmToMinutes(b.endTime));
+                return { id: b.id, startMinutes: s, endMinutes: e };
+              }),
+            );
+
+            return (
+              <div key={m.userId} className={styles.fbMemberCol}>
+                {HOURS.map((h) => (
+                  <div
+                    key={h}
+                    className={styles.fbHourCell}
+                    style={{ height: HOUR_HEIGHT }}
+                  >
+                    <button
+                      type="button"
+                      className={styles.fbHalfSlot}
+                      title={`点击将日程移至 ${String(h).padStart(2, '0')}:00`}
+                      onClick={() => handleSlotClick(h, 0)}
+                    />
+                    <button
+                      type="button"
+                      className={styles.fbHalfSlot}
+                      title={`点击将日程移至 ${String(h).padStart(2, '0')}:30`}
+                      onClick={() => handleSlotClick(h, 30)}
+                    />
+                  </div>
+                ))}
+
+                {timedBlocks.map((b) => {
+                  const box = layoutMap.get(b.id);
+                  if (!box) return null;
+                  const isTentative = b.status === AttendeeReply.Tentative;
+                  const isDeclined = b.status === AttendeeReply.Declined;
+                  const duration =
+                    parseHmToMinutes(b.endTime) - parseHmToMinutes(b.startTime);
+                  const tooltip = [
+                    b.title,
+                    `${b.startTime}–${b.endTime}`,
+                    b.location ? `@${b.location}` : '',
+                    b.meta ?? '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+
+                  return (
+                    <div
+                      key={b.id}
+                      className={`${styles.fbEventBlock} ${isTentative ? styles.fbEventTentative : ''} ${isDeclined ? styles.fbEventDeclined : ''}`}
+                      style={
+                        {
+                          '--fb-color': b.color,
+                          top: `${box.topPercent}%`,
+                          height: `${box.heightPercent}%`,
+                          left: `calc(${box.leftPercent}% + 2px)`,
+                          width: `calc(${box.widthPercent}% - 4px)`,
+                          zIndex: box.zIndex,
+                        } as CSSProperties
+                      }
+                      title={tooltip}
+                    >
+                      <span className={styles.fbEventTitle}>
+                        {b.title}
+                        {isTentative ? '（未回复）' : ''}
+                      </span>
+                      <span className={styles.fbEventTime}>
+                        {b.startTime}–{b.endTime}
+                      </span>
+                      {b.location && duration >= 45 && (
+                        <span className={styles.fbEventSub}>@{b.location}</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </ScrollArea>;
+  };
   return (
-    <div className={styles.fbPanel}>
+    <Card className={styles.fbPanel} padding="sm">
       {/* 顶部日期切换栏 */}
       <div className={styles.fbToolbar}>
         <div className={styles.fbToolbarLeft}>
           <Button
-            size="small"
-            variant="glass"
+            size="sm"
+            variant="default"
             onClick={() => onDateChange(todayStr)}
             disabled={isToday}
           >
             今天
           </Button>
           <div className={styles.fbStepGroup}>
-            <button
+            <Button variant="ghost" size="sm"
               type="button"
               className={styles.fbIconBtn}
               aria-label="前一天"
               onClick={() => stepDay(-1)}
             >
               <ChevronLeft size={14} />
-            </button>
-            <button
+            </Button>
+            <Button variant="ghost" size="sm"
               type="button"
               className={styles.fbIconBtn}
               aria-label="后一天"
               onClick={() => stepDay(1)}
             >
               <ChevronRight size={14} />
-            </button>
+            </Button>
           </div>
           <strong className={styles.fbDateHeading}>{dateLabel}</strong>
         </div>
@@ -152,7 +384,7 @@ export function AttendeeTimelinePanel({
             <span className={styles.fbLegendDot} style={{ background: '#2563EB' }} />
             个人
           </span>
-          <button
+          <Button variant="ghost" size="sm"
             type="button"
             className={styles.fbIconBtn}
             title="刷新成员忙闲时间"
@@ -161,237 +393,18 @@ export function AttendeeTimelinePanel({
             onClick={onRefresh}
           >
             <RefreshCw size={13} className={loading ? styles.spinIcon : undefined} />
-          </button>
+          </Button>
         </div>
       </div>
 
       {fallbackNotice && (
-        <div className={styles.fbNoticeBar}>
+        <Callout tone="info">
           <AlertCircle size={13} />
           <span>{fallbackNotice}</span>
-        </div>
+        </Callout>
       )}
 
-      {members.length === 0 ? (
-        <div className={styles.fbEmpty}>
-          <CalendarClock size={26} />
-          <strong>暂无可显示的参与人时间轴</strong>
-          <span>在左侧按年级批量添加或单独搜索成员，即可实时对比大家的空余时间。</span>
-        </div>
-      ) : (
-        <div ref={scrollRef} className={styles.fbScrollArea}>
-          <div
-            className={styles.fbGridContainer}
-            style={{ minWidth: `${54 + members.length * 114}px` }}
-          >
-            {/* 粘性成员头像列头 */}
-            <div className={styles.fbHeaderRow} style={{ gridTemplateColumns: colTemplate }}>
-              <div className={styles.fbGutterHead}>GMT+8</div>
-              {members.map((m) => {
-                const isConflict = hasConflictInRange(
-                  m.blocks,
-                  selectedStartMin,
-                  selectedEndMin,
-                  allDay,
-                );
-                const allDayBlocks = m.blocks.filter((b) => b.allDay);
-                return (
-                  <div
-                    key={m.userId}
-                    className={`${styles.fbMemberHead} ${isConflict ? styles.fbMemberHeadConflict : ''}`}
-                  >
-                    <div className={styles.fbAvatarWrap}>
-                      <Avatar
-                        size={34}
-                        src={m.avatar || undefined}
-                        name={m.displayName || m.username}
-                      />
-                      {isConflict && (
-                        <span
-                          className={styles.fbConflictBadge}
-                          title="该成员在当前所选时段存在日程或课程冲突"
-                        >
-                          忙
-                        </span>
-                      )}
-                      {onHideMember && members.length > 1 && (
-                        <button
-                          type="button"
-                          className={styles.fbHideColBtn}
-                          title="暂时在右侧时间轴隐藏此人"
-                          onClick={() => onHideMember(m.userId)}
-                        >
-                          <EyeOff size={11} />
-                        </button>
-                      )}
-                    </div>
-                    <span className={styles.fbMemberName} title={m.displayName}>
-                      {m.displayName}
-                    </span>
-                    <span className={styles.fbMemberSub}>
-                      {m.enrollYear ? `${m.enrollYear}级` : m.isCaptain ? '队长' : '成员'}
-                      {!m.hasScheduleSynced ? ' · 未同步课表' : ''}
-                    </span>
-
-                    {allDayBlocks.length > 0 && (
-                      <div className={styles.fbHeadAllDayList}>
-                        {allDayBlocks.slice(0, 2).map((b) => (
-                          <span
-                            key={b.id}
-                            className={styles.fbHeadAllDayPill}
-                            style={{ '--fb-color': b.color } as CSSProperties}
-                            title={`${b.title}（全天）`}
-                          >
-                            {b.title}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* 24 小时多人并行时间画布 */}
-            <div
-              className={styles.fbBodyGrid}
-              style={{
-                gridTemplateColumns: colTemplate,
-                height: CANVAS_HEIGHT,
-              }}
-            >
-              {/* 左侧时间刻度 */}
-              <div className={styles.fbTimeGutter}>
-                {HOURS.map((h) => (
-                  <div
-                    key={h}
-                    className={styles.fbHourLabel}
-                    style={{ height: HOUR_HEIGHT }}
-                  >
-                    {h === 0 ? '' : `${String(h).padStart(2, '0')}:00`}
-                  </div>
-                ))}
-                {isToday && (
-                  <span
-                    className={styles.fbNowTimeTag}
-                    style={{ top: (nowMinutes / 60) * HOUR_HEIGHT }}
-                  >
-                    {formatMinutesToHm(nowMinutes)}
-                  </span>
-                )}
-              </div>
-
-              {/* 横跨全员的选中时间高亮带 */}
-              {!allDay && (
-                <div
-                  className={styles.fbSelectionBand}
-                  style={{
-                    top: (selectedStartMin / 60) * HOUR_HEIGHT,
-                    height: Math.max(18, ((selectedEndMin - selectedStartMin) / 60) * HOUR_HEIGHT),
-                  }}
-                  aria-hidden="true"
-                >
-                  <span className={styles.fbSelectionTag}>
-                    {startTime} – {endTime}
-                  </span>
-                </div>
-              )}
-
-              {/* 红色当前时间横线 */}
-              {isToday && (
-                <div
-                  className={styles.fbNowLine}
-                  style={{ top: (nowMinutes / 60) * HOUR_HEIGHT }}
-                  aria-hidden="true"
-                />
-              )}
-
-              {/* 每名成员一列：内部复用升级后的重叠避让算法 */}
-              {members.map((m) => {
-                const timedBlocks = m.blocks.filter((b) => !b.allDay);
-                const layoutMap = layoutDayTimedEvents(
-                  timedBlocks.map((b) => {
-                    const s = parseHmToMinutes(b.startTime);
-                    const e = Math.max(s + 15, parseHmToMinutes(b.endTime));
-                    return { id: b.id, startMinutes: s, endMinutes: e };
-                  }),
-                );
-
-                return (
-                  <div key={m.userId} className={styles.fbMemberCol}>
-                    {HOURS.map((h) => (
-                      <div
-                        key={h}
-                        className={styles.fbHourCell}
-                        style={{ height: HOUR_HEIGHT }}
-                      >
-                        <button
-                          type="button"
-                          className={styles.fbHalfSlot}
-                          title={`点击将日程移至 ${String(h).padStart(2, '0')}:00`}
-                          onClick={() => handleSlotClick(h, 0)}
-                        />
-                        <button
-                          type="button"
-                          className={styles.fbHalfSlot}
-                          title={`点击将日程移至 ${String(h).padStart(2, '0')}:30`}
-                          onClick={() => handleSlotClick(h, 30)}
-                        />
-                      </div>
-                    ))}
-
-                    {timedBlocks.map((b) => {
-                      const box = layoutMap.get(b.id);
-                      if (!box) return null;
-                      const isTentative = b.status === 'tentative';
-                      const isDeclined = b.status === 'declined';
-                      const duration =
-                        parseHmToMinutes(b.endTime) - parseHmToMinutes(b.startTime);
-                      const tooltip = [
-                        b.title,
-                        `${b.startTime}–${b.endTime}`,
-                        b.location ? `@${b.location}` : '',
-                        b.meta ?? '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ');
-
-                      return (
-                        <div
-                          key={b.id}
-                          className={`${styles.fbEventBlock} ${isTentative ? styles.fbEventTentative : ''} ${isDeclined ? styles.fbEventDeclined : ''}`}
-                          style={
-                            {
-                              '--fb-color': b.color,
-                              top: `${box.topPercent}%`,
-                              height: `${box.heightPercent}%`,
-                              left: `calc(${box.leftPercent}% + 2px)`,
-                              width: `calc(${box.widthPercent}% - 4px)`,
-                              zIndex: box.zIndex,
-                            } as CSSProperties
-                          }
-                          title={tooltip}
-                        >
-                          <span className={styles.fbEventTitle}>
-                            {b.title}
-                            {isTentative ? '（未回复）' : ''}
-                          </span>
-                          <span className={styles.fbEventTime}>
-                            {b.startTime}–{b.endTime}
-                          </span>
-                          {b.location && duration >= 45 && (
-                            <span className={styles.fbEventSub}>@{b.location}</span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
+      {resolveAttendeeTimelinePanel()}
+    </Card>
   );
 }

@@ -1,17 +1,17 @@
+import { OrderState } from '../../../common/business-enums.js';
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 import type { EconomyAsset } from './economy-hold.entity.js';
 
-export type EconomyOrderType = 'escrow_wager' | 'p2p_tip' | 'bounty_escrow' | 'pool_escrow';
+export type EconomyOrderType =
+  | 'escrow_wager'
+  | 'p2p_tip'
+  | 'bounty_escrow'
+  | 'pool_escrow'
+  | 'miniapp_spend';
 export type EconomyOrderStatus =
-  | 'pending_accept'
-  | 'locked'
-  | 'disputed'
-  | 'settled'
-  | 'refunded'
-  | 'cancelled'
-  | 'expired';
+  `${OrderState}`;
 
-/** 通用交易 / 托管订单主表（支持赌约、打赏、悬赏、多人奖池）。 */
+/** 通用交易 / 托管订单主表（支持赌约、打赏、悬赏、多人奖池、工坊应用内消费）。 */
 @Entity({ name: 'economy_orders' })
 @Index('idx_economy_orders_app_match', ['appId', 'externalMatchId'])
 @Index('idx_economy_orders_status_exp', ['status', 'acceptExpiresAt', 'settleExpiresAt'])

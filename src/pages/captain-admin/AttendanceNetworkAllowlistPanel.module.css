@@ -1,19 +1,27 @@
 .intro {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 
 .addMember {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
-  gap: 10px;
+  gap: 8px;
   max-width: 480px;
 }
 
 .memberRow {
-  justify-content: space-between;
+  justify-content: flex-start;
 }
+
+.memberRow > button {
+  color: var(--lg-danger);
+  background: color-mix(in srgb, var(--lg-danger) 9%, var(--lg-surface));
+  border-color: color-mix(in srgb, var(--lg-danger) 20%, transparent);
+  box-shadow: none;
+}
+.memberRow > button:hover:not(:disabled) { background: color-mix(in srgb, var(--lg-danger) 17%, var(--lg-surface)); }
 
 @media (max-width: 480px) {
   .addMember {

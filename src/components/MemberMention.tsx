@@ -1,6 +1,7 @@
-/** 基于 Liquid Glass `<Mention />` 的业务封装：支持通过 GitHub 用户名 / LecSSO Handle / 姓名自动反查已绑定的工作室成员，点击直接打开成员名片。 */
+/** 基于工作台组件库 `<Mention />` 的业务封装：支持通过 GitHub 用户名 / LecSSO Handle / 姓名自动反查已绑定的工作室成员，点击直接打开成员名片。 */
+import { Tag, TagGroup } from '@lec-space/ui/tag';
 import { useMemo, type JSX } from 'react';
-import { Mention, type MentionSize, type MentionTone } from '@lec-space/liquidglass';
+import { Mention, type MentionSize, type MentionTone } from '@lec-space/ui/mention';
 import { resolveStudioMemberByHint, type MemberMentionHint } from '@shared/memberMatch';
 import type { MemberProfileSeed } from '@/components/MemberProfileDialog';
 import { SocialBrandGlyph } from '@/components/SocialBrandGlyph';
@@ -12,7 +13,9 @@ export { resolveStudioMemberByHint, type MemberMentionHint };
 export interface MemberMentionProps extends MemberMentionHint {
   size?: MentionSize;
   tone?: MentionTone;
-  /** 点击已匹配工作室成员时触发（用于打开 MemberProfileDialog）。 */
+  /** 业务已确认的成员身份，用于目录尚未加载或账号已停用时打开基本名片。 */
+  fallbackProfile?: MemberProfileSeed;
+  /** 点击成员时打开名片。 */
   onSelectMember?: (seed: MemberProfileSeed) => void;
   className?: string;
 }
@@ -26,6 +29,7 @@ export function MemberMention({
   size = 'small',
   tone,
   onSelectMember,
+  fallbackProfile,
   className,
 }: MemberMentionProps): JSX.Element {
   const studioMembers = useOrbitStore((s) => s.studioMembers);
@@ -50,31 +54,40 @@ export function MemberMention({
       ? `https://github.com/${encodeURIComponent(githubLogin.trim())}`
       : null;
 
-  const tooltip = matched
-    ? `${matched.name || matched.username}${matched.social.github?.username ? ` · GitHub @${matched.social.github.username}` : ''}（点击查看工作室名片）`
-    : fallbackGithubUrl
-      ? `GitHub @${githubLogin}（未绑定 LecSSO，点击打开 GitHub 主页）`
-      : displayName;
-
-  const handleClick =
-    matched && onSelectMember
-      ? (e: React.MouseEvent<HTMLButtonElement>) => {
-          e.stopPropagation();
-          onSelectMember({
-            id: matched.id,
-            username: matched.username,
-            displayName: matched.name || matched.username || displayName,
-            realName: matched.name ?? undefined,
-            avatar: matched.avatar,
-            studioMember: matched,
-          });
-        }
-      : fallbackGithubUrl
-        ? (e: React.MouseEvent<HTMLButtonElement>) => {
-            e.stopPropagation();
-            void getOrbitClient().system.openExternal(fallbackGithubUrl);
-          }
-        : undefined;
+  const profile = matched ? {
+    id: matched.id,
+    username: matched.username,
+    displayName,
+    realName: matched.name ?? undefined,
+    avatar: matched.avatar,
+    studioMember: matched,
+  } : fallbackProfile;
+  const resolveTooltip = () => {
+    if (profile && onSelectMember) {
+      return `${displayName}${matched?.social.github?.username ? ` · GitHub @${matched.social.github.username}` : ''}（点击查看工作室名片）`;
+    }
+    if (fallbackGithubUrl) {
+      return `GitHub @${githubLogin}（未绑定 LecSSO，点击打开 GitHub 主页）`;
+    }
+    return displayName;
+  };
+  const tooltip = resolveTooltip();
+  const resolveHandleClick = () => {
+    if (profile && onSelectMember) {
+      return (e: React.MouseEvent<HTMLButtonElement>) => {
+        e.stopPropagation();
+        onSelectMember(profile);
+      };
+    }
+    if (fallbackGithubUrl) {
+      return (e: React.MouseEvent<HTMLButtonElement>) => {
+        e.stopPropagation();
+        void getOrbitClient().system.openExternal(fallbackGithubUrl);
+      };
+    }
+    return undefined;
+  };
+  const handleClick = resolveHandleClick();
 
   return (
     <Mention
@@ -128,7 +141,7 @@ export function MemberMentionList({
   const hiddenCount = Math.max(0, deduped.length - visible.length);
 
   return (
-    <div className={`lg-mention-group ${className ?? ''}`.trim()}>
+    <TagGroup className={className}>
       {visible.map(({ key, hint }) => (
         <MemberMention
           key={key}
@@ -142,14 +155,10 @@ export function MemberMentionList({
         />
       ))}
       {hiddenCount > 0 && (
-        <span
-          className="lg-glass lg-mention-overflow"
-          data-size={size}
-          title={`还有 ${hiddenCount} 位贡献者`}
-        >
+        <Tag title={`还有 ${hiddenCount} 位贡献者`}>
           +{hiddenCount}
-        </span>
+        </Tag>
       )}
-    </div>
+    </TagGroup>
   );
 }

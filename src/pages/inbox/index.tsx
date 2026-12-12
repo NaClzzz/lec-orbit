@@ -1,19 +1,23 @@
+import { PunchReceiptState } from '../../shared/business-enums';
+import { openMeetingDocument } from '@/services/meetingDocument';
+import { ApprovalState, NotificationKind, OrbitNavKey } from '../../shared/business-enums';
+import { GlassButton } from '@lec-space/ui/button';
 /** 统一通知与公告中心：左侧「应用图标 + 名称」竖向频道列表，右侧实时消息流 / 审批卡片 / 队长富文本公告与 IM 全员已读回执。 */
-import { OrbitDialog } from '@/components/OrbitDialog';
+import { OrbitModalDialog } from '@/components/ui/OrbitModalDialog';
 import { SubmitReportDialog } from '@/components/SubmitReportDialog';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type JSX, type ReactNode } from 'react';
-import {
-  Avatar,
-  Badge,
-  Button,
-  Card,
-  Empty,
-  Input,
-  Message,
-  SegmentedControl,
-  Switch,
-  Tag,
-} from '@lec-space/liquidglass';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Badge } from '@lec-space/ui/plain-badge';
+import { Button, IconButton } from '@lec-space/ui/plain-button';
+import { Card } from '@lec-space/ui/plain-card';
+import { Empty } from '@lec-space/ui/empty';
+import { Input } from '@lec-space/ui/input';
+import { Callout } from '@lec-space/ui/callout';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { activateSwitchOnEnter } from '@/components/ui/switchKeyboard';
+import { GlassSwitch } from '@lec-space/ui/switch';
+import { Switch } from '@lec-space/ui/plain-switch';
+import { Tag } from '@lec-space/ui/tag';
 import { BookOpen, Check, Clock3, Trash2 } from '@lec-space/icons';
 import {
   ArrowRight,
@@ -21,7 +25,6 @@ import {
   BellRing,
   Bold,
   CheckCheck,
-  ChevronRight,
   Code,
   Code2,
   ExternalLink,
@@ -64,6 +67,14 @@ import {
 import { notifyToast } from '@/services/orbitToast';
 import { useOrbitStore } from '@/stores/useOrbitStore';
 import { getKnownAppDisplayName, parseNotificationReleaseDetail } from './releaseMeta';
+import { OrbitAlertDialog, OrbitContextMenu, OrbitGlassPopover } from '@/components/ui';
+import { ContextMenuTrigger, ContextMenuItem, ContextMenuContent } from '@lec-space/ui/context-menu';
+import { GlassPopoverTrigger, GlassPopoverContent } from '@lec-space/ui/popover';
+import { Progress, ProgressTrack, ProgressIndicator } from '@lec-space/ui/progress';
+import { Statistic } from '@lec-space/ui/statistic';
+import { Skeleton } from '@lec-space/ui/skeleton';
+import { Field, FieldLabel, FieldError } from '@lec-space/ui/field';
+import { validateAnnouncementLink } from './announcementLink';
 import styles from './Inbox.module.css';
 
 type ChannelKey =
@@ -248,6 +259,11 @@ export function InboxPage(): JSX.Element {
   const [editorUploadingImg, setEditorUploadingImg] = useState(false);
   const [editorError, setEditorError] = useState<string | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
+  const [withdrawTarget, setWithdrawTarget] = useState<OrbitAnnouncement | null>(null);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkDraft, setLinkDraft] = useState('');
+  const [linkError, setLinkError] = useState('');
+  const editorRange = useRef<Range | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -276,6 +292,7 @@ export function InboxPage(): JSX.Element {
   }, [viewingAnn]);
 
   const openReceiptsModal = async (annId: string) => {
+    setReceiptsData(null);
     setReceiptsOpen(true);
     setReceiptsLoading(true);
     setReceiptsTab('read');
@@ -319,6 +336,8 @@ export function InboxPage(): JSX.Element {
   };
 
   const openEditor = (existing?: OrbitAnnouncement) => {
+    editorRange.current = null;
+    setLinkOpen(false);
     setEditingId(existing?.id ?? null);
     setEditorTitle(existing?.title ?? '');
     setEditorPinned(existing?.pinned ?? false);
@@ -337,10 +356,39 @@ export function InboxPage(): JSX.Element {
     document.execCommand(cmd, false, value);
   };
 
-  const handleInsertLink = () => {
-    const url = window.prompt('请输入要插入的链接（https://...）');
-    if (!url || (!url.startsWith('https://') && !url.startsWith('http://'))) return;
-    execEditorCmd('createLink', url);
+  /** 工具栏接管焦点前保存编辑区选区，键盘进入弹层也能替换原来选中的文字。 */
+  const rememberSelection = () => {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (editorRef.current?.contains(range.commonAncestorContainer)) editorRange.current = range.cloneRange();
+  };
+
+  const insertLink = () => {
+    const result = validateAnnouncementLink(linkDraft);
+    if ('error' in result) { setLinkError(result.error); return; }
+    const editor = editorRef.current;
+    const selection = window.getSelection();
+    if (!editor || !selection) return;
+    editor.focus();
+    let range = editorRange.current;
+    if (!range || !editor.contains(range.commonAncestorContainer)) {
+      range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+    }
+    selection.removeAllRanges();
+    selection.addRange(range);
+    if (range.collapsed) {
+      const anchor = document.createElement('a');
+      anchor.href = result.href;
+      anchor.textContent = result.href;
+      document.execCommand('insertHTML', false, anchor.outerHTML);
+    } else {
+      document.execCommand('createLink', false, result.href);
+    }
+    rememberSelection();
+    setLinkOpen(false);
   };
 
   const handleImageFilePicked = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -386,7 +434,7 @@ export function InboxPage(): JSX.Element {
         notifyToast({ tone: 'success', title: '公告已发布并推送给全员' });
       }
       setEditorOpen(false);
-      await refreshOrbitCenter();
+      await refreshOrbitCenter({ afterWrite: true });
     } catch (err) {
       setEditorError(err instanceof Error ? err.message : '保存公告失败');
     } finally {
@@ -395,24 +443,16 @@ export function InboxPage(): JSX.Element {
   };
 
   const handleDeleteAnnouncement = async (id: string) => {
-    try {
-      await orbitServerApi.deleteAnnouncement(id);
-      if (viewingAnn?.id === id) setViewingAnn(null);
-      notifyToast({ tone: 'info', title: '公告已撤回删除' });
-      await refreshOrbitCenter();
-    } catch (err) {
-      notifyToast({
-        tone: 'error',
-        title: '删除公告失败',
-        description: err instanceof Error ? err.message : '请稍后重试。',
-      });
-    }
+    await orbitServerApi.deleteAnnouncement(id);
+    if (viewingAnn?.id === id) setViewingAnn(null);
+    notifyToast({ tone: 'info', title: '公告已撤回删除' });
+    await refreshOrbitCenter({ afterWrite: true });
   };
 
   const handleMarkOrbitNotifRead = async (id: string) => {
     try {
       await orbitServerApi.markNotificationRead(id);
-      await refreshOrbitCenter();
+      await refreshOrbitCenter({ afterWrite: true });
     } catch {
       // 忽略瞬时错误
     }
@@ -421,7 +461,7 @@ export function InboxPage(): JSX.Element {
   const handleMarkAllRead = async () => {
     try {
       await orbitServerApi.markAllNotificationsRead();
-      await refreshOrbitCenter();
+      await refreshOrbitCenter({ afterWrite: true });
       notifyToast({ tone: 'success', title: '已全部标为已读' });
     } catch (err) {
       notifyToast({
@@ -447,7 +487,7 @@ export function InboxPage(): JSX.Element {
             ? '已自动为对方授予云文档编辑权并回推通知。'
             : '已通知申请人审批结果。',
       });
-      await refreshOrbitCenter();
+      await refreshOrbitCenter({ afterWrite: true });
     } catch (err) {
       notifyToast({
         tone: 'error',
@@ -469,7 +509,7 @@ export function InboxPage(): JSX.Element {
         title: p.title,
         body: p.body,
         payload: { legacyId: p.id },
-        isRead: p.status === 'acknowledged' || p.status === 'read',
+        isRead: p.status === PunchReceiptState.Acknowledged || p.status === 'read',
         createdAt: p.createdAt,
         legacyPunch: true,
       }));
@@ -530,6 +570,456 @@ export function InboxPage(): JSX.Element {
   const overviewChannels = APP_CHANNELS.filter((c) => c.group === 'overview');
   const appChannels = APP_CHANNELS.filter((c) => c.group === 'apps');
 
+  const renderReceipts = () => {
+    if (receiptsLoading) {
+      return <Skeleton variant="text" lines={4} />;
+    }
+    if (receiptsData) {
+      const renderReceiptMembers = () => {
+        if ((receiptsTab === 'read' ? receiptsData.read : receiptsData.unread).length === 0) {
+          return <Empty
+            title={receiptsTab === 'read' ? '暂无人阅读' : '全员均已读'}
+            description={
+              receiptsTab === 'read' ? '等待成员打开查阅' : '所有工作室成员均已确认该公告'
+            }
+          />;
+        }
+        return (receiptsTab === 'read' ? receiptsData.read : receiptsData.unread).map((m) => (
+          <div key={m.userId} className={styles.receiptRow}>
+            <Avatar src={m.avatar} alt="" fallback={(m.displayName || m.username).slice(0, 1)} size="sm" />
+            <div className={styles.receiptUserInfo}>
+              <span className={styles.receiptUserName}>{m.displayName || m.username}</span>
+              {m.username && <span className={styles.receiptUserHandle}>@{m.username}</span>}
+            </div>
+            {m.readAt ? (
+              <span className={styles.receiptTime}>
+                {new Date(m.readAt).toLocaleString('zh-CN', {
+                  month: '2-digit',
+                  day: '2-digit',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </span>
+            ) : (
+              <Tag tone="neutral">未读</Tag>
+            )}
+          </div>
+        ));
+      };
+      return <div className={styles.receiptModalBody}>
+        <div className={styles.receiptStats}>
+          <Statistic label="已读" value={receiptsData.readCount} suffix="人" />
+          <Statistic label="未读" value={receiptsData.unreadCount} suffix="人" />
+        </div>
+        <Progress aria-label="公告阅读进度" value={receiptsData.readCount} max={Math.max(1, receiptsData.totalCount)}>
+          <ProgressTrack><ProgressIndicator /></ProgressTrack>
+        </Progress>
+        <div className={styles.receiptToolbar}>
+          <SegmentedControl
+            value={receiptsTab}
+            onValueChange={(v) => setReceiptsTab(v as 'read' | 'unread')}
+            options={[
+              { value: 'read', label: `已读 (${receiptsData.readCount})` },
+              { value: 'unread', label: `未读 (${receiptsData.unreadCount})` },
+            ]}
+          />
+          {auth.isAdmin && receiptsData.unreadCount > 0 && (
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<BellRing size={13} />}
+              disabled={reminding}
+              onClick={() => void handleRemindUnread()}
+            >
+              提醒未读成员
+            </Button>
+          )}
+        </div>
+
+        <div className={styles.receiptList}>
+          {renderReceiptMembers()}
+        </div>
+      </div>;
+    }
+    return null;
+  };
+  const resolveInboxPage = () => {
+    if (activeChannel === 'announcements') {
+      const renderAnnouncements = () => {
+        if (orbitAnnouncements.length === 0) {
+          return <Card>
+            <Empty
+              title="暂无工作室公告"
+              description={
+                auth.isAdmin
+                  ? '点击右上角「发布公告」，可使用富文本编辑并追踪全员已读/未读回执。'
+                  : '队长发布新公告后会第一时间推送到这里。'
+              }
+            />
+          </Card>;
+        }
+        return orbitAnnouncements.map((ann) => (
+          <Card key={ann.id} className={styles.annCard}>
+            <div className={styles.annTop} onClick={() => setViewingAnn(ann)}>
+              <div className={styles.annTitleRow}>
+                {ann.pinned && (
+                  <Tag tone="warning">
+                    <Pin size={11} style={{ marginRight: 3 }} />
+                    置顶
+                  </Tag>
+                )}
+                {!ann.isReadByMe && <Badge dot aria-label="未读" title="未读" />}
+                <h3 className={styles.annTitle}>{ann.title}</h3>
+              </div>
+              <p className={styles.annExcerpt}>{ann.contentText}</p>
+            </div>
+
+            <div className={styles.annFooter}>
+              <div className={styles.annAuthor}>
+                <MemberMention
+                  size="small"
+                  name={ann.authorName || '队长'}
+                  avatar={ann.authorAvatar}
+                  onSelectMember={setProfileSeed}
+                />
+                <span className={styles.dotSep}>·</span>
+                <span>{new Date(ann.createdAt).toLocaleString('zh-CN')}</span>
+              </div>
+
+              <div className={styles.annFooterRight}>
+                <Button variant="ghost" size="sm"
+                  type="button"
+                  className={styles.receiptPill}
+                  onClick={() => void openReceiptsModal(ann.id)}
+                  title="查看全员已读 / 未读明细"
+                >
+                  <Eye size={13} />
+                  <span>
+                    {ann.readCount}/{ann.totalCount} 已读
+                  </span>
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => setViewingAnn(ann)}>
+                  阅读全文
+                </Button>
+                {auth.isAdmin && (
+                  <>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<Pencil size={13} />}
+                      onClick={() => openEditor(ann)}
+                    >
+                      编辑
+                    </Button>
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      icon={<Trash2 size={13} />}
+                      onClick={() => setWithdrawTarget(ann)}
+                    >
+                      撤回
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+          </Card>
+        ));
+      };
+      return <div className={styles.annList}>
+        {renderAnnouncements()}
+      </div>;
+    }
+    if (visibleNotifications.length === 0) {
+      return <Card>
+        <Empty
+          title={`「${currentMeta.name}」暂无消息`}
+          description="该应用发版更新、权限申请或实时动态会第一时间推送到这里。"
+        />
+      </Card>;
+    }
+    return <div>
+      <ul className={styles.list}>
+        {visibleNotifications.map((item) => {
+          const isDocRequest = item.eventType === NotificationKind.DocEditRequest;
+          const isRoomInvite = item.eventType === NotificationKind.HubRoomInvite;
+          const roomLabel = isRoomInvite
+            ? (typeof item.payload?.roomName === 'string' && item.payload.roomName.trim()) ||
+            (typeof item.payload?.roomId === 'string' && item.payload.roomId.trim()) ||
+            ''
+            : '';
+          const inviterName =
+            typeof item.payload?.inviterName === 'string'
+              ? item.payload.inviterName
+              : undefined;
+          const inviterUsername =
+            typeof item.payload?.inviterUsername === 'string'
+              ? item.payload.inviterUsername
+              : undefined;
+          const inviterAvatar =
+            typeof item.payload?.inviterAvatar === 'string'
+              ? item.payload.inviterAvatar
+              : undefined;
+          const pageUrl =
+            typeof item.payload?.pageUrl === 'string' ? item.payload.pageUrl : undefined;
+          const blogUrl = item.sourceApp === 'lec-blog' ? parseBlogUrl(item.payload?.postUrl ?? item.payload?.blogUrl) : null;
+          const authorId = typeof item.payload?.userId === 'string' ? item.payload.userId : '';
+          const visual = resolveSourceVisual(item.sourceApp);
+          const release =
+            releaseDetailById.get(item.id) ??
+            parseNotificationReleaseDetail(item, orbitNotifications);
+          const displayBody = release.commitTitle || item.body;
+          const requesterName =
+            typeof item.payload?.requesterName === 'string'
+              ? item.payload.requesterName
+              : undefined;
+          const requesterUsername =
+            typeof item.payload?.requesterUsername === 'string'
+              ? item.payload.requesterUsername
+              : undefined;
+          const inlineMentions: MemberMentionHint[] = [];
+          if (release.proposer) {
+            inlineMentions.push({
+              githubLogin: release.proposer.githubLogin,
+              handle: release.proposer.handle,
+              name: release.proposer.name,
+              avatar: release.proposer.avatar,
+              roleLabel: release.proposer.roleLabel ?? '需求',
+            });
+          }
+          for (const c of release.contributors) {
+            inlineMentions.push({
+              githubLogin: c.githubLogin,
+              handle: c.handle,
+              name: c.name,
+              avatar: c.avatar,
+              roleLabel: c.roleLabel,
+            });
+          }
+          if (inlineMentions.length === 0 && (inviterName || inviterUsername)) {
+            inlineMentions.push({
+              handle: inviterUsername,
+              name: inviterName,
+              avatar: inviterAvatar,
+              roleLabel: '邀请人',
+            });
+          }
+          if (inlineMentions.length === 0 && (requesterName || requesterUsername)) {
+            inlineMentions.push({
+              handle: requesterUsername,
+              name: requesterName,
+              roleLabel: '申请人',
+            });
+          }
+
+          const needsPendingAction =
+            (isDocRequest || isRoomInvite) && item.actionStatus === ApprovalState.Pending;
+
+          const openNotifDetail = () => {
+            setViewingNotif(item);
+            if (!item.isRead && !item.legacyPunch && !needsPendingAction) {
+              void handleMarkOrbitNotifRead(item.id);
+            }
+          };
+          return (
+            <li key={item.id}>
+              <OrbitContextMenu avoidNativeView>
+                <ContextMenuTrigger render={<Card className={styles.item} />} tabIndex={0} aria-label={item.title}>
+                  <span className={`${styles.appIcon} ${styles.appIconLg} ${styles[visual.accentClass]}`}>
+                    {visual.icon}
+                  </span>
+                  <div className={styles.itemMain}>
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      className={styles.itemClickable}
+                      onClick={openNotifDetail}
+                      onKeyDown={(e) => {
+                        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault();
+                          openNotifDetail();
+                        }
+                      }}
+                    >
+                      <div className={styles.itemHead}>
+                        <span className={styles.itemTitle}>{item.title}</span>
+                        {activeChannel === 'ALL' && (
+                          <Tag size="sm" tone="brand">
+                            {sourceTagLabel(item.sourceApp)}
+                          </Tag>
+                        )}
+                        {roomLabel && <span className={styles.shaPill}>房间 {roomLabel}</span>}
+                        {release.isRelease && release.shortSha && (
+                          <span className={styles.shaPill}>{release.shortSha}</span>
+                        )}
+                        {!item.isRead && <Badge dot aria-label="未读" title="未读" />}
+                        {item.actionStatus === ApprovalState.Approved && (
+                          <Tag size="sm" tone="success">
+                            {isRoomInvite ? '已接受' : '已同意'}
+                          </Tag>
+                        )}
+                        {item.actionStatus === ApprovalState.Denied && (
+                          <Tag size="sm" tone="danger">
+                            {isRoomInvite ? '已婉拒' : '已拒绝'}
+                          </Tag>
+                        )}
+                        {item.actionStatus === ApprovalState.Expired && (
+                          <Tag size="sm" tone="neutral">
+                            已过期
+                          </Tag>
+                        )}
+                      </div>
+                      <p className={styles.itemBody}>{displayBody}</p>
+                    </div>
+                    <div className={styles.itemMetaRow}>
+                      <span className={styles.itemTime}>
+                        {new Date(item.createdAt).toLocaleString('zh-CN')}
+                      </span>
+                      {release.isRelease && release.previousShortSha && release.shortSha && (
+                        <span className={styles.itemDiffHint}>
+                          {release.previousShortSha} → {release.shortSha}
+                        </span>
+                      )}
+                      {inlineMentions.length > 0 && (
+                        <MemberMentionList
+                          size="small"
+                          maxVisible={3}
+                          hints={inlineMentions}
+                          onSelectMember={setProfileSeed}
+                        />
+                      )}
+                    </div>
+                    <div className={styles.itemActions}>
+                      {isRoomInvite && item.actionStatus === ApprovalState.Pending && (
+                        <>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            icon={<Gamepad2 size={14} />}
+                            aria-busy={busyActionId === `${item.id}:join`}
+                            disabled={Boolean(busyActionId)}
+                            onClick={() => {
+                              setBusyActionId(`${item.id}:join`);
+                              void acceptHubRoomInvite(item).finally(() => setBusyActionId(null));
+                            }}
+                          >
+                            接受并进房
+                          </Button>
+                          <Button
+                            variant="destructive"
+                            size="sm"
+                            icon={<X size={14} />}
+                            aria-busy={busyActionId === `${item.id}:deny-invite`}
+                            disabled={Boolean(busyActionId)}
+                            onClick={() => {
+                              setBusyActionId(`${item.id}:deny-invite`);
+                              void denyHubRoomInvite(item).finally(() => setBusyActionId(null));
+                            }}
+                          >
+                            婉拒
+                          </Button>
+                        </>
+                      )}
+                      {isRoomInvite && item.actionStatus === ApprovalState.Approved && (
+                        <Button variant="secondary" size="sm"
+                          type="button"
+                          className="orbit-inline-action"
+                          disabled={Boolean(busyActionId)}
+                          onClick={() => {
+                            setBusyActionId(`${item.id}:rejoin`);
+                            void acceptHubRoomInvite(item).finally(() => setBusyActionId(null));
+                          }}
+                        >
+                          <Gamepad2 size={13} />
+                          <span>重新进房</span>
+                        </Button>
+                      )}
+                      {isDocRequest && item.actionStatus === ApprovalState.Pending && (
+                        <>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            icon={<Check size={14} />}
+                            aria-busy={busyActionId === `${item.id}:approve`}
+                            disabled={Boolean(busyActionId)}
+                            onClick={() => void handleApprovalDecision(item, 'approve')}
+                          >
+                            同意编辑
+                          </Button>
+                          <Button
+                            variant="destructive"
+                            size="sm"
+                            icon={<X size={14} />}
+                            aria-busy={busyActionId === `${item.id}:deny`}
+                            disabled={Boolean(busyActionId)}
+                            onClick={() => void handleApprovalDecision(item, 'deny')}
+                          >
+                            拒绝
+                          </Button>
+                        </>
+                      )}
+                      {pageUrl && (
+                        <Button variant="secondary" size="sm"
+                          type="button"
+                          className="orbit-inline-action"
+                          onClick={() => {
+                            if (item.eventType !== NotificationKind.StudioCalendarDocumentReady) {
+                              setActiveTab(OrbitNavKey.Doc);
+                              return;
+                            }
+                            void openMeetingDocument(pageUrl).catch(() => notifyToast({ tone: 'error', title: '打开会议文档失败' }));
+                          }}
+                        >
+                          <span>查看文档</span>
+                        </Button>
+                      )}
+                      {blogUrl && authorId.trim() && (
+                        <Button variant="secondary" size="sm"
+                          type="button"
+                          className="orbit-inline-action"
+                          onClick={() => openBlogTarget(authorId, blogUrl.href)}
+                        >
+                          <BookOpen size={13} />
+                          <span>前往阅读</span>
+                        </Button>
+                      )}
+                      {release.isRelease && (
+                        <Button variant="secondary" size="sm"
+                          type="button"
+                          className="orbit-inline-action"
+                          onClick={openNotifDetail}
+                        >
+                          <span>查看更新</span>
+                        </Button>
+                      )}
+                      {!item.isRead && !needsPendingAction && (
+                        <Button variant="secondary" size="sm"
+                          type="button"
+                          className="orbit-inline-action"
+                          onClick={() => {
+                            if (item.legacyPunch) {
+                              const rawId = String(item.payload?.legacyId ?? '');
+                              if (rawId) void ackPunchNotification(rawId);
+                            } else {
+                              void handleMarkOrbitNotifRead(item.id);
+                            }
+                          }}
+                        >
+                          <Check size={13} />
+                          <span>标为已读</span>
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </ContextMenuTrigger>
+                <ContextMenuContent><ContextMenuItem onClick={openNotifDetail}>查看消息详情</ContextMenuItem></ContextMenuContent>
+              </OrbitContextMenu>
+            </li>
+          );
+        })}
+      </ul>
+    </div>;
+  };
   return (
     <div className={styles.splitPage}>
       {/* 左侧竖向「应用 Icon + 名称」频道列表 */}
@@ -543,7 +1033,7 @@ export function InboxPage(): JSX.Element {
           {overviewChannels.map((ch) => {
             const count = unreadByChannel[ch.id];
             return (
-              <button
+              <Button variant="ghost" size="sm"
                 key={ch.id}
                 type="button"
                 className={`${styles.channelItem} ${
@@ -557,7 +1047,7 @@ export function InboxPage(): JSX.Element {
                   <span className={styles.channelSub}>{ch.subtitle}</span>
                 </span>
                 {count > 0 && <Badge count={count} />}
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -567,7 +1057,7 @@ export function InboxPage(): JSX.Element {
           {appChannels.map((ch) => {
             const count = unreadByChannel[ch.id];
             return (
-              <button
+              <Button variant="ghost" size="sm"
                 key={ch.id}
                 type="button"
                 className={`${styles.channelItem} ${
@@ -581,7 +1071,7 @@ export function InboxPage(): JSX.Element {
                   <span className={styles.channelSub}>{ch.subtitle}</span>
                 </span>
                 {count > 0 && <Badge count={count} />}
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -600,13 +1090,13 @@ export function InboxPage(): JSX.Element {
             </div>
           </div>
 
-          <div className={styles.headerActions}>
+          <div className={styles.headerActions} onKeyDownCapture={activateSwitchOnEnter}>
             {auth.authenticated && <SubmitReportDialog />}
             {activeChannel === 'announcements' ? (
               auth.isAdmin && (
                 <Button
-                  variant="filled"
-                  size="small"
+                  variant="primary"
+                  size="sm"
                   icon={<Plus size={14} />}
                   onClick={() => openEditor()}
                 >
@@ -615,19 +1105,17 @@ export function InboxPage(): JSX.Element {
               )
             ) : (
               <>
-                <label className={styles.unreadToggle}>
-                  <span>仅未读</span>
-                  <Switch checked={unreadOnly} onCheckedChange={setUnreadOnly} />
-                </label>
+                <GlassSwitch className={styles.unreadToggle} label="仅未读" labelSide="left" size="sm"
+                  checked={unreadOnly} onCheckedChange={setUnreadOnly} />
                 {orbitNotifications.some((n) => !n.isRead) && (
-                  <Button
-                    variant="glass"
-                    size="small"
-                    icon={<CheckCheck size={14} />}
+                  <GlassButton
+                    material="tinted"
+                    size="sm"
+                    iconPosition="start" icon={<CheckCheck size={14} />}
                     onClick={() => void handleMarkAllRead()}
                   >
                     全部已读
-                  </Button>
+                  </GlassButton>
                 )}
               </>
             )}
@@ -635,379 +1123,13 @@ export function InboxPage(): JSX.Element {
         </header>
 
         {!orbitServerOnline && (
-          <Message tone="info">
+          <Callout tone="info">
             Orbit 实时通知服务暂未连接，当前优先展示已同步的本地考勤消息。
-          </Message>
+          </Callout>
         )}
 
         <div className={styles.paneBody}>
-          {activeChannel === 'announcements' ? (
-            <div className={styles.annList}>
-              {orbitAnnouncements.length === 0 ? (
-                <Card>
-                  <Empty
-                    title="暂无工作室公告"
-                    description={
-                      auth.isAdmin
-                        ? '点击右上角「发布公告」，可使用富文本编辑并追踪全员已读/未读回执。'
-                        : '队长发布新公告后会第一时间推送到这里。'
-                    }
-                  />
-                </Card>
-              ) : (
-                orbitAnnouncements.map((ann) => (
-                  <Card key={ann.id} className={styles.annCard}>
-                    <div className={styles.annTop} onClick={() => setViewingAnn(ann)}>
-                      <div className={styles.annTitleRow}>
-                        {ann.pinned && (
-                          <Tag tone="warning">
-                            <Pin size={11} style={{ marginRight: 3 }} />
-                            置顶
-                          </Tag>
-                        )}
-                        {!ann.isReadByMe && <span className={styles.unreadDot} title="未读" />}
-                        <h3 className={styles.annTitle}>{ann.title}</h3>
-                      </div>
-                      <p className={styles.annExcerpt}>{ann.contentText}</p>
-                    </div>
-
-                    <div className={styles.annFooter}>
-                      <div className={styles.annAuthor}>
-                        <MemberMention
-                          size="small"
-                          name={ann.authorName || '队长'}
-                          avatar={ann.authorAvatar}
-                          onSelectMember={setProfileSeed}
-                        />
-                        <span className={styles.dotSep}>·</span>
-                        <span>{new Date(ann.createdAt).toLocaleString('zh-CN')}</span>
-                      </div>
-
-                      <div className={styles.annFooterRight}>
-                        <button
-                          type="button"
-                          className={styles.receiptPill}
-                          onClick={() => void openReceiptsModal(ann.id)}
-                          title="查看全员已读 / 未读明细"
-                        >
-                          <Eye size={13} />
-                          <span>
-                            {ann.readCount}/{ann.totalCount} 已读
-                          </span>
-                        </button>
-                        <Button variant="glass" size="small" onClick={() => setViewingAnn(ann)}>
-                          阅读全文
-                        </Button>
-                        {auth.isAdmin && (
-                          <>
-                            <Button
-                              variant="glass"
-                              size="small"
-                              icon={<Pencil size={13} />}
-                              onClick={() => openEditor(ann)}
-                            >
-                              编辑
-                            </Button>
-                            <Button
-                              variant="glass"
-                              size="small"
-                              destructive
-                              icon={<Trash2 size={13} />}
-                              onClick={() => void handleDeleteAnnouncement(ann.id)}
-                            >
-                              删除
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </Card>
-                ))
-              )}
-            </div>
-          ) : visibleNotifications.length === 0 ? (
-            <Card>
-              <Empty
-                title={`「${currentMeta.name}」暂无消息`}
-                description="该应用发版更新、权限申请或实时动态会第一时间推送到这里。"
-              />
-            </Card>
-          ) : (
-            <div className={styles.feedSurface}>
-              <ul className={styles.list}>
-                {visibleNotifications.map((item) => {
-                  const isDocRequest = item.eventType === 'doc.edit_request';
-                  const isRoomInvite = item.eventType === 'hub.room_invite';
-                  const roomLabel = isRoomInvite
-                    ? (typeof item.payload?.roomName === 'string' && item.payload.roomName.trim()) ||
-                      (typeof item.payload?.roomId === 'string' && item.payload.roomId.trim()) ||
-                      ''
-                    : '';
-                  const inviterName =
-                    typeof item.payload?.inviterName === 'string'
-                      ? item.payload.inviterName
-                      : undefined;
-                  const inviterUsername =
-                    typeof item.payload?.inviterUsername === 'string'
-                      ? item.payload.inviterUsername
-                      : undefined;
-                  const inviterAvatar =
-                    typeof item.payload?.inviterAvatar === 'string'
-                      ? item.payload.inviterAvatar
-                      : undefined;
-                  const pageUrl =
-                    typeof item.payload?.pageUrl === 'string' ? item.payload.pageUrl : undefined;
-                  const blogUrl = item.sourceApp === 'lec-blog' ? parseBlogUrl(item.payload?.postUrl ?? item.payload?.blogUrl) : null;
-                  const authorId = typeof item.payload?.userId === 'string' ? item.payload.userId : '';
-                  const visual = resolveSourceVisual(item.sourceApp);
-                  const release =
-                    releaseDetailById.get(item.id) ??
-                    parseNotificationReleaseDetail(item, orbitNotifications);
-                  const displayBody = release.commitTitle || item.body;
-                  const requesterName =
-                    typeof item.payload?.requesterName === 'string'
-                      ? item.payload.requesterName
-                      : undefined;
-                  const requesterUsername =
-                    typeof item.payload?.requesterUsername === 'string'
-                      ? item.payload.requesterUsername
-                      : undefined;
-                  const inlineMentions: MemberMentionHint[] = [];
-                  if (release.proposer) {
-                    inlineMentions.push({
-                      githubLogin: release.proposer.githubLogin,
-                      handle: release.proposer.handle,
-                      name: release.proposer.name,
-                      avatar: release.proposer.avatar,
-                      roleLabel: release.proposer.roleLabel ?? '需求',
-                    });
-                  }
-                  for (const c of release.contributors) {
-                    inlineMentions.push({
-                      githubLogin: c.githubLogin,
-                      handle: c.handle,
-                      name: c.name,
-                      avatar: c.avatar,
-                      roleLabel: c.roleLabel,
-                    });
-                  }
-                  if (inlineMentions.length === 0 && (inviterName || inviterUsername)) {
-                    inlineMentions.push({
-                      handle: inviterUsername,
-                      name: inviterName,
-                      avatar: inviterAvatar,
-                      roleLabel: '邀请人',
-                    });
-                  }
-                  if (inlineMentions.length === 0 && (requesterName || requesterUsername)) {
-                    inlineMentions.push({
-                      handle: requesterUsername,
-                      name: requesterName,
-                      roleLabel: '申请人',
-                    });
-                  }
-
-                  const needsPendingAction =
-                    (isDocRequest || isRoomInvite) && item.actionStatus === 'pending';
-
-                  const openNotifDetail = () => {
-                    setViewingNotif(item);
-                    if (!item.isRead && !item.legacyPunch && !needsPendingAction) {
-                      void handleMarkOrbitNotifRead(item.id);
-                    }
-                  };
-                  return (
-                    <li key={item.id} className={styles.item}>
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        className={styles.itemClickable}
-                        onClick={openNotifDetail}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            openNotifDetail();
-                          }
-                        }}
-                      >
-                        <span className={`${styles.appIcon} ${styles.appIconSm} ${styles[visual.accentClass]}`}>
-                          {visual.icon}
-                        </span>
-                        <div className={styles.itemMain}>
-                          <div className={styles.itemHead}>
-                            <span className={styles.itemTitle}>{item.title}</span>
-                            {activeChannel === 'ALL' && (
-                              <span className={`${styles.liteTag} ${styles.liteTagInfo}`}>
-                                {sourceTagLabel(item.sourceApp)}
-                              </span>
-                            )}
-                            {roomLabel && <span className={styles.shaPill}>房间 {roomLabel}</span>}
-                            {release.isRelease && release.shortSha && (
-                              <span className={styles.shaPill}>{release.shortSha}</span>
-                            )}
-                            {!item.isRead && <span className={styles.unreadDot} title="未读" />}
-                            {item.actionStatus === 'approved' && (
-                              <span className={`${styles.liteTag} ${styles.liteTagSuccess}`}>
-                                {isRoomInvite ? '已接受' : '已同意'}
-                              </span>
-                            )}
-                            {item.actionStatus === 'denied' && (
-                              <span className={`${styles.liteTag} ${styles.liteTagDanger}`}>
-                                {isRoomInvite ? '已婉拒' : '已拒绝'}
-                              </span>
-                            )}
-                            {item.actionStatus === 'expired' && (
-                              <span className={`${styles.liteTag} ${styles.liteTagNeutral}`}>
-                                已过期
-                              </span>
-                            )}
-                          </div>
-                          <p className={styles.itemBody}>{displayBody}</p>
-                          <div className={styles.itemMetaRow}>
-                            <span className={styles.itemTime}>
-                              {new Date(item.createdAt).toLocaleString('zh-CN')}
-                            </span>
-                            {release.isRelease && release.previousShortSha && release.shortSha && (
-                              <span className={styles.itemDiffHint}>
-                                {release.previousShortSha} → {release.shortSha}
-                              </span>
-                            )}
-                            {inlineMentions.length > 0 && (
-                              <MemberMentionList
-                                size="small"
-                                maxVisible={3}
-                                hints={inlineMentions}
-                                onSelectMember={setProfileSeed}
-                              />
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className={styles.itemActions}>
-                        {isRoomInvite && item.actionStatus === 'pending' && (
-                          <>
-                            <Button
-                              variant="filled"
-                              size="small"
-                              icon={<Gamepad2 size={14} />}
-                              loading={busyActionId === `${item.id}:join`}
-                              disabled={Boolean(busyActionId)}
-                              onClick={() => {
-                                setBusyActionId(`${item.id}:join`);
-                                void acceptHubRoomInvite(item).finally(() => setBusyActionId(null));
-                              }}
-                            >
-                              接受并进房
-                            </Button>
-                            <Button
-                              variant="glass"
-                              size="small"
-                              destructive
-                              icon={<X size={14} />}
-                              loading={busyActionId === `${item.id}:deny-invite`}
-                              disabled={Boolean(busyActionId)}
-                              onClick={() => {
-                                setBusyActionId(`${item.id}:deny-invite`);
-                                void denyHubRoomInvite(item).finally(() => setBusyActionId(null));
-                              }}
-                            >
-                              婉拒
-                            </Button>
-                          </>
-                        )}
-                        {isRoomInvite && item.actionStatus === 'approved' && (
-                          <button
-                            type="button"
-                            className={styles.liteActionBtn}
-                            disabled={Boolean(busyActionId)}
-                            onClick={() => {
-                              setBusyActionId(`${item.id}:rejoin`);
-                              void acceptHubRoomInvite(item).finally(() => setBusyActionId(null));
-                            }}
-                          >
-                            <Gamepad2 size={13} />
-                            <span>重新进房</span>
-                          </button>
-                        )}
-                        {isDocRequest && item.actionStatus === 'pending' && (
-                          <>
-                            <Button
-                              variant="filled"
-                              size="small"
-                              icon={<Check size={14} />}
-                              loading={busyActionId === `${item.id}:approve`}
-                              disabled={Boolean(busyActionId)}
-                              onClick={() => void handleApprovalDecision(item, 'approve')}
-                            >
-                              同意编辑
-                            </Button>
-                            <Button
-                              variant="glass"
-                              size="small"
-                              destructive
-                              icon={<X size={14} />}
-                              loading={busyActionId === `${item.id}:deny`}
-                              disabled={Boolean(busyActionId)}
-                              onClick={() => void handleApprovalDecision(item, 'deny')}
-                            >
-                              拒绝
-                            </Button>
-                          </>
-                        )}
-                        {pageUrl && (
-                          <button
-                            type="button"
-                            className={styles.liteActionBtn}
-                            onClick={() => setActiveTab('doc')}
-                          >
-                            <span>查看文档</span>
-                          </button>
-                        )}
-                        {blogUrl && authorId.trim() && (
-                          <button
-                            type="button"
-                            className={styles.liteActionBtn}
-                            onClick={() => openBlogTarget(authorId, blogUrl.href)}
-                          >
-                            <BookOpen size={13} />
-                            <span>前往阅读</span>
-                          </button>
-                        )}
-                        {release.isRelease && (
-                          <button
-                            type="button"
-                            className={styles.liteActionBtn}
-                            onClick={openNotifDetail}
-                          >
-                            <ChevronRight size={13} />
-                            <span>查看更新</span>
-                          </button>
-                        )}
-                        {!item.isRead && !needsPendingAction && (
-                          <button
-                            type="button"
-                            className={styles.liteActionBtn}
-                            onClick={() => {
-                              if (item.legacyPunch) {
-                                const rawId = String(item.payload?.legacyId ?? '');
-                                if (rawId) void ackPunchNotification(rawId);
-                              } else {
-                                void handleMarkOrbitNotifRead(item.id);
-                              }
-                            }}
-                          >
-                            <Check size={13} />
-                            <span>标为已读</span>
-                          </button>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
+          {resolveInboxPage()}
         </div>
       </section>
 
@@ -1017,24 +1139,267 @@ export function InboxPage(): JSX.Element {
           ? parseNotificationReleaseDetail(viewingNotif, orbitNotifications)
           : null;
         const visual = viewingNotif ? resolveSourceVisual(viewingNotif.sourceApp) : null;
+        const renderNotificationDetail = () => {
+          if (!detail || !viewingNotif) return null;
+          if (detail.isRelease) {
+            const renderReleaseCommits = () => {
+              if (detail.commits.length > 0) {
+                return <ul className={styles.commitList}>
+                  {detail.commits.map((c, idx) => (
+                    <li key={`${c.sha || idx}`} className={styles.commitItem}>
+                      <div className={styles.commitHead}>
+                        {c.shortSha && <span className={styles.shaPill}>{c.shortSha}</span>}
+                        <span className={styles.commitMsg}>{c.message.split('\n')[0]}</span>
+                        {c.url && (
+                          <Button variant="ghost" size="sm"
+                            type="button"
+                            className={styles.commitLinkBtn}
+                            onClick={() => void getOrbitClient().system.openExternal(c.url!)}
+                          >
+                            查看 <ArrowUpRight size={12} />
+                          </Button>
+                        )}
+                      </div>
+                      {(c.authorLogin || c.author || c.committedAt) && (
+                        <div className={styles.commitSub}>
+                          {(c.authorLogin || c.author) && (
+                            <MemberMention
+                              size="small"
+                              githubLogin={c.authorLogin}
+                              name={c.author}
+                              avatar={c.authorAvatar}
+                              onSelectMember={setProfileSeed}
+                            />
+                          )}
+                          {c.committedAt && (
+                            <span>{new Date(c.committedAt).toLocaleString('zh-CN')}</span>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>;
+              }
+              if (detail.commitTitle) {
+                return <div className={styles.changelogBox}>
+                  <div className={styles.changelogTitle}>{detail.commitTitle}</div>
+                  {detail.commitBody && (
+                    <pre className={styles.changelogPre}>{detail.commitBody}</pre>
+                  )}
+                </div>;
+              }
+              return <div className={styles.changelogEmpty}>
+                <p>{viewingNotif.body}</p>
+                <span>
+                  该次历史发布未附带提交正文，点击下方「查看本次 Commit」或「对比版本 Diff」可在 GitHub 查看完整代码改动与提交说明。
+                </span>
+              </div>;
+            };
+            return <>
+              <div className={styles.releaseHero}>
+                <div className={styles.releaseHeroTop}>
+                  <div className={styles.releaseTitle}>{viewingNotif.title}</div>
+                  <Tag tone="success">
+                    <Rocket size={11} style={{ marginRight: 3 }} />
+                    {detail.environment}
+                  </Tag>
+                </div>
+
+                {detail.shortSha && (
+                  <div className={styles.versionFlowRow}>
+                    {detail.previousShortSha ? (
+                      <>
+                        <span className={styles.shaChipMuted}>{detail.previousShortSha}</span>
+                        <ArrowRight size={13} className={styles.flowArrow} />
+                        <span className={styles.shaChipActive}>{detail.shortSha}</span>
+                      </>
+                    ) : (
+                      <span className={styles.shaChipActive}>Commit {detail.shortSha}</span>
+                    )}
+                    {detail.buildNumber && (
+                      <Tag tone="neutral">构建 #{detail.buildNumber}</Tag>
+                    )}
+                    {(detail.authorLogin || detail.author) && (
+                      <MemberMention
+                        size="small"
+                        githubLogin={detail.authorLogin}
+                        name={detail.author}
+                        avatar={detail.authorAvatar}
+                        roleLabel="主提交"
+                        onSelectMember={setProfileSeed}
+                      />
+                    )}
+                    {typeof detail.filesChanged === 'number' && detail.filesChanged > 0 && (
+                      <span className={styles.diffStatText}>
+                        改动 {detail.filesChanged} 个文件
+                        {typeof detail.additions === 'number' && (
+                          <span className={styles.diffAdd}> +{detail.additions}</span>
+                        )}
+                        {typeof detail.deletions === 'number' && (
+                          <span className={styles.diffDel}> -{detail.deletions}</span>
+                        )}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {(detail.proposer || detail.contributors.length > 0) && (
+                <div className={styles.detailSection}>
+                  <div className={styles.detailSectionTitle}>
+                    <Users size={14} /> 参与成员与贡献者
+                  </div>
+                  <div className={styles.contributorBox}>
+                    <MemberMentionList
+                      size="md"
+                      maxVisible={12}
+                      hints={[
+                        ...(detail.proposer
+                          ? [
+                            {
+                              githubLogin: detail.proposer.githubLogin,
+                              handle: detail.proposer.handle,
+                              name: detail.proposer.name,
+                              avatar: detail.proposer.avatar,
+                              roleLabel: detail.proposer.roleLabel ?? '需求提出',
+                            },
+                          ]
+                          : []),
+                        ...detail.contributors.map((c) => ({
+                          githubLogin: c.githubLogin,
+                          handle: c.handle,
+                          name: c.name,
+                          avatar: c.avatar,
+                          roleLabel:
+                            c.roleLabel ??
+                            (c.commits && c.commits > 1 ? `${c.commits} 次提交` : '代码贡献'),
+                        })),
+                      ]}
+                      onSelectMember={setProfileSeed}
+                    />
+                    <span className={styles.contributorHint}>
+                      已按 LecSSO 绑定的 GitHub 账号自动关联工作室成员，点击可查看个人名片
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className={styles.detailSection}>
+                <div className={styles.detailSectionTitle}>
+                  <GitCommitHorizontal size={14} /> 更新内容
+                </div>
+                {renderReleaseCommits()}
+              </div>
+
+              <div className={styles.detailMetaGrid}>
+                <div className={styles.metaCell}>
+                  <span>应用标识</span>
+                  <strong>{detail.appName}</strong>
+                </div>
+                {detail.version && (
+                  <div className={styles.metaCell}>
+                    <span>镜像版本</span>
+                    <strong className={styles.monoText}>{detail.version}</strong>
+                  </div>
+                )}
+                {detail.repo && (
+                  <div className={styles.metaCell}>
+                    <span>代码仓库</span>
+                    <strong className={styles.monoText}>{detail.repo}</strong>
+                  </div>
+                )}
+                {detail.triggeredBy && (
+                  <div className={styles.metaCell}>
+                    <span>触发方式</span>
+                    <strong>{detail.triggeredBy}</strong>
+                  </div>
+                )}
+              </div>
+
+              <div className={styles.detailActionBar}>
+                {detail.inAppTab && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      const tab = detail.inAppTab!;
+                      setViewingNotif(null);
+                      setActiveTab(tab);
+                    }}
+                  >
+                    在 Orbit 内打开
+                  </Button>
+                )}
+                {detail.appUrl && (
+                  <Button
+                    variant={detail.inAppTab ? 'secondary' : 'primary'}
+                    size="sm"
+                    icon={<ExternalLink size={13} />}
+                    onClick={() => void getOrbitClient().system.openExternal(detail.appUrl!)}
+                  >
+                    访问线上应用
+                  </Button>
+                )}
+                {detail.compareUrl && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<GitCompareArrows size={13} />}
+                    onClick={() => void getOrbitClient().system.openExternal(detail.compareUrl!)}
+                  >
+                    对比版本 Diff
+                  </Button>
+                )}
+                {detail.commitUrl && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<GitCommitHorizontal size={13} />}
+                    onClick={() => void getOrbitClient().system.openExternal(detail.commitUrl!)}
+                  >
+                    查看本次 Commit
+                  </Button>
+                )}
+                {detail.devtronUrl && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<ArrowUpRight size={13} />}
+                    onClick={() => void getOrbitClient().system.openExternal(detail.devtronUrl!)}
+                  >
+                    Devtron 控制台
+                  </Button>
+                )}
+              </div>
+            </>;
+          }
+          return <div className={styles.changelogBox}>
+            <div className={styles.changelogTitle}>{viewingNotif.title}</div>
+            <p className={styles.itemBody} style={{ marginTop: 6 }}>
+              {viewingNotif.body}
+            </p>
+          </div>;
+        };
+        const resolveOrbitModalDialogTitle = () => {
+          if (viewingNotif && detail) {
+            return <span className={styles.detailTitleWrap}>
+              {visual && (
+                <span className={`${styles.appIcon} ${styles.appIconSm} ${styles[visual.accentClass]}`}>
+                  {visual.icon}
+                </span>
+              )}
+              <span>{detail.isRelease ? `${getKnownAppDisplayName(detail.appName)} 发布详情` : viewingNotif.title}</span>
+            </span>;
+          }
+          return '消息详情';
+        };
         return (
-          <OrbitDialog
+          <OrbitModalDialog
             open={Boolean(viewingNotif && detail)}
             onOpenChange={(open) => !open && setViewingNotif(null)}
-            size="regular"
+            size="md"
             title={
-              viewingNotif && detail ? (
-                <span className={styles.detailTitleWrap}>
-                  {visual && (
-                    <span className={`${styles.appIcon} ${styles.appIconSm} ${styles[visual.accentClass]}`}>
-                      {visual.icon}
-                    </span>
-                  )}
-                  <span>{detail.isRelease ? `${getKnownAppDisplayName(detail.appName)} 发布详情` : viewingNotif.title}</span>
-                </span>
-              ) : (
-                '消息详情'
-              )
+              resolveOrbitModalDialogTitle()
             }
             description={
               viewingNotif
@@ -1043,7 +1408,7 @@ export function InboxPage(): JSX.Element {
             }
             footer={
               <div className={styles.detailFooter}>
-                <Button variant="filled" size="small" onClick={() => setViewingNotif(null)}>
+                <Button variant="primary" size="sm" onClick={() => setViewingNotif(null)}>
                   关闭
                 </Button>
               </div>
@@ -1051,242 +1416,7 @@ export function InboxPage(): JSX.Element {
           >
             {viewingNotif && detail && (
               <div className={styles.detailBody}>
-                {detail.isRelease ? (
-                  <>
-                    <div className={styles.releaseHero}>
-                      <div className={styles.releaseHeroTop}>
-                        <div className={styles.releaseTitle}>{viewingNotif.title}</div>
-                        <Tag tone="success">
-                          <Rocket size={11} style={{ marginRight: 3 }} />
-                          {detail.environment}
-                        </Tag>
-                      </div>
-
-                      {detail.shortSha && (
-                        <div className={styles.versionFlowRow}>
-                          {detail.previousShortSha ? (
-                            <>
-                              <span className={styles.shaChipMuted}>{detail.previousShortSha}</span>
-                              <ArrowRight size={13} className={styles.flowArrow} />
-                              <span className={styles.shaChipActive}>{detail.shortSha}</span>
-                            </>
-                          ) : (
-                            <span className={styles.shaChipActive}>Commit {detail.shortSha}</span>
-                          )}
-                          {detail.buildNumber && (
-                            <Tag tone="neutral">构建 #{detail.buildNumber}</Tag>
-                          )}
-                          {(detail.authorLogin || detail.author) && (
-                            <MemberMention
-                              size="small"
-                              githubLogin={detail.authorLogin}
-                              name={detail.author}
-                              avatar={detail.authorAvatar}
-                              roleLabel="主提交"
-                              onSelectMember={setProfileSeed}
-                            />
-                          )}
-                          {typeof detail.filesChanged === 'number' && detail.filesChanged > 0 && (
-                            <span className={styles.diffStatText}>
-                              改动 {detail.filesChanged} 个文件
-                              {typeof detail.additions === 'number' && (
-                                <span className={styles.diffAdd}> +{detail.additions}</span>
-                              )}
-                              {typeof detail.deletions === 'number' && (
-                                <span className={styles.diffDel}> -{detail.deletions}</span>
-                              )}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {(detail.proposer || detail.contributors.length > 0) && (
-                      <div className={styles.detailSection}>
-                        <div className={styles.detailSectionTitle}>
-                          <Users size={14} /> 参与成员与贡献者
-                        </div>
-                        <div className={styles.contributorBox}>
-                          <MemberMentionList
-                            size="regular"
-                            maxVisible={12}
-                            hints={[
-                              ...(detail.proposer
-                                ? [
-                                    {
-                                      githubLogin: detail.proposer.githubLogin,
-                                      handle: detail.proposer.handle,
-                                      name: detail.proposer.name,
-                                      avatar: detail.proposer.avatar,
-                                      roleLabel: detail.proposer.roleLabel ?? '需求提出',
-                                    },
-                                  ]
-                                : []),
-                              ...detail.contributors.map((c) => ({
-                                githubLogin: c.githubLogin,
-                                handle: c.handle,
-                                name: c.name,
-                                avatar: c.avatar,
-                                roleLabel:
-                                  c.roleLabel ??
-                                  (c.commits && c.commits > 1 ? `${c.commits} 次提交` : '代码贡献'),
-                              })),
-                            ]}
-                            onSelectMember={setProfileSeed}
-                          />
-                          <span className={styles.contributorHint}>
-                            已按 LecSSO 绑定的 GitHub 账号自动关联工作室成员，点击可查看个人名片
-                          </span>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className={styles.detailSection}>
-                      <div className={styles.detailSectionTitle}>
-                        <GitCommitHorizontal size={14} /> 更新内容
-                      </div>
-                      {detail.commits.length > 0 ? (
-                        <ul className={styles.commitList}>
-                          {detail.commits.map((c, idx) => (
-                            <li key={`${c.sha || idx}`} className={styles.commitItem}>
-                              <div className={styles.commitHead}>
-                                {c.shortSha && <span className={styles.shaPill}>{c.shortSha}</span>}
-                                <span className={styles.commitMsg}>{c.message.split('\n')[0]}</span>
-                                {c.url && (
-                                  <button
-                                    type="button"
-                                    className={styles.commitLinkBtn}
-                                    onClick={() => void getOrbitClient().system.openExternal(c.url!)}
-                                  >
-                                    查看 <ArrowUpRight size={12} />
-                                  </button>
-                                )}
-                              </div>
-                              {(c.authorLogin || c.author || c.committedAt) && (
-                                <div className={styles.commitSub}>
-                                  {(c.authorLogin || c.author) && (
-                                    <MemberMention
-                                      size="small"
-                                      githubLogin={c.authorLogin}
-                                      name={c.author}
-                                      avatar={c.authorAvatar}
-                                      onSelectMember={setProfileSeed}
-                                    />
-                                  )}
-                                  {c.committedAt && (
-                                    <span>{new Date(c.committedAt).toLocaleString('zh-CN')}</span>
-                                  )}
-                                </div>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : detail.commitTitle ? (
-                        <div className={styles.changelogBox}>
-                          <div className={styles.changelogTitle}>{detail.commitTitle}</div>
-                          {detail.commitBody && (
-                            <pre className={styles.changelogPre}>{detail.commitBody}</pre>
-                          )}
-                        </div>
-                      ) : (
-                        <div className={styles.changelogEmpty}>
-                          <p>{viewingNotif.body}</p>
-                          <span>
-                            该次历史发布未附带提交正文，点击下方「查看本次 Commit」或「对比版本 Diff」可在 GitHub 查看完整代码改动与提交说明。
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className={styles.detailMetaGrid}>
-                      <div className={styles.metaCell}>
-                        <span>应用标识</span>
-                        <strong>{detail.appName}</strong>
-                      </div>
-                      {detail.version && (
-                        <div className={styles.metaCell}>
-                          <span>镜像版本</span>
-                          <strong className={styles.monoText}>{detail.version}</strong>
-                        </div>
-                      )}
-                      {detail.repo && (
-                        <div className={styles.metaCell}>
-                          <span>代码仓库</span>
-                          <strong className={styles.monoText}>{detail.repo}</strong>
-                        </div>
-                      )}
-                      {detail.triggeredBy && (
-                        <div className={styles.metaCell}>
-                          <span>触发方式</span>
-                          <strong>{detail.triggeredBy}</strong>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className={styles.detailActionBar}>
-                      {detail.inAppTab && (
-                        <Button
-                          variant="filled"
-                          size="small"
-                          onClick={() => {
-                            const tab = detail.inAppTab!;
-                            setViewingNotif(null);
-                            setActiveTab(tab);
-                          }}
-                        >
-                          在 Orbit 内打开
-                        </Button>
-                      )}
-                      {detail.appUrl && (
-                        <Button
-                          variant={detail.inAppTab ? 'glass' : 'filled'}
-                          size="small"
-                          icon={<ExternalLink size={13} />}
-                          onClick={() => void getOrbitClient().system.openExternal(detail.appUrl!)}
-                        >
-                          访问线上应用
-                        </Button>
-                      )}
-                      {detail.compareUrl && (
-                        <Button
-                          variant="glass"
-                          size="small"
-                          icon={<GitCompareArrows size={13} />}
-                          onClick={() => void getOrbitClient().system.openExternal(detail.compareUrl!)}
-                        >
-                          对比版本 Diff
-                        </Button>
-                      )}
-                      {detail.commitUrl && (
-                        <Button
-                          variant="glass"
-                          size="small"
-                          icon={<GitCommitHorizontal size={13} />}
-                          onClick={() => void getOrbitClient().system.openExternal(detail.commitUrl!)}
-                        >
-                          查看本次 Commit
-                        </Button>
-                      )}
-                      {detail.devtronUrl && (
-                        <Button
-                          variant="glass"
-                          size="small"
-                          icon={<ArrowUpRight size={13} />}
-                          onClick={() => void getOrbitClient().system.openExternal(detail.devtronUrl!)}
-                        >
-                          Devtron 控制台
-                        </Button>
-                      )}
-                    </div>
-                  </>
-                ) : (
-                  <div className={styles.changelogBox}>
-                    <div className={styles.changelogTitle}>{viewingNotif.title}</div>
-                    <p className={styles.itemBody} style={{ marginTop: 6 }}>
-                      {viewingNotif.body}
-                    </p>
-                  </div>
-                )}
+                {renderNotificationDetail()}
 
                 {viewingNotif.payload && Object.keys(viewingNotif.payload).length > 0 && (
                   <details className={styles.rawPayloadDetails}>
@@ -1298,15 +1428,15 @@ export function InboxPage(): JSX.Element {
                 )}
               </div>
             )}
-          </OrbitDialog>
+          </OrbitModalDialog>
         );
       })()}
 
       {/* 公告阅读全文弹窗 */}
-      <OrbitDialog
+      <OrbitModalDialog
         open={Boolean(viewingAnn)}
         onOpenChange={(open) => !open && setViewingAnn(null)}
-        size="large"
+        size="lg"
         title={viewingAnn?.title ?? '公告详情'}
         description={
           viewingAnn
@@ -1321,7 +1451,7 @@ export function InboxPage(): JSX.Element {
               dangerouslySetInnerHTML={{ __html: viewingAnn.contentHtml }}
             />
             <div className={styles.annDetailFooter}>
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 className={styles.receiptPill}
                 onClick={() => void openReceiptsModal(viewingAnn.id)}
@@ -1330,20 +1460,20 @@ export function InboxPage(): JSX.Element {
                 <span>
                   {viewingAnn.readCount}/{viewingAnn.totalCount} 人已读 · 点击查看明细
                 </span>
-              </button>
-              <Button variant="filled" size="small" onClick={() => setViewingAnn(null)}>
+              </Button>
+              <Button variant="primary" size="sm" onClick={() => setViewingAnn(null)}>
                 关闭
               </Button>
             </div>
           </div>
         )}
-      </OrbitDialog>
+      </OrbitModalDialog>
 
       {/* IM 风格全员已读/未读清单弹窗（所有成员可见） */}
-      <OrbitDialog
+      <OrbitModalDialog
         open={receiptsOpen}
         onOpenChange={setReceiptsOpen}
-        size="regular"
+        size="md"
         title="公告阅读回执"
         description={
           receiptsData
@@ -1351,73 +1481,14 @@ export function InboxPage(): JSX.Element {
             : '正在加载成员阅读回执…'
         }
       >
-        {receiptsLoading ? (
-          <div className={styles.receiptLoading}>正在加载已读/未读成员列表…</div>
-        ) : receiptsData ? (
-          <div className={styles.receiptModalBody}>
-            <div className={styles.receiptToolbar}>
-              <SegmentedControl
-                value={receiptsTab}
-                onValueChange={(v) => setReceiptsTab(v as 'read' | 'unread')}
-                items={[
-                  { value: 'read', label: `已读 (${receiptsData.readCount})` },
-                  { value: 'unread', label: `未读 (${receiptsData.unreadCount})` },
-                ]}
-              />
-              {auth.isAdmin && receiptsData.unreadCount > 0 && (
-                <Button
-                  variant="filled"
-                  size="small"
-                  icon={<BellRing size={13} />}
-                  loading={reminding}
-                  onClick={() => void handleRemindUnread()}
-                >
-                  提醒未读成员
-                </Button>
-              )}
-            </div>
-
-            <div className={styles.receiptList}>
-              {(receiptsTab === 'read' ? receiptsData.read : receiptsData.unread).length === 0 ? (
-                <Empty
-                  title={receiptsTab === 'read' ? '暂无人阅读' : '全员均已读'}
-                  description={
-                    receiptsTab === 'read' ? '等待成员打开查阅' : '所有工作室成员均已确认该公告'
-                  }
-                />
-              ) : (
-                (receiptsTab === 'read' ? receiptsData.read : receiptsData.unread).map((m) => (
-                  <div key={m.userId} className={styles.receiptRow}>
-                    <Avatar src={m.avatar} name={m.displayName || m.username} size="small" />
-                    <div className={styles.receiptUserInfo}>
-                      <span className={styles.receiptUserName}>{m.displayName || m.username}</span>
-                      {m.username && <span className={styles.receiptUserHandle}>@{m.username}</span>}
-                    </div>
-                    {m.readAt ? (
-                      <span className={styles.receiptTime}>
-                        {new Date(m.readAt).toLocaleString('zh-CN', {
-                          month: '2-digit',
-                          day: '2-digit',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                    ) : (
-                      <Tag tone="neutral">未读</Tag>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        ) : null}
-      </OrbitDialog>
+        {renderReceipts()}
+      </OrbitModalDialog>
 
       {/* 队长富文本公告编辑器弹窗 */}
-      <OrbitDialog
+      <OrbitModalDialog
         open={editorOpen}
         onOpenChange={setEditorOpen}
-        size="large"
+        size="lg"
         title={
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <Megaphone size={16} />
@@ -1428,7 +1499,6 @@ export function InboxPage(): JSX.Element {
       >
         <div className={styles.editorWrap}>
           <Input
-            variant="fill"
             placeholder="输入公告标题（例如：第 12 周工作室例会与考核安排）"
             value={editorTitle}
             onValueChange={setEditorTitle}
@@ -1436,34 +1506,51 @@ export function InboxPage(): JSX.Element {
           />
 
           <div className={styles.editorToolbar}>
-            <button type="button" className={styles.toolBtn} title="小标题" onClick={() => execEditorCmd('formatBlock', 'h2')}>
+            <IconButton size="sm" aria-label="小标题" title="小标题" onClick={() => execEditorCmd('formatBlock', 'h2')}>
               <Heading2 size={15} />
-            </button>
-            <button type="button" className={styles.toolBtn} title="加粗" onClick={() => execEditorCmd('bold')}>
+            </IconButton>
+            <IconButton size="sm" aria-label="加粗" title="加粗" onClick={() => execEditorCmd('bold')}>
               <Bold size={15} />
-            </button>
-            <button type="button" className={styles.toolBtn} title="斜体" onClick={() => execEditorCmd('italic')}>
+            </IconButton>
+            <IconButton size="sm" aria-label="斜体" title="斜体" onClick={() => execEditorCmd('italic')}>
               <Italic size={15} />
-            </button>
-            <button type="button" className={styles.toolBtn} title="下划线" onClick={() => execEditorCmd('underline')}>
+            </IconButton>
+            <IconButton size="sm" aria-label="下划线" title="下划线" onClick={() => execEditorCmd('underline')}>
               <Underline size={15} />
-            </button>
-            <button type="button" className={styles.toolBtn} title="无序列表" onClick={() => execEditorCmd('insertUnorderedList')}>
+            </IconButton>
+            <IconButton size="sm" aria-label="无序列表" title="无序列表" onClick={() => execEditorCmd('insertUnorderedList')}>
               <List size={15} />
-            </button>
-            <button type="button" className={styles.toolBtn} title="有序列表" onClick={() => execEditorCmd('insertOrderedList')}>
+            </IconButton>
+            <IconButton size="sm" aria-label="有序列表" title="有序列表" onClick={() => execEditorCmd('insertOrderedList')}>
               <ListOrdered size={15} />
-            </button>
-            <button type="button" className={styles.toolBtn} title="引用块" onClick={() => execEditorCmd('formatBlock', 'blockquote')}>
+            </IconButton>
+            <IconButton size="sm" aria-label="引用块" title="引用块" onClick={() => execEditorCmd('formatBlock', 'blockquote')}>
               <Quote size={15} />
-            </button>
-            <button type="button" className={styles.toolBtn} title="代码块" onClick={() => execEditorCmd('formatBlock', 'pre')}>
+            </IconButton>
+            <IconButton size="sm" aria-label="代码块" title="代码块" onClick={() => execEditorCmd('formatBlock', 'pre')}>
               <Code size={15} />
-            </button>
-            <button type="button" className={styles.toolBtn} title="插入链接" onClick={handleInsertLink}>
-              <Link2 size={15} />
-            </button>
-            <button
+            </IconButton>
+            <OrbitGlassPopover avoidNativeView open={linkOpen} onOpenChange={(open) => {
+              if (open) { rememberSelection(); setLinkDraft(''); setLinkError(''); }
+              setLinkOpen(open);
+            }}>
+              <GlassPopoverTrigger className={styles.linkGlassTrigger} aria-label="插入链接">
+                <Link2 size={15} aria-hidden="true" />
+              </GlassPopoverTrigger>
+              <GlassPopoverContent over="edge" side="bottom" align="start" className={styles.linkGlassContent} aria-label="插入链接">
+                <form className={styles.linkForm} onSubmit={(event) => { event.preventDefault(); insertLink(); }}>
+                  <Field invalid={Boolean(linkError)}>
+                    <FieldLabel>链接地址</FieldLabel>
+                    <Input value={linkDraft} placeholder="https://…" onValueChange={(value) => {
+                      setLinkDraft(value); setLinkError('');
+                    }} />
+                    <FieldError>{linkError}</FieldError>
+                  </Field>
+                  <Button type="submit" variant="primary" size="sm">插入链接</Button>
+                </form>
+              </GlassPopoverContent>
+            </OrbitGlassPopover>
+            <Button variant="ghost" size="sm"
               type="button"
               className={styles.toolBtn}
               title="上传并插入图片"
@@ -1471,7 +1558,7 @@ export function InboxPage(): JSX.Element {
               onClick={() => fileInputRef.current?.click()}
             >
               <ImagePlus size={15} />
-            </button>
+            </Button>
             <input
               ref={fileInputRef}
               type="file"
@@ -1481,35 +1568,41 @@ export function InboxPage(): JSX.Element {
             />
             <label className={styles.pinSwitch}>
               <span>置顶</span>
-              <Switch checked={editorPinned} onCheckedChange={setEditorPinned} />
+              <Switch aria-label="置顶公告" checked={editorPinned} onCheckedChange={setEditorPinned} />
             </label>
           </div>
 
           <div
             ref={editorRef}
             className={`${styles.editorSurface} ${styles.richContent}`}
+            onBlur={rememberSelection}
             contentEditable
             suppressContentEditableWarning
             data-placeholder="在这里撰写公告正文，支持直接格式化与插入图片…"
           />
 
-          {editorError && <Message tone="error">{editorError}</Message>}
+          {editorError && <Callout tone="danger">{editorError}</Callout>}
 
           <div className={styles.editorFooter}>
-            <Button variant="glass" size="small" onClick={() => setEditorOpen(false)} disabled={editorSaving}>
+            <Button variant="secondary" size="sm" onClick={() => setEditorOpen(false)} disabled={editorSaving}>
               取消
             </Button>
             <Button
-              variant="filled"
-              size="small"
-              loading={editorSaving}
+              variant="primary"
+              size="sm"
+              disabled={editorSaving}
               onClick={() => void handleSaveAnnouncement()}
             >
               {editingId ? '保存修改' : '发布并推送全员'}
             </Button>
           </div>
         </div>
-      </OrbitDialog>
+      </OrbitModalDialog>
+
+      <OrbitAlertDialog requireSlideToConfirm open={Boolean(withdrawTarget)} title={'撤回《' + (withdrawTarget?.title ?? '') + '》'}
+        description="撤回后所有成员将不可见且无法恢复。" confirmLabel="撤回公告"
+        onOpenChange={(open) => { if (!open) setWithdrawTarget(null); }}
+        onConfirm={async () => { if (withdrawTarget) await handleDeleteAnnouncement(withdrawTarget.id); }} />
 
       {/* 工作室成员个人名片弹窗（点击任意 @成员 胶囊弹出） */}
       <MemberProfileDialog seed={profileSeed} onClose={() => setProfileSeed(null)} />

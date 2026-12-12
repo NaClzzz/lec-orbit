@@ -1,3 +1,8 @@
+import { MailVariableKind } from '../../shared/business-enums';
+import { Tag } from '@lec-space/ui/tag';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Input, Textarea } from '@lec-space/ui/input';
+import { Button } from '@lec-space/ui/plain-button';
 /**
  * 沉浸式「所见即所得邮件画板编辑器」（TipTap / ProseMirror 内核，融合 Resend / Maily.to / Loops / lec-doc 体验）：
  * - 主题与正文全程使用真正的原子变量芯片节点（不露 {{key}} 源码），正文连续自然分段并支持左/中/右对齐、加粗/斜体/下划线、列表、分割线与链接；
@@ -6,7 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import type { Editor } from '@tiptap/react';
-import { Button, Input, SegmentedControl, Tag, TextArea } from '@lec-space/liquidglass';
+
 import {
   ArrowDown,
   ArrowLeft,
@@ -109,7 +114,7 @@ export function MailCanvasEditor({
   }>({
     open: false,
     mode: 'create',
-    initial: { key: '', label: '', sample: '', required: false, kind: 'text' },
+    initial: { key: '', label: '', sample: '', required: false, kind: MailVariableKind.Text },
   });
 
   const templateIdentity = creatingNew ? '__new__' : (editingTemplate?.code ?? '');
@@ -163,7 +168,7 @@ export function MailCanvasEditor({
     setVarDialog({
       open: true,
       mode: 'create',
-      initial: { key: '', label: '', sample: '', required: false, kind: 'text' },
+      initial: { key: '', label: '', sample: '', required: false, kind: MailVariableKind.Text },
       insertAfterCreate,
     });
   };
@@ -231,39 +236,41 @@ export function MailCanvasEditor({
           placeholder: `填写 ${key}`,
           sample: `示例${key}`,
           required: false,
-          kind: key.toLowerCase().includes('url') ? 'url' : 'text',
+          kind: key.toLowerCase().includes('url') ? MailVariableKind.Url : MailVariableKind.Text,
         })),
       ],
     }));
     notifyToast({ tone: 'success', title: `已自动补齐 ${undeclaredVarKeys.length} 个变量` });
   };
 
+  const resolveMailCanvasEditor = () => {
+    if (editingTemplate?.isSystem) {
+      return <Tag tone="brand">系统模板</Tag>;
+    }
+    return <Tag tone="success">{creatingNew ? '新建草稿' : '自定义'}</Tag>;
+  };
   return (
     <div className={styles.canvasStudio}>
       {/* 唯一 52px 沉浸顶栏 */}
       <header className={styles.canvasTopBar}>
         <div className={styles.canvasTopLeft}>
-          <Button variant="glass" size="small" icon={<ArrowLeft size={14} />} onClick={onClose}>
+          <Button variant="default" size="sm" icon={<ArrowLeft size={14} />} onClick={onClose}>
             返回
           </Button>
-          <input
+          <Input
             type="text"
             className={styles.canvasTitleInput}
             placeholder="输入模板名称…"
             value={draft.name}
             onChange={(e) => onChangeDraft((p) => ({ ...p, name: e.target.value }))}
           />
-          {editingTemplate?.isSystem ? (
-            <Tag tone="info">系统模板</Tag>
-          ) : (
-            <Tag tone="success">{creatingNew ? '新建草稿' : '自定义'}</Tag>
-          )}
+          {resolveMailCanvasEditor()}
         </div>
 
-        <SegmentedControl
+        <SegmentedControl aria-label="邮件画板视图"
           value={mode}
           onValueChange={(v) => setMode(v as CanvasTopMode)}
-          items={[
+          options={[
             { value: 'edit', label: '画板编辑' },
             { value: 'preview', label: '成稿预览' },
           ]}
@@ -271,19 +278,19 @@ export function MailCanvasEditor({
 
         <div className={styles.canvasTopRight}>
           {mode === 'edit' && (
-            <button
+            <Button
               type="button"
               className={styles.schemeToggleBtn}
               onClick={() => setManualPaperTheme(paperTheme === 'dark' ? 'light' : 'dark')}
-              title={paperTheme === 'dark' ? '临时切换浅色信纸' : '临时切换深色信纸'}
+              title={paperTheme === 'dark' ? '临时切换浅色信纸' : '临时切换深色信纸'} aria-label={paperTheme === 'dark' ? '临时切换浅色信纸' : '临时切换深色信纸'}
             >
               {paperTheme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
-            </button>
+            </Button>
           )}
           {!creatingNew && editingTemplate && onUseForCompose && (
             <Button
-              variant="glass"
-              size="small"
+              variant="default"
+              size="sm"
               icon={<Send size={13} />}
               onClick={() => onUseForCompose(editingTemplate.code)}
             >
@@ -291,10 +298,10 @@ export function MailCanvasEditor({
             </Button>
           )}
           <Button
-            variant="filled"
-            size="small"
+            variant="primary"
+            size="sm"
             icon={<Save size={14} />}
-            loading={saving}
+            aria-busy={saving} disabled={saving}
             onClick={onSave}
           >
             保存模板
@@ -329,7 +336,7 @@ export function MailCanvasEditor({
             />
 
             <div className={styles.canvasScrollStage}>
-              <article
+              <article data-theme={paperTheme}
                 className={`${styles.canvasPaper} ${
                   paperTheme === 'light' ? styles.canvasPaperLight : styles.canvasPaperDark
                 }`}
@@ -375,7 +382,7 @@ export function MailCanvasEditor({
                       onChangeDraft((p) => ({ ...p, bannerTheme: nextTheme }))
                     }
                   />
-                  <input
+                  <Input
                     type="text"
                     className={styles.canvasBannerSubInput}
                     placeholder="LEC STUDIO OFFER"
@@ -384,7 +391,7 @@ export function MailCanvasEditor({
                       onChangeDraft((p) => ({ ...p, bannerSubtitle: e.target.value }))
                     }
                   />
-                  <input
+                  <Input
                     type="text"
                     className={styles.canvasBannerSloganInput}
                     placeholder="和有趣的人，做有挑战的事"
@@ -420,7 +427,7 @@ export function MailCanvasEditor({
 
                 {/* 4. 落款署名 & 页脚免责声明 */}
                 <div className={styles.canvasFooterSection}>
-                  <input
+                  <Input
                     type="text"
                     className={styles.canvasSignatureInput}
                     placeholder="乐程软件工作室招新组"
@@ -428,7 +435,7 @@ export function MailCanvasEditor({
                     onChange={(e) => onChangeDraft((p) => ({ ...p, signature: e.target.value }))}
                   />
                   <div className={styles.canvasDisclaimerBox}>
-                    <textarea
+                    <Textarea
                       className={styles.canvasDisclaimerInput}
                       rows={2}
                       placeholder={DEFAULT_DISCLAIMER}
@@ -447,7 +454,7 @@ export function MailCanvasEditor({
           {/* 右侧：272px 极简变量目录与模板设置（绝不原地展开 8 个大表单） */}
           <aside className={styles.canvasInspector} aria-label="模板变量目录与设置">
             <div className={styles.inspectorTabs}>
-              <button
+              <Button
                 type="button"
                 className={`${styles.inspectorTabBtn} ${
                   inspectorTab === 'variables' ? styles.inspectorTabBtnActive : ''
@@ -456,8 +463,8 @@ export function MailCanvasEditor({
               >
                 <Variable size={13} />
                 <span>变量 ({draft.variables.length})</span>
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 className={`${styles.inspectorTabBtn} ${
                   inspectorTab === 'settings' ? styles.inspectorTabBtnActive : ''
@@ -466,31 +473,31 @@ export function MailCanvasEditor({
               >
                 <Settings2 size={13} />
                 <span>模板设置</span>
-              </button>
+              </Button>
             </div>
 
             {inspectorTab === 'variables' ? (
               <div className={styles.inspectorScroll}>
                 {undeclaredVarKeys.length > 0 && (
-                  <button
+                  <Button
                     type="button"
                     className={styles.syncVarsBanner}
                     onClick={handleSyncUndeclaredVars}
                   >
                     <Sparkles size={13} />
                     <span>同步 {undeclaredVarKeys.length} 个未声明变量</span>
-                  </button>
+                  </Button>
                 )}
 
                 <div className={styles.varCatalogList}>
                   {draft.variables.map((v, idx) => (
                     <div key={`${idx}-${v.key}`} className={styles.varCatalogRow}>
-                      <button
+                      <Button
                         type="button"
                         className={styles.varCatalogMain}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => insertVariableAtCurrentFocus(v.key)}
-                        title={`点击插入「${v.label}」到光标处`}
+                        title={`点击插入「${v.label}」到光标处`} aria-label={`点击插入「${v.label}」到光标处`}
                       >
                         <div className={styles.varCatalogTop}>
                           <span className={styles.ttVarDot} />
@@ -505,43 +512,43 @@ export function MailCanvasEditor({
                         <span className={styles.varCatalogSample}>
                           {v.sample || `{{${v.key}}}`}
                         </span>
-                      </button>
+                      </Button>
 
                       <div className={styles.varCatalogActions}>
-                        <button
+                        <Button
                           type="button"
                           className={styles.varMicroIconBtn}
                           disabled={idx === 0}
                           onClick={() => moveVariable(idx, -1)}
-                          title="上移"
+                          title="上移" aria-label="上移"
                         >
                           <ArrowUp size={11} />
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="button"
                           className={styles.varMicroIconBtn}
                           disabled={idx === draft.variables.length - 1}
                           onClick={() => moveVariable(idx, 1)}
-                          title="下移"
+                          title="下移" aria-label="下移"
                         >
                           <ArrowDown size={11} />
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="button"
                           className={styles.varMicroIconBtn}
                           onClick={() => openEditVariableDialog(v.key)}
-                          title="配置该变量属性"
+                          title="配置该变量属性" aria-label="配置该变量属性"
                         >
                           <SlidersHorizontal size={12} />
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   ))}
                 </div>
 
                 <Button
-                  variant="glass"
-                  size="small"
+                  variant="default"
+                  size="sm"
                   icon={<Plus size={13} />}
                   onClick={() => openCreateVariableDialog(true)}
                 >
@@ -553,7 +560,6 @@ export function MailCanvasEditor({
                 <label className={styles.field}>
                   <span className={styles.fieldLabel}>模板编码（英文 slug）</span>
                   <Input
-                    variant="fill"
                     placeholder="留空自动生成"
                     disabled={!creatingNew}
                     value={draft.code ?? ''}
@@ -562,7 +568,7 @@ export function MailCanvasEditor({
                 </label>
                 <label className={styles.field}>
                   <span className={styles.fieldLabel}>场景描述</span>
-                  <TextArea
+                  <Textarea
                     rows={3}
                     placeholder="简短说明适用场景，方便其他队长挑选"
                     value={draft.description ?? ''}
@@ -572,7 +578,6 @@ export function MailCanvasEditor({
                 <label className={styles.field}>
                   <span className={styles.fieldLabel}>阿里云统计标签</span>
                   <Input
-                    variant="fill"
                     placeholder="lec-orbit-recruit"
                     value={draft.defaultTag ?? ''}
                     onValueChange={(v) => onChangeDraft((p) => ({ ...p, defaultTag: v }))}

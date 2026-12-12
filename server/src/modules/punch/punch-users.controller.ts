@@ -1,3 +1,5 @@
+import { ManagedMemberState } from '../../common/business-enums.js';
+import { PunchRole } from '../../common/business-enums.js';
 import {
   BadRequestException,
   Body,
@@ -77,7 +79,7 @@ export class PunchUsersController {
     }
     const body = AdminUpdateMemberSchema.parse(rawBody);
     const targetUserId = userId.trim();
-    if (targetUserId === authUser.userId && (body.status === 'disabled' || body.role === 'member')) {
+    if (targetUserId === authUser.userId && (body.status === ManagedMemberState.Disabled || body.role === PunchRole.Member)) {
       throw new BadRequestException('不能停用或降权当前登录账号');
     }
     return this.usersService.adminUpdateMember(authUser.teamId, targetUserId, body);

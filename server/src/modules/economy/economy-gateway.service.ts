@@ -1,3 +1,4 @@
+import { EconomyCredentialState, OrderParticipantRole, OrderState, PunchMemberState } from '../../common/business-enums.js';
 /**
  * Orbit 通用交易网关服务：
  * - 强制校验工坊应用上架状态、已审核 Manifest scope 与一应用一密钥凭证；
@@ -43,6 +44,7 @@ import {
   type InternalSettleWagerInput,
   type IssueCredentialInput,
   type SettleWagerS2SInput,
+  type SpendCoinInput,
   type TipCoinInput,
 } from './economy.types.js';
 
@@ -96,19 +98,19 @@ export class EconomyGatewayService {
 
     const cred = await manager.findOne(MiniAppCredentialEntity, { where: { appId: app.id } });
     // 若队长已显式吊销凭证则一律拒绝；若未单独签发 S2S 凭证，已过审声明了对应 scope 的应用可直接走 Nakama 通用赌约房
-    if (cred && cred.status === 'revoked') {
+    if (cred && cred.status === EconomyCredentialState.Revoked) {
       throw new ForbiddenException('该工坊应用的交易权限已被队长吊销');
     }
     if (requireActiveCredential) {
-      if (!cred || cred.status !== 'active') {
+      if (!cred || cred.status !== EconomyCredentialState.Active) {
         throw new ForbiddenException('队长尚未为该工坊应用签发有效交易凭证或凭证已吊销');
       }
     }
-    if (cred && cred.status === 'active' && asset && !cred.allowedAssets.includes(asset)) {
+    if (cred && cred.status === EconomyCredentialState.Active && asset && !cred.allowedAssets.includes(asset)) {
       throw new ForbiddenException(`该工坊应用未被授权使用 ${asset} 资产`);
     }
 
-    return { app, credential: cred && cred.status === 'active' ? cred : null };
+    return { app, credential: cred && cred.status === EconomyCredentialState.Active ? cred : null };
   }
 
   /** 统计同一对成员在指定时间窗内的同资产托管对局次数（防串通高频互刷）。 */
@@ -170,7 +172,7 @@ export class EconomyGatewayService {
       member?.isTestAccount ||
       punchUsers.some(
         (pu) =>
-          pu.status === 'test' ||
+          pu.status === PunchMemberState.Test ||
           isTestAccountIdentity({
             userId,
             username: pu.username,
@@ -290,7 +292,7 @@ export class EconomyGatewayService {
         asset: input.asset,
         amount: input.amount,
         weekKey,
-        status: 'pending_accept',
+        status: OrderState.PendingAccept,
         creatorUserId: user.userId,
         summary: '',
         acceptExpiresAt,
@@ -304,7 +306,7 @@ export class EconomyGatewayService {
       const creatorPart = manager.create(EconomyOrderParticipantEntity, {
         orderId,
         userId: user.userId,
-        role: 'creator',
+        role: OrderParticipantRole.Creator,
         stakeAmount: input.amount,
         holdId: hold.holdId,
         outcome: '',
@@ -318,7 +320,7 @@ export class EconomyGatewayService {
           manager.create(EconomyOrderParticipantEntity, {
             orderId,
             userId: input.opponentUserId,
-            role: 'opponent',
+            role: OrderParticipantRole.Opponent,
             stakeAmount: input.amount,
             holdId: null,
             outcome: '',
@@ -348,8 +350,8 @@ export class EconomyGatewayService {
 
     // 待应战的公开约战允许任意工作室成员查看详情以确认画押；其余状态仅参与方或队长可见
     const isParticipant = participants.some((p) => p.userId === user.userId);
-    const hasDesignatedOpponent = participants.some((p) => p.role === 'opponent');
-    const isPublic = order.status === 'pending_accept' && !hasDesignatedOpponent;
+    const hasDesignatedOpponent = participants.some((p) => p.role === OrderParticipantRole.Opponent);
+    const isPublic = order.status === OrderState.PendingAccept && !hasDesignatedOpponent;
     if (!isParticipant && (user.isTestAccount || (!user.isCaptain && !isPublic))) {
       throw new ForbiddenException('无权查看该托管单详情');
     }
@@ -376,7 +378,7 @@ export class EconomyGatewayService {
       if (!target) {
         throw new NotFoundException('托管赌约单不存在');
       }
-      if (target.status !== 'pending_accept') {
+      if (target.status !== OrderState.PendingAccept) {
         throw new ConflictException('该托管赌约已锁定或已结束');
       }
 
@@ -391,7 +393,7 @@ export class EconomyGatewayService {
         now > target.acceptExpiresAt ||
         (target.asset === 'punch_minutes' && target.weekKey !== currentWeekKey);
       if (expired) {
-        await this.refundOrderTx(manager, target, parts, 'expired', '超时未应战自动退还', now);
+        await this.refundOrderTx(manager, target, parts, OrderState.Expired, '超时未应战自动退还', now);
         return { expired: true };
       }
 
@@ -399,7 +401,7 @@ export class EconomyGatewayService {
         throw new BadRequestException('不能应战自己发起的赌约');
       }
 
-      const designatedOpponent = parts.find((p) => p.role === 'opponent');
+      const designatedOpponent = parts.find((p) => p.role === OrderParticipantRole.Opponent);
       if (designatedOpponent && designatedOpponent.userId !== user.userId) {
         throw new ForbiddenException('你不是该赌约指定的应战成员');
       }
@@ -484,7 +486,7 @@ export class EconomyGatewayService {
         oppPart = manager.create(EconomyOrderParticipantEntity, {
           orderId: target.id,
           userId: user.userId,
-          role: 'opponent',
+          role: OrderParticipantRole.Opponent,
           stakeAmount: target.amount,
           holdId: hold.holdId,
           outcome: '',
@@ -495,7 +497,7 @@ export class EconomyGatewayService {
       }
       await manager.save(EconomyOrderParticipantEntity, oppPart);
 
-      target.status = 'locked';
+      target.status = OrderState.Locked;
       target.settleExpiresAt = settleExpiresAt;
       target.updatedAt = now;
       await manager.save(EconomyOrderEntity, target);
@@ -527,10 +529,14 @@ export class EconomyGatewayService {
       if (user.isTestAccount && target.creatorUserId !== user.userId) {
         throw new ForbiddenException('受控测试账号仅可取消自己发起的历史赌约');
       }
-      if (target.status === 'cancelled' || target.status === 'refunded' || target.status === 'expired') {
+      if (
+        target.status === OrderState.Cancelled ||
+        target.status === OrderState.Refunded ||
+        target.status === OrderState.Expired
+      ) {
         return;
       }
-      if (target.status !== 'pending_accept') {
+      if (target.status !== OrderState.PendingAccept) {
         throw new ConflictException('赌约已锁定开局，无法单方面取消');
       }
 
@@ -545,7 +551,7 @@ export class EconomyGatewayService {
         throw new ForbiddenException('无权取消该托管赌约');
       }
 
-      await this.refundOrderTx(manager, target, parts, 'cancelled', '成员主动取消并退还筹码', now);
+      await this.refundOrderTx(manager, target, parts, OrderState.Cancelled, '成员主动取消并退还筹码', now);
     });
 
     return { ok: true };
@@ -568,8 +574,10 @@ export class EconomyGatewayService {
       await this.assertTradingCounterparty(input.toUserId, manager);
       const orderId = input.idempotencyKey?.toLowerCase() ?? randomUUID();
       if (input.idempotencyKey) {
-        // 同一幂等键在事务提交前只能由一个请求扣款。
-        await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`economy-tip:${orderId}`]);
+        // 统一使用订单级咨询锁，避免同一 UUID 并发打到 tipCoin 与 spendCoin 时互相穿透并双扣款。
+        await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+          `economy-order:${orderId}`,
+        ]);
         const existing = await manager.findOne(EconomyOrderEntity, { where: { id: orderId } });
         if (existing) {
           if (existing.creatorUserId !== user.userId || existing.appId !== appId || existing.orderType !== 'p2p_tip') {
@@ -577,7 +585,7 @@ export class EconomyGatewayService {
           }
           const existingParts = await manager.find(EconomyOrderParticipantEntity, { where: { orderId } });
           if (existing.amount !== input.amount || existing.title !== input.note ||
-              !existingParts.some((part) => part.role === 'recipient' && part.userId === input.toUserId)) {
+              !existingParts.some((part) => part.role === OrderParticipantRole.Recipient && part.userId === input.toUserId)) {
             throw new ConflictException('幂等键已用于不同的打赏请求');
           }
           return { order: existing, participants: existingParts, duplicated: true };
@@ -593,7 +601,7 @@ export class EconomyGatewayService {
           'coin',
           false,
         );
-        if (credential && credential.status === 'active') {
+        if (credential && credential.status === EconomyCredentialState.Active) {
           maxPerOrder = Math.min(maxPerOrder, credential.maxCoinPerOrder);
         }
       }
@@ -637,7 +645,7 @@ export class EconomyGatewayService {
         asset: 'coin',
         amount: input.amount,
         weekKey,
-        status: 'settled',
+        status: OrderState.Settled,
         creatorUserId: user.userId,
         summary: input.note,
         acceptExpiresAt: now,
@@ -646,13 +654,13 @@ export class EconomyGatewayService {
         createdAt: now,
         updatedAt: now,
       });
-      await manager.save(EconomyOrderEntity, newOrder);
+      await manager.insert(EconomyOrderEntity, newOrder);
 
       const parts = [
         manager.create(EconomyOrderParticipantEntity, {
           orderId,
           userId: user.userId,
-          role: 'creator',
+          role: OrderParticipantRole.Creator,
           stakeAmount: input.amount,
           holdId: null,
           outcome: 'loss',
@@ -662,7 +670,7 @@ export class EconomyGatewayService {
         manager.create(EconomyOrderParticipantEntity, {
           orderId,
           userId: input.toUserId,
-          role: 'recipient',
+          role: OrderParticipantRole.Recipient,
           stakeAmount: 0,
           holdId: null,
           outcome: 'win',
@@ -670,7 +678,7 @@ export class EconomyGatewayService {
           acceptedAt: now,
         }),
       ];
-      await manager.save(EconomyOrderParticipantEntity, parts);
+      await manager.insert(EconomyOrderParticipantEntity, parts);
 
       return { order: newOrder, participants: parts, duplicated: false };
     });
@@ -682,6 +690,111 @@ export class EconomyGatewayService {
       });
     }
     return this.toOrderDTO(order, participants);
+  }
+
+  // ── 工坊应用内乐币消费销毁（miniapp_spend，纯销毁不涉及 P2P 互转） ──
+
+  async spendCoin(
+    user: AuthUser,
+    appId: string,
+    input: SpendCoinInput,
+  ): Promise<EconomyOrderDTO> {
+    this.assertTradingAccount(user);
+    const now = new Date();
+    const weekKey = getShanghaiWeekKey(now);
+    const expectedMatchId = input.itemId ?? '';
+
+    const { order, participants, duplicated } = await this.dataSource.transaction(async (manager) => {
+      const orderId = input.idempotencyKey?.toLowerCase() ?? randomUUID();
+      if (input.idempotencyKey) {
+        // 与 tipCoin 共用订单级咨询锁，避免同一 UUID 并发跨接口扣款。
+        await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+          `economy-order:${orderId}`,
+        ]);
+        const existing = await manager.findOne(EconomyOrderEntity, { where: { id: orderId } });
+        if (existing) {
+          if (
+            existing.creatorUserId !== user.userId ||
+            existing.appId !== appId ||
+            existing.orderType !== 'miniapp_spend'
+          ) {
+            throw new ConflictException('幂等键已被其他订单占用');
+          }
+          if (
+            existing.amount !== input.amount ||
+            existing.title !== input.title ||
+            existing.externalMatchId !== expectedMatchId
+          ) {
+            throw new ConflictException('幂等键已用于不同的消费请求');
+          }
+          const existingParts = await manager.find(EconomyOrderParticipantEntity, {
+            where: { orderId },
+          });
+          return { order: existing, participants: existingParts, duplicated: true };
+        }
+      }
+
+      // 工坊应用内消费为纯销毁（无对手方划转、不铸币、不计入 lifetimeEarnedCoins），
+      // 仅校验应用已上架、生效版本已获批 economy.spend 且未被吊销；不沿用 P2P 赌约/打赏的 50/200 限额。
+      await this.assertAppAuthorizedForEconomy(manager, appId, 'economy.spend', 'coin', false);
+
+      await this.ledger.spendCoinsTx(
+        manager,
+        {
+          userId: user.userId,
+          amount: input.amount,
+          reason: 'miniapp_spend',
+          title: input.title,
+          idempotencyKey: `spend:${orderId}:${user.userId}`,
+          appId,
+          orderId,
+        },
+        now,
+      );
+
+      const newOrder = manager.create(EconomyOrderEntity, {
+        id: orderId,
+        appId,
+        orderType: 'miniapp_spend',
+        externalMatchId: expectedMatchId,
+        title: input.title,
+        asset: 'coin',
+        amount: input.amount,
+        weekKey,
+        status: OrderState.Settled,
+        creatorUserId: user.userId,
+        summary: input.title,
+        acceptExpiresAt: now,
+        settleExpiresAt: now,
+        settledAt: now,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await manager.insert(EconomyOrderEntity, newOrder);
+
+      const participant = manager.create(EconomyOrderParticipantEntity, {
+        orderId,
+        userId: user.userId,
+        role: OrderParticipantRole.Creator,
+        stakeAmount: input.amount,
+        holdId: null,
+        outcome: 'loss',
+        payoutDelta: -input.amount,
+        acceptedAt: now,
+      });
+      await manager.insert(EconomyOrderParticipantEntity, participant);
+
+      return { order: newOrder, participants: [participant], duplicated: false };
+    });
+
+    const dto = this.toOrderDTO(order, participants);
+    if (!duplicated) {
+      void this.hub.pushToUser(user.userId, {
+        type: 'economy.order.settled',
+        payload: dto,
+      });
+    }
+    return dto;
   }
 
   // ── 第三方小游戏后端 S2S 全要素验签结算 ──
@@ -704,7 +817,7 @@ export class EconomyGatewayService {
     const cred = await this.dataSource
       .getRepository(MiniAppCredentialEntity)
       .findOne({ where: { appId } });
-    if (!cred || cred.status !== 'active') {
+    if (!cred || cred.status !== EconomyCredentialState.Active) {
       throw new UnauthorizedException('该应用尚未签发有效 S2S 凭证或已被吊销');
     }
 
@@ -762,6 +875,20 @@ export class EconomyGatewayService {
     return this.toOrderDTO(order, participants);
   }
 
+  /** 内部服务（如 Orbit FaaS 云函数权威验单）读取单笔经济订单详情。 */
+  async getOrderInternal(orderId: string): Promise<EconomyOrderDTO> {
+    const order = await this.dataSource.getRepository(EconomyOrderEntity).findOne({
+      where: { id: orderId },
+    });
+    if (!order) {
+      throw new NotFoundException('经济订单不存在');
+    }
+    const participants = await this.dataSource
+      .getRepository(EconomyOrderParticipantEntity)
+      .find({ where: { orderId: order.id } });
+    return this.toOrderDTO(order, participants);
+  }
+
   /** 内部服务（如 Nakama 通用赌约房插件）触发原子结算，免外部 App Secret。 */
   async settleWagerInternal(
     orderId: string,
@@ -803,17 +930,17 @@ export class EconomyGatewayService {
 
         // 幂等：已处于争议态或已终态则直接返回
         if (
-          target.status === 'disputed' ||
-          target.status === 'settled' ||
-          target.status === 'refunded'
+          target.status === OrderState.Disputed ||
+          target.status === OrderState.Settled ||
+          target.status === OrderState.Refunded
         ) {
           return { order: target, participants: parts, notifyUsers: [] as string[] };
         }
-        if (target.status !== 'locked') {
+        if (target.status !== OrderState.Locked) {
           throw new ConflictException(`托管单当前状态（${target.status}）不可进入争议态`);
         }
 
-        target.status = 'disputed';
+        target.status = OrderState.Disputed;
         target.summary = input.reason.slice(0, 200);
         target.updatedAt = now;
         await manager.save(EconomyOrderEntity, target);
@@ -869,11 +996,12 @@ export class EconomyGatewayService {
         });
 
         // 强幂等：已终态直接返回原结果
-        if (target.status === 'settled' || target.status === 'refunded') {
+        if (target.status === OrderState.Settled || target.status === OrderState.Refunded) {
           return { order: target, participants: parts, notifyUsers: [] as string[] };
         }
         const canSettle =
-          target.status === 'locked' || (params.allowDisputed && target.status === 'disputed');
+          target.status === OrderState.Locked ||
+          (params.allowDisputed && target.status === OrderState.Disputed);
         if (!canSettle) {
           throw new ConflictException(`托管单当前状态（${target.status}）不可结算`);
         }
@@ -891,7 +1019,7 @@ export class EconomyGatewayService {
           const reasonText = crossWeekPunch
             ? '跨考核周自动流局退还'
             : params.summary || '和棋/流局自动退还';
-          await this.refundOrderTx(manager, target, parts, 'refunded', reasonText, now);
+          await this.refundOrderTx(manager, target, parts, OrderState.Refunded, reasonText, now);
           return {
             order: target,
             participants: parts,
@@ -928,7 +1056,7 @@ export class EconomyGatewayService {
         loserPart.payoutDelta = res.loserDelta;
         await manager.save(EconomyOrderParticipantEntity, [winnerPart, loserPart]);
 
-        target.status = 'settled';
+        target.status = OrderState.Settled;
         target.summary = params.summary ?? '';
         target.settledAt = now;
         target.updatedAt = now;
@@ -988,7 +1116,7 @@ export class EconomyGatewayService {
       maxCoinPerOrder: input.maxCoinPerOrder,
       maxPunchPerOrder: input.maxPunchPerOrder,
       dailyOrderLimit: input.dailyOrderLimit,
-      status: 'active',
+      status: EconomyCredentialState.Active,
       rotatedAt: now,
       createdBy: existing?.createdBy ?? captain.userId,
       createdAt: existing?.createdAt ?? now,
@@ -1015,7 +1143,7 @@ export class EconomyGatewayService {
     if (!cred) {
       throw new NotFoundException('该应用尚未签发交易凭证');
     }
-    cred.status = 'revoked';
+    cred.status = EconomyCredentialState.Revoked;
     cred.updatedAt = new Date();
     await repo.save(cred);
     return { ok: true, appId, status: 'revoked' };
@@ -1052,7 +1180,7 @@ export class EconomyGatewayService {
   async listDisputedOrders(limit = 50): Promise<EconomyOrderDTO[]> {
     const safeLimit = Math.min(Math.max(limit, 1), 100);
     const orderRows = await this.dataSource.getRepository(EconomyOrderEntity).find({
-      where: { status: 'disputed' },
+      where: { status: OrderState.Disputed },
       order: { updatedAt: 'DESC' },
       take: safeLimit,
     });
@@ -1105,9 +1233,9 @@ export class EconomyGatewayService {
         throw new NotFoundException('订单不存在');
       }
       if (
-        target.status !== 'pending_accept' &&
-        target.status !== 'locked' &&
-        target.status !== 'disputed'
+        target.status !== OrderState.PendingAccept &&
+        target.status !== OrderState.Locked &&
+        target.status !== OrderState.Disputed
       ) {
         throw new ConflictException(`订单当前状态为 ${target.status}，无法强制解冻`);
       }
@@ -1119,7 +1247,7 @@ export class EconomyGatewayService {
         manager,
         target,
         parts,
-        'refunded',
+        OrderState.Refunded,
         note.trim() || '队长仲裁流局退款',
         now,
       );
@@ -1198,7 +1326,7 @@ export class EconomyGatewayService {
             .where('o.id = :id', { id: cand.id })
             .getOne();
 
-          if (!target || (target.status !== 'pending_accept' && target.status !== 'locked')) {
+          if (!target || (target.status !== OrderState.PendingAccept && target.status !== OrderState.Locked)) {
             return;
           }
           // 持行锁后按最新状态复检过期或跨周条件，防止扫描与加锁窗口内刚被应战进入 locked 的订单被误回收
@@ -1206,8 +1334,8 @@ export class EconomyGatewayService {
             target.asset === 'punch_minutes' && target.weekKey !== currentWeekKey;
           const isStillExpired =
             crossWeekPunch ||
-            (target.status === 'pending_accept' && target.acceptExpiresAt <= now) ||
-            (target.status === 'locked' &&
+            (target.status === OrderState.PendingAccept && target.acceptExpiresAt <= now) ||
+            (target.status === OrderState.Locked &&
               target.settleExpiresAt !== null &&
               target.settleExpiresAt <= now);
           if (!isStillExpired) {
@@ -1217,10 +1345,10 @@ export class EconomyGatewayService {
             where: { orderId: target.id },
           });
           const reason =
-            target.status === 'pending_accept'
+            target.status === OrderState.PendingAccept
               ? '超时未应战自动解冻退还'
               : '对局超时未收到裁判结算，自动流局退还';
-          await this.refundOrderTx(manager, target, parts, 'expired', reason, now);
+          await this.refundOrderTx(manager, target, parts, OrderState.Expired, reason, now);
           reaped += 1;
         });
       } catch (err) {
@@ -1236,7 +1364,7 @@ export class EconomyGatewayService {
     manager: EntityManager,
     order: EconomyOrderEntity,
     parts: EconomyOrderParticipantEntity[],
-    nextStatus: 'cancelled' | 'refunded' | 'expired',
+    nextStatus: OrderState.Cancelled | OrderState.Refunded | OrderState.Expired,
     summary: string,
     now: Date,
   ): Promise<void> {
@@ -1261,7 +1389,7 @@ export class EconomyGatewayService {
     order: EconomyOrderEntity,
     participants: EconomyOrderParticipantEntity[],
   ): EconomyOrderDTO {
-    const opponent = participants.find((p) => p.role === 'opponent' || p.role === 'recipient');
+    const opponent = participants.find((p) => p.role === OrderParticipantRole.Opponent || p.role === OrderParticipantRole.Recipient);
     const winner = participants.find((p) => p.outcome === 'win');
     const loser = participants.find((p) => p.outcome === 'loss');
 

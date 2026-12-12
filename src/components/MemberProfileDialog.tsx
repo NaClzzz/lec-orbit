@@ -1,18 +1,22 @@
+import { AttendeeReply, BusyBlockKind } from '../shared/calendar-enums';
+import { OrbitNavKey } from '../shared/business-enums';
+import { CopyButton } from '@lec-space/ui/copy-button';
+import { Statistic } from '@lec-space/ui/statistic';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Callout } from '@lec-space/ui/callout';
 /** 工作室成员个人信息卡弹窗：聚合 LecSSO 公开资料、第三方绑定（GitHub / 飞书）、在岗状态、本周考勤排名与双人日程对比视图。 */
-import { OrbitDialog } from '@/components/OrbitDialog';
+import { OrbitModalDialog } from '@/components/ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import { Avatar, Button, Tag } from '@lec-space/liquidglass';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Button } from '@lec-space/ui/plain-button';
+import { Tag } from '@lec-space/ui/tag';
 import {
   ArrowUpRight,
   CalendarDays,
   CalendarPlus,
-  Check,
-  ChevronLeft,
   Clock,
-  Copy,
   Flame,
   Settings,
-  Trophy,
 } from 'lucide-react';
 import {
   DEFAULT_STUDIO_CALENDAR_ID,
@@ -209,7 +213,6 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
   const activeScheduleDetail = useScheduleStore((s) => s.activeDetail);
   const loadSchedules = useScheduleStore((s) => s.loadAll);
 
-  const [copiedHandle, setCopiedHandle] = useState(false);
   const [view, setView] = useState<'profile' | 'schedule'>('profile');
   const [scheduleDate, setScheduleDate] = useState(() => formatLocalDate(new Date()));
   const [slotRange, setSlotRange] = useState(() => computeNextHalfHourRange());
@@ -297,13 +300,6 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
     };
   }, [seed, studioMembers, teamRanking, teamActive, auth.profile]);
 
-  const handleCopyHandle = async (value: string) => {
-    await getOrbitClient().system.copyText(value);
-    setCopiedHandle(true);
-    notifyToast({ tone: 'success', title: '已复制 Handle', description: value });
-    window.setTimeout(() => setCopiedHandle(false), 1800);
-  };
-
   const github = resolved?.member?.social.github ?? null;
   const feishu = resolved?.member?.social.feishu ?? null;
   const memberBlog = useMemo(() => {
@@ -319,13 +315,19 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
     }
     return null;
   }, [resolved, memberBlogs]);
-  const githubLabel = github
-    ? github.username
-      ? github.name && github.name !== github.username
-        ? `${github.name}（@${github.username}）`
-        : `@${github.username}`
-      : github.name || '已绑定 GitHub'
-    : null;
+  const resolveGithubLabel = () => {
+    if (github) {
+      if (github.username) {
+        if (github.name && github.name !== github.username) {
+          return `${github.name}（@${github.username}）`;
+        }
+        return `@${github.username}`;
+      }
+      return github.name || '已绑定 GitHub';
+    }
+    return null;
+  };
+  const githubLabel = resolveGithubLabel();
   const feishuLabel = feishu
     ? [feishu.name, feishu.enName]
         .filter((v, idx, arr): v is string => Boolean(v) && arr.indexOf(v) === idx)
@@ -359,14 +361,14 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
           for (const occ of expandCoursesForDate(activeScheduleDetail, dateStr)) {
             blocks.push({
               id: `crs:${occ.course.id}:${occ.meeting.id}`,
-              kind: 'course',
+              kind: BusyBlockKind.Course,
               title: occ.course.name,
               location: occ.meeting.location || '',
               allDay: false,
               startTime: occ.startTime,
               endTime: occ.endTime,
               color: occ.course.color || '#6366F1',
-              status: 'accepted',
+              status: AttendeeReply.Accepted,
               meta: `第${occ.meeting.startSection}-${occ.meeting.endSection}节`,
             });
           }
@@ -379,14 +381,14 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
             const sliced = sliceFreeBusyEventForDate(ev, dateStr);
             blocks.push({
               id: `per:${ev.id}`,
-              kind: 'personal',
+              kind: BusyBlockKind.Personal,
               title: ev.title,
               location: ev.location || '',
               allDay: sliced.allDay,
               startTime: sliced.startTime,
               endTime: sliced.endTime,
               color: cat?.color ?? '#2563EB',
-              status: 'accepted',
+              status: AttendeeReply.Accepted,
               meta: cat?.name ?? '个人日程',
             });
           }
@@ -402,11 +404,11 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
             (meta.enrollYear != null && grds.includes(meta.enrollYear));
           if (!involved) continue;
           const resp =
-            ev.attendeeResponses?.[uid] ?? (ev.creatorId === uid ? 'accepted' : 'tentative');
+            ev.attendeeResponses?.[uid] ?? (ev.creatorId === uid ? AttendeeReply.Accepted : AttendeeReply.Tentative);
           const sliced = sliceFreeBusyEventForDate(ev, dateStr);
           blocks.push({
             id: `std:${ev.id}`,
-            kind: 'studio',
+            kind: BusyBlockKind.Studio,
             title: ev.title,
             location: ev.location || '',
             allDay: sliced.allDay,
@@ -414,7 +416,7 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
             endTime: sliced.endTime,
             color: '#7C3AED',
             status: resp,
-            meta: resp === 'tentative' ? '未回复' : '工作室',
+            meta: resp === AttendeeReply.Tentative ? '未回复' : '工作室',
           });
         }
 
@@ -579,327 +581,318 @@ export function MemberProfileDialog({ seed, onClose }: MemberProfileDialogProps)
       });
     }
     onClose();
-    setActiveTab('schedule');
+    setActiveTab(OrbitNavKey.Schedule);
   };
 
   const isScheduleView = view === 'schedule';
 
+  const resolveMemberProfileDialog = () => {
+    if (resolved && isScheduleView) {
+      return <div className={styles.scheduleTimelineWrap}>
+        <AttendeeTimelinePanel
+          date={scheduleDate}
+          onDateChange={setScheduleDate}
+          allDay={false}
+          startTime={slotRange.startTime}
+          endTime={slotRange.endTime}
+          onSelectTimeRange={(startTime, endTime) => setSlotRange({ startTime, endTime })}
+          members={timelineMembers}
+          loading={timelineLoading}
+          fallbackNotice={timelineFallback}
+          onRefresh={() => setReloadTick((t) => t + 1)}
+        />
+      </div>;
+    }
+    if (resolved) {
+      const getRankDescription = () => {
+        if (resolved.ranking) {
+          return (resolved.ranking.rank ? `本周第 ${resolved.ranking.rank} 名` : '本周已上榜') + (resolved.ranking.qualified ? ' · 已达标' : '');
+        }
+        return '本周尚未产生专注统计';
+      };
+      const renderPresence = () => {
+        if (resolved.active) {
+          return <>
+            <div className={styles.statValueActive}>工作室专注中</div>
+            <div className={styles.statSub}>
+              {typeof resolved.active.durationSeconds === 'number'
+                ? `已专注 ${formatReadableDuration(resolved.active.durationSeconds)}`
+                : `签到于 ${new Date(resolved.active.checkedInAt).toLocaleTimeString('zh-CN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}`}
+            </div>
+          </>;
+        }
+        return <>
+          <div className={styles.statValueMuted}>暂未打卡</div>
+          <div className={styles.statSub}>当前不在工作室计时中</div>
+        </>;
+      };
+      return <div className={styles.body}>
+        <div className={styles.hero}>
+          <div className={styles.heroAvatarWrap}>
+            <Avatar src={resolved.avatar} alt={resolved.realName || resolved.displayName} fallback={(resolved.realName || resolved.displayName)?.slice(0, 1)} size="lg" />
+            {resolved.active && <span className={styles.onlineDot} title="此刻正在工作室专注中" />}
+          </div>
+          <div className={styles.heroInfo}>
+            <div className={styles.nameRow}>
+              <h3 className={styles.name}>{resolved.displayName}</h3>
+              <Tag tone={resolved.role.tone === 'info' ? 'brand' : resolved.role.tone}>{resolved.role.label}</Tag>
+              {resolved.enrollYearLabel && <Tag tone="neutral">{resolved.enrollYearLabel}</Tag>}
+            </div>
+
+            {resolved.handle && (
+              <CopyButton value={resolved.handle} label={'@' + resolved.handle} copiedLabel="已复制"
+                aria-label="复制 LecSSO Handle" copyText={value => getOrbitClient().system.copyText(value)}
+                onCopied={value => notifyToast({ tone: 'success', title: '已复制 Handle', description: value })} />
+            )}
+
+            {resolved.titles.length > 0 && (
+              <div className={styles.titlesRow}>
+                <TitleBadgeList titles={resolved.titles} size="xs" maxVisible={4} />
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className={styles.statsGrid}>
+          <div className={styles.statBox}>
+            <div className={styles.statLabel}>
+              <Flame size={13} /> 当前状态
+            </div>
+            {renderPresence()}
+          </div>
+
+          <Statistic label="本周专注" size="sm" value={resolved.ranking ? formatReadableDuration(resolved.ranking.totalDurationSeconds) : '暂无记录'}
+            description={getRankDescription()} />
+        </div>
+
+        <div className={styles.section}>
+          <div className={styles.sectionTitle}>
+            <Clock size={13} /> 关联社交名片
+          </div>
+
+          <div className={styles.socialCards}>
+            <div className={styles.socialItem}>
+              <div className={styles.socialLeft}>
+                <span className={styles.calendarIconCircle} aria-hidden="true">
+                  <CalendarDays size={17} />
+                </span>
+                <div className={styles.socialText}>
+                  <div className={styles.socialHead}>
+                    <span className={styles.socialName}>日历</span>
+                    <Tag tone="brand">公开课表与日程</Tag>
+                  </div>
+                  <div className={styles.socialDesc}>
+                    {resolved.isSelf
+                      ? '查看我的今日课表与日程安排'
+                      : `对比 ${resolved.displayName} 与我的今日空余时间`}
+                  </div>
+                </div>
+              </div>
+              <Button
+                variant="default"
+                size="sm"
+                icon={<CalendarDays size={13} />}
+                onClick={() => setView('schedule')}
+              >
+                查看日程
+              </Button>
+            </div>
+
+            <div className={styles.socialItem}>
+              <div className={styles.socialLeft}>
+                <SmallSocialAvatar
+                  avatar={github?.avatar ?? null}
+                  target="github"
+                  alt="GitHub"
+                />
+                <div className={styles.socialText}>
+                  <div className={styles.socialHead}>
+                    <span className={styles.socialName}>GitHub</span>
+                    <Tag tone={github ? 'success' : 'neutral'}>
+                      {github ? '已绑定' : '未绑定'}
+                    </Tag>
+                  </div>
+                  <div className={styles.socialDesc}>
+                    {github ? githubLabel : '对方尚未绑定 GitHub 账号'}
+                  </div>
+                </div>
+              </div>
+              {github?.profileUrl && (
+                <Button
+                  variant="default"
+                  size="sm"
+                  icon={<ArrowUpRight size={13} />}
+                  onClick={() => void getOrbitClient().system.openExternal(github.profileUrl!)}
+                >
+                  访问主页
+                </Button>
+              )}
+            </div>
+
+            <div className={styles.socialItem}>
+              <div className={styles.socialLeft}>
+                <SmallSocialAvatar
+                  avatar={feishu?.avatar ?? null}
+                  target="feishu"
+                  alt="飞书"
+                />
+                <div className={styles.socialText}>
+                  <div className={styles.socialHead}>
+                    <span className={styles.socialName}>飞书</span>
+                    <Tag tone={feishu ? 'success' : 'neutral'}>
+                      {feishu ? '已绑定' : '未绑定'}
+                    </Tag>
+                  </div>
+                  <div className={styles.socialDesc}>
+                    {feishu ? `${feishuLabel} · 乐程软件工作室` : '对方尚未绑定工作室飞书'}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {memberBlog && (
+              <div className={styles.socialItem}>
+                <div className={styles.socialLeft}>
+                  <span className={styles.socialIconCircle} aria-hidden="true">
+                    <BlogSiteLogo blogUrl={memberBlog.blogUrl} size={18} />
+                  </span>
+                  <div className={styles.socialText}>
+                    <div className={styles.socialHead}>
+                      <span className={styles.socialName}>个人博客</span>
+                      <Tag tone="brand">已开通</Tag>
+                    </div>
+                    <div className={styles.socialDesc}>
+                      {memberBlog.blogTitle || memberBlog.blogUrl}
+                    </div>
+                  </div>
+                </div>
+                <Button
+                  variant="default"
+                  size="sm"
+                  icon={<ArrowUpRight size={13} />}
+                  onClick={() => {
+                    openBlogTarget(memberBlog.userId, memberBlog.blogUrl);
+                    onClose();
+                    setActiveTab(OrbitNavKey.Blogs);
+                  }}
+                >
+                  阅读博客
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>;
+    }
+    return null;
+  };
+  const resolveFooter = () => {
+    if (resolved) {
+      if (isScheduleView) {
+        return <div className={styles.scheduleFooterRow}>
+          <div className={styles.scheduleFooterHint}>
+            {pairConflictInfo.hasConflict ? (
+              <>
+                <Callout tone="warning">
+                  {slotRange.startTime}–{slotRange.endTime} 存在冲突
+                </Callout>
+                {pairConflictInfo.nextFree && (
+                  <Button variant="ghost" size="sm"
+                    type="button"
+                    className={styles.quickSlotChip}
+                    onClick={() => setSlotRange(pairConflictInfo.nextFree!)}
+                  >
+                    换到共同空闲 {pairConflictInfo.nextFree.startTime}–
+                    {pairConflictInfo.nextFree.endTime}
+                  </Button>
+                )}
+              </>
+            ) : (
+              <span className={styles.freeText}>
+                {slotRange.startTime}–{slotRange.endTime} 双方空闲
+              </span>
+            )}
+          </div>
+          <div className={styles.footerRow}>
+            <Button variant="default" size="sm" onClick={onClose}>
+              关闭
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<CalendarPlus size={14} />}
+              onClick={handleScheduleWithMember}
+            >
+              {resolved.isSelf ? '前往日程工作台' : '约 Ta 这个时段'}
+            </Button>
+          </div>
+        </div>;
+      }
+      return <div className={styles.footerRow}>
+        {resolved.isSelf && (
+          <Button
+            variant="default"
+            size="sm"
+            icon={<Settings size={14} />}
+            onClick={() => {
+              onClose();
+              setActiveTab(OrbitNavKey.Settings);
+            }}
+          >
+            去设置页管理绑定
+          </Button>
+        )}
+        <Button variant="primary" size="sm" onClick={onClose}>
+          关闭
+        </Button>
+      </div>;
+    }
+    return undefined;
+  };
+  const resolveDescription = () => {
+    if (isScheduleView) {
+      return '并排对比双方今日课表与日程，点击空闲时间格可直接约时间。';
+    }
+    if (resolved?.isSelf) {
+      return '你在 LEC 软件工作室的公开名片预览';
+    }
+    return 'LEC 软件工作室成员公开资料';
+  };
+  const resolveOrbitModalDialogTitle = () => {
+    if (isScheduleView && resolved) {
+      return <div className={styles.scheduleHeaderTitle}>
+
+        <span>
+          {resolved.isSelf ? '我的日程' : `${resolved.displayName} 与我的日程`}
+        </span>
+      </div>;
+    }
+    return '成员名片';
+  };
   return (
-    <OrbitDialog
+    <OrbitModalDialog
       open={Boolean(seed && resolved)}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      size={isScheduleView ? 'large' : 'regular'}
+      size={isScheduleView ? 'lg' : 'md'}
       className={isScheduleView ? styles.scheduleDialog : undefined}
       title={
-        isScheduleView && resolved ? (
-          <div className={styles.scheduleHeaderTitle}>
-            <Button
-              variant="glass"
-              size="small"
-              icon={<ChevronLeft size={14} />}
-              onClick={() => setView('profile')}
-            >
-              返回名片
-            </Button>
-            <span>
-              {resolved.isSelf ? '我的日程' : `${resolved.displayName} 与我的日程`}
-            </span>
-          </div>
-        ) : (
-          '成员名片'
-        )
+        resolveOrbitModalDialogTitle()
       }
       description={
-        isScheduleView
-          ? '并排对比双方今日课表与日程，点击空闲时间格可直接约时间。'
-          : resolved?.isSelf
-            ? '你在 LEC 软件工作室的公开名片预览'
-            : 'LEC 软件工作室成员公开资料'
+        resolveDescription()
       }
       footer={
-        resolved ? (
-          isScheduleView ? (
-            <div className={styles.scheduleFooterRow}>
-              <div className={styles.scheduleFooterHint}>
-                {pairConflictInfo.hasConflict ? (
-                  <>
-                    <span className={styles.conflictText}>
-                      {slotRange.startTime}–{slotRange.endTime} 存在冲突
-                    </span>
-                    {pairConflictInfo.nextFree && (
-                      <button
-                        type="button"
-                        className={styles.quickSlotChip}
-                        onClick={() => setSlotRange(pairConflictInfo.nextFree!)}
-                      >
-                        换到共同空闲 {pairConflictInfo.nextFree.startTime}–
-                        {pairConflictInfo.nextFree.endTime}
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <span className={styles.freeText}>
-                    {slotRange.startTime}–{slotRange.endTime} 双方空闲
-                  </span>
-                )}
-              </div>
-              <div className={styles.footerRow}>
-                <Button variant="glass" size="small" onClick={onClose}>
-                  关闭
-                </Button>
-                <Button
-                  variant="filled"
-                  size="small"
-                  icon={<CalendarPlus size={14} />}
-                  onClick={handleScheduleWithMember}
-                >
-                  {resolved.isSelf ? '前往日程工作台' : '约 Ta 这个时段'}
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className={styles.footerRow}>
-              {resolved.isSelf && (
-                <Button
-                  variant="glass"
-                  size="small"
-                  icon={<Settings size={14} />}
-                  onClick={() => {
-                    onClose();
-                    setActiveTab('settings');
-                  }}
-                >
-                  去设置页管理绑定
-                </Button>
-              )}
-              <Button variant="filled" size="small" onClick={onClose}>
-                关闭
-              </Button>
-            </div>
-          )
-        ) : undefined
+        resolveFooter()
       }
     >
-      {resolved && isScheduleView ? (
-        <div className={styles.scheduleTimelineWrap}>
-          <AttendeeTimelinePanel
-            date={scheduleDate}
-            onDateChange={setScheduleDate}
-            allDay={false}
-            startTime={slotRange.startTime}
-            endTime={slotRange.endTime}
-            onSelectTimeRange={(startTime, endTime) => setSlotRange({ startTime, endTime })}
-            members={timelineMembers}
-            loading={timelineLoading}
-            fallbackNotice={timelineFallback}
-            onRefresh={() => setReloadTick((t) => t + 1)}
-          />
-        </div>
-      ) : resolved ? (
-        <div className={styles.body}>
-          <div className={styles.hero}>
-            <div className={styles.heroAvatarWrap}>
-              <Avatar src={resolved.avatar} name={resolved.realName || resolved.displayName} size="large" />
-              {resolved.active && <span className={styles.onlineDot} title="此刻正在工作室专注中" />}
-            </div>
-            <div className={styles.heroInfo}>
-              <div className={styles.nameRow}>
-                <h3 className={styles.name}>{resolved.displayName}</h3>
-                <Tag tone={resolved.role.tone}>{resolved.role.label}</Tag>
-                {resolved.enrollYearLabel && <Tag tone="neutral">{resolved.enrollYearLabel}</Tag>}
-              </div>
-
-              {resolved.handle && (
-                <button
-                  type="button"
-                  className={styles.handleChip}
-                  onClick={() => void handleCopyHandle(resolved.handle!)}
-                  title="点击复制 LecSSO Handle"
-                >
-                  <span>@{resolved.handle}</span>
-                  {copiedHandle ? <Check size={12} /> : <Copy size={12} />}
-                </button>
-              )}
-
-              {resolved.titles.length > 0 && (
-                <div className={styles.titlesRow}>
-                  <TitleBadgeList titles={resolved.titles} size="xs" maxVisible={4} />
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className={styles.statsGrid}>
-            <div className={styles.statBox}>
-              <div className={styles.statLabel}>
-                <Flame size={13} /> 当前状态
-              </div>
-              {resolved.active ? (
-                <>
-                  <div className={styles.statValueActive}>工作室专注中</div>
-                  <div className={styles.statSub}>
-                    {typeof resolved.active.durationSeconds === 'number'
-                      ? `已专注 ${formatReadableDuration(resolved.active.durationSeconds)}`
-                      : `签到于 ${new Date(resolved.active.checkedInAt).toLocaleTimeString('zh-CN', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}`}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className={styles.statValueMuted}>暂未打卡</div>
-                  <div className={styles.statSub}>当前不在工作室计时中</div>
-                </>
-              )}
-            </div>
-
-            <div className={styles.statBox}>
-              <div className={styles.statLabel}>
-                <Trophy size={13} /> 本周专注
-              </div>
-              {resolved.ranking ? (
-                <>
-                  <div className={styles.statValue}>
-                    {formatReadableDuration(resolved.ranking.totalDurationSeconds)}
-                  </div>
-                  <div className={styles.statSub}>
-                    {typeof resolved.ranking.rank === 'number'
-                      ? `本周第 ${resolved.ranking.rank} 名`
-                      : '本周已上榜'}
-                    {resolved.ranking.qualified ? ' · 已达标' : ''}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className={styles.statValueMuted}>暂无记录</div>
-                  <div className={styles.statSub}>本周尚未产生专注统计</div>
-                </>
-              )}
-            </div>
-          </div>
-
-          <div className={styles.section}>
-            <div className={styles.sectionTitle}>
-              <Clock size={13} /> 关联社交名片
-            </div>
-
-            <div className={styles.socialCards}>
-              <div className={styles.socialItem}>
-                <div className={styles.socialLeft}>
-                  <span className={styles.calendarIconCircle} aria-hidden="true">
-                    <CalendarDays size={17} />
-                  </span>
-                  <div className={styles.socialText}>
-                    <div className={styles.socialHead}>
-                      <span className={styles.socialName}>日历</span>
-                      <Tag tone="info">公开课表与日程</Tag>
-                    </div>
-                    <div className={styles.socialDesc}>
-                      {resolved.isSelf
-                        ? '查看我的今日课表与日程安排'
-                        : `对比 ${resolved.displayName} 与我的今日空余时间`}
-                    </div>
-                  </div>
-                </div>
-                <Button
-                  variant="glass"
-                  size="small"
-                  icon={<CalendarDays size={13} />}
-                  onClick={() => setView('schedule')}
-                >
-                  查看日程
-                </Button>
-              </div>
-
-              <div className={styles.socialItem}>
-                <div className={styles.socialLeft}>
-                  <SmallSocialAvatar
-                    avatar={github?.avatar ?? null}
-                    target="github"
-                    alt="GitHub"
-                  />
-                  <div className={styles.socialText}>
-                    <div className={styles.socialHead}>
-                      <span className={styles.socialName}>GitHub</span>
-                      <Tag tone={github ? 'success' : 'neutral'}>
-                        {github ? '已绑定' : '未绑定'}
-                      </Tag>
-                    </div>
-                    <div className={styles.socialDesc}>
-                      {github ? githubLabel : '对方尚未绑定 GitHub 账号'}
-                    </div>
-                  </div>
-                </div>
-                {github?.profileUrl && (
-                  <Button
-                    variant="glass"
-                    size="small"
-                    icon={<ArrowUpRight size={13} />}
-                    onClick={() => void getOrbitClient().system.openExternal(github.profileUrl!)}
-                  >
-                    访问主页
-                  </Button>
-                )}
-              </div>
-
-              <div className={styles.socialItem}>
-                <div className={styles.socialLeft}>
-                  <SmallSocialAvatar
-                    avatar={feishu?.avatar ?? null}
-                    target="feishu"
-                    alt="飞书"
-                  />
-                  <div className={styles.socialText}>
-                    <div className={styles.socialHead}>
-                      <span className={styles.socialName}>飞书</span>
-                      <Tag tone={feishu ? 'success' : 'neutral'}>
-                        {feishu ? '已绑定' : '未绑定'}
-                      </Tag>
-                    </div>
-                    <div className={styles.socialDesc}>
-                      {feishu ? `${feishuLabel} · 乐程软件工作室` : '对方尚未绑定工作室飞书'}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {memberBlog && (
-                <div className={styles.socialItem}>
-                  <div className={styles.socialLeft}>
-                    <span className={styles.socialIconCircle} aria-hidden="true">
-                      <BlogSiteLogo blogUrl={memberBlog.blogUrl} size={18} />
-                    </span>
-                    <div className={styles.socialText}>
-                      <div className={styles.socialHead}>
-                        <span className={styles.socialName}>个人博客</span>
-                        <Tag tone="info">已开通</Tag>
-                      </div>
-                      <div className={styles.socialDesc}>
-                        {memberBlog.blogTitle || memberBlog.blogUrl}
-                      </div>
-                    </div>
-                  </div>
-                  <Button
-                    variant="glass"
-                    size="small"
-                    icon={<ArrowUpRight size={13} />}
-                    onClick={() => {
-                      openBlogTarget(memberBlog.userId, memberBlog.blogUrl);
-                      onClose();
-                      setActiveTab('blogs');
-                    }}
-                  >
-                    阅读博客
-                  </Button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      ) : null}
-    </OrbitDialog>
+      {resolved && <SegmentedControl aria-label="成员资料视图" value={view} onValueChange={setView}
+        options={[{ value: 'profile', label: '成员名片' }, { value: 'schedule', label: '公开课表与日程' }]} />}
+      {resolveMemberProfileDialog()}
+    </OrbitModalDialog>
   );
 }

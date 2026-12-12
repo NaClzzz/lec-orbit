@@ -1,12 +1,20 @@
 /* Orbit（伴程）全局视觉基线：Apple HIG 排版、液态玻璃柔和画布与跨平台拖拽区。 */
-:root {
-  color-scheme: light dark;
+:root, [data-theme="light"] {
+  --lg-brand: #3876ba;
+  --lg-button-bg: var(--lg-brand);
+  --lg-button-fg: var(--lg-brand-fg);
+  --lg-brand-fg: #ffffff;
+  --lg-ring: #6ba8ea;
+  --lg-chart-1: var(--lg-brand);
+  --orbit-action-ink: #285c92;
+  /* 通知区域按原生伴随栏实际宽度避让。 */
+  --orbit-toast-right: calc(24px + var(--orbit-sidepanel-offset, 0px));
+  --orbit-toast-top: 16px;
+  color-scheme: light;
   --orbit-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", system-ui, sans-serif;
   --orbit-mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
-  /* Layer 0：整窗统一底板（柔和冷灰蓝，托起右侧悬浮内容层） */
-  --orbit-bg: radial-gradient(circle at 8% 6%, rgba(56, 139, 253, 0.1), transparent 38%),
-    radial-gradient(circle at 92% 14%, rgba(139, 92, 246, 0.08), transparent 36%),
-    linear-gradient(180deg, #e9eef6 0%, #e4eaf3 100%);
+  /* 统一画布也是液态玻璃取样的底色。 */
+  --orbit-bg: #ededf0;
   /* Layer 1：右侧悬浮内容承载面（圆角实体层） */
   --orbit-content-bg: rgba(248, 250, 253, 0.94);
   --orbit-content-border: rgba(15, 23, 42, 0.07);
@@ -23,7 +31,7 @@
   --orbit-border: rgba(15, 23, 42, 0.08);
   --orbit-text: #0f172a;
   --orbit-text-muted: #64748b;
-  --orbit-accent: #0a84ff;
+  --orbit-accent: var(--lg-brand);
   --orbit-success: #16a34a;
   --orbit-warning: #d97706;
   --orbit-danger: #dc2626;
@@ -33,12 +41,16 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
+  --lg-brand: #7bb6f2;
+  --lg-brand-fg: #0b1220;
+  --lg-ring: #8cc1f5;
+  --lg-chart-1: var(--lg-brand);
+  --orbit-action-ink: #b5d9ff;
   /* Layer 0：深色整窗统一底板 */
-  --orbit-bg: radial-gradient(circle at 12% 8%, rgba(56, 139, 253, 0.14), transparent 40%),
-    radial-gradient(circle at 88% 18%, rgba(139, 92, 246, 0.1), transparent 36%),
-    linear-gradient(180deg, #0b0f17 0%, #0e131d 100%);
+  --orbit-bg: #1b1c1e;
   /* Layer 1：深色右侧悬浮内容承载面 */
-  --orbit-content-bg: rgba(19, 24, 34, 0.94);
+  --orbit-content-bg: #11151c;
   --orbit-content-border: rgba(255, 255, 255, 0.08);
   --orbit-content-shadow:
     0 4px 20px rgba(0, 0, 0, 0.34),
@@ -53,13 +65,26 @@
   --orbit-border: rgba(255, 255, 255, 0.09);
   --orbit-text: #f1f5f9;
   --orbit-text-muted: #94a3b8;
-  --orbit-accent: #3898ff;
+  --orbit-accent: var(--lg-brand);
   --orbit-success: #22c55e;
   --orbit-warning: #f59e0b;
   --orbit-danger: #f87171;
   --orbit-scrollbar-thumb: rgba(241, 245, 249, 0.18);
   --orbit-scrollbar-thumb-hover: rgba(241, 245, 249, 0.34);
   --orbit-scrollbar-thumb-active: rgba(241, 245, 249, 0.48);
+}
+
+@media (prefers-contrast: more) {
+  :root, [data-theme="light"] {
+    --lg-brand: #245b91;
+    --lg-brand-fg: #ffffff;
+    --lg-ring: #245b91;
+  }
+  [data-theme="dark"] {
+    --lg-brand: #a5d2ff;
+    --lg-brand-fg: #0b1220;
+    --lg-ring: #a5d2ff;
+  }
 }
 
 * {
@@ -109,7 +134,7 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
-#root > * {
+#root > :not(.orbit-toast-region) {
   width: 100%;
   height: 100%;
 }
@@ -136,13 +161,36 @@ body,
   background: transparent !important;
 }
 
-/* Windows / Linux 存在 36px 顶部标题栏与原生三键，右上角 Toast 自动下移避让 */
-:root[data-platform]:not([data-platform="darwin"]) .lg-toast-viewport[data-position="top-right"] {
-  top: 48px;
+/* 工作台原生标题栏和伴随栏占据的区域均从 Toast 可用空间扣除。 */
+:root[data-platform]:not([data-platform="darwin"]) {
+  --orbit-toast-top: 48px;
 }
 
-/* 右侧伴随栏激活时，右上角 Toast 自动左移避让原生 WebContentsView，防止被顶栏截断 */
-.lg-toast-viewport[data-position="top-right"] {
-  right: calc(24px + var(--orbit-sidepanel-offset, 0px));
-  transition: right 140ms ease;
+.orbit-toast-region {
+  margin: 0;
+  top: max(env(safe-area-inset-top), var(--orbit-toast-top));
+  right: max(env(safe-area-inset-right), var(--orbit-toast-right));
+  max-width: calc(100vw - var(--orbit-toast-right) - 16px);
+}
+
+/* 图标库为 GitHub 标志内置深色填充，深色表面采用同一标志的浅色版本。 */
+[data-theme="dark"] .orbit-github-glyph g {
+  fill: var(--lg-fg);
+}
+
+/* Toast 的 action 插槽和页面内直达入口共用品牌淡底，关闭按钮保留原有层级。 */
+.orbit-toast-region [data-slot="toast-action"],
+.orbit-inline-action {
+  background: color-mix(in srgb, var(--lg-brand) 10%, var(--lg-surface));
+  color: var(--orbit-action-ink);
+}
+
+.orbit-toast-region [data-slot="toast-action"]:hover,
+.orbit-inline-action:hover:enabled {
+  background: color-mix(in srgb, var(--lg-brand) 18%, var(--lg-surface));
+}
+
+/* 首次定位时直接显示选中项，后续有方向的切换仍由原语驱动滑动。 */
+[data-slot="tabs-indicator"][data-activation-direction="none"][data-visible] {
+  transition: none;
 }

@@ -1,7 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { ConfigProvider, zhCN } from '@lec-space/liquidglass';
-import '@lec-space/liquidglass/styles.css';
+import { UIProvider } from '@lec-space/ui/provider';
+import '@lec-space/ui/styles';
 import '../../../src/styles/global.css';
 import { StudioInvitesCard } from '../../../src/pages/settings/StudioInvitesCard';
 
@@ -33,6 +33,6 @@ const root = createRoot(document.querySelector('#root'));
 fixture.unmount = () => root.unmount();
 fixture.theme = theme => {
   document.documentElement.dataset.theme = theme;
-  root.render(<ConfigProvider locale={zhCN} theme={theme}><StudioInvitesCard /></ConfigProvider>);
+  root.render(<UIProvider locale="zh-CN" colorScheme={theme}><StudioInvitesCard /></UIProvider>);
 };
 fixture.theme('light');

@@ -1,6 +1,7 @@
 /** Orbit 顶层渲染错误边界：兜底任何渲染异常，防止桌面端出现纯白屏。 */
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { Button, Empty } from '@lec-space/liquidglass';
+import { Button } from '@lec-space/ui/plain-button';
+import { Empty } from '@lec-space/ui/empty';
 
 interface OrbitErrorBoundaryProps {
   children: ReactNode;
@@ -42,7 +43,7 @@ export class OrbitErrorBoundary extends Component<OrbitErrorBoundaryProps, Orbit
             title="界面加载遇到异常"
             description={this.state.error.message || '请点击下方按钮重新加载工作台。'}
           >
-            <Button variant="filled" onClick={this.handleReload}>
+            <Button variant="primary" onClick={this.handleReload}>
               重新加载
             </Button>
           </Empty>

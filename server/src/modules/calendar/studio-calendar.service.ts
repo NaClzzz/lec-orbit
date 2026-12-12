@@ -1,3 +1,4 @@
+import { CalendarSignal } from '../../common/business-enums.js';
 import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
@@ -20,7 +21,11 @@ import {
   type AttendeeResponseStatus,
 } from './entities/studio-calendar-event.entity.js';
 
-export interface StudioCalendarEventDTO {
+import { AttendeeReply, BusyBlockKind, CalendarRecurrenceType } from './calendar.enums.js';
+import { addDays, applySettings, calendarSettings, type CalendarSettings } from './recurrence.js';
+import { CalendarOccurrenceService, occurrenceInfo } from './calendar-occurrence.service.js';
+
+export interface StudioCalendarEventDTO extends CalendarSettings, Partial<Omit<ReturnType<typeof occurrenceInfo>, 'startDate' | 'endDate' | 'startTime' | 'endTime'>> {
   id: string;
   title: string;
   description: string;
@@ -41,7 +46,7 @@ export interface StudioCalendarEventDTO {
   updatedAt: string;
 }
 
-export interface CreateStudioCalendarEventInput {
+export interface CreateStudioCalendarEventInput extends Partial<CalendarSettings> {
   title: string;
   description?: string;
   location?: string;
@@ -55,7 +60,7 @@ export interface CreateStudioCalendarEventInput {
   attendeeGrades?: number[];
 }
 
-export interface UpdateStudioCalendarEventInput {
+export interface UpdateStudioCalendarEventInput extends Partial<CalendarSettings> {
   title?: string;
   description?: string;
   location?: string;
@@ -71,7 +76,7 @@ export interface UpdateStudioCalendarEventInput {
 
 export interface FreeBusyBlockDTO {
   id: string;
-  kind: 'course' | 'personal' | 'studio';
+  kind: BusyBlockKind;
   title: string;
   location: string;
   allDay: boolean;
@@ -120,6 +125,7 @@ function dedupeGrades(list?: readonly number[]): number[] {
 
 function toDto(row: StudioCalendarEventEntity): StudioCalendarEventDTO {
   return {
+    ...calendarSettings(row),
     id: row.id,
     title: row.title,
     description: row.description ?? '',
@@ -160,8 +166,16 @@ function computeWeekForDate(
   const target = parseDateOnlyUtc(targetDateStr);
   if (!start || !target) return -1;
   const startIso = start.getUTCDay() === 0 ? 7 : start.getUTCDay();
-  const offsetToWeekStart =
-    weekStartDay === 7 ? (startIso === 7 ? 0 : startIso) : startIso - 1;
+  const resolveOffsetToWeekStart = () => {
+    if (weekStartDay === 7) {
+      if (startIso === 7) {
+        return 0;
+      }
+      return startIso;
+    }
+    return startIso - 1;
+  };
+  const offsetToWeekStart = resolveOffsetToWeekStart();
   const alignedStartMs = start.getTime() - offsetToWeekStart * 86_400_000;
   const diffDays = Math.floor((target.getTime() - alignedStartMs) / 86_400_000);
   return Math.floor(diffDays / 7) + 1;
@@ -207,14 +221,14 @@ export function expandScheduleSnapshotForDate(
       const endTime = endSlot?.endTime ?? '09:40';
       blocks.push({
         id: `crs:${course.id}:${meeting.id}`,
-        kind: 'course',
+        kind: BusyBlockKind.Course,
         title: course.name,
         location: meeting.location || '',
         allDay: false,
         startTime,
         endTime,
         color: course.color || '#6366F1',
-        status: 'accepted',
+        status: AttendeeReply.Accepted,
         meta: meeting.teacher
           ? `第${meeting.startSection}-${meeting.endSection}节 · ${meeting.teacher}`
           : `第${meeting.startSection}-${meeting.endSection}节`,
@@ -296,11 +310,12 @@ export class StudioCalendarService {
     private readonly busyRepo: Repository<MemberBusySnapshotEntity>,
     private readonly rosterService: RosterService,
     private readonly hub: RealtimeHub,
+    private readonly occurrences: CalendarOccurrenceService,
   ) {}
 
   /** 按日程受邀范围分发实时事件：全员日程广播，定向日程仅推送给相关成员避免全员打扰。 */
   private async emitCalendarRealtime(
-    type: 'studio_calendar.created' | 'studio_calendar.updated' | 'studio_calendar.deleted',
+    type: CalendarSignal,
     payload: unknown,
     scopes: ReadonlyArray<
       Pick<StudioCalendarEventEntity, 'attendeeUserIds' | 'attendeeGrades' | 'creatorId'>
@@ -331,6 +346,7 @@ export class StudioCalendarService {
   async list(
     range?: { from?: string; to?: string },
     viewer?: Pick<AuthUser, 'isTestAccount'>,
+    limitSingleEvents = true,
   ): Promise<StudioCalendarEventDTO[]> {
     const hasRange = Boolean(range?.from || range?.to);
     const qb = this.repo.createQueryBuilder('e').where('e.deleted_at IS NULL');
@@ -346,19 +362,41 @@ export class StudioCalendarService {
     }
 
     if (range?.from) {
-      qb.andWhere('e.end_date >= :from', { from: range.from });
+      qb.andWhere('(e.end_date >= :from OR e.recurrence_type <> :none OR e.auto_doc_actor_id IS NOT NULL)', { from: range.from, none: CalendarRecurrenceType.NONE });
     }
     if (range?.to) {
-      qb.andWhere('e.start_date <= :to', { to: range.to });
+      qb.andWhere('(e.start_date <= :to OR e.recurrence_type <> :none OR e.auto_doc_actor_id IS NOT NULL)', { to: range.to, none: CalendarRecurrenceType.NONE });
     }
 
     if (hasRange) {
       qb.orderBy('e.start_date', 'ASC')
         .addOrderBy('e.all_day', 'DESC')
-        .addOrderBy('e.start_time', 'ASC')
-        .limit(1000);
+        .addOrderBy('e.start_time', 'ASC');
       const rows = await qb.getMany();
-      return rows.map(toDto);
+      const from = range?.from ?? addDays(range!.to!, -365);
+      const to = range?.to ?? addDays(from, 365);
+      const expandableRows = rows.filter(
+        (row) => row.recurrenceType !== CalendarRecurrenceType.NONE || row.autoDocEnabled || Boolean(row.autoDocActorId),
+      );
+      const expandedByEvent =
+        expandableRows.length > 0
+          ? await this.occurrences.expandMany(expandableRows, from, to)
+          : new Map<string, Array<ReturnType<typeof occurrenceInfo>>>();
+      const result: StudioCalendarEventDTO[] = [];
+      let singles = 0;
+      for (const row of rows) {
+        const dto = toDto(row);
+        if (dto.recurrenceType === CalendarRecurrenceType.NONE && !dto.autoDocEnabled && !row.autoDocActorId) {
+          if (!limitSingleEvents || singles < 1000) result.push(dto);
+          singles++;
+        } else {
+          for (const instance of expandedByEvent.get(row.id) ?? []) {
+            result.push({ ...dto, ...instance });
+          }
+        }
+      }
+      return result.sort((a, b) => a.startDate.localeCompare(b.startDate) || Number(b.allDay) - Number(a.allDay) ||
+        a.startTime.localeCompare(b.startTime));
     }
 
     // 未传时间窗时按最新日程优先截取，反序后保持同一天内全天事件排在非全天之前（与有范围分支一致）
@@ -368,7 +406,24 @@ export class StudioCalendarService {
       .limit(1000);
     const rows = await qb.getMany();
     rows.reverse();
-    return rows.map(toDto);
+    const singleDocRows = rows.filter(
+      (row) => row.recurrenceType === CalendarRecurrenceType.NONE && Boolean(row.autoDocActorId),
+    );
+    const singleMap =
+      singleDocRows.length > 0
+        ? await this.occurrences.findSingles(singleDocRows)
+        : new Map();
+    const result: StudioCalendarEventDTO[] = [];
+    for (const row of rows) {
+      const dto = toDto(row);
+      if (dto.recurrenceType === CalendarRecurrenceType.NONE && row.autoDocActorId) {
+        const instance = singleMap.get(row.id);
+        if (instance?.cancelled) continue;
+        if (instance) Object.assign(dto, occurrenceInfo(row, instance));
+      }
+      result.push(dto);
+    }
+    return result;
   }
 
   async create(
@@ -391,7 +446,7 @@ export class StudioCalendarService {
     const attendeeUserIds = dedupeStrings(input.attendeeUserIds);
     const attendeeGrades = dedupeGrades(input.attendeeGrades);
     const attendeeResponses: Record<string, AttendeeResponseStatus> = {
-      [user.userId]: 'accepted',
+      [user.userId]: AttendeeReply.Accepted,
     };
 
     const now = new Date();
@@ -417,13 +472,14 @@ export class StudioCalendarService {
       deletedAt: null,
     });
 
+    applySettings(user, entity, input, this.rosterService.hasCurrentCaptainRole(user.roles));
     await this.repo.save(entity);
     const dto = toDto(entity);
     if (user.isTestAccount) {
       // 测试账号新建日程仅实时推给自己，不广播也不推送给正式成员
-      await this.hub.pushToUser(user.userId, { type: 'studio_calendar.created', payload: dto });
+      await this.hub.pushToUser(user.userId, { type: CalendarSignal.StudioCalendarCreated, payload: dto });
     } else {
-      await this.emitCalendarRealtime('studio_calendar.created', dto, [entity]);
+      await this.emitCalendarRealtime(CalendarSignal.StudioCalendarCreated, dto, [entity]);
     }
     return dto;
   }
@@ -444,69 +500,129 @@ export class StudioCalendarService {
       throw new ForbiddenException('仅日程发起人或工作室队长可以修改该团队日程');
     }
 
-    const prevScope = {
-      creatorId: existing.creatorId,
-      attendeeUserIds: [...(existing.attendeeUserIds ?? [])],
-      attendeeGrades: [...(existing.attendeeGrades ?? [])],
-    };
+    const previousScope = (event: StudioCalendarEventEntity) => ({
+      creatorId: event.creatorId,
+      attendeeUserIds: [...(event.attendeeUserIds ?? [])],
+      attendeeGrades: [...(event.attendeeGrades ?? [])],
+    });
+    let prevScope = previousScope(existing);
 
-    const nextAllDay = input.allDay ?? existing.allDay;
-    const nextStartDate = input.startDate ?? existing.startDate;
-    const nextEndDate = input.endDate ?? existing.endDate;
-    if (nextEndDate < nextStartDate) {
-      throw new BadRequestException('结束日期不能早于开始日期');
-    }
-    const nextStartTime = input.startTime ?? existing.startTime;
-    const nextEndTime = input.endTime ?? existing.endTime;
-
-    if (!nextAllDay && nextEndDate === nextStartDate && nextEndTime <= nextStartTime) {
-      throw new BadRequestException('同一天的结束时间必须晚于开始时间');
-    }
-
-    existing.title = input.title !== undefined ? input.title.trim() : existing.title;
-    existing.description =
-      input.description !== undefined ? input.description.trim() : existing.description;
-    existing.location = input.location !== undefined ? input.location.trim() : existing.location;
-    existing.allDay = nextAllDay;
-    existing.startDate = nextStartDate;
-    existing.endDate = nextEndDate;
-    existing.startTime = nextStartTime;
-    existing.endTime = nextEndTime;
-    if (input.reminderMinutes !== undefined) {
-      existing.reminderMinutes = input.reminderMinutes;
-    }
-
+    const singleMeeting = Boolean(existing.autoDocEnabled || existing.autoDocActorId) &&
+      existing.recurrenceType === CalendarRecurrenceType.NONE &&
+      (input.recurrenceType ?? CalendarRecurrenceType.NONE) === CalendarRecurrenceType.NONE;
+    const adjustSingle = singleMeeting && [input.startDate, input.endDate, input.startTime, input.endTime].some(v => v !== undefined);
     const attendeesChanged =
       input.attendeeUserIds !== undefined || input.attendeeGrades !== undefined;
-    if (input.attendeeUserIds !== undefined) {
-      existing.attendeeUserIds = dedupeStrings(input.attendeeUserIds);
-    }
-    if (input.attendeeGrades !== undefined) {
-      existing.attendeeGrades = dedupeGrades(input.attendeeGrades);
-    }
+    const hasAutoDocPatch =
+      input.autoDocEnabled !== undefined ||
+      input.autoDocCreateWeekday !== undefined ||
+      input.autoDocCreateTime !== undefined ||
+      input.autoDocRootFolder !== undefined ||
+      input.autoDocTitlePrefix !== undefined ||
+      input.autoDocSectionPrompts !== undefined;
+    const hasCaptainRole = this.rosterService.hasCurrentCaptainRole(user.roles);
 
-    // 变更受邀人/年级后，清理已移出受邀名单成员的残留 RSVP 记录
-    if (attendeesChanged && isTargetedStudioEvent(existing) && existing.attendeeResponses) {
-      const members = await this.rosterService.listActive();
-      const memberById = new Map(members.map((m) => [m.userId, m]));
-      const pruned: Record<string, AttendeeResponseStatus> = {};
-      for (const [uid, status] of Object.entries(existing.attendeeResponses)) {
-        const m = memberById.get(uid) ?? { userId: uid, enrollYear: null };
-        if (isMemberInStudioEvent(existing, m)) {
-          pruned[uid] = status;
-        }
+    /** 将本次增量变更应用到目标实体上，保留并发 rsvp() 写入的未改动 attendeeResponses。 */
+    const applyPatchToEntity = (
+      target: StudioCalendarEventEntity,
+      membersForPrune?: MemberDTO[],
+    ) => {
+      if (input.title !== undefined) target.title = input.title.trim();
+      if (input.description !== undefined) target.description = input.description.trim();
+      if (input.location !== undefined) target.location = input.location.trim();
+      if (input.allDay !== undefined) target.allDay = input.allDay;
+      if (!adjustSingle) {
+        if (input.startDate !== undefined) target.startDate = input.startDate;
+        if (input.endDate !== undefined) target.endDate = input.endDate;
+        if (input.startTime !== undefined) target.startTime = input.startTime;
+        if (input.endTime !== undefined) target.endTime = input.endTime;
       }
-      existing.attendeeResponses = pruned;
-    }
+      if (input.reminderMinutes !== undefined) {
+        target.reminderMinutes = input.reminderMinutes;
+      }
+      if (input.attendeeUserIds !== undefined) {
+        target.attendeeUserIds = dedupeStrings(input.attendeeUserIds);
+      }
+      if (input.attendeeGrades !== undefined) {
+        target.attendeeGrades = dedupeGrades(input.attendeeGrades);
+      }
+      // 变更受邀人/年级后，基于最新 attendeeResponses 清理已移出受邀名单成员的残留回复
+      if (attendeesChanged && isTargetedStudioEvent(target) && target.attendeeResponses) {
+        const memberById = new Map((membersForPrune ?? []).map((m) => [m.userId, m]));
+        const pruned: Record<string, AttendeeResponseStatus> = {};
+        for (const [uid, status] of Object.entries(target.attendeeResponses)) {
+          const m = memberById.get(uid) ?? { userId: uid, enrollYear: null };
+          if (isMemberInStudioEvent(target, m)) {
+            pruned[uid] = status;
+          }
+        }
+        target.attendeeResponses = pruned;
+      }
+      applySettings(user, target, input, hasCaptainRole);
+      target.updatedAt = new Date();
+    };
 
-    existing.updatedAt = new Date();
-
-    await this.repo.save(existing);
-    const dto = toDto(existing);
-    if (user.isTestAccount) {
-      await this.hub.pushToUser(user.userId, { type: 'studio_calendar.updated', payload: dto });
+    let dto: StudioCalendarEventDTO;
+    let finalScope: Pick<StudioCalendarEventEntity, 'attendeeUserIds' | 'attendeeGrades' | 'creatorId'> = existing;
+    if (adjustSingle) {
+      const { event: savedEvent, occurrence } = await this.occurrences.updateSingleEvent(
+        existing.id,
+        existing.startDate,
+        user,
+        {
+          startDate: input.startDate,
+          endDate: input.endDate,
+          startTime: input.startTime,
+          endTime: input.endTime,
+        },
+        async (lockedEvent, manager) => {
+          prevScope = previousScope(lockedEvent);
+          const members = attendeesChanged ? await this.rosterService.listActive(manager) : undefined;
+          applyPatchToEntity(lockedEvent, members);
+        },
+        { resetDocRetry: hasAutoDocPatch },
+      );
+      finalScope = savedEvent;
+      dto = { ...toDto(savedEvent), ...occurrence };
     } else {
-      await this.emitCalendarRealtime('studio_calendar.updated', dto, [prevScope, existing]);
+      const { saved, convertedToRecurring, prefixChanged } = await this.repo.manager.transaction(async (manager) => {
+        const repo = manager.getRepository(StudioCalendarEventEntity);
+        const locked = await repo.findOne({ where: { id, deletedAt: IsNull() }, lock: { mode: 'pessimistic_write' } });
+        if (!locked) throw new NotFoundException('工作室日程不存在或已被删除');
+        const nextAllDay = input.allDay ?? locked.allDay;
+        const nextStartDate = input.startDate ?? locked.startDate;
+        const nextEndDate = input.endDate ?? locked.endDate;
+        if (nextEndDate < nextStartDate) {
+          throw new BadRequestException('结束日期不能早于开始日期');
+        }
+        const nextStartTime = input.startTime ?? locked.startTime;
+        const nextEndTime = input.endTime ?? locked.endTime;
+
+        if (!nextAllDay && nextEndDate === nextStartDate && nextEndTime <= nextStartTime) {
+          throw new BadRequestException('同一天的结束时间必须晚于开始时间');
+        }
+
+        prevScope = previousScope(locked);
+        const prevRecurrenceType = locked.recurrenceType;
+        const prevTitlePrefix = locked.autoDocTitlePrefix;
+        const members = attendeesChanged ? await this.rosterService.listActive(manager) : undefined;
+        applyPatchToEntity(locked, members);
+        return {
+          saved: await repo.save(locked),
+          convertedToRecurring: prevRecurrenceType === CalendarRecurrenceType.NONE && locked.recurrenceType !== CalendarRecurrenceType.NONE,
+          prefixChanged: input.autoDocTitlePrefix !== undefined && locked.autoDocTitlePrefix !== prevTitlePrefix,
+        };
+      });
+      if (hasAutoDocPatch || convertedToRecurring || prefixChanged) {
+        await this.occurrences.reconcileSeriesUpdate(saved, { resetRetry: hasAutoDocPatch, convertedToRecurring, prefixChanged });
+      }
+      finalScope = saved;
+      dto = toDto(saved);
+    }
+    if (user.isTestAccount) {
+      await this.hub.pushToUser(user.userId, { type: CalendarSignal.StudioCalendarUpdated, payload: dto });
+    } else {
+      await this.emitCalendarRealtime(CalendarSignal.StudioCalendarUpdated, dto, [prevScope, finalScope]);
     }
     return dto;
   }
@@ -563,9 +679,9 @@ export class StudioCalendarService {
     }
     const dto = toDto(fresh);
     if (user.isTestAccount) {
-      await this.hub.pushToUser(user.userId, { type: 'studio_calendar.updated', payload: dto });
+      await this.hub.pushToUser(user.userId, { type: CalendarSignal.StudioCalendarUpdated, payload: dto });
     } else {
-      await this.emitCalendarRealtime('studio_calendar.updated', dto, [fresh]);
+      await this.emitCalendarRealtime(CalendarSignal.StudioCalendarUpdated, dto, [fresh]);
     }
     return dto;
   }
@@ -586,9 +702,9 @@ export class StudioCalendarService {
     existing.updatedAt = new Date();
     await this.repo.save(existing);
     if (user.isTestAccount) {
-      await this.hub.pushToUser(user.userId, { type: 'studio_calendar.deleted', payload: { id } });
+      await this.hub.pushToUser(user.userId, { type: CalendarSignal.StudioCalendarDeleted, payload: { id } });
     } else {
-      await this.emitCalendarRealtime('studio_calendar.deleted', { id }, [existing]);
+      await this.emitCalendarRealtime(CalendarSignal.StudioCalendarDeleted, { id }, [existing]);
     }
     return { ok: true, id };
   }
@@ -649,18 +765,7 @@ export class StudioCalendarService {
     const memberIds = orderedMembers.map((m) => m.userId);
     const [snapshots, studioEvents] = await Promise.all([
       this.busyRepo.find({ where: { userId: In(memberIds) } }),
-      this.repo
-        .createQueryBuilder('e')
-        .where('e.deleted_at IS NULL')
-        .andWhere(
-          `NOT EXISTS (
-             SELECT 1 FROM orbit_members am
-             WHERE am.user_id = e.creator_id AND am.is_test_account = TRUE
-           )`,
-        )
-        .andWhere('e.start_date <= :date', { date: input.date })
-        .andWhere('e.end_date >= :date', { date: input.date })
-        .getMany(),
+      this.list({ from: input.date, to: input.date }, undefined, false),
     ]);
 
     const snapshotMap = new Map<string, MemberBusySnapshotEntity>();
@@ -669,7 +774,7 @@ export class StudioCalendarService {
     }
 
     const filteredStudioEvents = input.excludeEventId
-      ? studioEvents.filter((e) => e.id !== input.excludeEventId)
+      ? studioEvents.filter((e) => e.id !== input.excludeEventId && e.occurrenceId !== input.excludeEventId)
       : studioEvents;
 
     const members: MemberFreeBusyTimelineDTO[] = orderedMembers.map((member) => {
@@ -685,14 +790,14 @@ export class StudioCalendarService {
           const sliced = sliceEventForDate(ev, input.date);
           blocks.push({
             id: `per:${ev.id}`,
-            kind: 'personal',
+            kind: BusyBlockKind.Personal,
             title: ev.title,
             location: ev.location || '',
             allDay: sliced.allDay,
             startTime: sliced.startTime,
             endTime: sliced.endTime,
             color: ev.color || '#2563EB',
-            status: 'accepted',
+            status: AttendeeReply.Accepted,
             meta: ev.calendarName || '个人日程',
           });
         }
@@ -704,10 +809,19 @@ export class StudioCalendarService {
         const sliced = sliceEventForDate(ev, input.date);
         const resp =
           ev.attendeeResponses?.[member.userId] ??
-          (ev.creatorId === member.userId ? 'accepted' : 'tentative');
+          (ev.creatorId === member.userId ? AttendeeReply.Accepted : AttendeeReply.Tentative);
+        const resolveMeta = () => {
+          if (resp === AttendeeReply.Tentative) {
+            return '未回复';
+          }
+          if (resp === AttendeeReply.Declined) {
+            return '已谢绝';
+          }
+          return '工作室';
+        };
         blocks.push({
-          id: `std:${ev.id}`,
-          kind: 'studio',
+          id: `std:${ev.occurrenceId ?? ev.id}`,
+          kind: BusyBlockKind.Studio,
           title: ev.title,
           location: ev.location || '',
           allDay: sliced.allDay,
@@ -715,7 +829,7 @@ export class StudioCalendarService {
           endTime: sliced.endTime,
           color: '#7C3AED',
           status: resp,
-          meta: resp === 'tentative' ? '未回复' : resp === 'declined' ? '已谢绝' : '工作室',
+          meta: resolveMeta(),
         });
       }
 

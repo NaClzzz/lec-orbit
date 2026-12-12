@@ -1,7 +1,11 @@
+import type { FloatingPunchAction } from '@shared/ipc';
+import { WeeklyReportState } from '../shared/business-enums';
+import { overviewSection, overviewTransport } from './overview';
 /** LecPunch 后端接口统一 Axios 客户端：集中维护接口路径、鉴权拦截与响应适配。 */
 import axios, { AxiosError } from 'axios';
 import { getOrbitEndpoints } from '@shared/env';
 import {
+  DEFAULT_WEEK_TARGET_SECONDS,
   formatMemberDisplayName,
   isoWeekToMondayKey,
   type AdminAdjustDurationInput,
@@ -64,16 +68,21 @@ function normalizePunchError(err: unknown): PunchApiError {
   if (err instanceof AxiosError) {
     const status = err.response?.status;
     const payload = err.response?.data as { message?: unknown; error?: unknown } | undefined;
-    const rawMsg =
-      typeof payload?.message === 'string' && payload.message.trim()
-        ? payload.message.trim()
-        : Array.isArray(payload?.message)
-          ? payload.message
-              .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
-              .join('；')
-          : typeof payload?.error === 'string' && payload.error.trim()
-            ? payload.error.trim()
-            : undefined;
+    const resolveRawMsg = () => {
+      if (typeof payload?.message === 'string' && payload.message.trim()) {
+        return payload.message.trim();
+      }
+      if (Array.isArray(payload?.message)) {
+        return payload.message
+          .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+          .join('；');
+      }
+      if (typeof payload?.error === 'string' && payload.error.trim()) {
+        return payload.error.trim();
+      }
+      return undefined;
+    };
+    const rawMsg = resolveRawMsg();
     const serverMsg = rawMsg && !['Bad Request', 'Forbidden', 'Unauthorized', 'Not Found', 'Conflict'].includes(rawMsg)
       ? rawMsg
       : undefined;
@@ -186,12 +195,12 @@ async function writeCardArtToDiskCache(cardId: string, blob: Blob): Promise<void
 }
 
 const client = axios.create({
-  baseURL: getOrbitEndpoints().punchApiBase,
   timeout: 15_000,
   headers: { Accept: 'application/json' },
 });
 
 client.interceptors.request.use(async (config) => {
+  config.baseURL ??= getOrbitEndpoints().punchApiBase;
   const token = await getOrbitClient().auth.getApiToken('punch');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -277,16 +286,27 @@ function mapNetworkStatus(
   const allowed = Boolean(data.isAllowed ?? data.allowed);
   const wifiFingerprintEnabled = Boolean(data.wifiFingerprintEnabled);
   const scanFailed = !data.isAllowlisted && scan?.samples.length === 0;
+  const resolveReason = () => {
+    if (data.isAllowlisted) {
+      return undefined;
+    }
+    const getNetworkCheckReason = () => {
+      if (allowed) {
+        return undefined;
+      }
+      if (wifiFingerprintEnabled) {
+        return scan?.error || '未识别到工作室周边 Wi-Fi 环境指纹。';
+      }
+      return '当前出口网络未在工作室考勤白名单中。';
+    };
+    return data.reason || getNetworkCheckReason();
+  };
   return {
     allowed,
     ...(typeof data.isAllowlisted === 'boolean' ? { isAllowlisted: data.isAllowlisted } : {}),
     ipAllowed: typeof data.ipAllowed === 'boolean' ? data.ipAllowed : allowed,
     clientIp: data.clientIp,
-    reason: data.isAllowlisted ? undefined : data.reason || (allowed
-      ? undefined
-      : wifiFingerprintEnabled
-        ? scan?.error || '未识别到工作室周边 Wi-Fi 环境指纹。'
-        : '当前出口网络未在工作室考勤白名单中。'),
+    reason: resolveReason(),
     wifiFingerprintEnabled,
     wifiAllowed: typeof data.wifiAllowed === 'boolean' ? data.wifiAllowed : allowed,
     matchedCount: typeof data.matchedCount === 'number' ? data.matchedCount : 0,
@@ -336,7 +356,292 @@ function normalizeWeeklyReportItem(
   };
 }
 
+function adaptAttendance(data: {
+  hasActiveSession?: boolean;
+  session?: {
+    id?: string;
+    checkInAt?: string;
+    elapsedSeconds?: number;
+    durationSeconds?: number;
+    creditedSeconds?: number;
+  } | null;
+  isCheckedIn?: boolean;
+  checkedInAt?: string | null;
+  activeSessionId?: string | null;
+  todayDurationSeconds?: number;
+  currentSessionSeconds?: number;
+  weekDurationSeconds?: number;
+  weekTargetSeconds?: number;
+}): AttendanceSnapshot {
+  const session = data.session ?? null;
+  const isCheckedIn = Boolean(data.hasActiveSession ?? data.isCheckedIn ?? session);
+  return {
+    isCheckedIn,
+    checkedInAt: session?.checkInAt ?? data.checkedInAt ?? null,
+    activeSessionId: session?.id ?? data.activeSessionId ?? null,
+    todayDurationSeconds: Number(data.todayDurationSeconds ?? 0),
+    currentSessionSeconds: Number(
+      session?.elapsedSeconds ?? session?.creditedSeconds ?? data.currentSessionSeconds ?? 0,
+    ),
+    weekDurationSeconds: Number(data.weekDurationSeconds ?? 0),
+    weekTargetSeconds: Number(data.weekTargetSeconds ?? DEFAULT_WEEK_TARGET_SECONDS),
+  };
+}
+
+function adaptTeamActive(data: unknown): { items: TeamActiveMember[]; isFever: boolean; feverThreshold: number } {
+  const raw = unwrapArray<Record<string, unknown>>(data, 'items');
+  const items = raw.map((item) => {
+    const realName = typeof item.realName === 'string' && item.realName.trim() ? item.realName.trim() : undefined;
+    const nickname =
+      typeof item.displayName === 'string' && item.displayName.trim() ? item.displayName.trim() : undefined;
+    const username =
+      typeof item.username === 'string' && item.username.trim() ? item.username.trim() : undefined;
+    const resolveTeamName = () => {
+      if (typeof item.teamName === 'string') {
+        return item.teamName;
+      }
+      if (item.enrollYear) {
+        return `${item.enrollYear} 级`;
+      }
+      return undefined;
+    };
+    const resolveAvatar = () => {
+      if (typeof item.avatarUrl === 'string' && item.avatarUrl) {
+        return item.avatarUrl;
+      }
+      if (typeof item.avatarBase64 === 'string' && item.avatarBase64) {
+        return item.avatarBase64;
+      }
+      if (typeof item.avatar === 'string') {
+        return item.avatar;
+      }
+      return undefined;
+    };
+    return {
+      userId: String(item.memberKey ?? item.userId ?? ''),
+      username,
+      displayName: formatMemberDisplayName({
+        realName,
+        displayName: nickname,
+        username: item.username,
+      }),
+      realName,
+      nickname,
+      avatar: resolveAvatar(),
+      teamName: resolveTeamName(),
+      checkedInAt: String(item.checkInAt ?? item.checkedInAt ?? new Date().toISOString()),
+      durationSeconds: Number(item.elapsedSeconds ?? item.durationSeconds ?? 0),
+      titles: normalizeTitleBadges(item.titles),
+    };
+  });
+  // 优先消费后端返回的狂热判定字段与阈值，向下兼容未下发该字段的旧版服务端
+  const envelope = data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
+  const feverThreshold =
+    typeof envelope?.feverThreshold === 'number' && envelope.feverThreshold > 0
+      ? Math.floor(envelope.feverThreshold)
+      : 12;
+  const isFever =
+    typeof envelope?.isFever === 'boolean' ? envelope.isFever : items.length >= feverThreshold;
+  return { items, isFever, feverThreshold };
+}
+
+type Breakdown = Pick<MyWeeklyStats, 'recordedDurationSeconds' | 'manualAdjustmentSeconds'>;
+
+function adaptWeeklyStats(data: Breakdown & {
+  items?: Array<Breakdown & {
+    weekKey?: string;
+    totalDurationSeconds?: number;
+    weeklyGoalSeconds?: number;
+    assessmentComplete?: boolean;
+  }>;
+  weeklyGoalSeconds?: number;
+  week?: string;
+  totalDurationSeconds?: number;
+  targetDurationSeconds?: number;
+  qualified?: boolean;
+}): MyWeeklyStats {
+  if (Array.isArray(data.items) && data.items.length > 0) {
+    const latest = data.items[0]!;
+    const total = Number(latest.totalDurationSeconds ?? 0);
+    const target = Number(latest.weeklyGoalSeconds ?? data.weeklyGoalSeconds ?? DEFAULT_WEEK_TARGET_SECONDS);
+    return {
+      week: latest.weekKey ?? '',
+      recordedDurationSeconds: latest.recordedDurationSeconds,
+      manualAdjustmentSeconds: latest.manualAdjustmentSeconds,
+      totalDurationSeconds: total,
+      targetDurationSeconds: target,
+      qualified: Boolean(latest.assessmentComplete ?? total >= target),
+    };
+  }
+
+  const total = Number(data.totalDurationSeconds ?? 0);
+  const target = Number(data.targetDurationSeconds ?? data.weeklyGoalSeconds ?? DEFAULT_WEEK_TARGET_SECONDS);
+  return {
+    week: data.week ?? '',
+    recordedDurationSeconds: data.recordedDurationSeconds,
+    manualAdjustmentSeconds: data.manualAdjustmentSeconds,
+    totalDurationSeconds: total,
+    targetDurationSeconds: target,
+    qualified: Boolean(data.qualified ?? total >= target),
+  };
+}
+
+function adaptRecords(data: unknown): AttendanceRecordItem[] {
+  const raw = unwrapArray<Record<string, unknown>>(data, 'items');
+  return raw.map((item) => {
+    const checkInTime = String(item.checkInAt ?? item.checkInTime ?? '');
+    const checkOutRaw = item.checkOutAt ?? item.checkOutTime;
+    return {
+      id: String(item.id ?? item._id ?? checkInTime),
+      checkInTime,
+      checkOutTime: typeof checkOutRaw === 'string' ? checkOutRaw : null,
+      durationSeconds: Number(item.durationSeconds ?? item.creditedSeconds ?? 0),
+      status: typeof item.status === 'string' ? item.status : undefined,
+      date: checkInTime ? checkInTime.slice(0, 10) : undefined,
+    };
+  });
+}
+
+function adaptPoints(data: {
+  totalPoints?: number;
+  wallet?: { coinBalance?: number };
+  drawPoints?: { balance?: number; earned?: number; bonus?: number };
+  cardsCount?: number;
+}): PointsSummary {
+  return {
+    totalPoints: Number(data.wallet?.coinBalance ?? data.totalPoints ?? 0),
+    weekPoints:
+      typeof data.drawPoints?.earned === 'number' ? data.drawPoints.earned : undefined,
+    cardsCount: typeof data.cardsCount === 'number' ? data.cardsCount : undefined,
+  };
+}
+
+function adaptTeamRanking(data: unknown): TeamWeeklyRankingItem[] {
+  const raw = unwrapArray<Record<string, unknown>>(data, 'items');
+  return raw.map((item, idx) => {
+    const realName = typeof item.realName === 'string' && item.realName.trim() ? item.realName.trim() : undefined;
+    const nickname =
+      typeof item.displayName === 'string' && item.displayName.trim() ? item.displayName.trim() : undefined;
+    const username =
+      typeof item.username === 'string' && item.username.trim() ? item.username.trim() : undefined;
+    const getMemberTeamName = () => {
+      if (typeof item.teamName === 'string') {
+        return item.teamName;
+      }
+      if (item.enrollYear) {
+        return `${item.enrollYear} 级`;
+      }
+      return undefined;
+    };
+    const getMemberAvatar = () => {
+      if (typeof item.avatarUrl === 'string' && item.avatarUrl) {
+        return item.avatarUrl;
+      }
+      if (typeof item.avatarBase64 === 'string' && item.avatarBase64) {
+        return item.avatarBase64;
+      }
+      if (typeof item.avatar === 'string') {
+        return item.avatar;
+      }
+      return undefined;
+    };
+    return {
+      userId: String(item.memberKey ?? item.userId ?? idx),
+      username,
+      displayName: formatMemberDisplayName({
+        realName,
+        displayName: nickname,
+        username: item.username,
+      }),
+      realName,
+      nickname,
+      avatar: getMemberAvatar(),
+      teamName: getMemberTeamName(),
+      totalDurationSeconds: Number(item.totalDurationSeconds ?? 0),
+      rank: Number(item.rank ?? idx + 1),
+      qualified: Boolean(item.assessmentComplete ?? item.qualified),
+      titles: normalizeTitleBadges(item.titles),
+    };
+  });
+}
+
+function adaptTeamEvents(data: unknown): TeamEventItem[] {
+  const raw = unwrapArray<Record<string, unknown>>(data, 'items');
+  return raw.map((item) => ({
+    id: String(item.id ?? item._id ?? ''),
+    title: String(item.title ?? ''),
+    description: typeof item.description === 'string' ? item.description : undefined,
+    startTime: String(item.eventAt ?? item.startTime ?? item.startAt ?? ''),
+    location: typeof item.location === 'string' ? item.location : undefined,
+    status: typeof item.status === 'string' ? item.status : undefined,
+  }));
+}
+
+function adaptNotifications(data: unknown): PunchNotificationItem[] {
+  const raw = unwrapArray<Record<string, unknown>>(data, 'items');
+  return raw.map((item) => ({
+    id: String(item.id ?? item._id ?? ''),
+    title: String(item.title ?? '系统通知'),
+    body: String(item.message ?? item.body ?? ''),
+    status: item.acknowledgedAt ? 'acknowledged' : 'unread',
+    createdAt: String(item.createdAt ?? new Date().toISOString()),
+  }));
+}
+
+function adaptMyTitles(data: MyTitlesView): MyTitlesView {
+  return {
+    weekKey: data.weekKey ?? '',
+    eligible: data.eligible ?? true,
+    equippedTitleId: data.equippedTitleId ?? null,
+    hiddenTitleIds: Array.isArray(data.hiddenTitleIds) ? data.hiddenTitleIds : [],
+    displayTitles: normalizeTitleBadges(data.displayTitles),
+    catalog: Array.isArray(data.catalog) ? data.catalog : [],
+  };
+}
+
 export const punchApi = {
+  async fetchDashboardToday(week?: string, recordsLimit = 30, notificationsLimit = 30, canFallback?: () => boolean) {
+    const response = overviewTransport.read(client, getOrbitEndpoints().punchApiBase, '/dashboard/today', { week, recordsLimit, notificationsLimit });
+    return Promise.allSettled([
+      overviewSection(response, 'attendance', adaptAttendance, () => punchApi.fetchAttendance(), PunchApiError, canFallback),
+      overviewSection(response, 'teamActive', adaptTeamActive, () => punchApi.fetchTeamActiveSnapshot(), PunchApiError, canFallback),
+      overviewSection(response, 'weeklyStats', adaptWeeklyStats, () => punchApi.fetchMyWeeklyStats(), PunchApiError, canFallback),
+      overviewSection(response, 'records', adaptRecords, () => punchApi.fetchMyRecords(recordsLimit), PunchApiError, canFallback),
+      overviewSection(response, 'points', adaptPoints, () => punchApi.fetchPoints(week), PunchApiError, canFallback),
+      overviewSection(response, 'teamRanking', adaptTeamRanking, () => punchApi.fetchTeamWeeklyRanking(), PunchApiError, canFallback),
+      overviewSection(response, 'teamEvents', adaptTeamEvents, () => punchApi.fetchTeamEvents(), PunchApiError, canFallback),
+      overviewSection(response, 'notifications', adaptNotifications, () => punchApi.fetchNotifications('all', notificationsLimit), PunchApiError, canFallback),
+      overviewSection(response, 'myTitles', adaptMyTitles, () => punchApi.fetchMyTitles(), PunchApiError, canFallback),
+    ] as const);
+  },
+
+  fetchAttendanceOverview(week: string,
+    loadMembers: (read: (membersCurrent?: () => boolean) => Promise<AdminMemberItem[]>, refresh: boolean) => Promise<AdminMemberItem[]> = read => read(),
+    canFallback?: () => boolean) {
+    const response = overviewTransport.read(client, getOrbitEndpoints().punchApiBase, '/admin/attendance/overview', { week });
+    return {
+      members: loadMembers((membersCurrent = canFallback) => overviewSection(response, 'members', (raw: { items: AdminMemberItem[] }) => raw.items,
+        () => punchApi.fetchAdminMembers(), PunchApiError, membersCurrent), Boolean(response)),
+      weeklyDurations: overviewSection(response, 'weeklyDurations', (raw: AdminWeeklyDurationsResponse) => raw,
+        () => punchApi.fetchAdminWeeklyDurations({ week }), PunchApiError, canFallback),
+    };
+  },
+
+  fetchLedgerOverview(params: AdminLedgerFilters & { view: 'entries' | 'trend'; granularity?: 'day' | 'month' }, canFallback?: () => boolean) {
+    const { view, from, to, type, category, granularity, status, limit = 500 } = params;
+    const response = overviewTransport.read(client, getOrbitEndpoints().punchApiBase, '/team-ledger/admin/overview', { ...params, limit });
+    const summary = overviewSection(response, 'summary', (raw: AdminLedgerSummary) => raw,
+      () => punchApi.fetchAdminLedgerSummary({ from, to, status: 'active' }), PunchApiError, canFallback);
+    if (view === 'trend') {
+      const trend = overviewSection(response, 'trend', (raw: { items: AdminLedgerBucket[] }) => raw.items,
+        () => punchApi.fetchAdminLedgerTrend({ from, to, type, category, granularity }), PunchApiError, canFallback);
+      return { summary, trend };
+    }
+    const entries = overviewSection(response, 'entries', (raw: { items: AdminLedgerEntry[] }) => raw.items,
+      () => punchApi.fetchAdminLedgerEntries({ from, to, type, category, status, limit }), PunchApiError, canFallback);
+    return { summary, entries };
+  },
+
   async fetchAdminLedgerEntries(params?: AdminLedgerFilters) {
     const { data } = await client.get<{ items: AdminLedgerEntry[] }>(PUNCH_ENDPOINTS.adminLedgerEntries, { params });
     return data.items;
@@ -516,84 +821,45 @@ export const punchApi = {
   },
 
   async fetchAttendance(): Promise<AttendanceSnapshot> {
-    const { data } = await client.get<{
-      hasActiveSession?: boolean;
-      session?: {
-        id?: string;
-        checkInAt?: string;
-        elapsedSeconds?: number;
-        durationSeconds?: number;
-        creditedSeconds?: number;
-      } | null;
-      isCheckedIn?: boolean;
-      checkedInAt?: string | null;
-      activeSessionId?: string | null;
-      todayDurationSeconds?: number;
-      currentSessionSeconds?: number;
-      weekDurationSeconds?: number;
-      weekTargetSeconds?: number;
-    }>(PUNCH_ENDPOINTS.attendanceCurrent);
-
-    const session = data.session ?? null;
-    const isCheckedIn = Boolean(data.hasActiveSession ?? data.isCheckedIn ?? session);
-    return {
-      isCheckedIn,
-      checkedInAt: session?.checkInAt ?? data.checkedInAt ?? null,
-      activeSessionId: session?.id ?? data.activeSessionId ?? null,
-      todayDurationSeconds: Number(data.todayDurationSeconds ?? 0),
-      currentSessionSeconds: Number(
-        session?.elapsedSeconds ?? session?.creditedSeconds ?? data.currentSessionSeconds ?? 0,
-      ),
-      weekDurationSeconds: Number(data.weekDurationSeconds ?? 0),
-      weekTargetSeconds: Number(data.weekTargetSeconds ?? 18 * 3600),
-    };
+    const { data } = await client.get<Parameters<typeof adaptAttendance>[0]>(PUNCH_ENDPOINTS.attendanceCurrent);
+    return adaptAttendance(data);
   },
 
-  async checkIn(): Promise<AttendanceSnapshot> {
+  /** 提交明确的考勤操作，返回服务端写入回执，不等待考勤快照刷新。 */
+  async commitAttendance(action: FloatingPunchAction, isCurrent?: () => boolean): Promise<{
+    remoteCheckOut?: boolean;
+    checkOutNotice?: string;
+  }> {
     const scan = await collectWifiScanForApi(true);
+    if (isCurrent && !isCurrent()) throw new PunchApiError('登录状态已变更，请确认当前账号。', 401);
     try {
-      await client.post(
-        PUNCH_ENDPOINTS.checkIn,
+      const { data } = await client.post<{ remoteCheckOut?: boolean; checkOutNotice?: string }>(
+        PUNCH_ENDPOINTS[action],
         scan.samples.length > 0 ? { wifiScan: scan.samples } : {},
       );
+      if (action === 'checkIn' || !data?.remoteCheckOut) return {};
+      return {
+        remoteCheckOut: true,
+        checkOutNotice: typeof data.checkOutNotice === 'string' ? data.checkOutNotice.trim() || undefined : undefined,
+      };
     } catch (err) {
       if (err instanceof PunchApiError && err.status === 403 && scan.samples.length === 0 && scan.error) {
         throw new PunchApiError(`${err.message}（${scan.error}）`, 403);
       }
       throw err;
     }
+  },
+
+  /** 主窗签到后读取完整考勤快照。 */
+  async checkIn(): Promise<AttendanceSnapshot> {
+    await this.commitAttendance('checkIn');
     return this.fetchAttendance();
   },
 
-  async checkOut(): Promise<
-    AttendanceSnapshot & { remoteCheckOut?: boolean; checkOutNotice?: string }
-  > {
-    const scan = await collectWifiScanForApi(true);
-    let remoteCheckOut = false;
-    let checkOutNotice: string | undefined;
-    try {
-      const { data } = await client.post<{
-        remoteCheckOut?: boolean;
-        checkOutNotice?: string;
-      }>(
-        PUNCH_ENDPOINTS.checkOut,
-        scan.samples.length > 0 ? { wifiScan: scan.samples } : {},
-      );
-      remoteCheckOut = Boolean(data?.remoteCheckOut);
-      if (typeof data?.checkOutNotice === 'string' && data.checkOutNotice.trim()) {
-        checkOutNotice = data.checkOutNotice.trim();
-      }
-    } catch (err) {
-      if (err instanceof PunchApiError && err.status === 403 && scan.samples.length === 0 && scan.error) {
-        throw new PunchApiError(`${err.message}（${scan.error}）`, 403);
-      }
-      throw err;
-    }
-    const snapshot = await this.fetchAttendance();
-    return {
-      ...snapshot,
-      ...(remoteCheckOut ? { remoteCheckOut, checkOutNotice } : {}),
-    };
+  /** 主窗签退后读取完整考勤快照，并附上远程签退回执。 */
+  async checkOut(): Promise<AttendanceSnapshot & { remoteCheckOut?: boolean; checkOutNotice?: string }> {
+    const receipt = await this.commitAttendance('checkOut');
+    return { ...await this.fetchAttendance(), ...receipt };
   },
 
   async sendAttendanceKeepAlive(forceWifiScan = true): Promise<{
@@ -673,52 +939,8 @@ export const punchApi = {
     isFever: boolean;
     feverThreshold: number;
   }> {
-    const { data } = await client.get<unknown>(PUNCH_ENDPOINTS.teamActive);
-    const raw = unwrapArray<Record<string, unknown>>(data, 'items');
-    const items = raw.map((item) => {
-      const realName = typeof item.realName === 'string' && item.realName.trim() ? item.realName.trim() : undefined;
-      const nickname =
-        typeof item.displayName === 'string' && item.displayName.trim() ? item.displayName.trim() : undefined;
-      const username =
-        typeof item.username === 'string' && item.username.trim() ? item.username.trim() : undefined;
-      return {
-        userId: String(item.memberKey ?? item.userId ?? ''),
-        username,
-        displayName: formatMemberDisplayName({
-          realName,
-          displayName: nickname,
-          username: item.username,
-        }),
-        realName,
-        nickname,
-        avatar:
-          typeof item.avatarUrl === 'string' && item.avatarUrl
-            ? item.avatarUrl
-            : typeof item.avatarBase64 === 'string' && item.avatarBase64
-              ? item.avatarBase64
-              : typeof item.avatar === 'string'
-                ? item.avatar
-                : undefined,
-        teamName:
-          typeof item.teamName === 'string'
-            ? item.teamName
-            : item.enrollYear
-              ? `${item.enrollYear} 级`
-              : undefined,
-        checkedInAt: String(item.checkInAt ?? item.checkedInAt ?? new Date().toISOString()),
-        durationSeconds: Number(item.elapsedSeconds ?? item.durationSeconds ?? 0),
-        titles: normalizeTitleBadges(item.titles),
-      };
-    });
-    // 优先消费后端返回的狂热判定字段与阈值，向下兼容未下发该字段的旧版服务端
-    const envelope = data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
-    const feverThreshold =
-      typeof envelope?.feverThreshold === 'number' && envelope.feverThreshold > 0
-        ? Math.floor(envelope.feverThreshold)
-        : 12;
-    const isFever =
-      typeof envelope?.isFever === 'boolean' ? envelope.isFever : items.length >= feverThreshold;
-    return { items, isFever, feverThreshold };
+    const { data } = await client.get<Parameters<typeof adaptTeamActive>[0]>(PUNCH_ENDPOINTS.teamActive);
+    return adaptTeamActive(data);
   },
 
   async fetchTeamActive(): Promise<TeamActiveMember[]> {
@@ -745,7 +967,7 @@ export const punchApi = {
       }>;
       weeklyGoalSeconds?: number;
     }>(PUNCH_ENDPOINTS.myWeeklyStats, { params: { limit } });
-    const fallbackGoal = Number(data.weeklyGoalSeconds ?? 18 * 3600);
+    const fallbackGoal = Number(data.weeklyGoalSeconds ?? DEFAULT_WEEK_TARGET_SECONDS);
     return (data.items ?? []).map((item) => ({
       weekKey: String(item.weekKey ?? ''),
       totalDurationSeconds: Number(item.totalDurationSeconds ?? 0),
@@ -756,122 +978,28 @@ export const punchApi = {
   },
 
   async fetchMyWeeklyStats(): Promise<MyWeeklyStats> {
-    type Breakdown = Pick<MyWeeklyStats, 'recordedDurationSeconds' | 'manualAdjustmentSeconds'>;
-    const { data } = await client.get<Breakdown & {
-      items?: Array<Breakdown & {
-        weekKey?: string;
-        totalDurationSeconds?: number;
-        weeklyGoalSeconds?: number;
-        assessmentComplete?: boolean;
-      }>;
-      weeklyGoalSeconds?: number;
-      week?: string;
-      totalDurationSeconds?: number;
-      targetDurationSeconds?: number;
-      qualified?: boolean;
-    }>(PUNCH_ENDPOINTS.myWeeklyStats);
-
-    if (Array.isArray(data.items) && data.items.length > 0) {
-      const latest = data.items[0]!;
-      const total = Number(latest.totalDurationSeconds ?? 0);
-      const target = Number(latest.weeklyGoalSeconds ?? data.weeklyGoalSeconds ?? 18 * 3600);
-      return {
-        week: latest.weekKey ?? '',
-        recordedDurationSeconds: latest.recordedDurationSeconds,
-        manualAdjustmentSeconds: latest.manualAdjustmentSeconds,
-        totalDurationSeconds: total,
-        targetDurationSeconds: target,
-        qualified: Boolean(latest.assessmentComplete ?? total >= target),
-      };
-    }
-
-    const total = Number(data.totalDurationSeconds ?? 0);
-    const target = Number(data.targetDurationSeconds ?? data.weeklyGoalSeconds ?? 18 * 3600);
-    return {
-      week: data.week ?? '',
-      recordedDurationSeconds: data.recordedDurationSeconds,
-      manualAdjustmentSeconds: data.manualAdjustmentSeconds,
-      totalDurationSeconds: total,
-      targetDurationSeconds: target,
-      qualified: Boolean(data.qualified ?? total >= target),
-    };
+    const { data } = await client.get<Parameters<typeof adaptWeeklyStats>[0]>(PUNCH_ENDPOINTS.myWeeklyStats);
+    return adaptWeeklyStats(data);
   },
 
   async fetchTeamWeeklyRanking(): Promise<TeamWeeklyRankingItem[]> {
-    const { data } = await client.get<unknown>(PUNCH_ENDPOINTS.teamWeeklyStats);
-    const raw = unwrapArray<Record<string, unknown>>(data, 'items');
-    return raw.map((item, idx) => {
-      const realName = typeof item.realName === 'string' && item.realName.trim() ? item.realName.trim() : undefined;
-      const nickname =
-        typeof item.displayName === 'string' && item.displayName.trim() ? item.displayName.trim() : undefined;
-      const username =
-        typeof item.username === 'string' && item.username.trim() ? item.username.trim() : undefined;
-      return {
-        userId: String(item.memberKey ?? item.userId ?? idx),
-        username,
-        displayName: formatMemberDisplayName({
-          realName,
-          displayName: nickname,
-          username: item.username,
-        }),
-        realName,
-        nickname,
-        avatar:
-          typeof item.avatarUrl === 'string' && item.avatarUrl
-            ? item.avatarUrl
-            : typeof item.avatarBase64 === 'string' && item.avatarBase64
-              ? item.avatarBase64
-              : typeof item.avatar === 'string'
-                ? item.avatar
-                : undefined,
-        teamName:
-          typeof item.teamName === 'string'
-            ? item.teamName
-            : item.enrollYear
-              ? `${item.enrollYear} 级`
-              : undefined,
-        totalDurationSeconds: Number(item.totalDurationSeconds ?? 0),
-        rank: Number(item.rank ?? idx + 1),
-        qualified: Boolean(item.assessmentComplete ?? item.qualified),
-        titles: normalizeTitleBadges(item.titles),
-      };
-    });
+    const { data } = await client.get<Parameters<typeof adaptTeamRanking>[0]>(PUNCH_ENDPOINTS.teamWeeklyStats);
+    return adaptTeamRanking(data);
   },
 
-  async fetchMyRecords(pageSize = 50): Promise<AttendanceRecordItem[]> {
-    const { data } = await client.get<unknown>(PUNCH_ENDPOINTS.myRecords, {
-      params: { page: 1, pageSize },
+  /** 旧调用默认取第一页；成长日历与历史考核下钻按需继续翻页。 */
+  async fetchMyRecords(pageSize = 50, page = 1): Promise<AttendanceRecordItem[]> {
+    const { data } = await client.get<Parameters<typeof adaptRecords>[0]>(PUNCH_ENDPOINTS.myRecords, {
+      params: { page, pageSize },
     });
-    const raw = unwrapArray<Record<string, unknown>>(data, 'items');
-    return raw.map((item) => {
-      const checkInTime = String(item.checkInAt ?? item.checkInTime ?? '');
-      const checkOutRaw = item.checkOutAt ?? item.checkOutTime;
-      return {
-        id: String(item.id ?? item._id ?? checkInTime),
-        checkInTime,
-        checkOutTime: typeof checkOutRaw === 'string' ? checkOutRaw : null,
-        durationSeconds: Number(item.durationSeconds ?? item.creditedSeconds ?? 0),
-        status: typeof item.status === 'string' ? item.status : undefined,
-        date: checkInTime ? checkInTime.slice(0, 10) : undefined,
-      };
-    });
+    return adaptRecords(data);
   },
 
   async fetchPoints(week?: string): Promise<PointsSummary> {
-    const { data } = await client.get<{
-      totalPoints?: number;
-      wallet?: { coinBalance?: number };
-      drawPoints?: { balance?: number; earned?: number; bonus?: number };
-      cardsCount?: number;
-    }>(PUNCH_ENDPOINTS.myPoints, {
+    const { data } = await client.get<Parameters<typeof adaptPoints>[0]>(PUNCH_ENDPOINTS.myPoints, {
       params: week ? { week } : undefined,
     });
-    return {
-      totalPoints: Number(data.wallet?.coinBalance ?? data.totalPoints ?? 0),
-      weekPoints:
-        typeof data.drawPoints?.earned === 'number' ? data.drawPoints.earned : undefined,
-      cardsCount: typeof data.cardsCount === 'number' ? data.cardsCount : undefined,
-    };
+    return adaptPoints(data);
   },
 
   async fetchWeeklyReport(week: string): Promise<WeeklyReportItem | null> {
@@ -892,34 +1020,19 @@ export const punchApi = {
     );
     return data?.item
       ? normalizeWeeklyReportItem(data.item, data.week ?? week)
-      : { week, weekKey: week, content: trimmed, status: 'generated' };
+      : { week, weekKey: week, content: trimmed, status: WeeklyReportState.Generated };
   },
 
   async fetchTeamEvents(): Promise<TeamEventItem[]> {
-    const { data } = await client.get<unknown>(PUNCH_ENDPOINTS.teamEvents);
-    const raw = unwrapArray<Record<string, unknown>>(data, 'items');
-    return raw.map((item) => ({
-      id: String(item.id ?? item._id ?? ''),
-      title: String(item.title ?? ''),
-      description: typeof item.description === 'string' ? item.description : undefined,
-      startTime: String(item.eventAt ?? item.startTime ?? item.startAt ?? ''),
-      location: typeof item.location === 'string' ? item.location : undefined,
-      status: typeof item.status === 'string' ? item.status : undefined,
-    }));
+    const { data } = await client.get<Parameters<typeof adaptTeamEvents>[0]>(PUNCH_ENDPOINTS.teamEvents);
+    return adaptTeamEvents(data);
   },
 
   async fetchNotifications(status = 'all', limit = 30): Promise<PunchNotificationItem[]> {
-    const { data } = await client.get<unknown>(PUNCH_ENDPOINTS.notifications, {
+    const { data } = await client.get<Parameters<typeof adaptNotifications>[0]>(PUNCH_ENDPOINTS.notifications, {
       params: { status, limit },
     });
-    const raw = unwrapArray<Record<string, unknown>>(data, 'items');
-    return raw.map((item) => ({
-      id: String(item.id ?? item._id ?? ''),
-      title: String(item.title ?? '系统通知'),
-      body: String(item.message ?? item.body ?? ''),
-      status: item.acknowledgedAt ? 'acknowledged' : 'unread',
-      createdAt: String(item.createdAt ?? new Date().toISOString()),
-    }));
+    return adaptNotifications(data);
   },
 
   async acknowledgeNotification(id: string): Promise<void> {
@@ -927,15 +1040,8 @@ export const punchApi = {
   },
 
   async fetchMyTitles(): Promise<MyTitlesView> {
-    const { data } = await client.get<MyTitlesView>(PUNCH_ENDPOINTS.titlesMe);
-    return {
-      weekKey: data.weekKey ?? '',
-      eligible: data.eligible ?? true,
-      equippedTitleId: data.equippedTitleId ?? null,
-      hiddenTitleIds: Array.isArray(data.hiddenTitleIds) ? data.hiddenTitleIds : [],
-      displayTitles: normalizeTitleBadges(data.displayTitles),
-      catalog: Array.isArray(data.catalog) ? data.catalog : [],
-    };
+    const { data } = await client.get<Parameters<typeof adaptMyTitles>[0]>(PUNCH_ENDPOINTS.titlesMe);
+    return adaptMyTitles(data);
   },
 
   async equipTitle(titleId: string | null): Promise<MyTitlesView> {

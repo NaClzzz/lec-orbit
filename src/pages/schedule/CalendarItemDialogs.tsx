@@ -1,3 +1,9 @@
+import { CalendarItemKind, CalendarSubscriptionSource } from '../../shared/business-enums';
+import { CalendarEventSource } from '@shared/business-enums';
+import { CalendarRecurrenceType, AttendeeReply, BusyBlockKind } from '../../shared/calendar-enums';
+import { MeetingSettingsFields, meetingFormValues } from './MeetingSettingsFields';
+import { Field, FieldLabel } from '@lec-space/ui/field';
+import { useScheduleConfirmation } from './useScheduleConfirmation';
 /**
  * 统一日历业务弹窗集合：
  * 1. EventTaskEditorDialog（创建 / 编辑日程或待办任务，支持顶部一键切换类型）
@@ -5,22 +11,18 @@
  * 3. DayDetailDialog（月视图点击某日「+N 项」或「N 节课」弹出当日完整时间线）
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import {
-  Avatar,
-  Button,
-  Checkbox,
-  ColorSwatchPicker,
-  DatePicker,
-  Dialog,
-  Input,
-  Message,
-  SegmentedControl,
-  Select,
-  Switch,
-  Tag,
-  TextArea,
-  TimeField,
-} from '@lec-space/liquidglass';
+import { Avatar } from '@lec-space/ui/avatar';
+import { Button } from '@lec-space/ui/plain-button';
+import { Checkbox } from '@lec-space/ui/plain-checkbox';
+import { OrbitColorSwatchPicker, OrbitModalDialog } from '@/components/ui';
+import { DatePicker } from '@lec-space/ui/date-picker';
+import { Input, Textarea } from '@lec-space/ui/input';
+import { Callout } from '@lec-space/ui/callout';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
+import { Select } from '@lec-space/ui/plain-select';
+import { Switch } from '@lec-space/ui/plain-switch';
+import { Tag } from '@lec-space/ui/tag';
+import { TimeInput } from '@lec-space/ui/time-input';
 import {
   CalendarDays,
   ChevronDown,
@@ -76,10 +78,12 @@ import styles from './Schedule.module.css';
 // ── 1. 统一创建 / 编辑「日程 / 任务」弹窗 ──────────────────────────────────
 
 export interface ItemEditorDraft {
-  kind: 'event' | 'task';
+  kind: `${CalendarItemKind}`;
   editingEvent?: CalendarEvent | null;
   editingTask?: CalendarTask | null;
   defaultDate: string;
+  /** 全天区或月格创建时预选全天，普通新建保留时间输入。 */
+  defaultAllDay?: boolean;
   defaultStartTime?: string;
   defaultEndTime?: string;
   /** 新建日程时预选的日历分组 ID */
@@ -95,6 +99,7 @@ export interface EditorCurrentUser {
 }
 
 interface EventTaskEditorDialogProps {
+  captain?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   draft: ItemEditorDraft | null;
@@ -121,11 +126,98 @@ const REMINDER_OPTIONS = [
   { value: '60', label: '提前 1 小时' },
 ];
 
+const SAFE_DOC_PATH_PART_RE = /^[^/\\\u0000-\u001f]+$/u;
+
+type MeetingSettingsFormState = ReturnType<typeof meetingFormValues>;
+
+/** 校验工作室日程重复周期与会议云文档配置字段，拦截空值、非法路径分隔符与倒挂截止日。 */
+export function validateStudioMeetingSettings(params: {
+  isStudioTarget: boolean;
+  captain: boolean;
+  startDate: string;
+  meetingSettings: MeetingSettingsFormState;
+}): string | null {
+  if (!params.isStudioTarget) return null;
+  const { meetingSettings, startDate, captain } = params;
+  if (
+    meetingSettings.recurrenceType !== CalendarRecurrenceType.NONE &&
+    meetingSettings.recurrenceUntilDate &&
+    meetingSettings.recurrenceUntilDate < startDate
+  ) {
+    return '重复截止日期不能早于首次日程日期';
+  }
+  if (!captain || !meetingSettings.autoDocEnabled) {
+    return null;
+  }
+  const rootFolder = meetingSettings.autoDocRootFolder.trim();
+  if (!rootFolder) {
+    return '请输入云文档根目录';
+  }
+  if (!SAFE_DOC_PATH_PART_RE.test(rootFolder)) {
+    return '云文档根目录不能包含 /、\\ 或控制字符';
+  }
+  const titlePrefix = meetingSettings.autoDocTitlePrefix.trim();
+  if (!titlePrefix) {
+    return '请输入云文档标题前缀';
+  }
+  if (!SAFE_DOC_PATH_PART_RE.test(titlePrefix)) {
+    return '云文档标题前缀不能包含 /、\\ 或控制字符';
+  }
+  return null;
+}
+
+/**
+ * 构造提交给工作室日程接口的周期与自动文档字段：
+ * - 仅在正式队长开启 autoDocEnabled 时提交完整 autoDoc* 字段；
+ * - 关闭状态不提交隐藏的根目录/标题前缀，仅当编辑原已开启的日程并关闭时显式提交 autoDocEnabled: false。
+ */
+export function buildStudioMeetingSettingsPayload(params: {
+  isStudioTarget: boolean;
+  captain: boolean;
+  meetingSettings: MeetingSettingsFormState;
+  previouslyAutoDocEnabled: boolean;
+  attendeeUserIds: string[];
+  attendeeGrades: number[];
+}): Partial<UpsertCalendarEventInput> {
+  if (!params.isStudioTarget) return {};
+  const { meetingSettings, captain, previouslyAutoDocEnabled, attendeeUserIds, attendeeGrades } = params;
+  const base: Partial<UpsertCalendarEventInput> = {
+    recurrenceType: meetingSettings.recurrenceType,
+    recurrenceUntilDate:
+      meetingSettings.recurrenceType === CalendarRecurrenceType.NONE
+        ? null
+        : meetingSettings.recurrenceUntilDate,
+    attendeeUserIds,
+    attendeeGrades,
+  };
+  if (!captain) {
+    return base;
+  }
+  if (meetingSettings.autoDocEnabled) {
+    return {
+      ...base,
+      autoDocEnabled: true,
+      autoDocCreateWeekday: meetingSettings.autoDocCreateWeekday,
+      autoDocCreateTime: meetingSettings.autoDocCreateTime,
+      autoDocRootFolder: meetingSettings.autoDocRootFolder.trim(),
+      autoDocTitlePrefix: meetingSettings.autoDocTitlePrefix.trim(),
+    };
+  }
+  if (previouslyAutoDocEnabled) {
+    return {
+      ...base,
+      autoDocEnabled: false,
+    };
+  }
+  return base;
+}
+
 export function EventTaskEditorDialog({
   open,
   onOpenChange,
   draft,
   categories,
+  captain = false,
   studioMembers = [],
   currentUser = null,
   activeScheduleDetail = null,
@@ -137,10 +229,12 @@ export function EventTaskEditorDialog({
   onDeleteTask,
   onSwitchToAddCourse,
 }: EventTaskEditorDialogProps): JSX.Element {
+  const { confirm, dialog } = useScheduleConfirmation();
   const isEditing = Boolean(draft?.editingEvent || draft?.editingTask);
-  const [kind, setKind] = useState<'event' | 'task'>('event');
+  const [kind, setKind] = useState<`${CalendarItemKind}`>(CalendarItemKind.Event);
 
   // 日程表单字段
+  const [meetingSettings, setMeetingSettings] = useState(() => meetingFormValues());
   const [evTitle, setEvTitle] = useState('');
   const [evCalendarId, setEvCalendarId] = useState(DEFAULT_PERSONAL_CALENDAR_ID);
   const [evAllDay, setEvAllDay] = useState(false);
@@ -256,28 +350,24 @@ export function EventTaskEditorDialog({
     setHiddenUserIds([]);
     setExpandedGrades([]);
 
+    setMeetingSettings(meetingFormValues(draft.editingEvent));
     if (draft.editingEvent) {
       const e = draft.editingEvent;
       setEvTitle(e.title);
       setEvCalendarId(e.calendarId);
       setEvAllDay(e.allDay);
-      setEvStartDate(e.startDate);
-      setEvEndDate(e.endDate);
-      setEvStartTime(e.startTime);
-      setEvEndTime(e.endTime);
+      const editSeries = e.recurrenceType && e.recurrenceType !== CalendarRecurrenceType.NONE;
+      setEvStartDate(editSeries ? e.seriesStartDate ?? e.startDate : e.startDate);
+      setEvEndDate(editSeries ? e.seriesEndDate ?? e.endDate : e.endDate);
+      setEvStartTime(editSeries ? e.seriesStartTime ?? e.startTime : e.startTime);
+      setEvEndTime(editSeries ? e.seriesEndTime ?? e.endTime : e.endTime);
       setEvLocation(e.location);
       setEvReminder(e.reminderMinutes == null ? 'none' : String(e.reminderMinutes));
       setEvDesc(e.description);
       const initGrades = e.attendeeGrades ?? [];
       const initUsers = e.attendeeUserIds ?? [];
       setSelectedGrades(initGrades);
-      setSelectedUserIds(
-        initUsers.length > 0
-          ? initUsers
-          : currentUser?.userId
-            ? [currentUser.userId]
-            : [],
-      );
+      setSelectedUserIds(initUsers);
       setTimelineExpanded(
         e.calendarId === DEFAULT_STUDIO_CALENDAR_ID ||
           initGrades.length > 0 ||
@@ -290,7 +380,7 @@ export function EventTaskEditorDialog({
           : latestCategories[0]?.id ?? DEFAULT_PERSONAL_CALENDAR_ID;
       setEvTitle('');
       setEvCalendarId(initCalId);
-      setEvAllDay(false);
+      setEvAllDay(draft.defaultAllDay ?? false);
       setEvStartDate(draft.defaultDate);
       setEvEndDate(draft.defaultDate);
       setEvStartTime(draft.defaultStartTime ?? '09:00');
@@ -343,6 +433,9 @@ export function EventTaskEditorDialog({
     if (currentUser?.userId && selectedUserIds.includes(currentUser.userId)) {
       push(currentUser.userId);
     }
+    if (evCalendarId === DEFAULT_STUDIO_CALENDAR_ID && selectedUserIds.length === 0 && selectedGrades.length === 0) {
+      return normalizedMembers.map(member => member.userId);
+    }
     for (const id of selectedUserIds) push(id);
     for (const g of selectedGrades) {
       const grp = gradeGroups.find((item) => item.grade === g);
@@ -351,10 +444,10 @@ export function EventTaskEditorDialog({
       }
     }
     return ordered;
-  }, [selectedUserIds, selectedGrades, gradeGroups, currentUser?.userId]);
+  }, [selectedUserIds, selectedGrades, gradeGroups, currentUser?.userId, evCalendarId, normalizedMembers]);
 
   // 是否开启右侧多人时间轴双栏视图（完全受 timelineExpanded 控制，确保「收起时间对比」按钮始终可用）
-  const showTimelineSplit = kind === 'event' && timelineExpanded;
+  const showTimelineSplit = kind === CalendarItemKind.Event && timelineExpanded;
 
   // 单独挑人过滤（剔除已作为单人选中的，搜索匹配姓名/用户名/年级）
   const searchCandidates = useMemo(() => {
@@ -390,14 +483,14 @@ export function EventTaskEditorDialog({
           for (const occ of courseOccs) {
             blocks.push({
               id: `crs:${occ.course.id}:${occ.meeting.id}`,
-              kind: 'course',
+              kind: BusyBlockKind.Course,
               title: occ.course.name,
               location: occ.meeting.location || '',
               allDay: false,
               startTime: occ.startTime,
               endTime: occ.endTime,
               color: occ.course.color || '#6366F1',
-              status: 'accepted',
+              status: AttendeeReply.Accepted,
               meta: `第${occ.meeting.startSection}-${occ.meeting.endSection}节`,
             });
           }
@@ -411,14 +504,14 @@ export function EventTaskEditorDialog({
             const sliced = sliceFreeBusyEventForDate(ev, dateStr);
             blocks.push({
               id: `per:${ev.id}`,
-              kind: 'personal',
+              kind: BusyBlockKind.Personal,
               title: ev.title,
               location: ev.location || '',
               allDay: sliced.allDay,
               startTime: sliced.startTime,
               endTime: sliced.endTime,
               color: cat?.color ?? '#2563EB',
-              status: 'accepted',
+              status: AttendeeReply.Accepted,
               meta: cat?.name ?? '个人日程',
             });
           }
@@ -435,11 +528,11 @@ export function EventTaskEditorDialog({
           if (!involved) continue;
           const resp =
             ev.attendeeResponses?.[uid] ??
-            (ev.creatorId === uid ? 'accepted' : 'tentative');
+            (ev.creatorId === uid ? AttendeeReply.Accepted : AttendeeReply.Tentative);
           const sliced = sliceFreeBusyEventForDate(ev, dateStr);
           blocks.push({
             id: `std:${ev.id}`,
-            kind: 'studio',
+            kind: BusyBlockKind.Studio,
             title: ev.title,
             location: ev.location || '',
             allDay: sliced.allDay,
@@ -447,7 +540,7 @@ export function EventTaskEditorDialog({
             endTime: sliced.endTime,
             color: '#7C3AED',
             status: resp,
-            meta: resp === 'tentative' ? '未回复' : '工作室',
+            meta: resp === AttendeeReply.Tentative ? '未回复' : '工作室',
           });
         }
 
@@ -516,7 +609,7 @@ export function EventTaskEditorDialog({
           date: evStartDate,
           userIds: apiQueryUserIds,
           grades: selectedGrades,
-          excludeEventId: draft?.editingEvent?.source === 'studio' ? draft.editingEvent.id : undefined,
+          excludeEventId: draft?.editingEvent?.source === CalendarEventSource.Studio ? (draft.editingEvent.seriesId ?? draft.editingEvent.id) : undefined,
         });
         if (cancelled) return;
 
@@ -603,18 +696,12 @@ export function EventTaskEditorDialog({
     }
   };
 
-  const toggleAllGrades = () => {
-    const allGrades = gradeGroups.map((g) => g.grade);
-    const allSelected = allGrades.length > 0 && allGrades.every((g) => selectedGrades.includes(g));
-    if (allSelected) {
-      setSelectedGrades([]);
-    } else {
-      setSelectedGrades(allGrades);
-      setTimelineExpanded(true);
-      if (evCalendarId !== DEFAULT_STUDIO_CALENDAR_ID) {
-        setEvCalendarId(DEFAULT_STUDIO_CALENDAR_ID);
-      }
-    }
+  // 两个空筛选表示动态全员，后续新入组或没有年级的成员也能获得本次文档。
+  const selectAllActiveMembers = () => {
+    setSelectedGrades([]);
+    setSelectedUserIds([]);
+    setTimelineExpanded(true);
+    setEvCalendarId(DEFAULT_STUDIO_CALENDAR_ID);
   };
 
   const addIndividualUser = (userId: string) => {
@@ -656,8 +743,9 @@ export function EventTaskEditorDialog({
   );
 
   const handleSubmit = async () => {
+    if (saving) return;
     setError(null);
-    if (kind === 'event') {
+    if (kind === CalendarItemKind.Event) {
       if (!evTitle.trim()) {
         setError('请输入日程标题');
         return;
@@ -671,9 +759,27 @@ export function EventTaskEditorDialog({
         setError('同一天的结束时间必须晚于开始时间');
         return;
       }
+      const isStudioTarget = evCalendarId === DEFAULT_STUDIO_CALENDAR_ID;
+      const meetingError = validateStudioMeetingSettings({
+        isStudioTarget,
+        captain,
+        startDate: evStartDate,
+        meetingSettings,
+      });
+      if (meetingError) {
+        setError(meetingError);
+        return;
+      }
       setSaving(true);
       try {
-        const isStudioTarget = evCalendarId === DEFAULT_STUDIO_CALENDAR_ID;
+        const studioSettings = buildStudioMeetingSettingsPayload({
+          isStudioTarget,
+          captain,
+          meetingSettings,
+          previouslyAutoDocEnabled: Boolean(draft?.editingEvent?.autoDocEnabled),
+          attendeeUserIds: selectedUserIds,
+          attendeeGrades: selectedGrades,
+        });
         await onSaveEvent({
           id: draft?.editingEvent?.id,
           calendarId: evCalendarId,
@@ -686,12 +792,7 @@ export function EventTaskEditorDialog({
           startTime: evStartTime,
           endTime: evEndTime,
           reminderMinutes: evReminder === 'none' ? null : Number(evReminder),
-          ...(isStudioTarget
-            ? {
-                attendeeUserIds: selectedUserIds,
-                attendeeGrades: selectedGrades,
-              }
-            : {}),
+          ...studioSettings,
         });
         onOpenChange(false);
       } catch (err) {
@@ -745,6 +846,449 @@ export function EventTaskEditorDialog({
     [selectedUserIds, currentUser?.userId, selectedGradeMemberSet, memberById],
   );
 
+  const resolveFormContent = () => {
+    if (kind === CalendarItemKind.Event) {
+      const renderTimeConflicts = () => {
+        if (conflictAnalysis.conflictNames.length === 0) {
+          return <span>
+            当前时段全员空闲（已核对 {visibleTimelineMembers.length} 人）
+          </span>;
+        }
+        return <>
+          <span>
+            当前时段 {conflictAnalysis.conflictNames.length} 人冲突：
+            {conflictAnalysis.conflictNames.slice(0, 4).join('、')}
+            {conflictAnalysis.conflictNames.length > 4 ? ' 等' : ''}
+          </span>
+          {conflictAnalysis.suggestions.length > 0 && (
+            <div className={styles.conflictSlotRow}>
+              <span>推荐共同空闲：</span>
+              {conflictAnalysis.suggestions.map((slot) => (
+                <Button variant="ghost" size="sm"
+                  key={`${slot.startTime}-${slot.endTime}`}
+                  type="button"
+                  className={styles.conflictSlotBtn}
+                  onClick={() => {
+                    setEvStartTime(slot.startTime);
+                    setEvEndTime(slot.endTime);
+                  }}
+                >
+                  {slot.startTime}–{slot.endTime}
+                </Button>
+              ))}
+            </div>
+          )}
+        </>;
+      };
+      return <>
+        <div className={styles.fieldRowTitle}>
+          <Field className={styles.field}>
+            <FieldLabel className={styles.fieldLabel}>日程标题 *</FieldLabel>
+            <Input aria-label="日程标题 *"
+
+              value={evTitle}
+              onValueChange={setEvTitle}
+              placeholder="例如：2024 级项目评审 / 工作室周会"
+            />
+          </Field>
+          <div className={styles.field}>
+            <span className={styles.fieldLabel}>归属日历</span>
+            <Select
+              aria-label="归属日历" disabled={Boolean(draft?.editingEvent?.occurrenceId)} options={categoryOptions}
+              value={evCalendarId}
+              onValueChange={(nextId) => {
+                if (nextId === null) return;
+                setEvCalendarId(nextId);
+                if (nextId === DEFAULT_STUDIO_CALENDAR_ID) {
+                  setTimelineExpanded(true);
+                }
+              }}
+            />
+          </div>
+        </div>
+
+        {evCalendarId === DEFAULT_STUDIO_CALENDAR_ID && <MeetingSettingsFields date={evStartDate} captain={captain}
+          values={meetingSettings} onChange={setMeetingSettings} />}
+
+        {/* 参与人选择（按年级批量 + 单独挑人，自动展开右侧时间轴） */}
+        <div className={styles.attendeeSection}>
+          <div className={styles.attendeeSectionHead}>
+            <span className={styles.attendeeTitle}>
+              <Users size={13} />
+              参与人（{resolvedAttendeeIds.length || 1}）
+            </span>
+            {evCalendarId === DEFAULT_STUDIO_CALENDAR_ID && (
+              <Tag tone="brand">工作室云端共享</Tag>
+            )}
+          </div>
+
+          {/* 单独挑人搜索框 */}
+          <div className={styles.attendeeSearchWrap}>
+            <Input
+              value={memberSearch}
+              onValueChange={(val) => {
+                setMemberSearch(val);
+                setMemberSearchOpen(true);
+              }}
+              onFocus={() => setMemberSearchOpen(true)}
+              onBlur={() => window.setTimeout(() => setMemberSearchOpen(false), 160)}
+              placeholder="搜索成员姓名、用户名或年级（如 2024）单独添加…"
+            />
+            {memberSearchOpen && searchCandidates.length > 0 && (
+              <div className={styles.attendeeDropdown}>
+                {searchCandidates.map((m) => {
+                  const already = resolvedAttendeeIds.includes(m.userId);
+                  return (
+                    <Button variant="ghost" size="sm"
+                      key={m.userId}
+                      type="button"
+                      className={styles.attendeeOptionBtn}
+                      onMouseDown={e => e.preventDefault()}
+                      onClick={() => {
+                        if (already) {
+                          removeIndividualUser(m.userId);
+                        } else {
+                          addIndividualUser(m.userId);
+                        }
+                      }}
+                    >
+                      <Avatar size="sm" src={m.avatar || undefined} alt={m.displayName} fallback={(m.displayName)?.slice(0, 1)} />
+                      <span>{m.displayName}</span>
+                      {m.enrollYear && (
+                        <Tag tone="neutral">{m.enrollYear}级</Tag>
+                      )}
+                      <span className={styles.attendeeOptionMeta}>
+                        {already ? '已添加' : '+ 添加'}
+                      </span>
+                    </Button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* 按年级一键批量选择 */}
+          {(gradeGroups.length > 0 || evCalendarId === DEFAULT_STUDIO_CALENDAR_ID) && (
+            <div className={styles.gradeChipRow}>
+              <Button variant="ghost" size="sm"
+                type="button"
+                className={`${styles.gradeChip} ${
+                    selectedGrades.length === 0 && selectedUserIds.length === 0
+                    ? styles.gradeChipActive
+                    : ''
+                  }`}
+                onClick={selectAllActiveMembers}
+              >
+                全员 ({normalizedMembers.length})
+              </Button>
+              {gradeGroups.map((g) => {
+                const active = selectedGrades.includes(g.grade);
+                return (
+                  <Button variant="ghost" size="sm"
+                    key={g.grade}
+                    type="button"
+                    className={`${styles.gradeChip} ${active ? styles.gradeChipActive : ''}`}
+                    onClick={() => toggleGrade(g.grade)}
+                  >
+                    {g.grade}级 ({g.members.length})
+                  </Button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* 已选参与人胶囊列表（年级组 + 单独成员，仿飞书眼睛显隐/移除） */}
+          {(selectedGrades.length > 0 || standaloneUsers.length > 0) && (
+            <div className={styles.attendeeSelectedList}>
+              {selectedGrades.map((grade) => {
+                const grp = gradeGroups.find((g) => g.grade === grade);
+                const members = grp?.members ?? [];
+                const expanded = expandedGrades.includes(grade);
+                const allHidden =
+                  members.length > 0 &&
+                  members.every((m) => hiddenUserIds.includes(m.userId));
+                return (
+                  <div key={grade} className={styles.attendeeGroupCard}>
+                    <div className={styles.attendeeGroupRow}>
+                      <span className={styles.attendeeGroupIcon}>
+                        {String(grade).slice(-2)}
+                      </span>
+                      <Button variant="ghost" size="sm"
+                        type="button"
+                        className={styles.attendeeMiniBtn}
+                        style={{ width: 'auto', flex: 1, justifyContent: 'flex-start', gap: 4 }}
+                        onClick={() =>
+                          setExpandedGrades((prev) =>
+                            prev.includes(grade)
+                              ? prev.filter((x) => x !== grade)
+                              : [...prev, grade],
+                          )
+                        }
+                      >
+                        <span className={styles.attendeeRowLabel}>
+                          {grade} 级成员 ({members.length})
+                        </span>
+                        {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                      </Button>
+                      <div className={styles.attendeeMiniActions}>
+                        <Button variant="ghost" size="sm"
+                          type="button"
+                          className={styles.attendeeMiniBtn}
+                          title={allHidden ? '在右侧时间轴显示该年级' : '在右侧时间轴隐藏该年级'}
+                          onClick={() => toggleHideGrade(grade)}
+                        >
+                          {allHidden ? <EyeOff size={13} /> : <Eye size={13} />}
+                        </Button>
+                        <Button variant="ghost" size="sm"
+                          type="button"
+                          className={styles.attendeeMiniBtn}
+                          title="移除该年级"
+                          onClick={() => toggleGrade(grade)}
+                        >
+                          <X size={13} />
+                        </Button>
+                      </div>
+                    </div>
+                    {expanded && members.length > 0 && (
+                      <div className={styles.attendeeGroupMembers}>
+                        {members.map((m) => {
+                          const isHidden = hiddenUserIds.includes(m.userId);
+                          return (
+                            <Button variant="ghost" size="sm"
+                              key={m.userId}
+                              type="button"
+                              className={`${styles.attendeeSubPill} ${
+                                  isHidden ? styles.attendeeSubPillHidden : ''
+                                }`}
+                              title={isHidden ? '点击在右侧时间轴显示' : '点击在右侧时间轴隐藏'}
+                              onClick={() => toggleHideUser(m.userId)}
+                            >
+                              <Avatar size="sm" src={m.avatar || undefined} alt={m.displayName} fallback={(m.displayName)?.slice(0, 1)} />
+                              <span>{m.displayName}</span>
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {standaloneUsers.map((m) => {
+                const isMe = m.userId === currentUser?.userId;
+                const isHidden = hiddenUserIds.includes(m.userId);
+                return (
+                  <div key={m.userId} className={styles.attendeeItemRow}>
+                    <Avatar size="sm" src={m.avatar || undefined} alt={m.displayName} fallback={(m.displayName)?.slice(0, 1)} />
+                    <span className={styles.attendeeRowLabel}>
+                      {m.displayName}
+                      {isMe && <span className={styles.attendeeRowSub}>（我）</span>}
+                      {!isMe && m.enrollYear && (
+                        <span className={styles.attendeeRowSub}>{m.enrollYear}级</span>
+                      )}
+                    </span>
+                    <div className={styles.attendeeMiniActions}>
+                      <Button variant="ghost" size="sm"
+                        type="button"
+                        className={styles.attendeeMiniBtn}
+                        title={isHidden ? '在右侧时间轴显示此人' : '在右侧时间轴隐藏此人'}
+                        onClick={() => toggleHideUser(m.userId)}
+                      >
+                        {isHidden ? <EyeOff size={13} /> : <Eye size={13} />}
+                      </Button>
+                      {!isMe && (
+                        <Button variant="ghost" size="sm"
+                          type="button"
+                          className={styles.attendeeMiniBtn}
+                          title="移除参与人"
+                          onClick={() => removeIndividualUser(m.userId)}
+                        >
+                          <X size={13} />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className={styles.settingRow}>
+          <div className={styles.settingMeta}>
+            <span className={styles.settingTitle}>全天日程</span>
+            <span className={styles.settingDesc}>开启后以胶囊条展示在日期顶部，支持跨多天</span>
+          </div>
+          <Switch aria-label="全天日程" checked={evAllDay} onCheckedChange={setEvAllDay} />
+        </div>
+
+        <div className={styles.fieldRow}>
+          <div className={styles.field}>
+            <span className={styles.fieldLabel}>开始日期</span>
+            <DatePicker
+              value={evStartDate}
+              clearable={false}
+              onValueChange={(v) => {
+                if (!v) return;
+                setEvStartDate(v);
+                if (!evEndDate || evEndDate < v) setEvEndDate(v);
+              }}
+              aria-label="日程开始日期"
+            />
+          </div>
+          <div className={styles.field}>
+            <span className={styles.fieldLabel}>结束日期</span>
+            <DatePicker
+              value={evEndDate}
+              min={evStartDate}
+              clearable={false}
+              onValueChange={(v) => v && setEvEndDate(v)}
+              aria-label="日程结束日期"
+            />
+          </div>
+        </div>
+
+        {!evAllDay && (
+          <div className={styles.fieldRow}>
+            <div className={styles.field}>
+              <span className={styles.fieldLabel}>开始时间</span>
+              <TimeInput hourCycle={24}
+
+                value={evStartTime}
+                onValueChange={(v) => v && setEvStartTime(v)}
+                aria-label="日程开始时间"
+              />
+            </div>
+            <div className={styles.field}>
+              <span className={styles.fieldLabel}>结束时间</span>
+              <TimeInput hourCycle={24}
+
+                value={evEndTime}
+                onValueChange={(v) => v && setEvEndTime(v)}
+                aria-label="日程结束时间"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* 实时冲突提示 + 一键推荐空档 */}
+        {showTimelineSplit && visibleTimelineMembers.length > 0 && (
+          <div
+            className={`${styles.conflictBar} ${
+                conflictAnalysis.conflictNames.length === 0 ? styles.conflictBarFree : ''
+              }`}
+          >
+            {renderTimeConflicts()}
+          </div>
+        )}
+
+        <div className={styles.fieldRow}>
+          <Field className={styles.field}>
+            <FieldLabel className={styles.fieldLabel}>地点 / 会议室（可选）</FieldLabel>
+            <Input aria-label="地点 / 会议室（可选）"
+
+              value={evLocation}
+              onValueChange={setEvLocation}
+              placeholder="例如：明理楼 B305 / 线上"
+            />
+          </Field>
+          <div className={styles.field}>
+            <span className={styles.fieldLabel}>系统提醒</span>
+            <Select
+              options={REMINDER_OPTIONS}
+              value={evReminder}
+              onValueChange={(value) => { if (value !== null) setEvReminder(value); }}
+            />
+          </div>
+        </div>
+
+        <Field className={styles.field}>
+          <FieldLabel className={styles.fieldLabel}>备注（可选）</FieldLabel>
+          <Textarea aria-label="备注（可选）"
+
+            rows={2}
+            value={evDesc}
+            onValueChange={setEvDesc}
+            placeholder="议程、链接或准备工作…"
+          />
+        </Field>
+      </>;
+    }
+    return <>
+      <Field className={styles.field}>
+        <FieldLabel className={styles.fieldLabel}>任务标题 *</FieldLabel>
+        <Input aria-label="任务标题 *"
+
+          value={tskTitle}
+          onValueChange={setTskTitle}
+          placeholder="例如：提交操作系统实验报告 / 整理本周周报"
+        />
+      </Field>
+
+      <div className={styles.fieldRow}>
+        <div className={styles.field}>
+          <span className={styles.fieldLabel}>截止日期（留空则为无日期收集箱）</span>
+          <DatePicker
+            value={tskDueDate}
+            clearable
+            onValueChange={value => setTskDueDate(value ?? '')}
+            placeholder="选择截止日期"
+            aria-label="任务截止日期"
+          />
+        </div>
+        <div className={styles.field}>
+          <span className={styles.fieldLabel}>截止时间（可选）</span>
+          <TimeInput hourCycle={24}
+
+            value={tskDueTime}
+            onValueChange={value => setTskDueTime(value ?? '')}
+            aria-label="任务截止时间"
+          />
+        </div>
+      </div>
+
+      <div className={styles.fieldRow}>
+        <div className={styles.field}>
+          <span className={styles.fieldLabel}>优先级</span>
+          <SegmentedControl
+            value={tskPriority}
+            onValueChange={(v) => setTskPriority(v as CalendarTaskPriority)}
+            options={[
+              { value: 'low', label: '低' },
+              { value: 'medium', label: '中' },
+              { value: 'high', label: '高' },
+            ]}
+          />
+        </div>
+        <div className={styles.field}>
+          <span className={styles.fieldLabel}>截止前提醒</span>
+          <Select
+            options={REMINDER_OPTIONS}
+            value={tskReminder}
+            onValueChange={(value) => { if (value !== null) setTskReminder(value); }}
+          />
+        </div>
+      </div>
+
+      {draft?.editingTask && (
+        <div className={styles.settingRow}>
+          <span className={styles.settingTitle}>标记为已完成</span>
+          <Switch aria-label="标记为已完成" checked={tskCompleted} onCheckedChange={setTskCompleted} />
+        </div>
+      )}
+
+      <Field className={styles.field}>
+        <FieldLabel className={styles.fieldLabel}>任务说明（可选）</FieldLabel>
+        <Textarea aria-label="任务说明（可选）"
+
+          rows={3}
+          value={tskDesc}
+          onValueChange={setTskDesc}
+          placeholder="拆解步骤或提交要求…"
+        />
+      </Field>
+    </>;
+  };
   const formContent = (
     <>
       {!isEditing && (
@@ -752,19 +1296,19 @@ export function EventTaskEditorDialog({
           <SegmentedControl
             value={kind}
             onValueChange={(v) => {
-              setKind(v as 'event' | 'task');
+              setKind(v as `${CalendarItemKind}`);
               setError(null);
             }}
-            items={[
-              { value: 'event', label: '新建日程' },
-              { value: 'task', label: '创建任务' },
+            options={[
+              { value: CalendarItemKind.Event, label: '新建日程' },
+              { value: CalendarItemKind.Task, label: '创建任务' },
             ]}
           />
           <div className={styles.inlineRow}>
-            {kind === 'event' && (
+            {kind === CalendarItemKind.Event && (
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 icon={<Users size={13} />}
                 onClick={() => setTimelineExpanded((v) => !v)}
               >
@@ -773,8 +1317,8 @@ export function EventTaskEditorDialog({
             )}
             {onSwitchToAddCourse && (
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 icon={<Plus size={13} />}
                 onClick={() => {
                   onOpenChange(false);
@@ -788,523 +1332,98 @@ export function EventTaskEditorDialog({
         </div>
       )}
 
-      {kind === 'event' ? (
-        <>
-          <div className={styles.fieldRowTitle}>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>日程标题 *</span>
-              <Input
-                variant="fill"
-                value={evTitle}
-                onValueChange={setEvTitle}
-                placeholder="例如：2024 级项目评审 / 工作室周会"
-              />
-            </label>
-            <div className={styles.field}>
-              <span className={styles.fieldLabel}>归属日历</span>
-              <Select
-                options={categoryOptions}
-                value={evCalendarId}
-                onValueChange={(nextId) => {
-                  setEvCalendarId(nextId);
-                  if (nextId === DEFAULT_STUDIO_CALENDAR_ID) {
-                    setTimelineExpanded(true);
-                  }
-                }}
-              />
-            </div>
-          </div>
+      {resolveFormContent()}
 
-          {/* 参与人选择（按年级批量 + 单独挑人，自动展开右侧时间轴） */}
-          <div className={styles.attendeeSection}>
-            <div className={styles.attendeeSectionHead}>
-              <span className={styles.attendeeTitle}>
-                <Users size={13} />
-                参与人（{resolvedAttendeeIds.length || 1}）
-              </span>
-              {evCalendarId === DEFAULT_STUDIO_CALENDAR_ID && (
-                <Tag tone="info">工作室云端共享</Tag>
-              )}
-            </div>
-
-            {/* 单独挑人搜索框 */}
-            <div className={styles.attendeeSearchWrap}>
-              <Input
-                variant="fill"
-                value={memberSearch}
-                onValueChange={(val) => {
-                  setMemberSearch(val);
-                  setMemberSearchOpen(true);
-                }}
-                onFocus={() => setMemberSearchOpen(true)}
-                onBlur={() => window.setTimeout(() => setMemberSearchOpen(false), 160)}
-                placeholder="搜索成员姓名、用户名或年级（如 2024）单独添加…"
-              />
-              {memberSearchOpen && searchCandidates.length > 0 && (
-                <div className={styles.attendeeDropdown}>
-                  {searchCandidates.map((m) => {
-                    const already = resolvedAttendeeIds.includes(m.userId);
-                    return (
-                      <button
-                        key={m.userId}
-                        type="button"
-                        className={styles.attendeeOptionBtn}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          if (already) {
-                            removeIndividualUser(m.userId);
-                          } else {
-                            addIndividualUser(m.userId);
-                          }
-                        }}
-                      >
-                        <Avatar size={22} src={m.avatar || undefined} name={m.displayName} />
-                        <span>{m.displayName}</span>
-                        {m.enrollYear && (
-                          <Tag tone="neutral">{m.enrollYear}级</Tag>
-                        )}
-                        <span className={styles.attendeeOptionMeta}>
-                          {already ? '已添加' : '+ 添加'}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* 按年级一键批量选择 */}
-            {gradeGroups.length > 0 && (
-              <div className={styles.gradeChipRow}>
-                <button
-                  type="button"
-                  className={`${styles.gradeChip} ${
-                    gradeGroups.every((g) => selectedGrades.includes(g.grade))
-                      ? styles.gradeChipActive
-                      : ''
-                  }`}
-                  onClick={toggleAllGrades}
-                >
-                  全员 ({normalizedMembers.length})
-                </button>
-                {gradeGroups.map((g) => {
-                  const active = selectedGrades.includes(g.grade);
-                  return (
-                    <button
-                      key={g.grade}
-                      type="button"
-                      className={`${styles.gradeChip} ${active ? styles.gradeChipActive : ''}`}
-                      onClick={() => toggleGrade(g.grade)}
-                    >
-                      {g.grade}级 ({g.members.length})
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* 已选参与人胶囊列表（年级组 + 单独成员，仿飞书眼睛显隐/移除） */}
-            {(selectedGrades.length > 0 || standaloneUsers.length > 0) && (
-              <div className={styles.attendeeSelectedList}>
-                {selectedGrades.map((grade) => {
-                  const grp = gradeGroups.find((g) => g.grade === grade);
-                  const members = grp?.members ?? [];
-                  const expanded = expandedGrades.includes(grade);
-                  const allHidden =
-                    members.length > 0 &&
-                    members.every((m) => hiddenUserIds.includes(m.userId));
-                  return (
-                    <div key={grade} className={styles.attendeeGroupCard}>
-                      <div className={styles.attendeeGroupRow}>
-                        <span className={styles.attendeeGroupIcon}>
-                          {String(grade).slice(-2)}
-                        </span>
-                        <button
-                          type="button"
-                          className={styles.attendeeMiniBtn}
-                          style={{ width: 'auto', flex: 1, justifyContent: 'flex-start', gap: 4 }}
-                          onClick={() =>
-                            setExpandedGrades((prev) =>
-                              prev.includes(grade)
-                                ? prev.filter((x) => x !== grade)
-                                : [...prev, grade],
-                            )
-                          }
-                        >
-                          <span className={styles.attendeeRowLabel}>
-                            {grade} 级成员 ({members.length})
-                          </span>
-                          {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                        </button>
-                        <div className={styles.attendeeMiniActions}>
-                          <button
-                            type="button"
-                            className={styles.attendeeMiniBtn}
-                            title={allHidden ? '在右侧时间轴显示该年级' : '在右侧时间轴隐藏该年级'}
-                            onClick={() => toggleHideGrade(grade)}
-                          >
-                            {allHidden ? <EyeOff size={13} /> : <Eye size={13} />}
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.attendeeMiniBtn}
-                            title="移除该年级"
-                            onClick={() => toggleGrade(grade)}
-                          >
-                            <X size={13} />
-                          </button>
-                        </div>
-                      </div>
-                      {expanded && members.length > 0 && (
-                        <div className={styles.attendeeGroupMembers}>
-                          {members.map((m) => {
-                            const isHidden = hiddenUserIds.includes(m.userId);
-                            return (
-                              <button
-                                key={m.userId}
-                                type="button"
-                                className={`${styles.attendeeSubPill} ${
-                                  isHidden ? styles.attendeeSubPillHidden : ''
-                                }`}
-                                title={isHidden ? '点击在右侧时间轴显示' : '点击在右侧时间轴隐藏'}
-                                onClick={() => toggleHideUser(m.userId)}
-                              >
-                                <Avatar size={16} src={m.avatar || undefined} name={m.displayName} />
-                                <span>{m.displayName}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-
-                {standaloneUsers.map((m) => {
-                  const isMe = m.userId === currentUser?.userId;
-                  const isHidden = hiddenUserIds.includes(m.userId);
-                  return (
-                    <div key={m.userId} className={styles.attendeeItemRow}>
-                      <Avatar size={22} src={m.avatar || undefined} name={m.displayName} />
-                      <span className={styles.attendeeRowLabel}>
-                        {m.displayName}
-                        {isMe && <span className={styles.attendeeRowSub}>（我）</span>}
-                        {!isMe && m.enrollYear && (
-                          <span className={styles.attendeeRowSub}>{m.enrollYear}级</span>
-                        )}
-                      </span>
-                      <div className={styles.attendeeMiniActions}>
-                        <button
-                          type="button"
-                          className={styles.attendeeMiniBtn}
-                          title={isHidden ? '在右侧时间轴显示此人' : '在右侧时间轴隐藏此人'}
-                          onClick={() => toggleHideUser(m.userId)}
-                        >
-                          {isHidden ? <EyeOff size={13} /> : <Eye size={13} />}
-                        </button>
-                        {!isMe && (
-                          <button
-                            type="button"
-                            className={styles.attendeeMiniBtn}
-                            title="移除参与人"
-                            onClick={() => removeIndividualUser(m.userId)}
-                          >
-                            <X size={13} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <div className={styles.settingRow}>
-            <div className={styles.settingMeta}>
-              <span className={styles.settingTitle}>全天日程</span>
-              <span className={styles.settingDesc}>开启后以胶囊条展示在日期顶部，支持跨多天</span>
-            </div>
-            <Switch checked={evAllDay} onCheckedChange={setEvAllDay} />
-          </div>
-
-          <div className={styles.fieldRow}>
-            <div className={styles.field}>
-              <span className={styles.fieldLabel}>开始日期</span>
-              <DatePicker
-                value={evStartDate}
-                clearable={false}
-                onValueChange={(v) => {
-                  if (!v) return;
-                  setEvStartDate(v);
-                  if (!evEndDate || evEndDate < v) setEvEndDate(v);
-                }}
-                aria-label="日程开始日期"
-              />
-            </div>
-            <div className={styles.field}>
-              <span className={styles.fieldLabel}>结束日期</span>
-              <DatePicker
-                value={evEndDate}
-                min={evStartDate}
-                clearable={false}
-                onValueChange={(v) => v && setEvEndDate(v)}
-                aria-label="日程结束日期"
-              />
-            </div>
-          </div>
-
-          {!evAllDay && (
-            <div className={styles.fieldRow}>
-              <div className={styles.field}>
-                <span className={styles.fieldLabel}>开始时间</span>
-                <TimeField
-                  hourCycle={24}
-                  value={evStartTime}
-                  onValueChange={(v) => v && setEvStartTime(v)}
-                  aria-label="日程开始时间"
-                />
-              </div>
-              <div className={styles.field}>
-                <span className={styles.fieldLabel}>结束时间</span>
-                <TimeField
-                  hourCycle={24}
-                  value={evEndTime}
-                  onValueChange={(v) => v && setEvEndTime(v)}
-                  aria-label="日程结束时间"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* 实时冲突提示 + 一键推荐空档 */}
-          {showTimelineSplit && visibleTimelineMembers.length > 0 && (
-            <div
-              className={`${styles.conflictBar} ${
-                conflictAnalysis.conflictNames.length === 0 ? styles.conflictBarFree : ''
-              }`}
-            >
-              {conflictAnalysis.conflictNames.length === 0 ? (
-                <span>
-                  当前时段全员空闲（已核对 {visibleTimelineMembers.length} 人）
-                </span>
-              ) : (
-                <>
-                  <span>
-                    当前时段 {conflictAnalysis.conflictNames.length} 人冲突：
-                    {conflictAnalysis.conflictNames.slice(0, 4).join('、')}
-                    {conflictAnalysis.conflictNames.length > 4 ? ' 等' : ''}
-                  </span>
-                  {conflictAnalysis.suggestions.length > 0 && (
-                    <div className={styles.conflictSlotRow}>
-                      <span>推荐共同空闲：</span>
-                      {conflictAnalysis.suggestions.map((slot) => (
-                        <button
-                          key={`${slot.startTime}-${slot.endTime}`}
-                          type="button"
-                          className={styles.conflictSlotBtn}
-                          onClick={() => {
-                            setEvStartTime(slot.startTime);
-                            setEvEndTime(slot.endTime);
-                          }}
-                        >
-                          {slot.startTime}–{slot.endTime}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-
-          <div className={styles.fieldRow}>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>地点 / 会议室（可选）</span>
-              <Input
-                variant="fill"
-                value={evLocation}
-                onValueChange={setEvLocation}
-                placeholder="例如：明理楼 B305 / 线上"
-              />
-            </label>
-            <div className={styles.field}>
-              <span className={styles.fieldLabel}>系统提醒</span>
-              <Select
-                options={REMINDER_OPTIONS}
-                value={evReminder}
-                onValueChange={setEvReminder}
-              />
-            </div>
-          </div>
-
-          <div className={styles.field}>
-            <span className={styles.fieldLabel}>备注（可选）</span>
-            <TextArea
-              variant="fill"
-              rows={2}
-              value={evDesc}
-              onValueChange={setEvDesc}
-              placeholder="议程、链接或准备工作…"
-            />
-          </div>
-        </>
-      ) : (
-        <>
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>任务标题 *</span>
-            <Input
-              variant="fill"
-              value={tskTitle}
-              onValueChange={setTskTitle}
-              placeholder="例如：提交操作系统实验报告 / 整理本周周报"
-            />
-          </label>
-
-          <div className={styles.fieldRow}>
-            <div className={styles.field}>
-              <span className={styles.fieldLabel}>截止日期（留空则为无日期收集箱）</span>
-              <DatePicker
-                value={tskDueDate}
-                clearable
-                onValueChange={setTskDueDate}
-                placeholder="选择截止日期"
-                aria-label="任务截止日期"
-              />
-            </div>
-            <div className={styles.field}>
-              <span className={styles.fieldLabel}>截止时间（可选）</span>
-              <TimeField
-                hourCycle={24}
-                value={tskDueTime}
-                onValueChange={setTskDueTime}
-                aria-label="任务截止时间"
-              />
-            </div>
-          </div>
-
-          <div className={styles.fieldRow}>
-            <div className={styles.field}>
-              <span className={styles.fieldLabel}>优先级</span>
-              <SegmentedControl
-                value={tskPriority}
-                onValueChange={(v) => setTskPriority(v as CalendarTaskPriority)}
-                items={[
-                  { value: 'low', label: '低' },
-                  { value: 'medium', label: '中' },
-                  { value: 'high', label: '高' },
-                ]}
-              />
-            </div>
-            <div className={styles.field}>
-              <span className={styles.fieldLabel}>截止前提醒</span>
-              <Select
-                options={REMINDER_OPTIONS}
-                value={tskReminder}
-                onValueChange={setTskReminder}
-              />
-            </div>
-          </div>
-
-          {draft?.editingTask && (
-            <div className={styles.settingRow}>
-              <span className={styles.settingTitle}>标记为已完成</span>
-              <Switch checked={tskCompleted} onCheckedChange={setTskCompleted} />
-            </div>
-          )}
-
-          <div className={styles.field}>
-            <span className={styles.fieldLabel}>任务说明（可选）</span>
-            <TextArea
-              variant="fill"
-              rows={3}
-              value={tskDesc}
-              onValueChange={setTskDesc}
-              placeholder="拆解步骤或提交要求…"
-            />
-          </div>
-        </>
-      )}
-
-      {error && <Message tone="error">{error}</Message>}
+      {error && <Callout tone="danger">{error}</Callout>}
     </>
   );
 
+  const resolveFooterNode = () => {
+    if (draft?.editingEvent) {
+      const isOccurrenceSeries = Boolean(draft.editingEvent.occurrenceId);
+      const deleteLabel = isOccurrenceSeries ? '删除整个日程' : '删除日程';
+      const deleteDetail = isOccurrenceSeries
+        ? '将永久删除该日程及其所有场次。'
+        : '将永久删除这条日程。';
+      return <Button
+        variant="destructive"
+        aria-busy={deleting}
+        disabled={saving || deleting}
+        icon={<Trash2 size={14} />}
+        onClick={() => confirm(deleteLabel, deleteDetail, async () => {
+          if (deleting || saving) return;
+          setDeleting(true);
+          setError(null);
+          try {
+            await onDeleteEvent(draft.editingEvent!.id);
+            onOpenChange(false);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : '删除日程失败，请稍后重试');
+          } finally {
+            setDeleting(false);
+          }
+        })}
+      >
+        {deleteLabel}
+      </Button>;
+    }
+    if (draft?.editingTask) {
+      return <Button
+        variant="destructive"
+        aria-busy={deleting}
+        disabled={saving || deleting}
+        icon={<Trash2 size={14} />}
+        onClick={() => confirm('删除任务', '将永久删除这条待办任务。', async () => {
+          if (deleting || saving) return;
+          setDeleting(true);
+          setError(null);
+          try {
+            await onDeleteTask(draft.editingTask!.id);
+            onOpenChange(false);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : '删除任务失败，请稍后重试');
+          } finally {
+            setDeleting(false);
+          }
+        })}
+      >
+        删除任务
+      </Button>;
+    }
+    return <span />;
+  };
   const footerNode = (
     <div className={styles.dialogFooterBar}>
-      {draft?.editingEvent ? (
-        <Button
-          variant="glass"
-          destructive
-          loading={deleting}
-          disabled={saving}
-          icon={<Trash2 size={14} />}
-          onClick={async () => {
-            if (deleting || saving) return;
-            setDeleting(true);
-            setError(null);
-            try {
-              await onDeleteEvent(draft.editingEvent!.id);
-              onOpenChange(false);
-            } catch (err) {
-              setError(err instanceof Error ? err.message : '删除日程失败，请稍后重试');
-            } finally {
-              setDeleting(false);
-            }
-          }}
-        >
-          删除日程
-        </Button>
-      ) : draft?.editingTask ? (
-        <Button
-          variant="glass"
-          destructive
-          loading={deleting}
-          disabled={saving}
-          icon={<Trash2 size={14} />}
-          onClick={async () => {
-            if (deleting || saving) return;
-            setDeleting(true);
-            setError(null);
-            try {
-              await onDeleteTask(draft.editingTask!.id);
-              onOpenChange(false);
-            } catch (err) {
-              setError(err instanceof Error ? err.message : '删除任务失败，请稍后重试');
-            } finally {
-              setDeleting(false);
-            }
-          }}
-        >
-          删除任务
-        </Button>
-      ) : (
-        <span />
-      )}
+      {resolveFooterNode()}
 
       <div className={styles.dialogFooterRight}>
-        <Button variant="glass" disabled={saving || deleting} onClick={() => onOpenChange(false)}>
+        <Button variant="default" disabled={saving || deleting} onClick={() => onOpenChange(false)}>
           取消
         </Button>
-        <Button variant="filled" loading={saving} disabled={deleting} onClick={() => void handleSubmit()}>
-          {kind === 'event' ? '保存日程' : '保存任务'}
+        <Button variant="primary" aria-busy={saving} disabled={deleting || saving} onClick={() => void handleSubmit()}>
+          {kind === CalendarItemKind.Event ? '保存日程' : '保存任务'}
         </Button>
       </div>
     </div>
   );
 
+  const resolveOrbitModalDialogTitle = () => {
+    if (isEditing) {
+      if (draft?.editingEvent) {
+        return '编辑日程';
+      }
+      return '编辑任务';
+    }
+    return '新建安排';
+  };
   return (
-    <Dialog
+    <OrbitModalDialog
       open={open}
       onOpenChange={onOpenChange}
-      size={showTimelineSplit ? 'large' : 'regular'}
+      size={showTimelineSplit ? 'lg' : 'md'}
       className={showTimelineSplit ? styles.eventDialogWide : undefined}
       title={
-        isEditing
-          ? draft?.editingEvent
-            ? '编辑日程'
-            : '编辑任务'
-          : '新建安排'
+        resolveOrbitModalDialogTitle()
       }
       description={
         showTimelineSplit
@@ -1344,7 +1463,8 @@ export function EventTaskEditorDialog({
       ) : (
         <div className={styles.dialogBody}>{formContent}</div>
       )}
-    </Dialog>
+      {dialog}
+    </OrbitModalDialog>
   );
 }
 
@@ -1392,6 +1512,7 @@ export function CategoryEditorDialog({
   onDeleteSubscription,
   onImportIcsFile,
 }: CategoryEditorDialogProps): JSX.Element {
+  const { confirm, dialog } = useScheduleConfirmation();
   const editingCategory = draft?.editingCategory ?? null;
   const editingSubscription = draft?.editingSubscription ?? null;
   const isEditing = Boolean(editingCategory || editingSubscription);
@@ -1447,7 +1568,7 @@ export function CategoryEditorDialog({
   };
 
   const handleSubmitSubscribe = async () => {
-    const isBuiltinHoliday = editingSubscription?.kind === 'cn-holiday';
+    const isBuiltinHoliday = editingSubscription?.kind === CalendarSubscriptionSource.CnHoliday;
     if (!isBuiltinHoliday && !url.trim()) {
       setError('请输入 https:// 或 webcal:// 日历订阅链接');
       return;
@@ -1507,24 +1628,42 @@ export function CategoryEditorDialog({
     }
   };
 
-  const dialogTitle = editingCategory
-    ? '编辑本地日历'
-    : editingSubscription
-      ? '管理订阅日历'
-      : '添加日历';
+  const resolveDialogTitle = () => {
+    if (editingCategory) {
+      return '编辑本地日历';
+    }
+    if (editingSubscription) {
+      return '管理订阅日历';
+    }
+    return '添加日历';
+  };
+  const dialogTitle = resolveDialogTitle();
 
-  const dialogDesc =
-    tab === 'subscribe'
-      ? '订阅外部 .ics / webcal:// 日历（支持 Apple 日历、校历、赛事安排），自动只读同步。'
-      : tab === 'import'
-        ? '从本机导入 .ics 文件生成独立本地日历，导入后的日程可自由编辑。'
-        : '新建本地日程分类（如比赛、社团、面试），新建日程时可选归属并在图层中独立显隐或删除。';
+  const resolveDialogDesc = () => {
+    if (tab === 'subscribe') {
+      return '订阅外部 .ics / webcal:// 日历（支持 Apple 日历、校历、赛事安排），自动只读同步。';
+    }
+    if (tab === 'import') {
+      return '从本机导入 .ics 文件生成独立本地日历，导入后的日程可自由编辑。';
+    }
+    return '新建本地日程分类（如比赛、社团、面试），新建日程时可选归属并在图层中独立显隐或删除。';
+  };
+  const dialogDesc = resolveDialogDesc();
 
+  const resolvePlaceholder = () => {
+    if (tab === 'subscribe') {
+      return '例如：中国传统节日与节气 / 学校校历';
+    }
+    if (tab === 'import') {
+      return '留空则使用 .ics 内部日历名';
+    }
+    return '例如：竞赛项目 / 社团活动 / 面试安排';
+  };
   return (
-    <Dialog
+    <OrbitModalDialog
       open={open}
       onOpenChange={onOpenChange}
-      size="small"
+      size="sm"
       title={dialogTitle}
       description={dialogDesc}
     >
@@ -1537,7 +1676,7 @@ export function CategoryEditorDialog({
                 setTab(v as CalendarManageTab);
                 setError(null);
               }}
-              items={[
+              options={[
                 { value: 'local', label: '本地日历' },
                 { value: 'subscribe', label: '订阅 URL' },
                 { value: 'import', label: '导入 .ics' },
@@ -1545,17 +1684,17 @@ export function CategoryEditorDialog({
             />
           )}
 
-          {tab === 'subscribe' && editingSubscription?.kind !== 'cn-holiday' && (
+          {tab === 'subscribe' && editingSubscription?.kind !== CalendarSubscriptionSource.CnHoliday && (
             <>
-              <label className={styles.field}>
-                <span className={styles.fieldLabel}>订阅地址（https:// 或 webcal://）*</span>
-                <Input
-                  variant="fill"
+              <Field className={styles.field}>
+                <FieldLabel className={styles.fieldLabel}>订阅地址（https:// 或 webcal://）*</FieldLabel>
+                <Input aria-label="订阅地址（https:// 或 webcal://）*"
+
                   value={url}
                   onValueChange={setUrl}
                   placeholder="https://.../*.ics 或 webcal://..."
                 />
-              </label>
+              </Field>
 
               {!editingSubscription && (
                 <div className={styles.field}>
@@ -1564,15 +1703,15 @@ export function CategoryEditorDialog({
                     {PRESET_SUBSCRIPTIONS.map((preset) => (
                       <Button
                         key={preset.url}
-                        variant="glass"
-                        size="small"
+                        variant="default"
+                        size="sm"
                         icon={<Globe size={12} />}
                         onClick={() => {
                           setName(preset.name);
                           setUrl(preset.url);
                           setColor(preset.color);
                           setError(null);
-                        }}
+                       }}
                       >
                         {preset.label}
                       </Button>
@@ -1583,33 +1722,28 @@ export function CategoryEditorDialog({
             </>
           )}
 
-          {editingSubscription?.kind === 'cn-holiday' && (
-            <Message tone="info">
+          {editingSubscription?.kind === CalendarSubscriptionSource.CnHoliday && (
+            <Callout tone="info">
               全员默认订阅的中国法定节假日与调休源，首次进入自动拉取并持久化到本地，之后每 7 天自动同步更新；放假日自动标「休」并跳过上课提醒，补班日标「班」。
-            </Message>
+            </Callout>
           )}
 
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>
+          <Field className={styles.field}>
+            <FieldLabel className={styles.fieldLabel}>
               {tab === 'import' ? '导入后日历名称（留空自动读取文件）' : '日历名称 *'}
-            </span>
+            </FieldLabel>
             <Input
-              variant="fill"
               value={name}
               onValueChange={setName}
               placeholder={
-                tab === 'subscribe'
-                  ? '例如：中国传统节日与节气 / 学校校历'
-                  : tab === 'import'
-                    ? '留空则使用 .ics 内部日历名'
-                    : '例如：竞赛项目 / 社团活动 / 面试安排'
+                resolvePlaceholder()
               }
             />
-          </label>
+          </Field>
 
           <div className={styles.field}>
             <span className={styles.fieldLabel}>日历色标</span>
-            <ColorSwatchPicker
+            <OrbitColorSwatchPicker
               colors={CALENDAR_COLOR_PALETTE}
               value={color}
               onValueChange={setColor}
@@ -1618,43 +1752,41 @@ export function CategoryEditorDialog({
           </div>
 
           {editingSubscription?.lastError && (
-            <Message tone="info">上次同步提示：{editingSubscription.lastError}</Message>
+            <Callout tone="info">上次同步提示：{editingSubscription.lastError}</Callout>
           )}
-          {error && <Message tone="error">{error}</Message>}
+          {error && <Callout tone="danger">{error}</Callout>}
         </div>
 
         <div className={styles.dialogFooter}>
           <div>
             {editingCategory && !editingCategory.isBuiltin && (
               <Button
-                variant="glass"
-                destructive
-                size="small"
+                variant="destructive"
+                size="sm"
                 icon={<Trash2 size={13} />}
-                loading={busy}
-                onClick={() => void handleDelete()}
+                aria-busy={busy} disabled={busy}
+                onClick={() => confirm('删除日历', '该日历分组将删除，其中的日程将移入个人日程。', handleDelete)}
               >
                 删除日历
               </Button>
             )}
             {editingSubscription && !editingSubscription.isBuiltin && (
               <Button
-                variant="glass"
-                destructive
-                size="small"
+                variant="destructive"
+                size="sm"
                 icon={<Trash2 size={13} />}
-                loading={busy}
-                onClick={() => void handleDelete()}
+                aria-busy={busy} disabled={busy}
+                onClick={() => confirm('退订日历', '将删除该订阅及已同步的日程。', handleDelete)}
               >
                 退订删除
               </Button>
             )}
             {editingSubscription?.isBuiltin && (
               <Button
-                variant="glass"
-                size="small"
+                variant="default"
+                size="sm"
                 icon={<RefreshCw size={13} />}
-                loading={busy}
+                aria-busy={busy} disabled={busy}
                 onClick={async () => {
                   setBusy(true);
                   try {
@@ -1673,14 +1805,14 @@ export function CategoryEditorDialog({
           </div>
 
           <div className={styles.dialogFooterRight}>
-            <Button variant="glass" onClick={() => onOpenChange(false)}>
+            <Button variant="default" onClick={() => onOpenChange(false)}>
               取消
             </Button>
             {tab === 'local' && (
               <Button
-                variant="filled"
-                loading={busy}
-                disabled={!name.trim()}
+                variant="primary"
+                aria-busy={busy}
+                disabled={!name.trim() || busy}
                 onClick={() => void handleSubmitLocal()}
               >
                 {editingCategory ? '保存修改' : '创建日历'}
@@ -1688,14 +1820,14 @@ export function CategoryEditorDialog({
             )}
             {tab === 'subscribe' && (
               <Button
-                variant="filled"
+                variant="primary"
                 icon={<Download size={14} />}
-                loading={busy}
-                disabled={
-                  editingSubscription?.kind === 'cn-holiday'
+                aria-busy={busy}
+                disabled={(
+                  editingSubscription?.kind === CalendarSubscriptionSource.CnHoliday
                     ? !name.trim()
                     : !url.trim()
-                }
+                ) || busy}
                 onClick={() => void handleSubmitSubscribe()}
               >
                 {editingSubscription ? '保存设置' : '订阅并同步'}
@@ -1703,9 +1835,9 @@ export function CategoryEditorDialog({
             )}
             {tab === 'import' && (
               <Button
-                variant="filled"
+                variant="primary"
                 icon={<Upload size={14} />}
-                loading={busy}
+                aria-busy={busy} disabled={busy}
                 onClick={() => void handleImportFile()}
               >
                 选择 .ics 文件并导入
@@ -1714,7 +1846,8 @@ export function CategoryEditorDialog({
           </div>
         </div>
       </div>
-    </Dialog>
+      {dialog}
+    </OrbitModalDialog>
   );
 }
 
@@ -1733,7 +1866,7 @@ interface DayDetailDialogProps {
   onEditEvent: (ev: CalendarEvent) => void;
   onEditTask: (task: CalendarTask) => void;
   onToggleTask: (taskId: string, completed: boolean) => void;
-  onQuickCreate: (kind: 'event' | 'task', dateStr: string) => void;
+  onQuickCreate: (kind: `${CalendarItemKind}`, dateStr: string) => void;
 }
 
 export function DayDetailDialog({
@@ -1752,10 +1885,10 @@ export function DayDetailDialog({
   onQuickCreate,
 }: DayDetailDialogProps): JSX.Element {
   return (
-    <Dialog
+    <OrbitModalDialog
       open={open}
       onOpenChange={onOpenChange}
-      size="regular"
+      size="md"
       title={`${dateStr}${weekLabel ? ` · ${weekLabel}` : ''}`}
       description={`共 ${courses.length} 节课程 · ${events.length} 条日程 · ${tasks.length} 项任务`}
     >
@@ -1772,7 +1905,7 @@ export function DayDetailDialog({
                     onClick={() => {
                       onOpenChange(false);
                       onEditCourse(item.course);
-                    }}
+                   }}
                   >
                     <div className={styles.previewItemLeft}>
                       <span
@@ -1788,7 +1921,7 @@ export function DayDetailDialog({
                         </div>
                       </div>
                     </div>
-                    <Tag tone="info">课程</Tag>
+                    <Tag tone="brand">课程</Tag>
                   </div>
                 ))}
               </div>
@@ -1808,7 +1941,7 @@ export function DayDetailDialog({
                       onClick={() => {
                         onOpenChange(false);
                         onEditEvent(ev);
-                      }}
+                     }}
                     >
                       <div className={styles.previewItemLeft}>
                         <span className={styles.colorDot} style={{ backgroundColor: color }} />
@@ -1844,13 +1977,13 @@ export function DayDetailDialog({
                     onClick={() => {
                       onOpenChange(false);
                       onEditTask(task);
-                    }}
+                   }}
                   >
                     <div className={styles.previewItemLeft}>
                       <span onClick={(e) => e.stopPropagation()}>
                         <Checkbox
                           checked={task.completed}
-                          onCheckedChange={(checked) => onToggleTask(task.id, checked)}
+                          onCheckedChange={state => onToggleTask(task.id, state === true)}
                         />
                       </span>
                       <div style={{ minWidth: 0 }}>
@@ -1879,33 +2012,33 @@ export function DayDetailDialog({
           )}
 
           {courses.length === 0 && events.length === 0 && tasks.length === 0 && (
-            <Message tone="info">
+            <Callout tone="info">
               <CalendarDays size={14} style={{ verticalAlign: -2, marginRight: 6 }} />
               这一天暂时没有安排，可以在下方快捷新建日程或任务。
-            </Message>
+            </Callout>
           )}
         </div>
 
         <div className={styles.dialogFooter}>
           <div className={styles.dialogFooterRight}>
             <Button
-              variant="glass"
-              size="small"
+              variant="default"
+              size="sm"
               icon={<Plus size={13} />}
               onClick={() => {
                 onOpenChange(false);
-                onQuickCreate('task', dateStr);
+                onQuickCreate(CalendarItemKind.Task, dateStr);
               }}
             >
               添加任务
             </Button>
             <Button
-              variant="filled"
-              size="small"
+              variant="primary"
+              size="sm"
               icon={<Plus size={13} />}
               onClick={() => {
                 onOpenChange(false);
-                onQuickCreate('event', dateStr);
+                onQuickCreate(CalendarItemKind.Event, dateStr);
               }}
             >
               新建日程
@@ -1913,6 +2046,6 @@ export function DayDetailDialog({
           </div>
         </div>
       </div>
-    </Dialog>
+    </OrbitModalDialog>
   );
 }

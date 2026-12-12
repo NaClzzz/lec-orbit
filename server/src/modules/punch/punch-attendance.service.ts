@@ -1,3 +1,4 @@
+import { AttendanceState, PunchMemberState } from '../../common/business-enums.js';
 /**
  * 考勤打卡核心服务（PostgreSQL TypeORM 版）：
  * - 签到、心跳与签退结算使用同一套考勤网络判定；
@@ -63,7 +64,7 @@ export class PunchAttendanceService {
     const members = await this.userRepo.find({
       where: [
         { teamId, status: In(['active', 'test']) },
-        { teamId, status: 'disabled', attendanceNetworkExempt: true },
+        { teamId, status: PunchMemberState.Disabled, attendanceNetworkExempt: true },
       ],
       select: { id: true, displayName: true, username: true, status: true, attendanceNetworkExempt: true },
       order: { displayName: 'ASC', id: 'ASC' },
@@ -96,7 +97,7 @@ export class PunchAttendanceService {
   ): Promise<boolean> {
     const elapsed = this.getElapsedSeconds(session, now);
     if (elapsed < ATTENDANCE_MAX_SECONDS) return false;
-    session.status = 'invalidated';
+    session.status = AttendanceState.Invalidated;
     session.invalidReason = 'overtime_5h';
     session.durationSeconds = 0;
     session.checkOutAt = new Date(session.checkInAt.getTime() + ATTENDANCE_MAX_SECONDS * 1000);
@@ -107,7 +108,7 @@ export class PunchAttendanceService {
   }
 
   async getCurrentSession(userId: string) {
-    const session = await this.sessionRepo.findOne({ where: { userId, status: 'active' } });
+    const session = await this.sessionRepo.findOne({ where: { userId, status: AttendanceState.Active } });
     if (!session) return null;
     const now = new Date();
     if (await this.invalidateIfOvertime(session, now)) return null;
@@ -121,7 +122,7 @@ export class PunchAttendanceService {
   async getTeamActive(teamId: string) {
     const now = new Date();
     const activeSessions = await this.sessionRepo.find({
-      where: { teamId, status: 'active' },
+      where: { teamId, status: AttendanceState.Active },
       order: { checkInAt: 'ASC' },
     });
 
@@ -134,7 +135,7 @@ export class PunchAttendanceService {
 
     const [members, titlesByUserId] = await Promise.all([
       // 仅加载正式在岗成员（排除 status = 'test' / 'disabled'），防止测试账号出现在全员在岗列表与狂热计数中
-      this.userRepo.find({ where: { teamId, status: 'active' } }),
+      this.userRepo.find({ where: { teamId, status: PunchMemberState.Active } }),
       this.titlesService.getTeamDisplayTitlesByUserId(teamId).catch(() => undefined),
     ]);
     const byId = new Map(members.map((m) => [m.id, m]));
@@ -176,7 +177,7 @@ export class PunchAttendanceService {
     await this.networkPolicy.assertAllowed(user, clientIp, wifiScan);
 
     const existing = await this.sessionRepo.findOne({
-      where: { userId: user.userId, status: 'active' },
+      where: { userId: user.userId, status: AttendanceState.Active },
     });
     const now = new Date();
     if (existing && !(await this.invalidateIfOvertime(existing, now))) {
@@ -199,7 +200,7 @@ export class PunchAttendanceService {
       pauseReason: null,
       segmentsCount: 1,
       durationSeconds: null,
-      status: 'active',
+      status: AttendanceState.Active,
       invalidReason: null,
       sourceIpAtCheckIn: clientIp,
       sourceIpAtCheckOut: null,
@@ -229,7 +230,7 @@ export class PunchAttendanceService {
 
   async checkOut(user: PunchAuthUser, clientIp: string, wifiScan?: WifiScanSample[]) {
     const session = await this.sessionRepo.findOne({
-      where: { userId: user.userId, status: 'active' },
+      where: { userId: user.userId, status: AttendanceState.Active },
     });
     if (!session) {
       throw new BadRequestException({
@@ -259,7 +260,7 @@ export class PunchAttendanceService {
       : now;
 
     const durationSeconds = this.getElapsedSeconds(session, effectiveEnd);
-    session.status = 'completed';
+    session.status = AttendanceState.Completed;
     session.durationSeconds = durationSeconds;
     session.checkOutAt = effectiveEnd;
     session.sourceIpAtCheckOut = clientIp;
@@ -293,7 +294,7 @@ export class PunchAttendanceService {
 
   async keepAlive(user: PunchAuthUser, clientIp?: string, wifiScan?: WifiScanSample[]) {
     const session = await this.sessionRepo.findOne({
-      where: { userId: user.userId, status: 'active' },
+      where: { userId: user.userId, status: AttendanceState.Active },
     });
     if (!session) {
       throw new BadRequestException({
@@ -396,7 +397,7 @@ export class PunchAttendanceService {
         message: '不可调整其他团队成员',
       });
     }
-    if (target.status !== 'active') {
+    if (target.status !== PunchMemberState.Active) {
       throw new BadRequestException('不可调整已停用成员');
     }
 
@@ -451,7 +452,7 @@ export class PunchAttendanceService {
     }
     const target = await this.userRepo.findOne({ where: { id: input.userId } });
     if (!target) throw new NotFoundException('目标成员不存在');
-    if (target.status === 'test') {
+    if (target.status === PunchMemberState.Test) {
       throw new BadRequestException('受控测试账号不参与考勤时长调整');
     }
     if (target.teamId !== admin.teamId) {

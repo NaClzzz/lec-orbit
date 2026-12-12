@@ -1,3 +1,4 @@
+import { HoldState } from '../../common/business-enums.js';
 /**
  * 底层资产账本服务（唯一真相源 · PostgreSQL 事务 + 字典序行锁 + 零和校验）：
  * - 负责 economy_accounts / economy_holds / economy_ledger_entries 的强一致写入；
@@ -230,7 +231,7 @@ export class EconomyLedgerService {
       asset: input.asset,
       amount: input.amount,
       weekKey: input.weekKey,
-      status: 'active',
+      status: HoldState.Active,
       expiresAt: input.expiresAt,
       idempotencyKey: input.idempotencyKey,
       createdAt: now,
@@ -248,10 +249,10 @@ export class EconomyLedgerService {
       .where('h.hold_id = :holdId', { holdId })
       .getOne();
 
-    if (!hold || hold.status === 'released') {
+    if (!hold || hold.status === HoldState.Released) {
       return;
     }
-    if (hold.status === 'captured') {
+    if (hold.status === HoldState.Captured) {
       throw new ConflictException('冻结单已被结算划转，无法解冻');
     }
 
@@ -265,7 +266,7 @@ export class EconomyLedgerService {
       await manager.save(EconomyAccountEntity, acc);
     }
 
-    hold.status = 'released';
+    hold.status = HoldState.Released;
     hold.updatedAt = now;
     await manager.save(EconomyHoldEntity, hold);
   }
@@ -325,10 +326,10 @@ export class EconomyLedgerService {
       : [];
 
     for (const hold of holds) {
-      if (hold.status !== 'active') {
+      if (hold.status !== HoldState.Active) {
         throw new ConflictException('冻结单状态异常，无法重复结算');
       }
-      hold.status = 'captured';
+      hold.status = HoldState.Captured;
       hold.updatedAt = now;
       await manager.save(EconomyHoldEntity, hold);
     }
@@ -563,10 +564,13 @@ export class EconomyLedgerService {
     });
   }
 
-  /** 事务内原子扣减乐币（供卡牌工坊等模块与自身状态表在同一 PG 事务内强一致提交）。 */
+  /** 事务内原子扣减乐币（供卡牌工坊、工坊应用内消费等模块与自身状态表在同一 PG 事务内强一致提交）。 */
   async spendCoinsTx(
     manager: EntityManager,
-    input: Omit<InternalSpendInput, 'reason'> & { reason: InternalSpendInput['reason'] | 'card_conversion' },
+    input: Omit<InternalSpendInput, 'reason'> & {
+      reason: InternalSpendInput['reason'] | 'card_conversion' | 'miniapp_spend';
+      orderId?: string | null;
+    },
     now = new Date(),
   ): Promise<{ alreadyProcessed: boolean; coinBalance: number }> {
     const weekKey = getShanghaiWeekKey(now);
@@ -592,7 +596,7 @@ export class EconomyLedgerService {
     const entry = manager.create(EconomyLedgerEntryEntity, {
       entryId: randomUUID(),
       txGroupId: randomUUID(),
-      orderId: null,
+      orderId: input.orderId ?? null,
       appId: input.appId,
       userId: input.userId,
       counterpartyUserId: null,

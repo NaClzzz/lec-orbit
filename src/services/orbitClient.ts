@@ -1,3 +1,4 @@
+import { DesktopUpdateStage } from '../shared/business-enums';
 /** 渲染层统一访问 window.orbit 的类型安全封装；在纯浏览器调试时提供无副作用降级。 */
 import {
   INITIAL_BLOG_VIEW_STATE,
@@ -14,7 +15,7 @@ import {
   SWPU_CHENGDU_DEFAULT_SLOTS,
 } from '@shared/schedule';
 
-const fallbackConfig: OrbitConfig = OrbitConfigSchema.parse({});
+let fallbackConfig: OrbitConfig = OrbitConfigSchema.parse({});
 
 const fallbackAuth: AuthState = {
   authenticated: false,
@@ -116,7 +117,13 @@ const browserFallback: OrbitBridge = {
   },
   system: {
     getConfig: async () => fallbackConfig,
-    updateConfig: async (patch) => OrbitConfigSchema.parse({ ...fallbackConfig, ...patch }),
+    isGlobalShortcutActive: async () => false,
+    setShortcutRecording: () => undefined,
+    setGlobalShortcut: async () => { throw new Error('仅桌面端支持全局快捷键'); },
+    updateConfig: async (patch) => {
+      fallbackConfig = OrbitConfigSchema.parse({ ...fallbackConfig, ...patch });
+      return fallbackConfig;
+    },
     openExternal: async (url) => {
       window.open(url, '_blank', 'noopener,noreferrer');
     },
@@ -134,14 +141,16 @@ const browserFallback: OrbitBridge = {
       error: '仅 Electron 桌面端支持读取周边 Wi-Fi 环境指纹。',
     }),
     openLocationSettings: async () => false,
-    getUpdateState: async () => ({ currentVersion: '0.1.0', available: false, checked: false, stage: 'idle' }),
-    checkUpdate: async () => ({ currentVersion: '0.1.0', available: false, checked: false, stage: 'idle' }),
-    downloadUpdate: async () => ({ currentVersion: '0.1.0', available: false, checked: false, stage: 'idle' }),
+    getUpdateState: async () => ({ currentVersion: '0.1.0', available: false, checked: false, stage: DesktopUpdateStage.Idle }),
+    checkUpdate: async () => ({ currentVersion: '0.1.0', available: false, checked: false, stage: DesktopUpdateStage.Idle }),
+    downloadUpdate: async () => ({ currentVersion: '0.1.0', available: false, checked: false, stage: DesktopUpdateStage.Idle }),
     installUpdate: async () => undefined,
     getVersionChangelog: async () => null,
     onUpdateStateChanged: () => () => undefined,
     onCommandPaletteRequested: () => () => undefined,
     onQuickPunchRequested: () => () => undefined,
+    reportQuickPunchResult: () => undefined,
+    onHealthReminderDue: () => () => undefined,
   },
   approve: {
     getChallenge: async () => {
@@ -158,19 +167,45 @@ const browserFallback: OrbitBridge = {
     getState: async () => ({
       checkedIn: false,
       elapsedSeconds: 0,
+      weekTargetSeconds: 28 * 3600,
       statusLabel: '未打卡',
       expanded: false,
       theme: 'system',
+      visual: 'companion',
+      ballTheme: 'auto',
+      health: {
+        dateKey: '',
+        waterEnabled: true,
+        waterIntervalSec: 45 * 60,
+        waterElapsedSec: 0,
+        waterDismissed: false,
+        waterMl: 0,
+        waterGoalMl: 2000,
+        waterCupMl: 250,
+        lastDrinkText: null,
+        sitEnabled: true,
+        sitIntervalSec: 60 * 60,
+        sitElapsedSec: 0,
+        sitDismissed: false,
+        standCount: 0,
+        lastStandText: null,
+        checkoutAlertActive: false,
+        checkoutAlertDismissed: false,
+      },
     }),
     setExpanded: async () => undefined,
+    setIgnoreMouseEvents: async () => undefined,
     startDrag: async () => undefined,
     dragMove: async () => undefined,
     endDrag: async () => undefined,
     moveTo: async () => undefined,
     snapToEdge: async () => undefined,
-    togglePunch: async () => undefined,
+    submitPunch: async () => ({ ok: false, message: '仅 Electron 桌面端支持浮窗快捷打卡。' }),
     openMain: async () => undefined,
+    completeHealthAction: async () => undefined,
+    dismissAlert: async () => undefined,
     onStateChanged: () => () => undefined,
+    onCursorGaze: () => () => undefined,
   },
   hub: {
     listBuiltins: async () => [],
