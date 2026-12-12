@@ -2,133 +2,113 @@
   container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
   height: 100%;
   min-height: 0;
-  padding: 16px clamp(12px, 2vw, 26px) 18px;
+  padding: 12px clamp(8px, 1.2vw, 16px);
   color: var(--lg-fg);
 }
 
+.controlBar,
+.filters,
 .headerControls,
 .inlineStatus,
 .emptyActions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-}
-
-.splitWorkspace {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 236px minmax(0, 1fr);
-  gap: 12px;
-}
-
-.sidebarPane {
-  display: flex;
-  flex-direction: column;
+  min-width: 0;
   gap: 8px;
-  min-height: 0;
-  padding: 12px;
-  border-radius: 16px;
-  border: 1px solid var(--lg-border);
-  background: var(--lg-surface);
-  overflow: hidden;
 }
 
-.sidebarSearch {
-  width: 100%;
-}
-
-.sidebarNavBtn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 7px 10px;
-  border-radius: 10px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--lg-fg);
-  font-size: 12.5px;
-  font-weight: 550;
-  cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
-
-  &:hover {
-    background: var(--lg-surface-elevated);
-  }
-}
-
-.sidebarNavBtnActive {
-  background: color-mix(in srgb, var(--lg-brand) 13%, transparent);
-  border-color: rgba(10, 132, 255, 0.32);
-  color: #0a84ff;
-  font-weight: 650;
-}
-
-.sidebarTagRow {
-  padding-inline: 2px;
-  display: flex;
-  align-items: center;
-}
-
-.sidebarSectionLabel {
-  display: flex;
-  align-items: center;
+.controlBar {
+  flex: none;
   justify-content: space-between;
-  border-top: 1px solid var(--lg-border);
-  padding: 8px 4px 0;
-  font-size: 11px;
-  font-weight: 650;
-  color: var(--lg-fg-muted);
 }
 
-.sidebarList {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-right: 2px;
-  scrollbar-width: thin;
+.filters {
+  flex: 1 1 auto;
 }
 
-.sidebarRowSkeleton {
+.search {
+  flex: 1 1 180px;
+  min-width: 0;
+  max-width: 240px;
+  border-radius: var(--lg-radius-pill);
+}
+
+.primaryAction {
+  background: var(--lg-brand);
+  color: var(--lg-brand-fg);
+  white-space: nowrap;
+}
+
+.memberStrip {
   display: flex;
+  flex: none;
+  box-sizing: border-box;
+  height: 44px;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 2px;
+  scroll-padding-inline: 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+}
+
+.memberSkeleton,
+.memberChip {
+  display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 2px 12px 2px 3px;
 }
 
-.sidebarMemberRow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 8px;
-  border-radius: 10px;
+.memberChip {
+  border-radius: var(--lg-radius-pill);
   border: 1px solid transparent;
   background: transparent;
-  color: var(--lg-fg);
-  text-align: left;
+  color: var(--lg-fg-muted);
+  font: inherit;
+  font-size: var(--lg-text-body-sm);
+  font-weight: 500;
   cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
 
-  &:hover {
+@media (hover: hover) and (pointer: fine) {
+  .memberChip:hover {
     background: var(--lg-surface-elevated);
+    border-color: var(--lg-border);
+    color: var(--lg-fg);
   }
 }
 
-.sidebarMemberRowActive {
-  background: var(--lg-surface-elevated);
-  border-color: rgba(10, 132, 255, 0.36);
+.memberChip[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--lg-brand) 10%, var(--lg-surface-elevated));
+  border-color: color-mix(in srgb, var(--lg-brand) 45%, transparent);
+  color: var(--lg-fg);
+  font-weight: 600;
 }
 
-.avatarFrameSm {
+.memberChip:active {
+  background: color-mix(in srgb, var(--lg-brand) 18%, var(--lg-surface));
+  transition-duration: 0ms;
+}
+
+.memberChip:focus-visible,
+.filterButton:focus-visible {
+  outline: 2px solid var(--lg-brand);
+  outline-offset: 2px;
+}
+
+.avatarFrame {
   display: inline-grid;
   place-items: center;
   padding: 2px;
@@ -136,47 +116,29 @@
   flex-shrink: 0;
 }
 
-.avatarFrameSm[data-recent] {
+.avatarFrame[data-recent] {
   background: conic-gradient(from 45deg, var(--lg-brand), var(--lg-success), var(--lg-brand));
 }
 
-.sidebarMemberMeta {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+.memberAvatar {
+  --lg-avatar-size: 30px;
+}
+
+.memberName {
+  max-width: 10em;
+}
+
+.postScroll {
   flex: 1;
-  gap: 1px;
-}
-
-.sidebarMemberName {
-  font-size: 12.5px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sidebarMemberSub {
-  font-size: 11px;
-  color: var(--lg-fg-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sidebarSiteLogo {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  opacity: 0.85;
-}
-
-.recentPane {
+  width: 100%;
   min-height: 0;
-  overflow-y: auto;
-  padding: 2px 4px 12px 2px;
-  scrollbar-width: thin;
+}
+
+.recentFeed {
+  max-width: 760px;
+  margin: 0 auto;
+  width: 100%;
+  padding-block: 4px 12px;
 }
 
 .headerControls {
@@ -198,9 +160,12 @@
   place-items: center;
 }
 
+.filterLabel,
+.memberName,
+.drawerTitle,
 .siteLabels strong,
 .siteLabels span,
-.postMeta span {
+.authorName {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -213,36 +178,29 @@
   font-size: 13px;
 }
 
-.filterButton.filterButton {
-  height: 30px;
+.filterButton {
+  height: 32px;
   padding: 0 12px;
-  font-size: 12.5px;
-  max-width: 128px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: var(--lg-text-body-sm);
+  max-width: 136px;
 }
 
-.filterGlassContent {
-  z-index: 60;
-}
-
-.filterOptions,
-.tagField {
+.filterOptions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-}
-
-.filterOptions {
   max-height: 225px;
   overflow-y: auto;
-  padding: 2px;
+  padding: 4px;
 }
 
 .browserPane {
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
   overflow: hidden;
 }
 
@@ -252,9 +210,9 @@
   align-items: center;
   gap: 8px;
   box-sizing: border-box;
-  height: 48px;
+  height: 46px;
   flex: none;
-  padding: 4px 8px;
+  padding: 0 10px;
   border-bottom: 1px solid var(--lg-border);
 }
 
@@ -266,9 +224,14 @@
   white-space: nowrap;
 }
 
-.toolbar [role='group'] {
-  width: max-content;
+.actionGroup {
+  display: flex;
+  gap: 4px;
   flex: none;
+}
+
+.dangerAction {
+  color: var(--lg-danger);
 }
 
 .siteMeta {
@@ -291,7 +254,7 @@
 
 .siteLabels strong { flex-shrink: 0; max-width: 65%; }
 .siteLabels span,
-.postMeta time,
+.postActions time,
 .syncBox > span {
   color: var(--lg-fg-muted);
   font-size: 12px;
@@ -299,6 +262,7 @@
 
 .viewport {
   position: relative;
+  width: 100%;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -311,11 +275,30 @@
 .postSkeleton,
 .form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
-.modeSwitch {
-  justify-self: start;
+.feedHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--lg-text-body-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.postsDrawer .postList {
+  gap: 8px;
+}
+
+.postsDrawer .postCard h3 {
+  margin-top: 0;
+  font-size: var(--lg-text-body);
+}
+
+.postsDrawer .postSummary {
+  -webkit-line-clamp: 2;
 }
 
 .postCard {
@@ -336,15 +319,15 @@
   gap: 8px;
 }
 
-.postMeta span {
+.authorName {
   color: var(--lg-fg-muted);
   font-size: 13px;
   min-width: 0;
 }
 
-.postMeta time {
-  margin-inline-start: auto;
-  flex-shrink: 0;
+.postActions time {
+  margin-inline-end: auto;
+  font-variant-numeric: tabular-nums;
 }
 
 .postSummary {
@@ -360,12 +343,14 @@
 }
 
 .postActions {
-  justify-content: space-between;
+  flex-wrap: wrap;
   margin-top: 7px;
 }
 
 .pagination {
   justify-self: center;
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .dialogFooter,
@@ -392,10 +377,6 @@
 
 .syncBox > :nth-child(3) {
   flex-basis: 100%;
-}
-
-.tagField > :last-child {
-  flex: 1 0 100%;
 }
 
 .inlineStatus > :first-child {
@@ -443,14 +424,32 @@
   color: var(--lg-fg-muted);
 }
 
-@container (max-width: 800px) {
-  .splitWorkspace { grid-template-columns: 180px minmax(0, 1fr); }
+.postsDrawer {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
-@media (max-width: 1030px) {
-  .headerControls {
-    justify-content: flex-start;
-  }
+.drawerHeader {
+  flex: none;
+  min-width: 0;
+}
+
+@container (max-width: 760px) {
+  .filters { flex: 1 1 360px; }
+  .search { max-width: none; }
+  .headerControls { margin-inline-start: auto; }
+}
+
+@container (max-width: 520px) {
+  .toolbar, .trailingActions { gap: 4px; }
+  .siteLabels span, .postsLabel { display: none; }
+  .siteLabels strong { max-width: 100%; }
+}
+
+@container (max-width: 360px) {
+  .siteMeta { display: none; }
+  .toolbar { justify-content: space-between; overflow-x: auto; scrollbar-width: none; }
 }
 
 @media (max-height: 590px) {
@@ -459,8 +458,6 @@
     padding-bottom: 10px;
   }
 }
-
-.postsDrawer { overflow-y: auto; }
 
 /* 保留键盘焦点，禁用态仍可读取按钮提示。 */
 .browserAction[aria-disabled="true"] {

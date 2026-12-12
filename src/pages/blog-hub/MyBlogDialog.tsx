@@ -5,10 +5,10 @@ import { OrbitModalDialog } from '@/components/ui';
 import { Field, FieldDescription, FieldLabel, FieldError } from '@lec-space/ui/field';
 import { Input, Textarea } from '@lec-space/ui/input';
 import { Callout } from '@lec-space/ui/callout';
-import { Select } from '@lec-space/ui/plain-select';
+import { SegmentedControl } from '@lec-space/ui/segmented-control';
 import { Skeleton } from '@lec-space/ui/skeleton';
 import { Switch } from '@lec-space/ui/plain-switch';
-import { Tag } from '@lec-space/ui/tag';
+import { TagsInput } from '@lec-space/ui/tags-input';
 import { RefreshCw, Trash2 } from '@lec-space/icons';
 import { parseBlogUrl, resolveBlogWriteUrl, validateHostedSlug } from '@shared/blogUrl';
 import { blogApi, BlogApiError, type BlogMode } from '@/services/blogApi';
@@ -31,7 +31,12 @@ interface MyBlogForm {
 const MODE_OPTIONS = [
   { value: 'HOSTED', label: '工作室托管' },
   { value: 'EXTERNAL', label: '绑定外部博客' },
-];
+] as const;
+
+const MAX_TAGS = 8;
+const MAX_TAG_LENGTH = 24;
+const TAG_COUNT_ERROR = `最多添加 ${MAX_TAGS} 个标签，按 Esc 丢弃多余内容`;
+const TAG_LENGTH_ERROR = `每个标签最多 ${MAX_TAG_LENGTH} 字`;
 
 const EMPTY_FORM: MyBlogForm = {
   hostedSlug: '',
@@ -57,7 +62,6 @@ export function MyBlogDialog({ open, onOpenChange }: {
   const formId = useId();
   const [mode, setMode] = useState<BlogMode>('HOSTED');
   const [form, setForm] = useState<MyBlogForm>(EMPTY_FORM);
-  const [tag, setTag] = useState('');
   const [tagError, setTagError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -76,7 +80,6 @@ export function MyBlogDialog({ open, onOpenChange }: {
     setLoadError(null);
     setError(null);
     setWarning(null);
-    setTag('');
     setTagError(null);
     setConfirmDelete(false);
 
@@ -115,28 +118,18 @@ export function MyBlogDialog({ open, onOpenChange }: {
     return () => controller.abort();
   }, [open, retry, setMyBlog, refreshBlogPublicConfig]);
 
-  function addTag(): boolean {
-    const value = tag.trim();
-    if (!value) return true;
-    if (form.tags.length === 8 || value.length > 24) {
-      setTagError(form.tags.length === 8 ? '最多添加 8 个标签' : '每个标签最多 24 字');
-      return false;
-    }
-    if (!form.tags.includes(value)) {
-      setForm((current) => ({ ...current, tags: [...current.tags, value] }));
-    }
-    setTag('');
-    setTagError(null);
-    return true;
-  }
-
   async function save(event: FormEvent<HTMLFormElement>): Promise<void> {
     const startEpoch = useOrbitStore.getState().authEpoch;
     event.preventDefault();
-    if (myBlog?.status === BlogVisibility.HIDDEN) return;
-    if (!addTag()) return;
-    const tagToSave = tag.trim();
-    const tags = tagToSave && !form.tags.includes(tagToSave) ? [...form.tags, tagToSave] : form.tags;
+    if (fieldsDisabled) return;
+    // TagsInput 会在失焦时提交标签，超限或过长的草稿仍留在输入框中。
+    const input = event.currentTarget.elements.namedItem(`${formId}-tags`);
+    const draft = input instanceof HTMLInputElement ? input.value.trim() : '';
+    const tags = draft && !form.tags.includes(draft) ? [...form.tags, draft] : form.tags;
+    if (tags.length > MAX_TAGS || tags.some((value) => value.length > MAX_TAG_LENGTH)) {
+      setTagError(tags.length > MAX_TAGS ? TAG_COUNT_ERROR : TAG_LENGTH_ERROR);
+      return;
+    }
 
     if (mode === 'HOSTED') {
       const slug = form.hostedSlug.trim().toLowerCase();
@@ -211,7 +204,7 @@ export function MyBlogDialog({ open, onOpenChange }: {
 
   async function unbind(): Promise<void> {
     const startEpoch = useOrbitStore.getState().authEpoch;
-    if (!myBlog) return;
+    if (!myBlog || fieldsDisabled) return;
     setBusy('delete');
     setError(null);
     setWarning(null);
@@ -232,6 +225,7 @@ export function MyBlogDialog({ open, onOpenChange }: {
   }
 
   async function syncNow(): Promise<void> {
+    if (fieldsDisabled) return;
     const startEpoch = useOrbitStore.getState().authEpoch;
     setBusy('sync');
     setError(null);
@@ -273,15 +267,16 @@ export function MyBlogDialog({ open, onOpenChange }: {
     }
     return <form id={formId} className={styles.form} onSubmit={(event) => void save(event)}>
       {hidden && <Callout tone="warning">博客已被队长下架，当前无法修改、同步或解绑，请联系队长恢复。</Callout>}
-      <Select disabled={fieldsDisabled}
-        className={styles.modeSwitch}
+      <SegmentedControl<BlogMode>
+        fullWidth
         aria-label="博客模式"
-        options={MODE_OPTIONS}
+        options={MODE_OPTIONS.map((option) => ({ ...option, disabled: fieldsDisabled }))}
         value={mode}
         onValueChange={(value) => {
-          if (!value) return;
-          setMode(value === 'HOSTED' ? 'HOSTED' : 'EXTERNAL');
+          if (fieldsDisabled) return;
+          setMode(value);
           setError(null);
+          setWarning(null);
         }}
       />
       {mode === 'HOSTED' ? (
@@ -318,28 +313,38 @@ export function MyBlogDialog({ open, onOpenChange }: {
         <Textarea rows={3} maxLength={300} value={form.bio}
           onValueChange={(bio) => setForm({ ...form, bio })} />
       </Field>
-      <Field disabled={fieldsDisabled} invalid={Boolean(tagError)}>
-        <FieldLabel>技术标签</FieldLabel>
-        <div className={styles.tagField}>
-          {form.tags.map((value) => (
-            <Tag key={value} tone="brand" removeLabel={`移除 ${value}`}
-              onRemove={fieldsDisabled ? undefined : () => setForm({ ...form, tags: form.tags.filter((item) => item !== value) })}>
-              {value}
-            </Tag>
-          ))}
-          <Input maxLength={24} value={tag}
-            disabled={fieldsDisabled || form.tags.length >= 8}
-            onValueChange={(value) => { setTag(value); setTagError(null); }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                addTag();
-              }
-            }}
-          />
-        </div>
-        <FieldDescription>按回车添加，最多 8 个</FieldDescription>
-        <FieldError>{tagError}</FieldError>
+      <Field disabled={fieldsDisabled} invalid={Boolean(tagError)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && event.target instanceof HTMLInputElement && event.target.value) {
+            // 先让 TagsInput 清空草稿，避免同时关闭整个对话框。
+            event.preventDefault();
+            event.stopPropagation();
+            setTagError(null);
+          }
+        }}>
+        <FieldLabel htmlFor={`${formId}-tags`}>技术标签</FieldLabel>
+        <TagsInput
+          id={`${formId}-tags`}
+          aria-label="技术标签"
+          aria-describedby={`${formId}-tag-help${tagError ? ` ${formId}-tag-error` : ''}`}
+          value={form.tags}
+          disabled={fieldsDisabled}
+          invalid={Boolean(tagError)}
+          maxTags={MAX_TAGS}
+          acceptPasteSplit
+          validate={(value) => value.length <= MAX_TAG_LENGTH || TAG_LENGTH_ERROR}
+          onInputChange={() => setTagError(null)}
+          onReject={(_, reason, message) => {
+            if (reason === 'max') setTagError(TAG_COUNT_ERROR);
+            if (reason === 'invalid') setTagError(message ?? TAG_LENGTH_ERROR);
+          }}
+          onValueChange={(tags) => {
+            if (tags.length < form.tags.length || !tags.length) setTagError(null);
+            setForm((current) => ({ ...current, tags }));
+          }}
+        />
+        <FieldDescription id={`${formId}-tag-help`}>按回车添加或粘贴多个标签，最多 8 个，每个最多 24 字。</FieldDescription>
+        <FieldError id={`${formId}-tag-error`}>{tagError}</FieldError>
       </Field>
       {mode === 'EXTERNAL' && (
         <>

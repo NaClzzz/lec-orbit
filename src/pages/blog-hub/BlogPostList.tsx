@@ -7,7 +7,7 @@ import { Callout } from '@lec-space/ui/callout';
 import { Pagination } from '@lec-space/ui/pagination';
 import { Skeleton } from '@lec-space/ui/skeleton';
 import { Tag } from '@lec-space/ui/tag';
-import { ArrowRight, BookOpen } from '@lec-space/icons';
+import { ArrowRight, BookOpen, RefreshCw } from '@lec-space/icons';
 import { parseBlogUrl } from '@shared/blogUrl';
 import { blogApi, type BlogPageResult, type BlogPostItem } from '@/services/blogApi';
 import styles from './BlogHub.module.css';
@@ -67,8 +67,8 @@ export function BlogPostList({ authorId, onRead }: BlogPostListProps): JSX.Eleme
     if (!result?.items.length) {
       return <Empty
         icon={<BookOpen size={26} />}
-        title={authorId ? '这位成员还没有同步文章' : '暂无博客动态'}
-        description={authorId ? '仍可打开博客主页查看原文。' : '成员的 RSS 或 Atom 文章同步后会显示在这里。'}
+        title={authorId ? '这位成员暂无文章' : '暂无博客动态'}
+        description="工作室托管博客发布的文章和通过 RSS / Atom 同步的外部博客文章都会显示在这里。"
       />;
     }
     return result.items.map((item) => {
@@ -76,15 +76,17 @@ export function BlogPostList({ authorId, onRead }: BlogPostListProps): JSX.Eleme
       const url = parseBlogUrl(item.postUrl);
       return (
         <Card key={item.id} padding="sm" className={styles.postCard}>
-          <div className={styles.postMeta}>
-            <Avatar src={item.avatarUrl || undefined} alt={author} fallback={(author).slice(0, 1)} size="sm" />
-            <span title={item.blogTitle || author}>{author}{item.blogTitle && item.blogTitle !== author ? ` · ${item.blogTitle}` : ''}</span>
-            <time dateTime={item.publishedAt}>{new Date(item.publishedAt).toLocaleDateString('zh-CN')}</time>
-          </div>
+          {!authorId && (
+            <div className={styles.postMeta}>
+              <Avatar src={item.avatarUrl || undefined} alt={author} fallback={author.slice(0, 1)} size="sm" />
+              <span className={styles.authorName} title={item.blogTitle || author}>{author}{item.blogTitle && item.blogTitle !== author ? ` · ${item.blogTitle}` : ''}</span>
+            </div>
+          )}
           <h3>{item.title}</h3>
           {item.summary && <p className={styles.postSummary}>{item.summary}</p>}
           <div className={styles.postActions}>
             <Tag tone="neutral">{item.sourceType === 'NATIVE' ? '站内' : 'RSS / Atom'}</Tag>
+            <time dateTime={item.publishedAt}>{new Date(item.publishedAt).toLocaleDateString('zh-CN')}</time>
             <Button
               size="sm"
               variant="secondary"
@@ -102,11 +104,21 @@ export function BlogPostList({ authorId, onRead }: BlogPostListProps): JSX.Eleme
   };
   return (
     <div className={styles.postList} aria-busy={loading}>
+      {!authorId && (
+        <div className={styles.feedHeader}>
+          <span aria-live="polite">{result ? `共 ${result.total} 篇文章` : '最新动态'}</span>
+          <Button variant="secondary" size="sm" icon={<RefreshCw size={14} />} disabled={loading}
+            onClick={() => { setPage(1); setRetry((count) => count + 1); }}>
+            刷新
+          </Button>
+        </div>
+      )}
       {resolveBlogPostList()}
       {result && result.total > PAGE_SIZE && (
         <div className={styles.pagination}>
           <Pagination
             aria-label="博客文章分页"
+            size={authorId ? 'sm' : 'md'}
             total={result.total}
             page={page}
             pageSize={PAGE_SIZE}
