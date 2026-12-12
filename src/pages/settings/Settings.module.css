@@ -184,6 +184,43 @@
   line-height: 1.4;
 }
 
+.shortcutTile {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+}
+
+.shortcutTile + .shortcutTile { border-block-start: 1px solid var(--lg-border); }
+.shortcutTile .settingTileInfo { flex-basis: 220px; }
+
+.shortcutActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--lg-space-2);
+  color: var(--lg-fg-muted);
+  font-size: 12px;
+}
+
+.shortcutActions [data-recording='true'] { color: var(--lg-brand); }
+
+.shortcutActions kbd {
+  display: inline-block;
+  padding: 3px 7px;
+  border: 1px solid var(--lg-border);
+  border-radius: 5px;
+  background: var(--lg-muted);
+  color: var(--lg-fg);
+  font: 500 12px var(--orbit-font);
+  overflow-wrap: anywhere;
+}
+
+.shortcutError {
+  margin-top: 4px;
+  color: var(--lg-danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .footerRow {
   display: flex;
   align-items: center;
