@@ -71,12 +71,6 @@
   height: auto;
 }
 
-.editToolbar[data-ember='true'] {
-  border: 1px solid var(--lg-border);
-  border-radius: 20px;
-  background: var(--lg-surface);
-}
-
 .editGroup {
   display: flex;
   align-items: center;
@@ -469,11 +463,6 @@
   border-radius: inherit;
   overflow: hidden;
   pointer-events: none;
-}
-
-/* 账号菜单和通知可覆盖任意小组件排版；浮层退场后恢复可见火焰。 */
-:global(body:has([data-glass-popup]:popover-open, .orbit-toast-region [data-glass-host])) .emberBackground {
-  display: none;
 }
 
 .emberBackground > canvas {

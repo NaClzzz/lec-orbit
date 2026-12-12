@@ -157,7 +157,6 @@ function PunchTimerWidget({ placement, ctx }: WidgetProps): JSX.Element {
   const checksWifi = Boolean(ctx.networkStatus?.wifiFingerprintEnabled);
   const legacyNetworkBlock = ctx.networkStatus?.isAllowlisted === undefined && networkDenied && !checksWifi;
   const showEnvHint = ctx.authenticated && networkDenied && checksWifi;
-  // 点燃符文火焰时，焦点区改用实面控件。
   const showEmber = ctx.frenzyActive && ctx.frenzyFlamesEnabled;
   const resolveActionLabel = () => {
     if (ctx.punchBusy) {
@@ -187,14 +186,11 @@ function PunchTimerWidget({ placement, ctx }: WidgetProps): JSX.Element {
     ctx.networkStatus?.reason ||
     '请确认在工作室内并开启 Wi-Fi 开关（无需连接热点）';
 
-  const resolvePunchTimerWidget = () => {
-    if (showEmber) {
-      return <Button {...actionProps} size={compact ? 'md' : 'lg'} shape="pill"
-        variant={ctx.attendance?.isCheckedIn ? 'destructive' : 'primary'}>{actionLabel}</Button>;
-    }
-    return <GlassButton {...actionProps} size={compact ? 'sm' : 'md'} material="tinted"
-      className={styles.focusAction} iconPosition="start">{actionLabel}</GlassButton>;
-  };
+  /** 渲染打卡主操作按钮（火焰已改为 Canvas 2D，不再需要回避液态玻璃）。 */
+  const resolvePunchTimerWidget = () => (
+    <GlassButton {...actionProps} size={compact ? 'sm' : 'md'} material="tinted"
+      className={styles.focusAction} iconPosition="start">{actionLabel}</GlassButton>
+  );
   const resolveTone = () => {
     if (ctx.attendance?.isCheckedIn) {
       if (ctx.frenzyActive) {
@@ -213,7 +209,7 @@ function PunchTimerWidget({ placement, ctx }: WidgetProps): JSX.Element {
             backgroundColor="var(--lg-surface)"
             mode={ctx.resolvedTheme === 'dark' ? 'glow' : 'ink'}
             interactive={false}
-            glyphSize={8.8}
+            glyphSize={10.5}
             height={(0.7 * 2) / 3}
             quality={0.8}
           />
