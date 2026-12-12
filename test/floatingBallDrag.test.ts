@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test';
 import { EventEmitter } from 'node:events';
+import type { FloatingBallDockEdge } from '../src/shared/ipc';
 import {
   FLOATING_BALL_CANVAS_SIZE,
   FLOATING_BALL_COLLAPSED_SIZE,
@@ -8,9 +9,11 @@ import {
   FLOATING_BALL_EXPANDED_EDGE_BLEED,
   FLOATING_BALL_EXPANDED_SIZE,
   clampFloatingBoundsToWorkArea,
+  computeFloatingDockedBounds,
   computeFloatingDragBounds,
   computeFloatingDragOffset,
   computeFloatingExpandedBounds,
+  detectFloatingDockEdge,
   evaluateFloatingExpandEase,
   getFloatingBallTargetSize,
   hasFloatingBoundsDrift,
@@ -159,12 +162,18 @@ const { WindowManager } = await import('../electron/windows/windowManager');
 
 function createFloatingWindowManager(
   initialPos: { x: number; y: number } | undefined = { x: 100, y: 200 },
-  options: { preserveInitialHistory?: boolean } = {},
+  options: {
+    preserveInitialHistory?: boolean;
+    floatingBallAutoHide?: boolean;
+    floatingBallDockEdge?: FloatingBallDockEdge;
+  } = {},
 ) {
   const savedConfigs: Array<Record<string, unknown>> = [];
   const config: Record<string, unknown> = {
     floatingBallEnabled: true,
     floatingBallPosition: initialPos,
+    floatingBallAutoHide: options.floatingBallAutoHide,
+    floatingBallDockEdge: options.floatingBallDockEdge,
     theme: 'light' as const,
   };
   const configStore = {
@@ -191,7 +200,7 @@ function createFloatingWindowManager(
     win.setBoundsHistory.length = 0;
   }
   savedConfigs.length = 0;
-  return { wm, win, savedConfigs };
+  return { wm, win, savedConfigs, config };
 }
 
 function withWin32Platform<T>(fn: () => T): T {
@@ -237,6 +246,43 @@ function createFakeTarget(): FloatingPointerTarget & { captured: Set<number> } {
 }
 
 describe('打卡悬浮窗 DPI 固定尺寸与几何计算', () => {
+  it('以 58px 球外沿判定 24px 阈值，角落取最近边且不吸附底边', () => {
+    const area = DEFAULT_PRIMARY_DISPLAY.workArea;
+    expect(detectFloatingDockEdge({ x: -79, y: 100 }, area)).toBe('left');
+    expect(detectFloatingDockEdge({ x: 1735, y: 100 }, area)).toBe('right');
+    expect(detectFloatingDockEdge({ x: 100, y: -79 }, area)).toBe('top');
+    expect(detectFloatingDockEdge({ x: -78, y: -78 }, area)).toBeNull();
+    expect(detectFloatingDockEdge({ x: 1734, y: 100 }, area)).toBeNull();
+    expect(detectFloatingDockEdge({ x: -110, y: -120 }, area)).toBe('top');
+    expect(detectFloatingDockEdge({ x: 1800, y: -120 }, area)).toBe('right');
+    expect(detectFloatingDockEdge({ x: 500, y: 970 }, area)).toBeNull();
+  });
+
+  for (const [edge, along, atLimit, beyond] of [
+    ['left', { x: -68, y: 300 }, { x: -55, y: 300 }, { x: -54, y: 300 }],
+    ['right', { x: 1724, y: 300 }, { x: 1711, y: 300 }, { x: 1710, y: 300 }],
+    ['top', { x: 300, y: -68 }, { x: 300, y: -55 }, { x: 300, y: -54 }],
+  ] as const) {
+    it(`${edge} 仅在当前贴边时按探出球判定：沿边或向内 13px 保留，14px 解绑`, () => {
+      const area = DEFAULT_PRIMARY_DISPLAY.workArea;
+      expect(detectFloatingDockEdge(along, area)).toBeNull();
+      expect(detectFloatingDockEdge(along, area, undefined, edge === 'top' ? 'left' : 'top')).toBeNull();
+      expect(detectFloatingDockEdge(along, area, undefined, edge)).toBe(edge);
+      expect(detectFloatingDockEdge(atLimit, area, undefined, edge)).toBe(edge);
+      expect(detectFloatingDockEdge(beyond, area, undefined, edge)).toBeNull();
+    });
+  }
+
+  it('负坐标工作区：贴边轴无溢出，沿边轴仅允许透明区越界', () => {
+    const area = { x: -1920, y: -360, width: 1920, height: 1040 };
+    for (const [edge, x, y] of [
+      ['left', -1920, -446], ['right', -264, -446], ['top', -2006, -360],
+    ] as const) {
+      expect(computeFloatingDockedBounds({ x: -2200, y: -700 }, edge, area))
+        .toEqual({ x, y, ...FLOATING_BALL_CANVAS_SIZE });
+    }
+  });
+
   it('连续拖拽 100 帧始终保持常量目标尺寸，零尺寸膨胀且光标偏移精确锁定', () => {
     const startWin = { x: 400, y: 300 };
     const startCursor = { x: 458, y: 334 };
@@ -463,6 +509,136 @@ describe('WindowManager 悬浮窗真实行为测试（延迟 IPC、多屏异 DPI
     latestFloatingWin = null;
   });
 
+  for (const [edge, release, position] of [
+    ['left', { x: 32, y: 332 }, { x: 0, y: 200 }],
+    ['right', { x: 1900, y: 332 }, { x: 1656, y: 200 }],
+    ['top', { x: 332, y: 5 }, { x: 200, y: 0 }],
+  ] as const) {
+    it(`主屏 ${edge} 松手锚定、同步并持久化`, () => {
+      const { wm, win, savedConfigs } = createFloatingWindowManager(
+        { x: 200, y: 200 }, { floatingBallAutoHide: true },
+      );
+      wm.startFloatingBallDrag({ x: 332, y: 332 });
+      wm.endFloatingBallDrag(true, release);
+      expect(win.bounds).toEqual({ ...position, ...FLOATING_BALL_CANVAS_SIZE });
+      expect(savedConfigs.at(-1)).toEqual({ floatingBallPosition: position, floatingBallDockEdge: edge });
+      expect(wm.getFloatingState()).toMatchObject({ autoHide: true, dockEdge: edge });
+      expect(win.webContents.sent.at(-1)?.args[0]).toMatchObject({ dockEdge: edge });
+    });
+  }
+
+  for (const [edge, position, visualOffset, along, inward] of [
+    ['left', { x: 0, y: 200 }, { x: -68, y: 0 }, { x: 0, y: 100 }, { x: 14, y: 0 }],
+    ['right', { x: 1656, y: 200 }, { x: 68, y: 0 }, { x: 0, y: 100 }, { x: -14, y: 0 }],
+    ['top', { x: 200, y: 0 }, { x: 0, y: -68 }, { x: 100, y: 0 }, { x: 0, y: 14 }],
+  ] as const) {
+    it(`${edge} 悬停探出后沿边拖动保留锚点，再向屏内拖动 14px 解绑`, () => {
+      const { wm, win, savedConfigs } = createFloatingWindowManager(position, { floatingBallDockEdge: edge });
+      const start = { x: position.x + 132 + visualOffset.x, y: position.y + 132 + visualOffset.y };
+      const release = { x: start.x + along.x, y: start.y + along.y };
+      wm.startFloatingBallDrag(start);
+      wm.dragFloatingBall(release);
+      wm.endFloatingBallDrag(true, release, visualOffset);
+
+      const docked = { x: position.x + along.x, y: position.y + along.y };
+      expect(wm.getFloatingState().dockEdge).toBe(edge);
+      expect(win.bounds).toEqual({ ...docked, ...FLOATING_BALL_CANVAS_SIZE });
+      expect(savedConfigs.at(-1)).toEqual({ floatingBallPosition: docked, floatingBallDockEdge: edge });
+
+      wm.startFloatingBallDrag(release);
+      const detached = { x: release.x + inward.x, y: release.y + inward.y };
+      wm.endFloatingBallDrag(true, detached, visualOffset);
+      const free = { x: detached.x - 132, y: detached.y - 132 };
+      expect(wm.getFloatingState().dockEdge).toBeNull();
+      expect(win.bounds).toEqual({ ...free, ...FLOATING_BALL_CANVAS_SIZE });
+      expect(savedConfigs.at(-1)).toEqual({ floatingBallPosition: free, floatingBallDockEdge: null });
+    });
+  }
+
+  it('混合 DPI 扩展屏：左拼接缝与顶边锚定、重启恢复、断屏回退', () => {
+    mockDisplays.push({
+      bounds: { x: 1920, y: -360, width: 1920, height: 1440 },
+      workArea: { x: 1920, y: -360, width: 1920, height: 1400 },
+      scaleFactor: 1,
+    });
+    const { wm, win } = createFloatingWindowManager({ x: 100, y: 200 }, { floatingBallAutoHide: true });
+    wm.startFloatingBallDrag({ x: 232, y: 332 });
+    wm.endFloatingBallDrag(true, { x: 1921, y: 332 });
+    expect(win.bounds).toEqual({ x: 1920, y: 200, ...FLOATING_BALL_CANVAS_SIZE });
+    expect(wm.getFloatingState().dockEdge).toBe('left');
+    wm.startFloatingBallDrag({ x: 1984, y: 332 });
+    wm.endFloatingBallDrag(true, { x: 2300, y: -356 }, { x: -68, y: 0 });
+    expect(win.bounds).toEqual({ x: 2168, y: -360, ...FLOATING_BALL_CANVAS_SIZE });
+    expect(wm.getFloatingState().dockEdge).toBe('top');
+    const restart = () => createFloatingWindowManager({ x: 2168, y: -340 }, { floatingBallDockEdge: 'top' });
+    const restored = restart();
+    expect(restored.win.bounds).toEqual(win.bounds);
+    expect(restored.wm.getFloatingState().dockEdge).toBe('top');
+    mockDisplays.pop();
+    const fallback = restart();
+    expect(fallback.wm.getFloatingState().dockEdge).toBeNull();
+    expect(fallback.win.bounds).toEqual({ x: 1720, y: 82, ...FLOATING_BALL_CANVAS_SIZE });
+    expect(getDisplayMatchingCalls).toBe(0);
+  });
+
+  it('从悬停球拖出补偿视觉偏移，解绑后自由移动仅写位置', () => {
+    const { wm, win, savedConfigs } = createFloatingWindowManager({ x: 0, y: 200 }, { floatingBallDockEdge: 'left' });
+    wm.startFloatingBallDrag({ x: 64, y: 332 });
+    wm.endFloatingBallDrag(true, { x: 500, y: 432 }, { x: -68, y: 0 });
+    expect(win.bounds).toEqual({ x: 368, y: 300, ...FLOATING_BALL_CANVAS_SIZE });
+    expect(savedConfigs.at(-1)).toEqual({ floatingBallPosition: { x: 368, y: 300 }, floatingBallDockEdge: null });
+    expect(wm.getFloatingState().dockEdge).toBeNull();
+    wm.snapFloatingBallToEdge();
+    expect(savedConfigs.at(-1)).toEqual({ floatingBallPosition: { x: 368, y: 300 } });
+  });
+
+  it('点击展开收起保留锚点，拖动大圆后解除贴边', () => {
+    const { wm, config } = createFloatingWindowManager({ x: 0, y: 200 }, { floatingBallDockEdge: 'left' });
+    wm.setFloatingBallExpanded(true);
+    wm.setFloatingBallExpanded(false);
+    expect(wm.getFloatingState().dockEdge).toBe('left');
+    wm.setFloatingBallExpanded(true);
+    wm.startFloatingBallDrag({ x: 132, y: 332 });
+    wm.endFloatingBallDrag(true, { x: 40, y: 332 });
+    expect(config.floatingBallDockEdge).toBeNull();
+    expect(wm.getFloatingState().dockEdge).toBeNull();
+  });
+
+  it('旧坐标不主动吸附，启用开关时锚定，关闭时原位解绑', () => {
+    const { wm, win, config } = createFloatingWindowManager({ x: -83, y: 200 });
+    expect(wm.getFloatingState()).toMatchObject({ autoHide: true, dockEdge: null });
+    expect(win.bounds.x).toBe(-83);
+    config.floatingBallAutoHide = true;
+    wm.syncFloatingConfig();
+    expect(config.floatingBallDockEdge).toBe('left');
+    expect(win.bounds.x).toBe(0);
+    wm.setFloatingTucked(true);
+    config.floatingBallAutoHide = false;
+    wm.syncFloatingConfig();
+    expect(wm.getFloatingState()).toMatchObject({ autoHide: false, dockEdge: null });
+    expect(config.floatingBallDockEdge).toBeNull();
+    expect(win.bounds.x).toBe(0);
+    expect(win.focusable).toBe(false);
+  });
+
+  it('耳标暂停精灵眼神轮询，唤醒后恢复', () => {
+    const { wm, win } = createFloatingWindowManager({ x: 0, y: 200 }, { floatingBallDockEdge: 'left' });
+    Object.assign(win, { isVisible: () => true });
+    const timer = () => Reflect.get(wm, 'cursorGazeTimer');
+    try {
+      win.emit('ready-to-show');
+      expect(timer()).not.toBeNull();
+      wm.setFloatingTucked(true);
+      expect(timer()).toBeNull();
+      expect(win.focusable).toBe(false);
+      expect(win.skipTaskbar).toBe(true);
+      wm.setFloatingTucked(false);
+      expect(timer()).not.toBeNull();
+    } finally {
+      wm.destroyFloatingBallWindow();
+    }
+  });
+
   it('延迟 IPC 场景：按下/松手后系统光标继续移走时，仍严格落在实际按下与松手事件位置', () => {
     const { wm, win, savedConfigs } = createFloatingWindowManager({ x: 100, y: 200 });
 
@@ -535,7 +711,9 @@ describe('WindowManager 悬浮窗真实行为测试（延迟 IPC、多屏异 DPI
     };
     mockDisplays = [primary, extended];
 
-    const { wm, win, savedConfigs } = createFloatingWindowManager({ x: 1800, y: 100 });
+    const { wm, win, savedConfigs } = createFloatingWindowManager(
+      { x: 1800, y: 100 }, { floatingBallAutoHide: false },
+    );
     expect(win.bounds).toEqual({ x: 1800, y: 100, ...compact });
 
     // 向上拖入扩展屏高出主屏顶部的区域（y=-250）并松手：必须停在 y=-250，不被拉回主屏 y=0
