@@ -665,12 +665,13 @@
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: none;
+  overscroll-behavior-x: contain;
   padding-block: 4px;
 }
 
-.dutyMembersStrip::-webkit-scrollbar {
-  display: none;
+.dutyMembersStrip .dutyMemberChip,
+.dutyAllInlineMembers .dutyMemberChip {
+  flex-shrink: 0;
 }
 
 .dutyDualBody {
@@ -876,13 +877,10 @@
   flex-wrap: nowrap;
   overflow-x: auto;
   overflow-y: hidden;
+  overscroll-behavior-x: contain;
   gap: 8px;
   min-height: 30px;
-  scrollbar-width: none;
-}
-
-.dutyAllGridRow::-webkit-scrollbar {
-  display: none;
+  padding-block: 2px;
 }
 
 .dutyAllInlineItem {

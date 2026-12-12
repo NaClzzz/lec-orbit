@@ -4,7 +4,7 @@ import { CalendarEventSource, OrbitNavKey } from '../../shared/business-enums';
  * 每个小组件均感知自身当前在网格中的占位 `(w, h)`，自动在紧凑 / 标准 / 宽大密度间切换排版，
  * 列表类小组件内部采用局部滚动，确保外层首页画布零离屏滚动。
  */
-import { lazy, Suspense, useMemo, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react';
 import { Avatar } from '@lec-space/ui/avatar';
 import { Badge } from '@lec-space/ui/plain-badge';
 import { GlassButton } from '@lec-space/ui/button';
@@ -270,10 +270,25 @@ function PunchTimerWidget({ placement, ctx }: WidgetProps): JSX.Element {
   );
 }
 
+/**
+ * 根据 WheelEvent.deltaMode 将滚轮增量换算为像素缩放系数。
+ */
+function resolveWheelDeltaScale(deltaMode: number, pageSize: number): number {
+  if (deltaMode === 1) {
+    return 16;
+  }
+  if (deltaMode === 2) {
+    return pageSize;
+  }
+  return 1;
+}
+
 type DutyRosterTab = 'this' | 'next' | 'all';
 
 function DutyRosterWidget({ placement, ctx }: WidgetProps): JSX.Element {
   const [tab, setTab] = useState<DutyRosterTab>('this');
+  const dutyRootRef = useRef<HTMLDivElement | null>(null);
+  const horizontalScrollRef = useRef<HTMLDivElement | null>(null);
 
   const nowMinute = Math.floor(ctx.nowMs / 60_000);
   const details = useMemo(
@@ -330,6 +345,34 @@ function DutyRosterWidget({ placement, ctx }: WidgetProps): JSX.Element {
   const ultraCompact = singleRow && placement.w <= 2;
   const wideSingleRow = singleRow && placement.w >= 4;
   const spacious = placement.h >= 2;
+
+  useEffect(() => {
+    if (!singleRow) return;
+    const root = dutyRootRef.current;
+    if (!root) return;
+
+    // 在单行值日卡片内拦截纵向鼠标滚轮，转换为名单条的横向滚动
+    const handleWheel = (event: WheelEvent) => {
+      const scroller = horizontalScrollRef.current;
+      if (!scroller) return;
+      const maxScrollLeft = scroller.scrollWidth - scroller.clientWidth;
+      if (maxScrollLeft <= 1) return;
+
+      const scale = resolveWheelDeltaScale(event.deltaMode, scroller.clientWidth);
+      const dx = event.deltaX * scale;
+      const dy = event.deltaY * scale;
+      if (Math.abs(dy) <= Math.abs(dx) || dy === 0) return;
+
+      const nextScrollLeft = Math.min(maxScrollLeft, Math.max(0, scroller.scrollLeft + dy));
+      if (nextScrollLeft === scroller.scrollLeft) return;
+
+      event.preventDefault();
+      scroller.scrollLeft = nextScrollLeft;
+    };
+
+    root.addEventListener('wheel', handleWheel, { passive: false });
+    return () => root.removeEventListener('wheel', handleWheel);
+  }, [singleRow]);
 
   const activeTab: DutyRosterTab = singleRow && !wideSingleRow && tab === 'all' ? 'this' : tab;
   const showingThis = activeTab === 'this';
@@ -441,7 +484,10 @@ function DutyRosterWidget({ placement, ctx }: WidgetProps): JSX.Element {
       </div>;
     }
     if (activeTab === 'all') {
-      return <div className={`${styles.dutyAllGrid} ${singleRow ? styles.dutyAllGridRow : ''}`}>
+      return <div
+        ref={singleRow ? horizontalScrollRef : undefined}
+        className={`${styles.dutyAllGrid} ${singleRow ? styles.dutyAllGridRow : ''}`}
+      >
         {groups.map((group, idx) => {
           const isThisWeek = idx === details.index;
           const isNextWeek = idx === details.nextIndex && groups.length > 1;
@@ -497,7 +543,7 @@ function DutyRosterWidget({ placement, ctx }: WidgetProps): JSX.Element {
     }
     if (singleRow) {
       return <div className={styles.dutySingleRowBody}>
-        <div className={styles.dutyMembersStrip}>
+        <div ref={horizontalScrollRef} className={styles.dutyMembersStrip}>
           {activeMembers.map((member, idx) => renderMemberChip(member, idx, true))}
         </div>
         {wideSingleRow && (
@@ -555,6 +601,7 @@ function DutyRosterWidget({ placement, ctx }: WidgetProps): JSX.Element {
   };
   return (
     <div
+      ref={dutyRootRef}
       className={`${styles.widgetFill} ${styles.dutyCardRoot} ${
         singleRow ? styles.dutyCardSingleRow : ''
       }`}
